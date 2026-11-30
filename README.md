@@ -68,3 +68,7 @@ After an intentional generation change: bump `GeneratorVersion.Current`, then re
 ## Compatibility
 Incompatible by design: **Kopernicus** (replaces the same planetary-system prefab) and **Principia**
 (fixes its body tree once per session). The plugin detects both and warns at the main menu.
+
+## License
+MIT, see [`LICENSE`](LICENSE). Code is written from scratch: no code is copied from GPL or LGPL mods
+(Kopernicus, Scatterer, HyperEdit and others are studied for behaviour only).
