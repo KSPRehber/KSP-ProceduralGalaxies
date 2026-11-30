@@ -1,0 +1,1342 @@
+<title>Galaxy Navigator UI</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- KSP's UI face is Noto Sans: Boundless Missions resolves "NotoSans-Regular SDF" first
+     (GeneKerman/UI/Gui/Theme.cs FontPreference, lines 165-171). Google Fonts serves the same family. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;700&display=swap">
+<style>
+/* Layout: a KSP game viewport (our own galaxy-map camera) with the Boundless Missions
+   uGUI panel docked over it, plus a draggable FloatWindow and the top-right toast stack,
+   all on one ScreenSpaceOverlay canvas. Single dark theme, like the mod. */
+:root{
+  color-scheme: dark;
+  /* Theme.cs colour tokens, converted exactly (gamma space: component = sRGB). */
+  --background:#0a0a0a;          /* Gray(0.04)  Theme.cs:32 */
+  --foreground:#f5f5f5;          /* Gray(0.96)  :34 */
+  --card:#0f0f0f;                /* Gray(0.06)  :36 */
+  --secondary:#1f1f1f;           /* Gray(0.12)  :38 */
+  --muted:#1c1c1c;               /* Gray(0.11)  :40 */
+  --muted-foreground:#999999;    /* Gray(0.60)  :42 */
+  --border:#262626;              /* Gray(0.15)  :44 */
+  --input:#292929;               /* Gray(0.16)  :46 */
+  --selected:#333333;            /* Gray(0.20)  :54 */
+  --selected-border:#4d4d4d;     /* Gray(0.30)  :60 */
+  --primary:#6ad26a;             /* :63 */
+  --primary-foreground:#0c1d0c;  /* :65 */
+  --accent:#182518;              /* :67 */
+  --accent-foreground:#89dc89;   /* :69 */
+  --destructive:#cf3030;         /* :71 */
+  --destructive-foreground:#fafafa; /* :73 */
+  --panel-background:rgba(10,10,10,.94); /* :82 */
+  --status-warning:#e6b340;      /* statusColors :344 */
+  --status-info:#61a1eb;         /* statusColors :346 */
+  /* Baked hover/pressed sprites (UIF.Button, Theme.Lighten/Darken). */
+  --primary-hover:#7cd77c;       /* Lighten(primary,.12) */
+  --primary-pressed:#5db95d;     /* Darken(primary,.12) */
+  --secondary-hover:#3e3e3e;     /* Lighten(secondary,.14) */
+  --secondary-pressed:#1c1c1c;   /* Darken(secondary,.10) */
+  --selected-hover:#474747;      /* Lighten(selected,.10) */
+  --selected-pressed:#2e2e2e;    /* Darken(selected,.10) */
+  --destructive-hover:#d54949;   /* Lighten(destructive,.12) */
+  --destructive-pressed:#b62a2a; /* Darken(destructive,.12) */
+  --row-hover:rgba(28,28,28,.4); /* ClickableRow hover: muted @ .4 */
+  --row-pressed:rgba(28,28,28,.8);
+  --row-selected-edge:rgba(106,210,106,.85); /* primary @ .85, 2px */
+  --list-host:rgba(28,28,28,.35);/* BodyPicker list host */
+  --strip:rgba(28,28,28,.5);     /* Settings "Connected" strip */
+  --placeholder:rgba(153,153,153,.7);
+  --selection:rgba(106,210,106,.35);
+  --primary-disabled:rgba(106,210,106,.4);
+  --secondary-disabled:rgba(31,31,31,.4);
+  --destructive-disabled:rgba(207,48,48,.4);
+  --border-disabled:rgba(38,38,38,.4);
+  /* Data colours added by this mod (not in Theme.cs). Star colours by spectral class. */
+  --sc-bd:#c2643c; --sc-m:#ffb56c; --sc-k:#ffd2a1; --sc-g:#fff4ea;
+  --sc-f:#f8f7ff; --sc-a:#cad7ff; --sc-b:#aabfff; --sc-o:#9bb0ff;
+  --body-rocky:#b8997a; --body-gas:#d9b77e; --body-ice:#9cc7d9; --body-moon:#8f8f8f;
+  /* The game scene behind the canvas (stands in for KSP's own render). */
+  --accent-hover:#2f3b2f;        /* Lighten(accent,.10), UIF.Choice */
+  --choice-hover:rgba(28,28,28,.5);
+  --input-disabled:rgba(41,41,41,.5);
+  --nebula-warm:rgba(255,214,170,1); --nebula-cool:rgba(170,196,255,1); --nebula-pink:rgba(232,170,220,1); --nebula-core:rgba(255,232,190,1);
+  --dust:#c8d0e0;
+  --scene:#03050a; --scene-edge:#11151c; --scene-overlay:rgba(3,5,10,.85); --launcher:#20262e;
+  /* Geometry (px at the 1920x1080 reference, Theme.cs:96-124). */
+  --radius:11px; --radius-sm:6px;
+  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-6:24px;
+  --font-xs:11px; --font-sm:13px; --font-base:15px; --font-lg:17px; --font-xl:20px;
+  --font:"Noto Sans","NotoSans","Segoe UI","Helvetica Neue",Arial,sans-serif;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{background:var(--scene)}
+body{margin:0;color:var(--foreground);font-family:var(--font);font-size:var(--font-sm);line-height:1.3;
+  font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+::selection{background:var(--selection)}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+
+.page{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px}
+.scene{position:relative;height:min(880px,calc(100vh - 32px));min-height:700px;overflow:hidden;
+  background:var(--scene);border:1px solid var(--scene-edge);border-radius:4px}
+.mapwrap{position:absolute;inset:0}
+#map{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+#map.dragging{cursor:grabbing}
+
+/* ---------- primitives (UIF) ---------- */
+.row{display:flex;align-items:center;gap:var(--space-2);min-width:0}
+.col{display:flex;flex-direction:column;min-width:0}
+.g1{gap:1px}.g2{gap:2px}.g4{gap:var(--space-1)}.g8{gap:var(--space-2)}.g12{gap:var(--space-3)}.g16{gap:var(--space-4)}
+.grow{flex:1 1 0;min-width:0}
+.h18{min-height:18px}.h20{height:20px}.h22{height:22px}.h24{height:24px}.h26{height:26px}.h28{height:28px}.h30{height:30px}
+.xs{font-size:var(--font-xs)}.sm{font-size:var(--font-sm)}.t-base{font-size:var(--font-base)}.t-lg{font-size:var(--font-lg)}.t-xl{font-size:var(--font-xl)}
+.b{font-weight:700}
+.muted{color:var(--muted-foreground)}
+.up{text-transform:uppercase;letter-spacing:.02em}
+.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.divider{height:1px;background:var(--border);flex:none}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius)}
+.pad12{padding:var(--space-3)}.pad16{padding:var(--space-4)}
+.strip{background:var(--strip);border:1px solid var(--border);border-radius:var(--radius-sm);padding:var(--space-2)}
+.notice{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:var(--space-3);display:flex;flex-direction:column;gap:var(--space-1)}
+.notice > .t{color:var(--muted-foreground)}
+
+.btn{height:30px;padding:0 var(--space-3);border-radius:var(--radius-sm);border:1px solid var(--border);
+  background:var(--secondary);color:var(--foreground);font-size:var(--font-sm);display:inline-flex;align-items:center;
+  justify-content:center;gap:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;flex:none;min-width:0}
+.btn:hover{background:var(--secondary-hover)}
+.btn:active{background:var(--secondary-pressed)}
+.btn.primary{background:var(--primary);color:var(--primary-foreground);border-color:transparent}
+.btn.primary:hover{background:var(--primary-hover)}.btn.primary:active{background:var(--primary-pressed)}
+.btn.destructive{background:var(--destructive);color:var(--destructive-foreground);border-color:transparent}
+.btn.destructive:hover{background:var(--destructive-hover)}.btn.destructive:active{background:var(--destructive-pressed)}
+.btn.ghost{background:transparent}
+.btn.ghost:hover{background:var(--secondary)}.btn.ghost:active{background:var(--muted)}
+.btn.sel{background:var(--selected);border-color:var(--selected-border)}
+.btn.sel:hover{background:var(--selected-hover)}.btn.sel:active{background:var(--selected-pressed)}
+.btn.dim{color:var(--muted-foreground)}
+.btn:disabled{cursor:default;background:var(--secondary-disabled);border-color:var(--border-disabled)}
+.btn.primary:disabled{background:var(--primary-disabled);border-color:transparent}
+.btn.destructive:disabled{background:var(--destructive-disabled);border-color:transparent}
+.btn.ghost:disabled{background:transparent}
+.btn.h22{height:22px;padding:0 var(--space-1)}.btn.h24{height:24px}.btn.h26{height:26px}.btn.h28{height:28px}
+.btn.xs{font-size:var(--font-xs)}
+.btn.icon{padding:0}
+.w24{width:24px}.w26{width:26px}.w28{width:28px}.w30{width:30px}
+.btn svg{width:14px;height:14px;display:block}
+.star-ico{fill:transparent;stroke:var(--muted-foreground);stroke-width:2;stroke-linejoin:round}
+.star-ico.on{fill:var(--primary);stroke:none}
+.btn.primary .star-ico.on{fill:var(--primary-foreground)}
+
+.field{height:30px;background:var(--input);border:1px solid var(--border);border-radius:var(--radius-sm);
+  padding:0 var(--space-2);font-size:var(--font-sm);color:var(--foreground);min-width:0;outline:none}
+.field.h28{height:28px}
+.field::placeholder{color:var(--placeholder)}
+.field:focus,.field:hover:not(:disabled){border-color:var(--primary)}
+.field:disabled{background:var(--input-disabled);border-color:var(--border-disabled);color:var(--muted-foreground)}
+
+.badge{height:20px;padding:0 var(--space-2);border-radius:var(--radius-sm);font-size:var(--font-xs);display:inline-flex;align-items:center;
+  white-space:nowrap;flex:none;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);border:1px solid color-mix(in srgb,var(--c) 50%,transparent)}
+.badge.flat{color:var(--muted-foreground);background:var(--secondary);border-color:color-mix(in srgb,var(--muted-foreground) 50%,transparent)}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--c,var(--primary))}
+
+.switch{display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2);border-radius:var(--radius-sm);cursor:pointer;
+  border:0;background:transparent;text-align:left;width:100%}
+.switch:hover{background:var(--row-hover)}.switch:active{background:var(--row-pressed)}
+.switch .track{width:36px;height:20px;flex:none;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--muted);
+  padding:2px;display:flex;justify-content:flex-start;align-items:center}
+.switch .knob{width:14px;height:14px;border-radius:4px;background:var(--muted-foreground)}
+.switch[aria-checked="true"] .track{background:var(--primary);justify-content:flex-end}
+.switch[aria-checked="true"] .knob{background:var(--primary-foreground)}
+
+.choice{flex:1 1 0;min-width:0;min-height:46px;padding:var(--space-2);border-radius:var(--radius-sm);border:1px solid var(--border);
+  background:transparent;display:flex;flex-direction:column;justify-content:center;gap:1px;text-align:left;cursor:pointer}
+.choice:hover{background:var(--choice-hover)}
+.choice[aria-pressed="true"]{background:var(--accent);border-color:var(--primary)}
+.choice[aria-pressed="true"]:hover{background:var(--accent-hover)}
+.choice .t{font-weight:700}
+.choice[aria-pressed="true"] .t{color:var(--accent-foreground)}
+
+.selection{display:flex;align-items:center;gap:var(--space-2);min-height:28px;padding:var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+  background:var(--accent);border:1px solid var(--primary);border-radius:var(--radius-sm)}
+.selection .v{color:var(--accent-foreground);font-weight:700}
+
+.listhost{background:var(--list-host);border:1px solid var(--border);border-radius:var(--radius-sm);padding:var(--space-1);
+  display:flex;flex-direction:column;min-height:0}
+.colhead{display:flex;gap:var(--space-2);padding:2px var(--space-2) var(--space-1) 24px;font-size:var(--font-xs);color:var(--muted-foreground);
+  text-transform:uppercase;letter-spacing:.02em;border-bottom:1px solid var(--border);flex:none}
+.colhead .r{margin-left:auto;text-align:right}
+.scroll{overflow-y:auto;min-height:0;scrollbar-width:thin;scrollbar-color:var(--selected) transparent}
+.vlist{position:relative;overflow-y:auto;flex:1 1 0;min-height:0;scrollbar-width:thin;scrollbar-color:var(--selected) transparent;outline:none}
+.vspacer{width:1px}
+.vrow{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;gap:var(--space-2);padding:0 var(--space-1) 0 var(--space-2);
+  border-radius:var(--radius-sm);cursor:pointer;border:2px solid transparent}
+.vrow:hover{background:var(--row-hover)}.vrow:active{background:var(--row-pressed)}
+.vrow.is-sel{border-color:var(--row-selected-edge)}
+.vrow.is-sel .vname{color:var(--accent-foreground);font-weight:700}
+.vtext{display:flex;flex-direction:column;flex:1 1 0;min-width:0;gap:1px}
+.vname{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vsub{font-size:var(--font-xs);color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vnum{display:flex;flex-direction:column;align-items:flex-end;gap:1px;flex:none;text-align:right}
+.vnum .s{font-size:var(--font-xs);color:var(--muted-foreground)}
+.vrow .here{color:var(--accent-foreground)}
+.ind{width:12px;flex:none}
+
+.grouphead{display:flex;align-items:center;gap:var(--space-2);height:24px;padding:var(--space-1) var(--space-3);font-size:var(--font-xs);
+  color:var(--muted-foreground);font-weight:700}
+
+/* ---------- panel (SidebarController) ---------- */
+.panel{position:absolute;left:24px;top:24px;bottom:24px;width:400px;max-width:calc(100% - 48px);z-index:3;
+  background:var(--panel-background);border:1px solid var(--border);border-radius:var(--radius);padding:var(--space-4);
+  display:flex;flex-direction:column;gap:var(--space-3);transform-origin:50% 50%;
+  transform:translate(var(--dx,0px),var(--dy,0px)) scaleX(var(--open,1));
+  transition:width .25s linear,transform .25s cubic-bezier(.16,1,.3,1)}
+.panel.wide{width:880px}
+.panel.dragging{transition:width .25s linear}
+.panel.closed{pointer-events:none}
+.phead{height:28px;display:flex;align-items:center;gap:var(--space-2);cursor:move;flex:none;user-select:none}
+.ptitle{font-size:var(--font-lg);font-weight:700}
+.tabs{display:flex;flex-direction:column;gap:var(--space-1);flex:none}
+.tabs .row{gap:var(--space-2);height:24px}
+.tabs .btn{flex:1 1 0;min-width:0;font-size:var(--font-xs);padding:0 var(--space-1)}
+.content{flex:1 1 0;min-height:0;display:flex;flex-direction:column}
+.split{display:flex;gap:var(--space-3);flex:1 1 0;min-height:0}
+.split > .col{flex:1 1 0;min-height:0;gap:var(--space-2)}
+.split.is-wide > .listcol{flex:0 0 380px}
+.detail{min-height:0}
+.field-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-3) var(--space-4)}
+.field-grid .f{display:flex;flex-direction:column;gap:2px;min-width:0}
+.field-grid .f > :first-child{font-size:var(--font-xs);color:var(--muted-foreground);text-transform:uppercase;letter-spacing:.02em}
+.vbid{font-family:var(--font);font-size:var(--font-xs);color:var(--foreground);word-break:break-all;user-select:all;cursor:text}
+.check{display:flex;flex-direction:column;gap:1px;padding:var(--space-1) 0}
+.check .row{min-height:22px}
+.progress{height:8px;border-radius:var(--radius-sm);background:var(--muted);border:1px solid var(--border);overflow:hidden}
+.progress > i{display:block;height:100%;background:var(--primary);width:0}
+.stepper{display:flex;align-items:center;gap:var(--space-1)}
+.stepper .v{min-width:72px;text-align:right}
+
+/* ---------- float window (FloatWindow) ---------- */
+.float{position:absolute;z-index:5;width:380px;max-width:calc(100% - 24px);background:var(--panel-background);border:1px solid var(--border);
+  border-radius:var(--radius);padding:var(--space-3);display:flex;flex-direction:column;gap:var(--space-2);
+  transform:translate(var(--fx,0px),var(--fy,0px))}
+.fhead{height:28px;flex:none;display:flex;align-items:center;gap:var(--space-2);background:var(--secondary);border-radius:var(--radius-sm);
+  padding:0 var(--space-1) 0 var(--space-2);cursor:move;user-select:none}
+.steps{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:2px;color:var(--muted-foreground);font-size:var(--font-xs)}
+
+/* ---------- toasts (ToastHost) ---------- */
+.toasts{position:absolute;z-index:6;top:50px;right:20px;width:340px;max-width:calc(100% - 40px);display:flex;flex-direction:column;gap:var(--space-2);pointer-events:none}
+.toast{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:var(--space-3);display:flex;flex-direction:column;
+  gap:var(--space-1);pointer-events:auto;cursor:pointer;opacity:0;transition:opacity .5s linear;text-align:left;color:var(--foreground)}
+.toast.in{opacity:1}
+.toast .tt{color:var(--primary);font-weight:700}
+.toast .tm{color:var(--muted-foreground);font-size:var(--font-xs)}
+
+/* ---------- map HUD (also our uGUI) ---------- */
+.hud{position:absolute;bottom:96px;right:12px;z-index:2;background:var(--panel-background);border:1px solid var(--border);border-radius:var(--radius);
+  padding:var(--space-2);display:flex;flex-direction:column;gap:var(--space-2);max-width:calc(100% - 24px)}
+.legend{display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-3);font-size:var(--font-xs);color:var(--muted-foreground)}
+.legend span{display:inline-flex;align-items:center;gap:4px}
+.launcher{position:absolute;right:12px;bottom:12px;z-index:2;width:42px;height:42px;border-radius:4px;background:var(--launcher);
+  border:1px solid var(--border);padding:2px;cursor:pointer}
+.launcher[aria-pressed="true"]{box-shadow:0 0 0 2px var(--primary) inset}
+.launcher svg{display:block;width:100%;height:100%}
+.launcher rect{fill:var(--primary)}.launcher path{stroke:var(--primary-foreground)}
+#recenterArrow{fill:var(--foreground)}
+.demo{position:absolute;right:66px;bottom:12px;z-index:2;border:1px dashed var(--selected-border);border-radius:var(--radius-sm);
+  background:var(--scene-overlay);padding:var(--space-2);display:flex;flex-direction:column;gap:var(--space-1);max-width:calc(100% - 90px)}
+.demo .row{flex-wrap:wrap;gap:var(--space-1)}
+
+@media (max-width:760px){
+  .scene{height:auto;min-height:0;overflow:visible;border:0;background:transparent;display:flex;flex-direction:column;gap:var(--space-3)}
+  .mapwrap{position:relative;inset:auto;height:340px;border:1px solid var(--scene-edge);border-radius:4px;overflow:hidden}
+  .panel{position:relative;left:auto;top:auto;bottom:auto;width:100%!important;max-width:100%;height:700px;transform:none!important;order:2}
+  .panel.closed{display:none}
+  .demo{position:relative;right:auto;bottom:auto;max-width:100%;order:3}
+  .hud{left:8px;right:8px;top:8px;bottom:auto}
+  .float{position:fixed;left:max(16px,env(safe-area-inset-left,0px));right:max(16px,env(safe-area-inset-right,0px));top:calc(env(safe-area-inset-top,0px) + 72px);
+    width:auto;max-width:none;transform:none!important}
+  .toasts{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);right:max(16px,env(safe-area-inset-right,0px));width:min(340px,calc(100% - 32px))}
+  .split.is-wide > .listcol{flex:1 1 0}
+}
+@media (prefers-reduced-motion:reduce){
+  .panel,.panel.dragging,.toast{transition:none}
+}
+</style>
+
+<div class="page">
+  <div class="scene" id="scene">
+    <div class="mapwrap" id="mapwrap">
+      <canvas id="map" aria-label="Galaxy map. Scroll to zoom, drag to pan, click a cloud to zoom into it, click a star to select it."></canvas>
+      <div class="hud" id="hud">
+        <div class="row g4">
+          <span class="xs muted ell" id="hudCrumb" style="max-width:220px">Galaxy</span>
+          <span class="grow"></span>
+          <button class="btn ghost h24 w24 icon" id="zoomOut" aria-label="Zoom out">-</button>
+          <button class="btn ghost h24 w24 icon" id="zoomIn" aria-label="Zoom in">+</button>
+          <button class="btn ghost h24 xs" id="hudHere">Current</button>
+        </div>
+        <div class="row g4">
+          <span class="xs muted">Layer</span>
+          <button class="btn ghost h22 w24 icon xs" id="zDown" aria-label="Layer down">-</button>
+          <span class="xs num" id="zVal">z 0</span>
+          <button class="btn ghost h22 w24 icon xs" id="zUp" aria-label="Layer up">+</button>
+          <span class="grow"></span>
+          <span class="xs muted num" id="hudScale">110 ly across</span>
+        </div>
+        <div class="legend" id="legend"></div>
+      </div>
+      <button class="launcher" id="launcher" aria-pressed="true" aria-label="Galaxy Navigator (toolbar button)">
+        <svg viewBox="0 0 38 38" aria-hidden="true"><rect x="1" y="1" width="36" height="36" rx="5"/>
+          <path d="M19 19c0-2 2-3 3.5-2s1.5 4-1 5.5-6.5 1-7.5-2.5 1.5-8 6-8.5 9 2.5 9 7.5-4 10-10 10-11-4.5-10.5-10.5" fill="none" stroke-width="2.4" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+
+    <section class="panel" id="panel" aria-label="Galaxy Navigator">
+      <div class="phead" id="phead">
+        <span class="ptitle">Galaxy Navigator</span>
+        <span class="grow"></span>
+        <button class="btn ghost h24 w24 icon" id="recenterBtn" hidden aria-label="Move the window back">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path id="recenterArrow" d="M12 3l7 8h-4.5v10h-5V11H5z"/></svg>
+        </button>
+        <button class="btn ghost h24 w30" id="closeBtn" aria-label="Close">X</button>
+      </div>
+      <div class="divider"></div>
+      <nav class="tabs" id="tabs" aria-label="Screens"></nav>
+      <div class="content" id="content"></div>
+    </section>
+
+    <div class="demo" id="demo" aria-label="Game state, mockup only">
+      <span class="xs muted">Game state (mockup only, stands in for KSP)</span>
+      <div class="row" id="warpRow"><span class="xs muted">Warp</span></div>
+      <div class="row"><span class="xs muted">Maneuver nodes</span>
+        <button class="btn ghost h22 w24 icon xs" id="nodeDown" aria-label="Remove a node">-</button>
+        <span class="xs num" id="nodeVal">2</span>
+        <button class="btn ghost h22 w24 icon xs" id="nodeUp" aria-label="Add a node">+</button>
+        <span class="xs muted num" id="utVal"></span>
+      </div>
+    </div>
+
+    <div class="float" id="travelWin" hidden role="dialog" aria-labelledby="travelWinTitle">
+      <div class="fhead" id="travelWinHead">
+        <span class="sm b" id="travelWinTitle">Confirm travel</span><span class="grow"></span>
+        <button class="btn ghost h22 w26" data-act="win-close" aria-label="Close">X</button>
+      </div>
+      <div class="col g8" id="travelWinBody"></div>
+    </div>
+
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+// ---------------------------------------------------------------- constants
+const SEED_HEX = '9E3779B97F4A7C15', SEED_LO = 0x7F4A7C15 | 0;
+const SECTOR = 64, KDAY = 21600, KYEAR = 426 * KDAY;
+const LY = 9.4607304725808e15, C = 299792458, GM_SUN = 1.1723328e18; // Kerbol stands in for 1 Msun (KspMapper)
+const CRUISE_C = 0.15, R_EXIT = 25e9, R_ENTRY = 5e11, VESSEL_R = 31.2e9;
+const CLS = ['BD','M','K','G','F','A','B','O'];               // SpectralClass enum order
+const CLS_LONG = ['Brown dwarf','M dwarf','K','G','F','A','B','O'];
+const rootCss = getComputedStyle(document.documentElement);
+const tok = n => rootCss.getPropertyValue(n).trim();
+const SC = CLS.map(c => tok('--sc-' + c.toLowerCase()));
+const BODY_COL = { 'Rocky': tok('--body-rocky'), 'Gas giant': tok('--body-gas'), 'Ice world': tok('--body-ice'), 'Moon': tok('--body-moon') };
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const smooth = x => { x = clamp(x); return x * x * (3 - 2 * x); };
+const STAR_SVG = on => `<svg viewBox="0 0 24 24" aria-hidden="true"><path class="star-ico${on ? ' on' : ''}" d="M12 2.8l2.8 6 6.5.7-4.9 4.4 1.4 6.4L12 17.1l-5.8 3.2 1.4-6.4-4.9-4.4 6.5-.7z"/></svg>`;
+
+// ---------------------------------------------------------------- hashing (stands in for SplitMix64/AddressHash)
+function mix(h) { h = Math.imul(h ^ (h >>> 16), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35); return (h ^ (h >>> 16)) >>> 0; }
+function h32(a, b, c, d) { let h = mix(0x9E3779B9 ^ SEED_LO); h = mix(h ^ (a | 0)); h = mix(h ^ (b | 0)); h = mix(h ^ (c | 0)); return mix(h ^ (d | 0)); }
+const U = h => h / 4294967296;
+function gauss(h1, h2) { const u = Math.max(1e-9, U(h1)); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.283185307 * U(h2)); }
+
+// Kroupa (2001) IMF by inverse CDF, then the Core's class boundaries (Imf.Classify).
+const imf = (() => {
+  const seg = [[0.01, 0.08, 0.3, 1], [0.08, 0.5, 1.3, 0.08], [0.5, 150, 2.3, 0.04]];
+  const w = seg.map(([a, b, al, k]) => k * (Math.pow(b, 1 - al) - Math.pow(a, 1 - al)) / (1 - al));
+  const tot = w[0] + w[1] + w[2];
+  return u => { let acc = 0;
+    for (let s = 0; s < 3; s++) { const f = w[s] / tot;
+      if (u < acc + f || s === 2) { const v = clamp((u - acc) / f), [a, b, al] = seg[s], p = 1 - al;
+        return Math.pow(Math.pow(a, p) + v * (Math.pow(b, p) - Math.pow(a, p)), 1 / p); }
+      acc += f; } };
+})();
+const classify = m => m < 0.08 ? 0 : m < 0.45 ? 1 : m < 0.8 ? 2 : m < 1.04 ? 3 : m < 1.4 ? 4 : m < 2.1 ? 5 : m < 16 ? 6 : 7;
+
+// ---------------------------------------------------------------- state
+const UT0 = (13 * 426 + 202) * KDAY + 3 * 3600 + 1234;
+const S = {
+  tab: 'galaxy', open: true, sel: null, mobileDetail: false,
+  warp: 1000, nodes: 2, ut: UT0,
+  hz: 5, density: 1000, densityPending: null,
+  lod: { cloud: 2048, resolve: 256, labels: 32 }, favFirst: true, openWithMap: true,
+  z: 0, focus: '12.-3.0',
+  q: '', classes: new Set(), favOnly: false, sort: 'dist',
+  favKind: 'all', favSort: 'dist',
+  sysStar: null,
+  travel: { dest: null, mode: 'cruise' },
+  current: { k: '12.-3.0', i: 17 }, vpos: null, cruise: null,
+  edits: new Map(),
+};
+const scrollMemo = {};
+
+// ---------------------------------------------------------------- sectors (stands in for SectorGenerator)
+const OVERRIDES = { '12.-3.0': { 17: [31.2, 22.9, 30.4, 0.71], 42: [33.9, 25.1, 29.0, 1.02], 311: [24.0, 31.5, 33.0, 1.84],
+  1290: [30.1, 20.4, 31.9, 0.31], 5120: [44.0, 12.5, 26.0, 3.9] } };
+const secCache = new Map();
+const parseK = k => k.split('.').map(Number);
+function expected(sx, sy, sz) {
+  const cx = sx * SECTOR + 32, cy = sy * SECTOR + 32, cz = sz * SECTOR + 32, r = Math.hypot(cx, cy);
+  if (r > 60000) return 0;
+  return 0.096 * SECTOR ** 3 * Math.exp(-r / 8500) * Math.exp(-Math.abs(cz) / 1000) * S.density / 1000;
+}
+function sector(k) {
+  let s = secCache.get(k); if (s) return s;
+  const [sx, sy, sz] = parseK(k);
+  let n = Math.floor(expected(sx, sy, sz) * (0.75 + 0.5 * U(h32(sx, sy, sz, -1))) + U(h32(sx, sy, sz, -2)));
+  if (OVERRIDES[k]) n = Math.max(n, 5200);
+  n = Math.min(n, 200000);
+  const lx = new Float32Array(n), ly = new Float32Array(n), lz = new Float32Array(n), mass = new Float32Array(n),
+    cls = new Uint8Array(n), vx = new Float32Array(n), vy = new Float32Array(n), vz = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = h32(sx, sy, sz, i + 16);
+    lx[i] = U(mix(a ^ 0x11)) * SECTOR; ly[i] = U(mix(a ^ 0x22)) * SECTOR; lz[i] = U(mix(a ^ 0x33)) * SECTOR;
+    const m = imf(U(mix(a ^ 0x44))); mass[i] = m; cls[i] = classify(m);
+    vx[i] = gauss(mix(a ^ 0x55), mix(a ^ 0x66)) * 22; vy[i] = gauss(mix(a ^ 0x77), mix(a ^ 0x88)) * 18; vz[i] = gauss(mix(a ^ 0x99), mix(a ^ 0xaa)) * 12;
+  }
+  const ov = OVERRIDES[k];
+  if (ov) for (const i in ov) { const [x, y, z, m] = ov[i]; lx[i] = x; ly[i] = y; lz[i] = z; mass[i] = m; cls[i] = classify(m); }
+  const order = Int32Array.from({ length: n }, (_, i) => i).sort((a, b) => cls[a] - cls[b]), start = new Int32Array(9);
+  for (let j = 0; j < n; j++) start[cls[order[j]] + 1] = j + 1;
+  for (let c = 1; c < 9; c++) if (start[c] < start[c - 1]) start[c] = start[c - 1];
+  s = { k, sx, sy, sz, n, lx, ly, lz, mass, cls, vx, vy, vz, order, start };
+  secCache.set(k, s);
+  if (secCache.size > 48) { for (const key of secCache.keys()) { if (key !== S.focus && key !== S.current?.k) { secCache.delete(key); break; } } }
+  return s;
+}
+const vbidOf = (k, i, path) => `G${SEED_HEX}/S${k}/${i}` + (path && path.length ? '/' + path.join('.') : '');
+const catName = (k, i) => `PG ${k}-${i}`;
+function parseVbid(t) {
+  const m = /^G([0-9A-F]{16})\/S(-?\d+\.-?\d+\.-?\d+)\/(\d+)(?:\/(\d+(?:\.\d+)?))?$/.exec(t.trim());
+  if (!m || m[1] !== SEED_HEX) return null;
+  return { k: m[2], i: +m[3], path: m[4] ? m[4].split('.').map(Number) : null };
+}
+function starPos(s, i, ut = S.ut) { // global ly, with proper motion since epoch
+  const dt = (ut - UT0) * 1000 / LY;
+  return [s.sx * SECTOR + s.lx[i] + s.vx[i] * dt, s.sy * SECTOR + s.ly[i] + s.vy[i] * dt, s.sz * SECTOR + s.lz[i] + s.vz[i] * dt];
+}
+const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const isFav = v => !!S.edits.get(v)?.fav;
+const dispName = (k, i) => S.edits.get(vbidOf(k, i))?.name || catName(k, i);
+const isCurrent = (k, i) => S.current && S.current.k === k && S.current.i === i;
+function vesselVel() { // km/s, galactic frame
+  if (S.cruise) { const c = S.cruise, d = dist3(c.from, c.to) || 1, v = CRUISE_C * C / 1000;
+    return [(c.to[0] - c.from[0]) / d * v, (c.to[1] - c.from[1]) / d * v, (c.to[2] - c.from[2]) / d * v]; }
+  const s = sector(S.current.k), i = S.current.i; return [s.vx[i], s.vy[i], s.vz[i]];
+}
+function relVel(s, i) { const v = vesselVel(); return [s.vx[i] - v[0], s.vy[i] - v[1], s.vz[i] - v[2]]; }
+function rangeRate(s, i) { // km/s, + receding
+  const p = starPos(s, i), d = [p[0] - S.vpos[0], p[1] - S.vpos[1], p[2] - S.vpos[2]], n = Math.hypot(...d) || 1, v = relVel(s, i);
+  return (d[0] * v[0] + d[1] * v[1] + d[2] * v[2]) / n;
+}
+
+// ---------------------------------------------------------------- planetary systems (stands in for the P3 generator + KspMapper)
+const sysCache = new Map();
+const ROMAN = ['I','II','III','IV','V','VI','VII'];
+function system(k, i) {
+  const key = vbidOf(k, i); if (sysCache.has(key)) return sysCache.get(key);
+  const s = sector(k), m = s.mass[i], GMs = GM_SUN * m, Rs = 261600e3 * Math.pow(m, 0.8), cat = catName(k, i);
+  const H = (a, b) => U(h32(s.sx * 7919 + s.sy * 31 + s.sz, i, a, b));
+  let n = 2 + Math.floor(H(0, 0) * 7); if (m < 0.08) n = Math.min(n, 3); if (key === vbidOf('12.-3.0', 17)) n = 6;
+  const bodies = []; let a = Math.max(3.4e9, Rs * 14) * (0.8 + 0.4 * H(0, 1));
+  for (let p = 0; p < n; p++) {
+    if (p > 0) a *= 1.45 + 0.5 * H(p, 2);
+    const u = H(p, 3), type = (p >= 2 && u < 0.45) ? 'Gas giant' : (a > 30e9 * Math.sqrt(m) && u < 0.85) ? 'Ice world' : 'Rocky';
+    const R = type === 'Gas giant' ? 2.6e6 + H(p, 4) * 4.4e6 : type === 'Ice world' ? 180e3 + H(p, 4) * 700e3 : 140e3 + H(p, 4) * 560e3;
+    const g = type === 'Gas giant' ? 6 + H(p, 5) * 12 : type === 'Ice world' ? 0.4 + H(p, 5) * 3 : 2 + H(p, 5) * 10;
+    const atm = type === 'Gas giant' ? { p: 8 + H(p, 7) * 20, h: 180e3 + H(p, 8) * 420e3 }
+      : type === 'Rocky' ? (H(p, 6) < 0.55 ? { p: 0.08 + H(p, 7) * 2.9, h: 35e3 + H(p, 8) * 75e3 } : null)
+      : (H(p, 6) < 0.2 ? { p: 0.02 + H(p, 7) * 0.2, h: 20e3 + H(p, 8) * 30e3 } : null);
+    const GM = g * R * R, soi = a * Math.pow(GM / GMs, 0.4);
+    const body = { k, i, path: [p], depth: 0, cat: `${cat} ${'bcdefghij'[p]}`, type, R, g, GM, atm, a,
+      e: 0.003 + H(p, 9) ** 2 * 0.14, inc: H(p, 10) ** 2 * 7, M0: H(p, 11) * 6.2832, rot: (3 + H(p, 12) * 57) * 3600, soi, pGM: GMs, pR: Rs, parent: cat };
+    bodies.push(body);
+    const mc = type === 'Gas giant' ? 2 + Math.floor(H(p, 13) * 4) : type === 'Rocky' ? Math.floor(H(p, 13) * 2.4) : (H(p, 13) < 0.4 ? 1 : 0);
+    let ma = R * (5 + H(p, 20) * 3) + (atm ? atm.h : 0);
+    for (let q = 0; q < mc; q++) {
+      if (q > 0) ma *= 1.6 + H(p, 21 + q) * 0.8;
+      if (ma > soi * 0.45) break;
+      const mR = 20e3 + H(p, 30 + q) ** 1.5 * 560e3, mg = 0.08 + H(p, 40 + q) * 2.6, mGM = mg * mR * mR;
+      bodies.push({ k, i, path: [p, q], depth: 1, cat: `${body.cat} ${ROMAN[q]}`, type: 'Moon', R: mR, g: mg, GM: mGM,
+        atm: H(p, 50 + q) < 0.12 ? { p: 0.05 + H(p, 51 + q) * 0.6, h: 15e3 + H(p, 52 + q) * 35e3 } : null,
+        a: ma, e: 0.001 + H(p, 60 + q) ** 2 * 0.06, inc: H(p, 61 + q) ** 2 * 4, M0: H(p, 62 + q) * 6.2832,
+        rot: (2 + H(p, 63 + q) * 40) * 3600, soi: ma * Math.pow(mGM / GM, 0.4), pGM: GM, pR: R, parent: body.cat, parentPath: [p] });
+    }
+  }
+  const sys = { k, i, m, GMs, Rs, bodies, planets: n, moons: bodies.length - n };
+  sysCache.set(key, sys); return sys;
+}
+const bodyVbid = b => vbidOf(b.k, b.i, b.path);
+const bodyName = b => S.edits.get(bodyVbid(b))?.name || b.cat;
+function orbit(b, ut = S.ut) {
+  const n = Math.sqrt(b.pGM / (b.a ** 3)), e = b.e;
+  let M = (b.M0 + n * ut) % 6.283185307179586, E = M;
+  for (let it = 0; it < 8; it++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+  const nu = 2 * Math.atan2(Math.sqrt(1 + e) * Math.sin(E / 2), Math.sqrt(1 - e) * Math.cos(E / 2));
+  const r = b.a * (1 - e * Math.cos(E));
+  return { nu: (nu * 57.29577951308232 + 360) % 360, M: (M * 57.29577951308232 + 360) % 360, r, alt: r - b.pR,
+    v: Math.sqrt(b.pGM * (2 / r - 1 / b.a)), T: 6.283185307179586 / n };
+}
+
+// ---------------------------------------------------------------- formatting (Fmt additions)
+const nf = (x, d = 0) => x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmtLy = d => (d < 10 ? nf(d, 3) : d < 1000 ? nf(d, 2) : nf(d, 0)) + ' ly';
+const fmtKms = v => (Math.abs(v) < 1000 ? nf(v, 1) : nf(v, 0)) + ' km/s';
+function fmtM(m) { const a = Math.abs(m);
+  return a < 1e6 ? nf(m / 1e3, 1) + ' km' : a < 1e9 ? nf(m / 1e6, 3) + ' Mm' : nf(m / 1e9, 4) + ' Gm'; }
+const fmtGm = m => nf(m / 1e9, m < 1e11 ? 1 : 0) + ' Gm';
+const fmtMs = v => nf(v, 1) + ' m/s';
+function fmtDur(s) { s = Math.max(0, Math.round(s));
+  const y = Math.floor(s / KYEAR); s -= y * KYEAR; const d = Math.floor(s / KDAY); s -= d * KDAY;
+  const h = Math.floor(s / 3600); s -= h * 3600; const mi = Math.floor(s / 60); const se = s - mi * 60;
+  if (y) return `${nf(y)}y ${d}d ${h}h`; if (d) return `${d}d ${h}h ${mi}m`; if (h) return `${h}h ${mi}m`; return `${mi}m ${se}s`; }
+function fmtDate(ut) { let s = Math.floor(ut); const y = Math.floor(s / KYEAR); s -= y * KYEAR; const d = Math.floor(s / KDAY); s -= d * KDAY;
+  const h = Math.floor(s / 3600); s -= h * 3600; const mi = Math.floor(s / 60), se = s - mi * 60;
+  return `Y${y + 1}, D${d + 1}, ${h}:${String(mi).padStart(2, '0')}:${String(se).padStart(2, '0')}`; }
+const fmtMass = m => (m < 0.1 ? nf(m, 3) : nf(m, 2)) + ' Msun';
+const lum = m => m < 0.43 ? 0.23 * Math.pow(m, 2.3) : Math.pow(m, 3.5);
+const temp = m => m < 0.08 ? 900 + m * 18000 : 5772 * Math.pow(m, 0.505);
+// NameSanitizer.Clean, ported.
+function cleanName(s) {
+  if (s == null) return null; let out = '';
+  for (const c of s) { if (/[\u0000-\u001f\u007f{}]/.test(c)) continue; if (c === '/' && out.endsWith('/')) continue; out += /\s/.test(c) ? ' ' : c; }
+  out = out.trim().replace(/ {2,}/g, ' '); if (out.length > 64) out = out.slice(0, 64).trimEnd(); return out.length ? out : null;
+}
+
+// ---------------------------------------------------------------- seed data (the player's delta layer)
+function edit(v, ch) { const cur = S.edits.get(v) || { name: null, fav: false }; const nx = { ...cur, ...ch };
+  if (!nx.name && !nx.fav) S.edits.delete(v); else S.edits.set(v, nx); }
+edit(vbidOf('12.-3.0', 17), { name: 'Lantern', fav: true });
+edit(vbidOf('12.-3.0', 42), { name: "Hjalmar's Star", fav: true });
+edit(vbidOf('12.-3.0', 311), { name: 'Brightwater', fav: true });
+edit(vbidOf('12.-3.0', 1290), { fav: true });
+edit(vbidOf('12.-3.0', 5120), { name: 'Kettle' });
+edit(vbidOf('12.-3.0', 17, [2]), { name: 'Ember', fav: true });
+edit(vbidOf('13.-3.0', 88), { fav: true });
+S.vpos = starPos(sector('12.-3.0'), 17);
+
+// ---------------------------------------------------------------- toasts (ToastHost: 8 s, 0.5 s fade, max 5, newest on top)
+function toast(title, msg) {
+  const host = $('#toasts');
+  while (host.children.length >= 5) host.lastElementChild.remove();
+  const t = document.createElement('button'); t.className = 'toast'; t.type = 'button';
+  t.innerHTML = `<span class="tt">${esc(title)}</span>${msg ? `<span class="tm">${esc(msg)}</span>` : ''}`;
+  host.prepend(t);
+  requestAnimationFrame(() => requestAnimationFrame(() => t.classList.add('in')));
+  const kill = () => { t.classList.remove('in'); setTimeout(() => t.remove(), REDUCED ? 0 : 500); };
+  const timer = setTimeout(kill, 7500);
+  t.addEventListener('click', () => { clearTimeout(timer); kill(); });
+}
+async function copy(text, el) {
+  try { await navigator.clipboard.writeText(text); toast('Copied', text); }
+  catch { if (el) { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+    toast('Copy not available here', el ? 'The text is selected. Press Ctrl+C to copy it.' : text); }
+}
+
+// ---------------------------------------------------------------- virtualized list (row pool, fixed row height, slot = i % pool)
+function vlist(host, { rowH, build, bind, update, key }) {
+  const spacer = document.createElement('div'); spacer.className = 'vspacer'; host.appendChild(spacer);
+  const pool = []; let n = 0;
+  function ensure() { const need = Math.ceil((host.clientHeight || 400) / rowH) + 4;
+    while (pool.length < need) { const el = build(); el.style.height = rowH + 'px'; el._i = -1; el._c = {}; el.hidden = true; host.appendChild(el); pool.push(el); }
+    for (const el of pool) el._i = -1; }
+  function layout(force) {
+    const P = pool.length, first = Math.max(0, Math.floor(host.scrollTop / rowH) - 1);
+    for (let i = first; i < first + P; i++) {
+      const el = pool[i % P];
+      if (i >= n) { if (!el.hidden) el.hidden = true; el._i = -1; continue; }
+      if (el.hidden) el.hidden = false;
+      if (el._i !== i || force) { el._i = i; el.style.transform = `translateY(${i * rowH}px)`; el._c = {}; bind(el, i); update(el, i); }
+    }
+  }
+  host.addEventListener('scroll', () => { layout(false); if (key) scrollMemo[key] = host.scrollTop; }, { passive: true });
+  const api = {
+    set(count, keepScroll = true) { n = count; spacer.style.height = n * rowH + 'px'; ensure();
+      if (!keepScroll) host.scrollTop = 0; else if (key && scrollMemo[key] != null) host.scrollTop = scrollMemo[key];
+      layout(true); },
+    refresh() { layout(true); },
+    resize() { ensure(); layout(true); },
+    tick() { let w = 0, cells = 0; for (const el of pool) if (el._i >= 0 && !el.hidden) { w += update(el, el._i); cells += 2; } return [w, cells]; },
+    reveal(i) { const top = i * rowH; if (top < host.scrollTop || top + rowH > host.scrollTop + host.clientHeight) host.scrollTop = Math.max(0, top - host.clientHeight / 2); layout(false); },
+  };
+  return api;
+}
+const put = (el, k, text) => { if (el._c[k] === text) return 0; el._c[k] = text; el._r[k].textContent = text; return 1; };
+
+// ---------------------------------------------------------------- panel shell
+const panel = $('#panel'), content = $('#content');
+const TABS = [['galaxy', 'Galaxy'], ['system', 'System'], ['favorites', 'Favorites'], ['travel', 'Travel'], ['settings', 'Settings']];
+const isNarrow = () => matchMedia('(max-width: 760px)').matches;
+const wantsWide = () => !!S.sel && ['galaxy', 'system', 'favorites'].includes(S.tab) && !isNarrow();
+function renderTabs() {
+  const rows = TABS.length <= 4 ? 1 : TABS.length <= 8 ? 2 : 3, per = Math.ceil(TABS.length / rows); let html = '';
+  for (let r = 0; r < rows; r++) { html += '<div class="row">';
+    for (const [id, label] of TABS.slice(r * per, r * per + per))
+      html += `<button class="btn h24 ${S.tab === id ? 'primary' : 'ghost'}" data-tab="${id}" aria-pressed="${S.tab === id}">${label}</button>`;
+    html += '</div>'; }
+  $('#tabs').innerHTML = html;
+}
+let activeList = null;
+function render() {
+  renderTabs();
+  panel.classList.toggle('wide', wantsWide());
+  activeList = null;
+  ({ galaxy: renderGalaxy, system: renderSystem, favorites: renderFavorites, travel: renderTravel, settings: renderSettings })[S.tab]();
+  content.querySelectorAll('[data-scroll]').forEach(el => { const k = el.dataset.scroll; if (scrollMemo[k] != null) el.scrollTop = scrollMemo[k];
+    el.addEventListener('scroll', () => { scrollMemo[k] = el.scrollTop; }, { passive: true }); });
+  tick(true);
+  mapDirty = true;
+}
+const badge = (text, color) => `<span class="badge" style="--c:${color}">${esc(text)}</span>`;
+const flat = text => `<span class="badge flat">${esc(text)}</span>`;
+const sw = (id, label, hint, on) => `<button class="switch" role="switch" aria-checked="${on}" id="${id}" data-act="switch">
+  <span class="col g2 grow"><span class="sm">${esc(label)}</span>${hint ? `<span class="xs muted">${esc(hint)}</span>` : ''}</span>
+  <span class="track"><span class="knob"></span></span></button>`;
+const chip = (label, on, act, val, w) => `<button class="btn h24 xs ${on ? 'sel' : 'ghost dim'}" data-act="${act}" data-v="${esc(val)}" aria-pressed="${on}"${w ? ` style="${w}"` : ''}>${esc(label)}</button>`;
+
+// ---------------------------------------------------------------- Galaxy panel
+let gView = new Int32Array(0), gDist = new Float64Array(0);
+function rebuildGalaxyView() {
+  const s = sector(S.focus), q = S.q.trim().toLowerCase(), useCls = S.classes.size > 0;
+  if (gDist.length < s.n) gDist = new Float64Array(s.n);
+  const out = [];
+  for (let i = 0; i < s.n; i++) {
+    if (useCls && !S.classes.has(s.cls[i])) continue;
+    const v = vbidOf(s.k, i), e = S.edits.get(v);
+    if (S.favOnly && !e?.fav) continue;
+    if (q && !(catName(s.k, i).toLowerCase().includes(q) || (e?.name && e.name.toLowerCase().includes(q)) || String(i) === q)) continue;
+    gDist[i] = dist3(starPos(s, i), S.vpos); out.push(i);
+  }
+  const key = S.sort === 'mass' ? (i => -s.mass[i]) : S.sort === 'name' ? null : (i => gDist[i]);
+  const favRank = i => (S.favFirst && isFav(vbidOf(s.k, i))) ? 0 : 1;
+  if (key) out.sort((a, b) => favRank(a) - favRank(b) || key(a) - key(b));
+  else out.sort((a, b) => favRank(a) - favRank(b) || dispName(s.k, a).localeCompare(dispName(s.k, b), 'en'));
+  gView = Int32Array.from(out);
+}
+function galaxyRowBuild() {
+  const el = document.createElement('div'); el.className = 'vrow'; el.tabIndex = 0; el.setAttribute('role', 'button');
+  el.innerHTML = '<span class="dot"></span><span class="vtext"><span class="vname"></span><span class="vsub"></span></span>' +
+    '<span class="vnum"><span class="vd sm"></span><span class="s vv"></span></span><button class="btn ghost h24 w24 icon vstar" data-act="fav-row"></button>';
+  el._r = { dot: el.children[0], name: el.querySelector('.vname'), sub: el.querySelector('.vsub'), d: el.querySelector('.vd'), v: el.querySelector('.vv'), star: el.querySelector('.vstar') };
+  return el;
+}
+function crumbs() {
+  const view = mapView();
+  const region = regionName(S.focus);
+  return `<button class="btn ghost dim h22 xs" data-act="zoom-galaxy">Galaxy</button><span class="xs muted">/</span>
+    <button class="btn ghost dim h22 xs" data-act="zoom-region">${esc(region)}</button><span class="xs muted">/</span>
+    <button class="btn ghost h22 xs" data-act="zoom-sector">Sector ${esc(S.focus)}</button>
+    <span class="grow"></span><span class="xs muted num">${view > S.lod.cloud ? 'clouds' : cam.s >= 3 ? 'stars resolved' : 'sector clouds'}</span>`;
+}
+function renderGalaxy() {
+  rebuildGalaxyView();
+  const s = sector(S.focus), sel = S.sel, showDetail = !!sel, mob = isNarrow();
+  const clsChips = [`<button class="btn h24 xs ${S.classes.size ? 'ghost dim' : 'sel'}" data-act="cls-all" style="flex:1 1 0">All</button>`]
+    .concat(CLS.map((c, ci) => `<button class="btn h24 xs ${S.classes.has(ci) ? 'sel' : 'ghost dim'}" data-act="cls" data-v="${ci}" aria-pressed="${S.classes.has(ci)}" style="flex:1 1 0;padding:0">${c}</button>`)).join('');
+  content.innerHTML = `<div class="split ${wantsWide() ? 'is-wide' : ''}">
+    <div class="col listcol" ${showDetail && mob ? 'hidden' : ''}>
+      <div class="row h26"><span class="t-base b ell grow" id="gTitle">Sector ${esc(s.k)}</span>
+        <button class="btn ghost h24" data-act="go-current" style="width:116px">Current system</button></div>
+      <div class="row h22 g4" id="gCrumbs">${crumbs()}</div>
+      <div class="row h28"><input class="field h28 grow" id="gSearch" type="search" autocomplete="off" spellcheck="false"
+          placeholder="Search name or number, or paste a VBID" value="${esc(S.q)}" aria-label="Search stars">
+        <button class="btn h28 w28 icon ${S.favOnly ? 'primary' : 'ghost'}" data-act="fav-only" aria-pressed="${S.favOnly}" aria-label="Favorites only">${STAR_SVG(S.favOnly)}</button></div>
+      <div class="row h24 g4">${clsChips}</div>
+      <div class="row h24 g4"><span class="xs muted" style="width:28px">Sort</span>
+        ${chip('Distance', S.sort === 'dist', 'sort', 'dist', 'width:72px')}${chip('Mass', S.sort === 'mass', 'sort', 'mass', 'width:56px')}${chip('Name', S.sort === 'name', 'sort', 'name', 'width:56px')}
+        <span class="grow"></span><span class="xs muted num" id="gCount"></span></div>
+      <div class="listhost grow"><div class="colhead"><span>Star</span><span class="r" style="margin-right:32px">Distance / v rel</span></div>
+        <div class="vlist" id="gList" tabindex="-1"></div></div>
+      <div class="row h18 xs muted"><span class="ell grow" id="gFoot"></span></div>
+    </div>
+    ${showDetail ? detailHTML() : ''}
+  </div>`;
+  $('#gCount').textContent = gView.length === s.n ? `${nf(s.n)} stars` : `${nf(gView.length)} of ${nf(s.n)}`;
+  const host = $('#gList');
+  activeList = vlist(host, { rowH: 40, key: 'galaxy:' + s.k, build: galaxyRowBuild,
+    bind(el, row) { const i = gView[row], v = vbidOf(s.k, i), fav = isFav(v), cur = isCurrent(s.k, i);
+      el.dataset.i = i; el._r.dot.style.setProperty('--c', SC[s.cls[i]]);
+      el.classList.toggle('is-sel', !!(S.sel && S.sel.kind === 'star' && S.sel.k === s.k && S.sel.i === i));
+      el._r.name.textContent = dispName(s.k, i);
+      el._r.sub.innerHTML = (cur ? '<span class="here">Current system</span> · ' : '') + `${CLS[s.cls[i]]} · ${fmtMass(s.mass[i])} · #${i}`;
+      el._r.star.innerHTML = STAR_SVG(fav); el._r.star.setAttribute('aria-label', fav ? 'Remove from favorites' : 'Add to favorites'); },
+    update(el, row) { const i = gView[row]; let w = 0;
+      w += put(el, 'd', fmtLy(dist3(starPos(s, i), S.vpos)));
+      const rv = relVel(s, i); w += put(el, 'v', fmtKms(Math.hypot(...rv)));
+      return w; } });
+  activeList.set(gView.length);
+  if (sel && sel.kind === 'star' && sel.k === s.k) { const r = gView.indexOf(sel.i); if (r >= 0 && scrollMemo['galaxy:' + s.k] == null) activeList.reveal(r); }
+}
+function refreshGalaxyList(resetScroll) { // the list rebuilds itself, not the panel (BodyPicker.RefreshList pattern)
+  if (S.tab !== 'galaxy' || !activeList) return;
+  rebuildGalaxyView(); const s = sector(S.focus);
+  $('#gCount').textContent = gView.length === s.n ? `${nf(s.n)} stars` : `${nf(gView.length)} of ${nf(s.n)}`;
+  activeList.set(gView.length, !resetScroll);
+}
+
+// ---------------------------------------------------------------- detail pane (star or body)
+function detailHTML() {
+  const sel = S.sel; if (!sel) return '';
+  return sel.kind === 'star' ? starDetail(sel.k, sel.i) : bodyDetail(sel);
+}
+function renameBlock(v, cat, current) {
+  return `<div class="col g4"><span class="xs muted up">Display name</span>
+    <div class="row h30"><input class="field grow" id="renameInput" maxlength="64" autocomplete="off" value="${esc(current || '')}" placeholder="${esc(cat)}" aria-label="Display name">
+      <button class="btn primary" data-act="rename" data-v="${esc(v)}" style="width:76px">Rename</button></div>
+    <span class="xs muted">Changes only the name you see. Saves, science and other mods keep using ${esc(cat)}.</span>
+    ${current ? `<div><button class="btn ghost h24" data-act="resetname" data-v="${esc(v)}">Use catalogue name</button></div>` : ''}</div>`;
+}
+function vbidBlock(v) {
+  return `<div class="strip col g4"><div class="row h22"><span class="xs muted up grow">VBID</span>
+    <button class="btn ghost h22 xs" data-act="copy" data-v="${esc(v)}" style="width:48px">Copy</button></div>
+    <code class="vbid" id="vbidText" tabindex="0">${esc(v)}</code></div>`;
+}
+const field = (label, value, live) => `<div class="f"><span>${esc(label)}</span><span class="sm num"${live ? ` data-live="${live}"` : ''}>${value}</span></div>`;
+function starDetail(k, i) {
+  const s = sector(k), v = vbidOf(k, i), e = S.edits.get(v) || {}, cat = catName(k, i), m = s.mass[i], cl = s.cls[i], cur = isCurrent(k, i);
+  const sys = system(k, i), p = starPos(s, i), R = Math.hypot(p[0], p[1]), vc = 220 * (1 - Math.exp(-R / 1500));
+  const period = 2 * Math.PI * R * LY / (vc * 1000) / (3.15576e7 * 1e6);
+  const isDest = S.travel.dest && S.travel.dest.k === k && S.travel.dest.i === i;
+  return `<div class="col detail">
+    <div class="row h26"><button class="btn ghost h24" data-act="back" style="width:62px">&lt; Back</button><span class="grow"></span>
+      <button class="btn ghost h24" data-act="map-to" data-k="${k}" data-i="${i}" style="width:92px">Show on map</button></div>
+    <div class="scroll grow" data-scroll="detail:${esc(v)}"><div class="card pad16 col g12">
+      <div class="row h22 g8" style="flex-wrap:wrap;height:auto">${badge(CLS_LONG[cl] + (cl ? ' class' : ''), SC[cl])}${cur ? badge('Current system', tok('--primary')) : ''}${isDest ? badge('Destination', tok('--status-info')) : ''}${e.fav ? flat('Favorite') : ''}</div>
+      <div class="col g2"><span class="t-xl b" style="overflow-wrap:anywhere">${esc(e.name || cat)}</span><span class="xs muted">Catalogue name ${esc(cat)}</span></div>
+      ${renameBlock(v, cat, e.name)}
+      ${sw('favSwitch', 'Favorite', 'Listed under Favorites and labelled on the map.', !!e.fav).replace('data-act="switch"', `data-act="fav" data-v="${esc(v)}"`)}
+      <div class="divider"></div>
+      <div class="field-grid">
+        ${field('Distance', '', 'dist')}${field('Relative velocity', '', 'vrel')}
+        ${field('Range rate', '', 'rr')}${field('Mass', fmtMass(m))}
+        ${field('Luminosity', nf(lum(m), lum(m) < 0.01 ? 4 : 2) + ' Lsun')}${field('Surface temperature', nf(Math.round(temp(m) / 10) * 10) + ' K')}
+        ${field('System', `${sys.planets} planets, ${sys.moons} moons`)}${field('Position in sector', `${nf(s.lx[i], 3)}, ${nf(s.ly[i], 3)}, ${nf(s.lz[i], 3)} ly`)}
+      </div>
+      <div class="divider"></div>
+      <span class="xs muted up">Galactic orbit</span>
+      <div class="field-grid">
+        ${field('Distance from core', nf(R, 1) + ' ly')}${field('Height above plane', (p[2] >= 0 ? '+' : '') + nf(p[2], 2) + ' ly')}
+        ${field('Orbital speed', nf(vc, 1) + ' km/s')}${field('Galactic year', nf(period, 2) + ' Myr')}
+        ${field('Galactic longitude', '', 'glon')}${field('Sector', esc(k))}
+      </div>
+      ${vbidBlock(v)}
+      <div class="col g8">
+        ${cur ? '' : `<button class="btn primary h28" data-act="set-dest" data-k="${k}" data-i="${i}">${isDest ? 'Open travel plan' : 'Set as travel destination'}</button>`}
+        <button class="btn h28" data-act="view-system" data-k="${k}" data-i="${i}">View system</button>
+      </div>
+    </div></div></div>`;
+}
+function findBody(sel) { return system(sel.k, sel.i).bodies.find(b => b.path.join('.') === sel.path.join('.')); }
+function bodyDetail(sel) {
+  const b = findBody(sel); if (!b) return '';
+  const v = bodyVbid(b), e = S.edits.get(v) || {}, starName = dispName(b.k, b.i), parentName = b.depth ? bodyName(findBody({ k: b.k, i: b.i, path: b.parentPath })) : starName;
+  const ap = b.a * (1 + b.e) - b.pR, pe = b.a * (1 - b.e) - b.pR;
+  return `<div class="col detail">
+    <div class="row h26"><button class="btn ghost h24" data-act="back" style="width:62px">&lt; Back</button><span class="grow"></span>
+      <span class="xs muted ell">${esc(b.depth ? 'Moon of ' + parentName : 'Orbits ' + starName)}</span></div>
+    <div class="scroll grow" data-scroll="detail:${esc(v)}"><div class="card pad16 col g12">
+      <div class="row h22 g8">${badge(b.type, BODY_COL[b.type])}${b.atm ? flat('Atmosphere') : flat('No atmosphere')}${e.fav ? flat('Favorite') : ''}</div>
+      <div class="col g2"><span class="t-xl b" style="overflow-wrap:anywhere">${esc(e.name || b.cat)}</span><span class="xs muted">Catalogue name ${esc(b.cat)}</span></div>
+      ${renameBlock(v, b.cat, e.name)}
+      ${sw('favSwitch', 'Favorite', 'Listed under Favorites.', !!e.fav).replace('data-act="switch"', `data-act="fav" data-v="${esc(v)}"`)}
+      <div class="divider"></div>
+      <span class="xs muted up">Orbit (live)</span>
+      <div class="field-grid">
+        ${field('Altitude', '', 'alt')}${field('Orbital speed', '', 'ospd')}
+        ${field('True anomaly', '', 'nu')}${field('Mean anomaly', '', 'ma')}
+        ${field('Period', fmtDur(orbit(b).T))}${field('Eccentricity', nf(b.e, 4))}
+        ${field('Semi-major axis', fmtM(b.a))}${field('Inclination', nf(b.inc, 2) + '°')}
+        ${field('Apoapsis', fmtM(ap))}${field('Periapsis', fmtM(pe))}
+      </div>
+      <div class="divider"></div>
+      <span class="xs muted up">Physical</span>
+      <div class="field-grid">
+        ${field('Radius', fmtM(b.R))}${field('Surface gravity', `${nf(b.g, 2)} m/s² (${nf(b.g / 9.81, 2)} g)`)}
+        ${field('Atmosphere', b.atm ? `${nf(b.atm.p, 2)} atm, ${nf(b.atm.h / 1e3, 1)} km` : 'None')}${field('Sphere of influence', fmtM(b.soi))}
+        ${field('Rotation period', fmtDur(b.rot))}${field('Gravitational parameter', b.GM.toExponential(3).replace('e+', 'e') + ' m³/s²')}
+      </div>
+      ${vbidBlock(v)}
+    </div></div></div>`;
+}
+function updateDetailLive() {
+  const sel = S.sel; if (!sel) return;
+  const L = {}; content.querySelectorAll('[data-live]').forEach(el => { L[el.dataset.live] = el; });
+  const set = (k, t) => { const el = L[k]; if (el && el._t !== t) { el._t = t; el.textContent = t; } };
+  if (sel.kind === 'star') { const s = sector(sel.k), p = starPos(s, sel.i);
+    set('dist', fmtLy(dist3(p, S.vpos))); set('vrel', fmtKms(Math.hypot(...relVel(s, sel.i))));
+    const rr = rangeRate(s, sel.i); set('rr', (rr >= 0 ? 'receding ' : 'closing ') + fmtKms(Math.abs(rr)));
+    set('glon', nf(((Math.atan2(p[1], p[0]) * 57.29577951308232) + 360) % 360, 6) + '°');
+  } else { const b = findBody(sel); if (!b) return; const o = orbit(b);
+    set('alt', fmtM(o.alt)); set('ospd', fmtMs(o.v)); set('nu', nf(o.nu, 4) + '°'); set('ma', nf(o.M, 4) + '°'); }
+}
+
+// ---------------------------------------------------------------- System panel
+function bodyRowBuild() {
+  const el = document.createElement('div'); el.className = 'vrow'; el.tabIndex = 0; el.setAttribute('role', 'button');
+  el.innerHTML = '<span class="ind"></span><span class="dot"></span><span class="vtext"><span class="vname"></span><span class="vsub"></span></span>' +
+    '<span class="vnum"><span class="vd sm"></span><span class="s vv"></span></span><button class="btn ghost h24 w24 icon vstar" data-act="fav-row"></button>';
+  el._r = { ind: el.children[0], dot: el.children[1], name: el.querySelector('.vname'), sub: el.querySelector('.vsub'), d: el.querySelector('.vd'), v: el.querySelector('.vv'), star: el.querySelector('.vstar') };
+  return el;
+}
+function renderSystem() {
+  const target = S.sysStar || S.current, mob = isNarrow(), showDetail = !!S.sel && S.sel.kind === 'body';
+  if (!target) {
+    const c = S.cruise, dn = dispName(c.dest.k, c.dest.i);
+    content.innerHTML = `<div class="col g8"><div class="row h26"><span class="t-base b">System</span></div>
+      <div class="notice"><span class="t sm">You are between systems.</span><span class="xs muted">Cruising to ${esc(dn)}. Bodies appear when you arrive. You can still preview any star's system from its detail page.</span></div></div>`;
+    return;
+  }
+  if (S.sel && S.sel.kind === 'star') S.sel = null;
+  if (S.sel && S.sel.kind === 'body' && !(S.sel.k === target.k && S.sel.i === target.i)) { S.sysStar = isCurrent(S.sel.k, S.sel.i) ? null : { k: S.sel.k, i: S.sel.i }; return renderSystem(); }
+  const sys = system(target.k, target.i), s = sector(target.k), name = dispName(target.k, target.i), cur = isCurrent(target.k, target.i);
+  content.innerHTML = `<div class="split ${wantsWide() ? 'is-wide' : ''}">
+    <div class="col listcol" ${showDetail && mob ? 'hidden' : ''}>
+      <div class="row h26"><span class="t-base b ell grow">${esc(name)}</span>
+        <button class="btn ghost h24" data-act="sys-star" style="width:84px">Star details</button></div>
+      <div class="row h22 g8">${cur ? badge('Current system', tok('--primary')) : badge('Preview', tok('--status-info'))}${badge(CLS[s.cls[target.i]], SC[s.cls[target.i]])}
+        <span class="xs muted ell">${esc(catName(target.k, target.i))} · ${fmtMass(sys.m)}</span></div>
+      ${cur ? '' : `<div class="selection"><span class="xs muted">Viewing</span><span class="v sm ell grow">${esc(name)}</span>
+        <button class="btn ghost h22" data-act="sys-clear" style="width:54px">Clear</button></div>
+        <span class="xs muted">Generated from the seed for browsing. Nothing is loaded into the game until you travel there.</span>`}
+      <div class="row h22"><span class="xs muted">${sys.planets} planets, ${sys.moons} moons</span><span class="grow"></span><span class="xs muted num" id="sUt"></span></div>
+      <div class="listhost grow"><div class="colhead"><span>Body</span><span class="r" style="margin-right:32px">Altitude / true anomaly</span></div>
+        <div class="vlist" id="sList" tabindex="-1"></div></div>
+      <div class="row h18 xs muted"><span class="ell grow" id="gFoot"></span></div>
+    </div>
+    ${showDetail ? detailHTML() : ''}
+  </div>`;
+  const rows = sys.bodies;
+  activeList = vlist($('#sList'), { rowH: 44, key: 'system:' + vbidOf(target.k, target.i), build: bodyRowBuild,
+    bind(el, r) { const b = rows[r], v = bodyVbid(b), fav = isFav(v);
+      el.dataset.path = b.path.join('.'); el._r.ind.style.width = (b.depth ? 18 : 0) + 'px';
+      el._r.dot.style.setProperty('--c', BODY_COL[b.type]);
+      el.classList.toggle('is-sel', !!(S.sel && S.sel.kind === 'body' && S.sel.k === b.k && S.sel.i === b.i && S.sel.path.join('.') === b.path.join('.')));
+      el._r.name.textContent = bodyName(b);
+      el._r.sub.textContent = `${b.type} · ${b.atm ? nf(b.atm.p, 2) + ' atm' : 'no atm'} · ${nf(b.g, 2)} m/s² · e ${nf(b.e, 3)}`;
+      el._r.star.innerHTML = STAR_SVG(fav); el._r.star.setAttribute('aria-label', fav ? 'Remove from favorites' : 'Add to favorites'); },
+    update(el, r) { const o = orbit(rows[r]); return put(el, 'd', fmtM(o.alt)) + put(el, 'v', 'ν ' + nf(o.nu, 4) + '°'); } });
+  activeList.set(rows.length);
+}
+
+// ---------------------------------------------------------------- Favorites panel
+function favEntries() {
+  const out = [];
+  for (const [v, e] of S.edits) { if (!e.fav) continue; const p = parseVbid(v); if (!p) continue;
+    const s = sector(p.k); if (p.i >= s.n) { out.push({ v, p, hidden: true }); continue; }
+    if (p.path) { const b = findBody({ k: p.k, i: p.i, path: p.path }); if (!b) continue;
+      out.push({ v, p, kind: 'body', name: bodyName(b), sub: `${b.type} · ${dispName(p.k, p.i)}`, color: BODY_COL[b.type] }); }
+    else out.push({ v, p, kind: 'star', name: dispName(p.k, p.i), sub: `Star · ${CLS[s.cls[p.i]]} · ${fmtMass(s.mass[p.i])}`, color: SC[s.cls[p.i]] });
+  }
+  return out;
+}
+function renderFavorites() {
+  const all = favEntries(), mob = isNarrow(), showDetail = !!S.sel;
+  const list = all.filter(f => !f.hidden && (S.favKind === 'all' || f.kind === S.favKind));
+  const dOf = f => dist3(starPos(sector(f.p.k), f.p.i), S.vpos);
+  list.sort((a, b) => S.favSort === 'name' ? a.name.localeCompare(b.name, 'en') : dOf(a) - dOf(b));
+  const groups = new Map(); for (const f of list) { if (!groups.has(f.p.k)) groups.set(f.p.k, []); groups.get(f.p.k).push(f); }
+  let rows = '';
+  for (const [k, items] of groups) {
+    rows += `<div class="grouphead"><span>SECTOR ${esc(k)}</span><span class="grow"></span><span style="font-weight:400">${items.length}</span></div><div class="card col">`;
+    items.forEach((f, n) => {
+      const selOn = S.sel && vbidOf(S.sel.k, S.sel.i, S.sel.path) === f.v;
+      rows += `${n ? '<div class="divider"></div>' : ''}<div class="vrow${selOn ? ' is-sel' : ''}" style="position:relative;height:44px;border-radius:0" tabindex="0" role="button" data-act="open-fav" data-v="${esc(f.v)}">
+        <span class="dot" style="--c:${f.color}"></span><span class="vtext"><span class="vname">${esc(f.name)}</span><span class="vsub">${esc(f.sub)}</span></span>
+        <span class="vnum"><span class="sm" data-livefav="${esc(f.v)}"></span><span class="s">${esc(f.p.k)}</span></span>
+        <button class="btn ghost h24 w24 icon" data-act="unfav" data-v="${esc(f.v)}" aria-label="Remove from favorites">${STAR_SVG(true)}</button></div>`;
+    });
+    rows += '</div>';
+  }
+  const hidden = all.filter(f => f.hidden).length;
+  content.innerHTML = `<div class="split ${wantsWide() ? 'is-wide' : ''}">
+    <div class="col listcol" ${showDetail && mob ? 'hidden' : ''}>
+      <div class="row h26"><span class="t-base b grow">Favorites</span><span class="xs muted">${all.length - hidden} saved</span></div>
+      <div class="row h24 g4">${chip('All', S.favKind === 'all', 'favkind', 'all', 'width:56px')}${chip('Stars', S.favKind === 'star', 'favkind', 'star', 'width:56px')}${chip('Bodies', S.favKind === 'body', 'favkind', 'body', 'width:64px')}
+        <span class="grow"></span>${chip('Distance', S.favSort === 'dist', 'favsort', 'dist', 'width:72px')}${chip('Name', S.favSort === 'name', 'favsort', 'name', 'width:56px')}</div>
+      <div class="scroll grow col g8" data-scroll="favorites">${list.length ? rows : `<div class="notice"><span class="t sm">No favorites here yet.</span><span class="xs muted">Use the star on any row, or the Favorite switch on a detail page.</span></div>`}
+        ${hidden ? `<span class="xs muted">${hidden} favorite${hidden > 1 ? 's are' : ' is'} hidden because the star no longer exists at the current density.</span>` : ''}</div>
+      <div class="row h18 xs muted"><span class="ell grow" id="gFoot"></span></div>
+    </div>
+    ${showDetail ? detailHTML() : ''}
+  </div>`;
+}
+
+// ---------------------------------------------------------------- Travel panel
+const curName = () => S.current ? dispName(S.current.k, S.current.i) : 'deep space';
+function checks() {
+  const cruise = S.travel.mode === 'cruise';
+  const list = [
+    { ok: true, label: 'Not landed or splashed down', detail: 'Long Haul I is on an escape trajectory.' },
+    { ok: true, label: 'Not in an atmosphere', detail: `${curName()} has no atmosphere at this distance.` },
+    { ok: S.warp === 1, label: 'Time warp at 1×', detail: S.warp === 1 ? 'Warp is off.' : `Warp is at ${nf(S.warp)}×.`, fix: S.warp === 1 ? null : ['warp1', 'Set 1×'] },
+    { ok: S.nodes === 0, label: 'No maneuver nodes', detail: S.nodes === 0 ? 'No nodes planned.' : `${S.nodes} node${S.nodes > 1 ? 's' : ''} planned.`, fix: S.nodes ? ['clearnodes', 'Delete nodes'] : null },
+    { ok: true, label: 'No other loaded vessels within 2.5 km', detail: 'Nearest vessel is 41,882 km away.' },
+  ];
+  if (cruise) list.push({ ok: VESSEL_R > R_EXIT, label: 'Beyond the exit radius', detail: `${fmtGm(VESSEL_R)} from ${curName()}; the exit radius is ${fmtGm(R_EXIT)}.` });
+  return list;
+}
+function trip() {
+  const d = S.travel.dest; if (!d) return null;
+  const s = sector(d.k), dly = dist3(starPos(s, d.i), S.vpos), cruise = S.travel.mode === 'cruise';
+  const secs = cruise ? dly * LY / (CRUISE_C * C) : KDAY;
+  const GM = GM_SUN * s.mass[d.i], vc = Math.sqrt(GM / R_ENTRY), vinf = 1200, dv = Math.sqrt(vinf * vinf + 2 * GM / R_ENTRY) - vc;
+  return { s, dly, secs, dv: cruise ? dv : 0, arrive: S.ut + secs, cruise };
+}
+function renderTravel() {
+  const d = S.travel.dest, c = S.cruise;
+  if (c) {
+    const dn = dispName(c.dest.k, c.dest.i);
+    content.innerHTML = `<div class="col g8 grow" style="min-height:0"><div class="row h26"><span class="t-base b">Travel</span></div>
+      <div class="selection"><span class="xs muted">En route to</span><span class="v sm ell grow">${esc(dn)}</span></div>
+      <div class="card pad12 col g8"><div class="progress" role="progressbar" aria-label="Trip progress" aria-valuemin="0" aria-valuemax="100"><i id="tProg"></i></div>
+        <div class="field-grid">${field('Remaining', '', 'trem')}${field('Speed', nf(CRUISE_C, 2) + ' c')}${field('Elapsed', '', 'tela')}${field('Arrival', fmtDate(c.ut0 + c.utSpan))}</div></div>
+      <div class="notice"><span class="t sm">Long Haul I is a data-only traveller.</span><span class="xs muted">The game is fast-forwarding through the cruise. Vessels left behind are parked and come back when you return.</span></div></div>`;
+    return;
+  }
+  let picker = '';
+  if (!d) {
+    const s = sector(S.current.k), here = S.vpos, cands = [];
+    for (const f of favEntries()) if (!f.hidden && f.kind === 'star' && !isCurrent(f.p.k, f.p.i)) cands.push([f.p.k, f.p.i, true]);
+    const near = []; for (let i = 0; i < s.n; i++) if (!isCurrent(s.k, i)) near.push([dist3(starPos(s, i), here), i]);
+    near.sort((a, b) => a[0] - b[0]); for (const [, i] of near.slice(0, 12)) if (!cands.some(c => c[0] === s.k && c[1] === i)) cands.push([s.k, i, false]);
+    picker = `<div class="notice"><span class="t sm">No destination yet.</span><span class="xs muted">Pick one below, or use Set as travel destination on any star.</span></div>
+      <span class="xs muted up">Favorites and nearest stars</span>
+      <div class="listhost" style="height:180px"><div class="scroll col g1" style="flex:1" data-scroll="travel-pick">${cands.map(([k, i, f]) => {
+        const ss = sector(k); return `<div class="vrow" style="position:relative;height:28px" tabindex="0" role="button" data-act="pick-dest" data-k="${k}" data-i="${i}">
+          <span class="dot" style="--c:${SC[ss.cls[i]]}"></span><span class="vname grow">${esc(dispName(k, i))}</span>${f ? '<span class="xs muted">favorite</span>' : ''}
+          <span class="xs muted num">${fmtLy(dist3(starPos(ss, i), here))}</span></div>`; }).join('')}</div></div>`;
+  }
+  const t = trip(), ch = checks(), ok = ch.every(x => x.ok);
+  content.innerHTML = `<div class="col g8 grow" style="min-height:0"><div class="row h26"><span class="t-base b">Travel</span></div>
+    <div class="scroll grow col g8" data-scroll="travel">
+    ${d ? `<div class="selection"><span class="xs muted">Destination</span><span class="v sm ell grow">${esc(dispName(d.k, d.i))}</span>
+      <button class="btn ghost h22" data-act="clear-dest" style="width:54px">Clear</button></div>` : picker}
+    <span class="xs muted up">Mode</span>
+    <div class="row g8">
+      <button class="choice" data-act="mode" data-v="cruise" aria-pressed="${S.travel.mode === 'cruise'}"><span class="t sm">Cruise</span><span class="xs muted ell">Exit radius, then skip time</span></button>
+      <button class="choice" data-act="mode" data-v="jump" aria-pressed="${S.travel.mode === 'jump'}"><span class="t sm">Jump</span><span class="xs muted ell">Arrive after about one day</span></button>
+    </div>
+    ${t ? `<div class="card pad12 col g8"><span class="sm b">Estimate</span><div class="field-grid">
+      ${field('Distance', '', 'tdist')}${field(t.cruise ? 'Cruise speed' : 'Time skipped', t.cruise ? nf(CRUISE_C, 2) + ' c' : '1 day (6h)')}
+      ${field('Travel time', '', 'ttime')}${field('Arrival', '', 'tarr')}
+      ${field('Departure ΔV', '0 m/s')}${field('Arrival ΔV', t.cruise ? `about ${nf(Math.round(t.dv / 10) * 10)} m/s` : '0 m/s')}
+      </div><span class="xs muted">${t.cruise ? `Arrival puts you on a capture approach ${fmtGm(R_ENTRY)} from the star. UT after arrival stays far below the 1e12 s limit.` : 'You arrive on a capture orbit around the star.'}</span></div>` : ''}
+    <span class="xs muted up">Before you go</span>
+    <div class="card pad12 col" id="tChecks">${checksHTML(ch)}</div>
+    </div>
+    <button class="btn primary h28" data-act="review" ${d && ok ? '' : 'disabled'}>${!d ? 'Choose a destination first' : ok ? 'Review trip' : 'Resolve the checks above'}</button>
+  </div>`;
+}
+let lastCheckSig = '';
+function checksHTML(ch) {
+  lastCheckSig = ch.map(c => +c.ok + c.detail).join('|');
+  return ch.map((c, n) => `${n ? '<div class="divider"></div>' : ''}<div class="check"><div class="row"><span class="dot" style="--c:${c.ok ? tok('--primary') : tok('--destructive')}"></span>
+    <span class="sm ell grow">${esc(c.label)}</span>${c.fix ? `<button class="btn ghost h22 xs" data-act="${c.fix[0]}">${esc(c.fix[1])}</button>` : ''}
+    ${badge(c.ok ? 'OK' : 'Blocked', c.ok ? tok('--primary') : tok('--destructive'))}</div><span class="xs muted" style="padding-left:16px">${esc(c.detail)}</span></div>`).join('');
+}
+function openConfirm() {
+  const t = trip(); if (!t) return;
+  const d = S.travel.dest, dn = dispName(d.k, d.i), win = $('#travelWin');
+  $('#travelWinTitle').textContent = t.cruise ? 'Confirm cruise' : 'Confirm jump';
+  $('#travelWinBody').innerHTML = `
+    <div class="selection"><span class="xs muted">To</span><span class="v sm ell grow">${esc(dn)}</span><span class="xs muted num">${fmtLy(t.dly)}</span></div>
+    <div class="field-grid"><div class="f"><span>Travel time</span><span class="sm num">${fmtDur(t.secs)}</span></div>
+      <div class="f"><span>Arrival</span><span class="sm num">${fmtDate(t.arrive)}</span></div></div>
+    <span class="xs muted up">What happens</span>
+    <ol class="steps"><li>The game saves.</li><li>KSP switches to the Tracking Station.</li><li>Vessels around ${esc(curName())} are parked in the save.</li>
+      <li>${t.cruise ? `Time advances by ${fmtDur(t.secs)}.` : 'Time advances by one day.'}</li><li>Long Haul I arrives near ${esc(dn)} and you return to flight.</li></ol>
+    <span class="xs muted">Revert to launch is not available after this.</span>
+    <div class="row h28"><button class="btn primary h28 grow" data-act="engage">${t.cruise ? 'Engage cruise' : 'Jump now'}</button>
+      <button class="btn ghost h28 grow" data-act="win-close">Cancel</button></div>`;
+  win.hidden = false;
+  const sc = $('#scene').getBoundingClientRect();
+  if (!win._placed) { win.style.left = Math.max(12, (sc.width - win.offsetWidth) / 2 + 120) + 'px'; win.style.top = Math.max(12, sc.height * 0.22) + 'px'; win._placed = true; }
+  win.querySelector('[data-act="engage"]').focus();
+}
+function engage() {
+  const t = trip(); if (!t) return; $('#travelWin').hidden = true;
+  const d = S.travel.dest, to = starPos(t.s, d.i);
+  toast('Game saved', `Saved as persistent before leaving ${curName()}.`);
+  S.cruise = { dest: d, from: S.vpos.slice(), to, t0: performance.now(), dur: t.cruise ? 30000 : 4000, ut0: S.ut, utSpan: t.secs };
+  S.current = null; S.sysStar = null; S.warp = 1; renderWarp();
+  toast(t.cruise ? 'Cruise engaged' : 'Jumping', `To ${dispName(d.k, d.i)}. Arrival ${fmtDate(S.ut + t.secs)}.`);
+  render();
+}
+function arrive() {
+  const c = S.cruise; S.cruise = null; S.ut = c.ut0 + c.utSpan;
+  S.current = { k: c.dest.k, i: c.dest.i }; S.vpos = starPos(sector(c.dest.k), c.dest.i); S.travel.dest = null; S.sel = null; renderWarp();
+  toast('Arrived', `Long Haul I is approaching ${dispName(c.dest.k, c.dest.i)}.`);
+  if (S.tab === 'galaxy') refreshGalaxyList(false);
+  render();
+}
+
+// ---------------------------------------------------------------- Settings panel
+const STEPS = { cloud: [512, 1024, 2048, 3072], resolve: [64, 128, 256, 512], labels: [8, 16, 32, 64] };
+function stepper(key, label, hint) {
+  const v = S.lod[key], arr = STEPS[key], i = arr.indexOf(v);
+  return `<div class="row" style="padding:var(--space-2)"><span class="col g2 grow"><span class="sm">${esc(label)}</span><span class="xs muted">${esc(hint)}</span></span>
+    <span class="stepper"><button class="btn ghost h24 w24 icon" data-act="step" data-k="${key}" data-d="-1" ${i <= 0 ? 'disabled' : ''} aria-label="Less">-</button>
+    <span class="sm num v">${nf(v)} ly</span><button class="btn ghost h24 w24 icon" data-act="step" data-k="${key}" data-d="1" ${i >= arr.length - 1 ? 'disabled' : ''} aria-label="More">+</button></span></div>`;
+}
+function renderSettings() {
+  const dens = [[100, '10%'], [250, '25%'], [500, '50%'], [1000, '100%']];
+  const pend = S.densityPending;
+  content.innerHTML = `<div class="col g8 grow" style="min-height:0"><div class="row h26"><span class="t-base b">Settings</span></div>
+  <div class="scroll grow col g8" data-scroll="settings">
+    <div class="card pad12 col g8"><span class="sm b">Galaxy</span>
+      <span class="xs muted up">Seed</span>
+      <div class="row h30"><input class="field grow" id="seedField" value="${SEED_HEX}" disabled aria-label="Galaxy seed">
+        <button class="btn ghost" data-act="copy" data-v="${SEED_HEX}" style="width:64px">Copy</button></div>
+      <div class="row g8">${badge('Locked', tok('--status-warning'))}<span class="xs muted">This save already has a galaxy. Start a new save to use another seed.</span></div>
+      <span class="xs muted up">Star density</span>
+      <div class="row h24 g4">${dens.map(([v, l]) => chip(l, (pend ?? S.density) === v, 'density', v, 'flex:1 1 0')).join('')}</div>
+      ${pend != null && pend !== S.density ? `<span class="xs muted">Changing density changes which stars exist. Stars past the new count disappear from the map and lists; favorites on them stay in the save but are hidden.</span>
+        <div class="row h28"><button class="btn destructive h28 grow" data-act="density-apply">Change to ${pend / 10}%</button><button class="btn ghost h28 grow" data-act="density-cancel">Cancel</button></div>`
+        : `<span class="xs muted">${nf(sector(S.current ? S.current.k : S.focus).n)} stars in this sector at ${S.density / 10}%.</span>`}
+    </div>
+    <div class="card pad12 col g4"><span class="sm b">Map detail</span>
+      ${stepper('cloud', 'Draw as clouds beyond', 'Farther regions are drawn as nebula clouds.')}
+      ${stepper('resolve', 'Resolve stars within', 'Sectors this close to the map centre show individual stars.')}
+      ${stepper('labels', 'Show names within', 'Named and favorite stars get a label.')}
+    </div>
+    <div class="card pad12 col g4"><span class="sm b">Lists</span>
+      <div class="col g4" style="padding:var(--space-2)"><span class="sm">Live update rate</span><span class="xs muted">How often visible rows refresh their numbers. Lower is cheaper.</span>
+        <div class="row h24 g4">${[4, 5, 8, 10].map(v => chip(v + ' Hz', S.hz === v, 'hz', v, 'flex:1 1 0')).join('')}</div></div>
+      ${sw('favFirst', 'Favorites first', 'Favorites sort above everything else in the star list.', S.favFirst)}
+      ${sw('openWithMap', 'Open the galaxy map with this window', 'Off keeps the normal game view behind the window.', S.openWithMap)}
+    </div>
+    <div class="card col pad12">
+      <div class="row h20"><span class="xs muted grow">MOD VERSION</span><span class="sm">0.1.0-dev</span></div>
+      <div class="row h20"><span class="xs muted grow">GENERATOR VERSION</span><span class="sm">1</span></div>
+      <div class="row h20"><span class="xs muted grow">POOL LAYOUT</span><span class="sm">1</span></div>
+    </div>
+  </div></div>`;
+}
+
+// ---------------------------------------------------------------- live tick (4-10 Hz, change-only writes)
+let tickTimer = null, lastTick = performance.now(), lastResort = 0;
+function tick(immediate) {
+  const now = performance.now(), dt = Math.min(1, (now - lastTick) / 1000); lastTick = now;
+  if (!immediate) {
+    if (S.cruise) { const c = S.cruise, f = clamp((now - c.t0) / c.dur);
+      S.vpos = [c.from[0] + (c.to[0] - c.from[0]) * f, c.from[1] + (c.to[1] - c.from[1]) * f, c.from[2] + (c.to[2] - c.from[2]) * f];
+      S.ut = c.ut0 + c.utSpan * f; mapDirty = true;
+      if (f >= 1) { arrive(); return; }
+      if (S.tab === 'galaxy' && S.sort === 'dist' && now - lastResort > 1000) { lastResort = now; refreshGalaxyList(false); }
+    } else { S.ut += dt * S.warp; S.vpos = starPos(sector(S.current.k), S.current.i); }
+  }
+  let w = 0, cells = 0;
+  if (activeList) [w, cells] = activeList.tick();
+  updateDetailLive();
+  const foot = $('#gFoot');
+  if (foot) foot.textContent = `Live ${S.hz} Hz · ${w} of ${cells} visible values rewritten last tick`;
+  const sut = $('#sUt'); if (sut) sut.textContent = fmtDate(S.ut);
+  $('#utVal').textContent = fmtDate(S.ut);
+  content.querySelectorAll('[data-livefav]').forEach(el => { const p = parseVbid(el.dataset.livefav); const t = fmtLy(dist3(starPos(sector(p.k), p.i), S.vpos)); if (el._t !== t) { el._t = t; el.textContent = t; } });
+  if (S.tab === 'travel') {
+    if (S.cruise) { const c = S.cruise, f = clamp((now - c.t0) / c.dur), pr = $('#tProg');
+      if (pr) { pr.style.width = (f * 100).toFixed(1) + '%'; pr.parentElement.setAttribute('aria-valuenow', Math.round(f * 100)); }
+      const L = k => content.querySelector(`[data-live="${k}"]`);
+      if (L('trem')) L('trem').textContent = fmtLy(dist3(S.vpos, c.to)); if (L('tela')) L('tela').textContent = fmtDur(S.ut - c.ut0);
+    } else {
+      const ch = checks(), sig = ch.map(c => +c.ok + c.detail).join('|');
+      if (sig !== lastCheckSig) render();
+      const t = trip(); if (t) { const L = k => content.querySelector(`[data-live="${k}"]`);
+        const st = (k, v) => { const el = L(k); if (el && el._t !== v) { el._t = v; el.textContent = v; } };
+        st('tdist', fmtLy(t.dly)); st('ttime', fmtDur(t.secs)); st('tarr', fmtDate(t.arrive)); }
+    }
+  }
+}
+function startTick() { clearInterval(tickTimer); tickTimer = setInterval(() => tick(false), 1000 / S.hz); }
+
+// ---------------------------------------------------------------- interactions (one delegated handler, like a panel's Rebuild)
+function selectStar(k, i, opts = {}) {
+  S.sel = { kind: 'star', k, i }; S.tab = opts.tab || 'galaxy';
+  if (S.tab === 'galaxy' && S.focus !== k) { S.focus = k; delete scrollMemo['galaxy:' + k]; }
+  setOpen(true); render();
+}
+function toggleFav(v) { const on = !isFav(v); edit(v, { fav: on }); toast(on ? 'Added to favorites' : 'Removed from favorites', S.edits.get(v)?.name || labelForVbid(v)); }
+function labelForVbid(v) { const p = parseVbid(v); if (!p) return v; if (p.path) { const b = findBody({ k: p.k, i: p.i, path: p.path }); return b ? bodyName(b) : v; } return dispName(p.k, p.i); }
+function doRename(v) {
+  const inp = $('#renameInput'); const raw = inp ? inp.value : '';
+  const clean = cleanName(raw); const before = labelForVbid(v);
+  edit(v, { name: clean });
+  toast(clean ? 'Renamed' : 'Catalogue name restored', clean ? `${before} is now ${clean}.` : `Showing ${labelForVbid(v)} again.`);
+  render();
+}
+content.addEventListener('click', e => {
+  const t = e.target.closest('[data-act], .vrow'); if (!t) return;
+  const act = t.dataset.act, v = t.dataset.v;
+  if (!act && t.classList.contains('vrow')) {
+    if (S.tab === 'galaxy') { const i = +t.dataset.i; S.sel = { kind: 'star', k: S.focus, i }; render(); centerOn(starPos(sector(S.focus), i), null); }
+    else if (S.tab === 'system') { const tg = S.sysStar || S.current; S.sel = { kind: 'body', k: tg.k, i: tg.i, path: t.dataset.path.split('.').map(Number) }; render(); }
+    return;
+  }
+  switch (act) {
+    case 'fav-row': { const row = t.closest('.vrow'); let vb;
+      if (S.tab === 'galaxy') vb = vbidOf(S.focus, +row.dataset.i); else { const tg = S.sysStar || S.current; vb = vbidOf(tg.k, tg.i, row.dataset.path.split('.').map(Number)); }
+      toggleFav(vb); if (S.tab === 'galaxy' && S.favOnly) refreshGalaxyList(false); else activeList && activeList.refresh();
+      if (S.sel) render(); mapDirty = true; break; }
+    case 'fav': toggleFav(v); render(); mapDirty = true; break;
+    case 'unfav': e.stopPropagation(); toggleFav(v); if (S.sel && vbidOf(S.sel.k, S.sel.i, S.sel.path) === v) S.sel = null; render(); break;
+    case 'open-fav': { const p = parseVbid(v); S.sel = p.path ? { kind: 'body', k: p.k, i: p.i, path: p.path } : { kind: 'star', k: p.k, i: p.i }; render(); break; }
+    case 'fav-only': S.favOnly = !S.favOnly; render(); break;
+    case 'cls-all': S.classes.clear(); render(); break;
+    case 'cls': { const c = +v; S.classes.has(c) ? S.classes.delete(c) : S.classes.add(c); delete scrollMemo['galaxy:' + S.focus]; render(); break; }
+    case 'sort': S.sort = v; delete scrollMemo['galaxy:' + S.focus]; render(); break;
+    case 'favkind': S.favKind = v; render(); break;
+    case 'favsort': S.favSort = v; render(); break;
+    case 'back': S.sel = null; render(); break;
+    case 'rename': doRename(v); break;
+    case 'resetname': edit(v, { name: null }); toast('Catalogue name restored', labelForVbid(v)); render(); break;
+    case 'copy': copy(v, t.closest('.strip')?.querySelector('.vbid')); break;
+    case 'go-current': if (S.current) { goSector(S.current.k); centerOn(starPos(sector(S.current.k), S.current.i), 600 / 110); } else if (S.cruise) centerOn(S.vpos, 600 / 110); break;
+    case 'zoom-galaxy': zoomToView(Math.max(S.lod.cloud * 1.2, 110000)); break;
+    case 'zoom-region': zoomToView(1200); break;
+    case 'zoom-sector': { const [sx, sy] = parseK(S.focus); centerOn([sx * SECTOR + 32, sy * SECTOR + 32], (mapW() * 0.6) / 100); break; }
+    case 'map-to': centerOn(starPos(sector(t.dataset.k), +t.dataset.i), Math.max(cam.s, mapW() / 40)); break;
+    case 'set-dest': case 'pick-dest': S.travel.dest = { k: t.dataset.k, i: +t.dataset.i }; S.tab = 'travel'; S.sel = null;
+      if (act === 'set-dest') toast('Destination set', dispName(t.dataset.k, +t.dataset.i)); render(); break;
+    case 'view-system': S.sysStar = isCurrent(t.dataset.k, +t.dataset.i) ? null : { k: t.dataset.k, i: +t.dataset.i }; S.tab = 'system'; S.sel = null; render(); break;
+    case 'sys-clear': S.sysStar = null; S.sel = null; render(); break;
+    case 'sys-star': { const tg = S.sysStar || S.current; selectStar(tg.k, tg.i); break; }
+    case 'clear-dest': S.travel.dest = null; render(); break;
+    case 'mode': S.travel.mode = v; render(); break;
+    case 'warp1': S.warp = 1; renderWarp(); render(); toast('Time warp set to 1×'); break;
+    case 'clearnodes': S.nodes = 0; $('#nodeVal').textContent = '0'; toast('Maneuver nodes deleted', '2 nodes removed from Long Haul I.'); render(); break;
+    case 'review': openConfirm(); break;
+    case 'density': S.densityPending = +v === S.density ? null : +v; render(); break;
+    case 'density-cancel': S.densityPending = null; render(); break;
+    case 'density-apply': S.density = S.densityPending; S.densityPending = null; secCache.clear(); sysCache.clear(); S.sel = null; S.sysStar = null;
+      if (S.travel.dest && S.travel.dest.i >= sector(S.travel.dest.k).n) S.travel.dest = null;
+      toast('Star density changed', `Now ${S.density / 10}%. ${nf(sector(S.focus).n)} stars in sector ${S.focus}.`); render(); break;
+    case 'step': { const arr = STEPS[t.dataset.k], i = arr.indexOf(S.lod[t.dataset.k]) + +t.dataset.d; S.lod[t.dataset.k] = arr[clamp(i, 0, arr.length - 1)]; render(); break; }
+    case 'hz': S.hz = +v; startTick(); render(); break;
+    case 'switch': { const on = t.getAttribute('aria-checked') !== 'true';
+      if (t.id === 'favFirst') { S.favFirst = on; } if (t.id === 'openWithMap') { S.openWithMap = on; } render(); break; }
+  }
+});
+content.addEventListener('keydown', e => {
+  if (e.target.id === 'renameInput' && e.key === 'Enter') { const b = content.querySelector('[data-act="rename"]'); if (b) doRename(b.dataset.v); return; }
+  if (e.target.id === 'gSearch' && e.key === 'Enter') {
+    const q = e.target.value.trim(), p = parseVbid(q);
+    if (p) { S.q = ''; if (p.path) { S.sel = { kind: 'body', k: p.k, i: p.i, path: p.path }; S.sysStar = isCurrent(p.k, p.i) ? null : { k: p.k, i: p.i }; S.tab = 'system'; render(); }
+      else { goSector(p.k); selectStar(p.k, p.i); centerOn(starPos(sector(p.k), p.i), mapW() / 40); } return; }
+    if (/^-?\d+\.-?\d+\.-?\d+$/.test(q)) { S.q = ''; goSector(q); render(); return; }
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('vrow')) { e.preventDefault(); e.target.click(); }
+});
+content.addEventListener('input', e => {
+  if (e.target.id === 'gSearch') { S.q = e.target.value; refreshGalaxyList(true); }
+});
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; S.tab = b.dataset.tab; if (S.tab !== 'galaxy' && S.sel && S.sel.kind === 'star' && S.tab !== 'favorites') S.sel = null; if (S.tab === 'system' && S.sel && S.sel.kind !== 'body') S.sel = null; render(); });
+$('#travelWin').addEventListener('click', e => { const a = e.target.closest('[data-act]')?.dataset.act; if (a === 'win-close') $('#travelWin').hidden = true; if (a === 'engage') engage(); });
+
+// open / close / drag / recenter (SidebarController + WindowDrag)
+let pdx = 0, pdy = 0;
+function setOpen(on) {
+  S.open = on; panel.style.setProperty('--open', on ? 1 : 0.0001); panel.classList.toggle('closed', !on);
+  panel.setAttribute('aria-hidden', String(!on)); $('#launcher').setAttribute('aria-pressed', String(on)); mapDirty = true;
+}
+$('#closeBtn').addEventListener('click', () => setOpen(false));
+$('#launcher').addEventListener('click', () => { setOpen(!S.open); if (S.open) render(); });
+function dragger(handle, target, onMove, onDown) {
+  handle.addEventListener('pointerdown', e => {
+    if (e.target.closest('button') || isNarrow()) return; onDown && onDown();
+    const sx = e.clientX, sy = e.clientY, base = onMove(0, 0, true); handle.setPointerCapture(e.pointerId); target.classList.add('dragging');
+    const mv = ev => onMove(base[0] + ev.clientX - sx, base[1] + ev.clientY - sy);
+    const up = () => { handle.removeEventListener('pointermove', mv); handle.removeEventListener('pointerup', up); target.classList.remove('dragging'); };
+    handle.addEventListener('pointermove', mv); handle.addEventListener('pointerup', up);
+  });
+}
+function clampPanel(x, y) { // keep 12px of edge margin, like WindowDrag.Clamp
+  const sc = $('#scene').getBoundingClientRect(), w = panel.offsetWidth, h = panel.offsetHeight;
+  return [clamp(x, 12 - 24, sc.width - w - 24 - 12), clamp(y, 12 - 24, sc.height - h - 24 - 12)];
+}
+dragger($('#phead'), panel, (x, y, get) => { if (get) return [pdx, pdy]; [pdx, pdy] = clampPanel(x, y); applyPanelOffset(); });
+function applyPanelOffset() { panel.style.setProperty('--dx', pdx + 'px'); panel.style.setProperty('--dy', pdy + 'px'); $('#recenterBtn').hidden = !(Math.abs(pdx) + Math.abs(pdy) > 1); mapDirty = true; }
+$('#recenterBtn').addEventListener('click', () => { pdx = 0; pdy = 0; applyPanelOffset(); });
+let fx = 0, fy = 0; const win = $('#travelWin');
+dragger($('#travelWinHead'), win, (x, y, get) => { if (get) return [fx, fy]; fx = x; fy = y; win.style.setProperty('--fx', fx + 'px'); win.style.setProperty('--fy', fy + 'px'); });
+document.addEventListener('keydown', e => { // Escape: topmost first (window, then panel), never while typing
+  if (e.key !== 'Escape') return; if (e.target.matches('input')) { e.target.blur(); return; }
+  if (!win.hidden) win.hidden = true; else if (S.open) setOpen(false);
+});
+
+// demo game-state controls
+const WARPS = [1, 10, 100, 1000, 10000, 100000];
+function renderWarp() { $('#warpRow').innerHTML = '<span class="xs muted">Warp</span>' + WARPS.map(w => `<button class="btn h22 xs ${S.warp === w ? 'sel' : 'ghost dim'}" data-w="${w}" style="padding:0 6px" ${S.cruise ? 'disabled' : ''}>${nf(w)}×</button>`).join(''); }
+$('#warpRow').addEventListener('click', e => { const b = e.target.closest('[data-w]'); if (!b) return; S.warp = +b.dataset.w; renderWarp(); });
+$('#nodeDown').addEventListener('click', () => { S.nodes = Math.max(0, S.nodes - 1); $('#nodeVal').textContent = S.nodes; });
+$('#nodeUp').addEventListener('click', () => { S.nodes = Math.min(9, S.nodes + 1); $('#nodeVal').textContent = S.nodes; });
+
+// ---------------------------------------------------------------- galaxy map (own camera; continuous LOD)
+const cv = $('#map'), ctx = cv.getContext('2d');
+let mapDirty = true, anim = null;
+const cam = { x: 0, y: 0, s: 1 };
+const mapW = () => cv.clientWidth || 800, mapH = () => cv.clientHeight || 600;
+function screenCenter() { // the map area not covered by the panel
+  const W = mapW(), H = mapH();
+  if (!S.open || isNarrow()) return [W / 2, H / 2];
+  const pr = panel.getBoundingClientRect(), cr = cv.getBoundingClientRect(), right = Math.min(W, pr.right - cr.left);
+  return [right > W * 0.7 ? W / 2 : (right + W) / 2, H / 2];
+}
+const mapView = () => mapW() / cam.s;
+const toScreen = (x, y, c) => [c[0] + (x - cam.x) * cam.s, c[1] - (y - cam.y) * cam.s];
+const toWorld = (px, py, c) => [cam.x + (px - c[0]) / cam.s, cam.y - (py - c[1]) / cam.s];
+function sprite(color) { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, color); gr.addColorStop(0.35, color.replace(/[\d.]+\)$/, '0.35)')); gr.addColorStop(1, color.replace(/[\d.]+\)$/, '0)'));
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return c; }
+const SPR = { warm: sprite(tok('--nebula-warm')), cool: sprite(tok('--nebula-cool')), pink: sprite(tok('--nebula-pink')), core: sprite(tok('--nebula-core')) };
+// spiral arms (visual stand-in for the P3 arm model) as nebula blobs
+const ARMS = ['Arm I', 'Arm II', 'Arm III', 'Arm IV'], blobs = [];
+for (let k = 0; k < 4; k++) for (let j = 0; j < 70; j++) {
+  const t = j / 69, r = 3500 + t * 50000, th = k * Math.PI / 2 + Math.log(r / 3500) / 0.2126, hh = h32(k, j, 7, 7);
+  const jr = (U(hh) - 0.5) * r * 0.12, jt = (U(mix(hh)) - 0.5) * 0.18;
+  blobs.push({ x: (r + jr) * Math.cos(th + jt), y: (r + jr) * Math.sin(th + jt), r: 1400 + r * 0.06 * (0.6 + U(mix(hh ^ 3))), a: 0.22 + 0.25 * (1 - t) * U(mix(hh ^ 5)) + 0.05,
+    spr: U(mix(hh ^ 9)) < 0.18 ? 'pink' : U(mix(hh ^ 11)) < 0.55 ? 'cool' : 'warm', arm: k, part: t < 0.33 ? 'inner' : t < 0.66 ? 'middle' : 'outer' });
+}
+blobs.push({ x: 0, y: 0, r: 9000, a: 0.9, spr: 'core', arm: -1, part: '' }, { x: 0, y: 0, r: 4000, a: 0.9, spr: 'core', arm: -1, part: '' });
+function regionName(k) { const [sx, sy] = parseK(k), x = sx * SECTOR + 32, y = sy * SECTOR + 32;
+  if (Math.hypot(x, y) < 6000) return 'Core'; let best = null, bd = 1e18;
+  for (const b of blobs) { if (b.arm < 0) continue; const d = Math.hypot(b.x - x, b.y - y); if (d < bd) { bd = d; best = b; } }
+  return bd < 6000 ? `${ARMS[best.arm]}, ${best.part}` : 'Inter-arm'; }
+const dust = Array.from({ length: 260 }, (_, n) => [U(h32(n, 1, 2, 3)), U(h32(n, 4, 5, 6)), U(h32(n, 7, 8, 9))]);
+let drawnSectors = [];
+function resolveFactor(sx, sy) { // continuous LOD: zoom AND distance from the map centre
+  const zoomF = smooth((cam.s - 2) / 3); if (zoomF <= 0) return 0;
+  const d = Math.hypot(sx * SECTOR + 32 - cam.x, sy * SECTOR + 32 - cam.y);
+  return zoomF * smooth((S.lod.resolve - d) / 32 + 0.5);
+}
+function draw() {
+  const dpr = devicePixelRatio || 1, W = mapW(), H = mapH();
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  ctx.fillStyle = tok('--scene'); ctx.fillRect(0, 0, W, H);
+  const c = screenCenter(), view = W / cam.s;
+  ctx.fillStyle = tok('--dust'); for (const [x, y, b] of dust) { ctx.globalAlpha = 0.08 + b * 0.25; ctx.fillRect(x * W, y * H, 1, 1); }
+  ctx.globalCompositeOperation = 'lighter';
+  const aG = smooth((view - S.lod.cloud * 0.5) / (S.lod.cloud * 0.6));
+  if (aG > 0) for (const b of blobs) { const [x, y] = toScreen(b.x, b.y, c), r = b.r * cam.s;
+    if (x + r < 0 || x - r > W || y + r < 0 || y - r > H) continue; ctx.globalAlpha = b.a * aG; ctx.drawImage(SPR[b.spr], x - r, y - r, r * 2, r * 2); }
+  drawnSectors = [];
+  const aS = view < 3600 ? smooth((S.lod.cloud * 1.1 - view) / (S.lod.cloud * 0.5)) : 0;
+  if (aS > 0 || cam.s >= 3) {
+    const [x0, y1] = toWorld(0, 0, c), [x1, y0] = toWorld(W, H, c);
+    for (let sx = Math.floor(x0 / SECTOR); sx <= Math.floor(x1 / SECTOR); sx++) for (let sy = Math.floor(y0 / SECTOR); sy <= Math.floor(y1 / SECTOR); sy++) {
+      const rf = resolveFactor(sx, sy), dens = expected(sx, sy, S.z) / 25000, nz = U(h32(sx, sy, S.z, 5));
+      if (aS > 0 && rf < 1 && dens > 0) { const [x, y] = toScreen(sx * SECTOR + 32, sy * SECTOR + 32, c), r = SECTOR * 0.85 * cam.s;
+        ctx.globalAlpha = aS * (1 - rf) * Math.min(1, 0.15 + 0.85 * Math.sqrt(dens)) * (0.55 + 0.45 * nz);
+        ctx.drawImage(nz < 0.3 ? SPR.cool : nz < 0.4 ? SPR.pink : SPR.warm, x - r, y - r, r * 2, r * 2); }
+      if (rf > 0.01) drawnSectors.push([`${sx}.${sy}.${S.z}`, rf]);
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  const big = cam.s > 14;
+  for (const [k, rf] of drawnSectors) { const s = sector(k);
+    const bx = s.sx * SECTOR, by = s.sy * SECTOR, dt = (S.ut - UT0) * 1000 / LY;
+    for (let cl = 0; cl < 8; cl++) { ctx.fillStyle = SC[cl]; ctx.globalAlpha = rf * (cl <= 1 ? 0.75 : 1); ctx.beginPath();
+      const sz = (cl >= 5 ? 2.4 : cl >= 3 ? 1.8 : cl === 2 ? 1.4 : 1) * (big ? 1.6 : 1);
+      for (let j = s.start[cl]; j < s.start[cl + 1]; j++) { const i = s.order[j];
+        const px = c[0] + (bx + s.lx[i] + s.vx[i] * dt - cam.x) * cam.s, py = c[1] - (by + s.ly[i] + s.vy[i] * dt - cam.y) * cam.s;
+        if (px < -3 || px > W + 3 || py < -3 || py > H + 3) continue; ctx.rect(px - sz / 2, py - sz / 2, sz, sz); }
+      ctx.fill(); }
+  }
+  ctx.globalAlpha = 1; ctx.font = `11px ${tok('--font')}`; ctx.textBaseline = 'middle';
+  // labels for named / favorite stars near the map centre
+  if (cam.s >= 4) for (const [v, e] of S.edits) { const p = parseVbid(v); if (!p || p.path) continue; const s = sector(p.k); if (p.i >= s.n) continue;
+    const wp = starPos(s, p.i); if (Math.hypot(wp[0] - cam.x, wp[1] - cam.y) > S.lod.labels) continue;
+    const [x, y] = toScreen(wp[0], wp[1], c); ctx.fillStyle = e.fav ? tok('--accent-foreground') : tok('--muted-foreground'); ctx.fillText(e.name || catName(p.k, p.i), x + 9, y); }
+  const ring = (wp, r, color, dash) => { const [x, y] = toScreen(wp[0], wp[1], c); ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.setLineDash(dash || []); ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.stroke(); ctx.setLineDash([]); return [x, y]; };
+  const dest = S.cruise ? S.cruise.dest : S.travel.dest;
+  if (dest) { const dp = starPos(sector(dest.k), dest.i), [vx, vy] = toScreen(S.vpos[0], S.vpos[1], c), [dx, dy] = ring(dp, 9, tok('--status-info'), [3, 3]);
+    ctx.strokeStyle = tok('--status-info'); ctx.globalAlpha = 0.6; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(vx, vy); ctx.lineTo(dx, dy); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+  if (S.current) { const [x, y] = ring(starPos(sector(S.current.k), S.current.i), 7, tok('--primary'));
+    if (cam.s < 4) { ctx.fillStyle = tok('--primary'); ctx.fillText('You are here', x + 11, y); } }
+  else { const [x, y] = toScreen(S.vpos[0], S.vpos[1], c); ctx.fillStyle = tok('--primary'); ctx.beginPath(); ctx.moveTo(x, y - 6); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 5, y); ctx.fill(); ctx.fillText('Long Haul I', x + 9, y); }
+  if (S.sel && S.sel.kind === 'star') ring(starPos(sector(S.sel.k), S.sel.i), 11, tok('--foreground'));
+  // HUD text
+  $('#hudScale').textContent = `${view >= 1000 ? nf(view) : view >= 10 ? nf(view, 0) : nf(view, 1)} ly across`;
+  $('#hudCrumb').textContent = view > S.lod.cloud ? 'Galaxy' : cam.s >= 3 ? `${regionName(S.focus)} / ${S.focus}` : regionName(S.focus);
+  $('#zVal').textContent = 'z ' + S.z;
+}
+function frame(now) {
+  if (anim) { const f = REDUCED ? 1 : clamp((now - anim.t0) / anim.dur), e = 1 - Math.pow(1 - f, 3);
+    cam.x = anim.a.x + (anim.b.x - anim.a.x) * e; cam.y = anim.a.y + (anim.b.y - anim.a.y) * e;
+    cam.s = Math.exp(Math.log(anim.a.s) + (Math.log(anim.b.s) - Math.log(anim.a.s)) * e); mapDirty = true; if (f >= 1) anim = null; }
+  if (mapDirty) { mapDirty = false; draw(); updateFocus(); }
+  requestAnimationFrame(frame);
+}
+const SMIN = () => mapW() / 140000, SMAX = () => mapW() / 8;
+function centerOn(wp, s) { anim = { a: { ...cam }, b: { x: wp[0], y: wp[1], s: clamp(s || cam.s, SMIN(), SMAX()) }, t0: performance.now(), dur: 650 }; }
+function zoomToView(v) { centerOn([cam.x, cam.y], mapW() / v); }
+function goSector(k) { const [sx, sy, sz] = parseK(k); S.z = sz; S.focus = k; centerOn([sx * SECTOR + 32, sy * SECTOR + 32], Math.max(cam.s, (mapW() * 0.6) / 100)); }
+let focusTimer = null;
+function updateFocus() {
+  if (cam.s < 3) return;
+  const k = `${Math.floor(cam.x / SECTOR)}.${Math.floor(cam.y / SECTOR)}.${S.z}`;
+  if (k === S.focus) { const gc = $('#gCrumbs'); if (gc && !anim) { const h = crumbs(); if (gc._h !== h) { gc._h = h; gc.innerHTML = h; } } return; }
+  S.focus = k; clearTimeout(focusTimer);
+  focusTimer = setTimeout(() => { if (S.tab !== 'galaxy') return;
+    if (document.activeElement && document.activeElement.id === 'gSearch') { const t = $('#gTitle'); if (t) t.textContent = 'Sector ' + k; refreshGalaxyList(true); }
+    else { if (S.sel && S.sel.kind === 'star' && S.sel.k !== k) S.sel = null; render(); } }, 250);
+}
+// pointer: drag to pan, wheel to zoom, click to pick
+let ptr = null;
+cv.addEventListener('pointerdown', e => { ptr = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => { if (!ptr) return; const dx = e.clientX - ptr.x, dy = e.clientY - ptr.y;
+  if (!ptr.moved && Math.hypot(dx, dy) > 4) { ptr.moved = true; cv.classList.add('dragging'); anim = null; }
+  if (ptr.moved) { cam.x = ptr.cx - dx / cam.s; cam.y = ptr.cy + dy / cam.s; mapDirty = true; } });
+cv.addEventListener('pointerup', e => { const p = ptr; ptr = null; cv.classList.remove('dragging'); if (!p || p.moved) return;
+  const r = cv.getBoundingClientRect(); pick(e.clientX - r.left, e.clientY - r.top); });
+cv.addEventListener('wheel', e => { e.preventDefault(); anim = null; const r = cv.getBoundingClientRect(), c = screenCenter();
+  const px = e.clientX - r.left, py = e.clientY - r.top, before = toWorld(px, py, c);
+  cam.s = clamp(cam.s * Math.pow(1.0015, -e.deltaY), SMIN(), SMAX()); const after = toWorld(px, py, c);
+  cam.x += before[0] - after[0]; cam.y += before[1] - after[1]; mapDirty = true; }, { passive: false });
+function pick(px, py) {
+  const c = screenCenter(), view = mapW() / cam.s, wp = toWorld(px, py, c);
+  let best = null, bd = 9;
+  for (const [k, rf] of drawnSectors) { if (rf < 0.4) continue; const s = sector(k);
+    for (let i = 0; i < s.n; i++) { const p = starPos(s, i), [x, y] = toScreen(p[0], p[1], c), d = Math.hypot(x - px, y - py);
+      if (d < bd) { bd = d; best = [k, i]; } } }
+  if (best) { const [k, i] = best; if (S.focus !== k) { S.focus = k; delete scrollMemo['galaxy:' + k]; } selectStar(k, i); return; }
+  if (view < 3600 && view <= S.lod.cloud * 1.1) { const sx = Math.floor(wp[0] / SECTOR), sy = Math.floor(wp[1] / SECTOR);
+    if (expected(sx, sy, S.z) > 0) { S.focus = `${sx}.${sy}.${S.z}`; centerOn([sx * SECTOR + 32, sy * SECTOR + 32], (mapW() * 0.6) / 100); return; } }
+  let bb = null, bdist = 1e18; for (const b of blobs) { const d = Math.hypot(b.x - wp[0], b.y - wp[1]); if (d < b.r * 0.6 && d < bdist) { bdist = d; bb = b; } }
+  if (bb) centerOn([wp[0] * 0.5 + bb.x * 0.5, wp[1] * 0.5 + bb.y * 0.5], mapW() / 1200);
+}
+$('#zoomIn').addEventListener('click', () => centerOn([cam.x, cam.y], cam.s * 2));
+$('#zoomOut').addEventListener('click', () => centerOn([cam.x, cam.y], cam.s / 2));
+$('#hudHere').addEventListener('click', () => { if (S.current) { goSector(S.current.k); centerOn(starPos(sector(S.current.k), S.current.i), (mapW() * 0.6) / 110); } else centerOn(S.vpos, (mapW() * 0.6) / 110); });
+$('#zDown').addEventListener('click', () => { S.z--; mapDirty = true; });
+$('#zUp').addEventListener('click', () => { S.z++; mapDirty = true; });
+$('#legend').innerHTML = CLS.map((c, i) => `<span><span class="dot" style="--c:${SC[i]}"></span>${c}</span>`).join('');
+new ResizeObserver(() => { mapDirty = true; activeList && activeList.resize(); panel.classList.toggle('wide', wantsWide()); }).observe($('#scene'));
+let wasNarrow = isNarrow();
+addEventListener('resize', () => { const n = isNarrow(); if (n !== wasNarrow) { wasNarrow = n; render(); } });
+
+// ---------------------------------------------------------------- boot: a realistic working state
+const lp = starPos(sector('12.-3.0'), 17);
+cam.x = lp[0]; cam.y = lp[1]; cam.s = Math.max((mapW() * 0.6) / 110, 5.5);
+renderWarp(); setOpen(true); render(); startTick();
+requestAnimationFrame(frame);
+setTimeout(() => toast('Galaxy ready', 'Seed 9E3779B97F4A7C15. Sector 12.-3.0 has ' + nf(sector('12.-3.0').n) + ' stars.'), 400);
+})();
+</script>
