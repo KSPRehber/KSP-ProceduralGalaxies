@@ -10,3 +10,5 @@ GameData/**/Plugins/*.dll
 # Local developer settings, holds KSPBT_GameRoot (your KSP install path).
 *.csproj.user
 TestResults/
+# Per-player settings written by the plugin at runtime.
+GameData/ProceduralGalaxies/PluginData/

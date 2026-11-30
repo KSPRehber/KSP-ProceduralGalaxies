@@ -1,0 +1,217 @@
+using System.Collections.Generic;
+using ProceduralGalaxies.Core.Browse;
+using ProceduralGalaxies.Core.Delta;
+using ProceduralGalaxies.Core.Generation;
+using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Systems;
+
+namespace ProceduralGalaxies.UI
+{
+    /// <summary>
+    /// What the browse panels share about the save's galaxy: the generators for its seed and density, a
+    /// worker-readable copy of the delta layer, the origin distances are measured from, and a small cache of
+    /// generated sectors. One per (seed, density); rebound to each scene's <see cref="GalaxyScenario"/>.
+    ///
+    /// Threading: everything here is touched on the main thread except <see cref="Sector"/> and the immutable
+    /// members a worker is handed (<see cref="Stars"/>, <see cref="Systems"/>, <see cref="Regions"/>,
+    /// <see cref="Mapper"/>, <see cref="Parameters"/>, <see cref="Model"/> and the <see cref="Edits"/> /
+    /// <see cref="Origin"/> objects captured at request time). Those are pure Core types, safe on any thread.
+    /// The live <see cref="DeltaLayer"/> is main-thread only and never leaves this class except for EditActions,
+    /// which the panels call from button handlers (main thread).
+    ///
+    /// Not in the requested file list: added under UI/ because three panels and the detail pane need the same
+    /// generator/edits/origin plumbing, and duplicating it three times would let them drift.
+    /// </summary>
+    internal sealed class GalaxyContext
+    {
+        /// <summary>The single muted line every panel shows when the save has no galaxy (ui-design §6).</summary>
+        public const string NoGalaxyText = "This save has no galaxy yet. Visit the Space Center to create it.";
+
+        /// <summary>
+        /// Where distances are measured from when no system is materialized. There is no mapping from the stock
+        /// home system to a generated star yet, so the centre of this sector (about 27 000 ly out in the disc,
+        /// the same area TestSystems scans) stands in for "home" and is labelled as such in the UI.
+        /// </summary>
+        public static readonly SectorCoord FallbackSector = new SectorCoord(420, 0, 0);
+
+        private const int SectorCacheSize = 6;
+
+        private static GalaxyContext current;
+
+        private DeltaLayer layer;
+        private bool editsDirty = true;
+        private Vbid originStar;
+        private string originCatalogName = "";
+        private bool originBuilt;
+
+        // Sector cache: read and written by workers, hence the lock.
+        private readonly object cacheGate = new object();
+        private readonly Dictionary<SectorCoord, SectorStars> cache = new Dictionary<SectorCoord, SectorStars>();
+        private readonly LinkedList<SectorCoord> lru = new LinkedList<SectorCoord>();
+
+        private GalaxyContext(ulong seed, int densityPerMille)
+        {
+            Seed = seed;
+            DensityPerMille = densityPerMille;
+            Parameters = new GalaxyParameters(densityPerMille: densityPerMille);
+            Stars = new SectorGenerator(seed, Parameters);
+            Systems = new SystemGenerator(Parameters);
+            Regions = new RegionMap(seed, Parameters);
+            Mapper = new KspMapper(ScaleProfile.Stock, PoolLimits.Default);
+        }
+
+        public ulong Seed { get; }
+        public int DensityPerMille { get; }
+        public GalaxyParameters Parameters { get; }
+        public SectorGenerator Stars { get; }
+        public SystemGenerator Systems { get; }
+        public RegionMap Regions { get; }
+        public KspMapper Mapper { get; }
+        public GalacticOrbitModel Model => GalacticOrbitModel.Default;
+
+        /// <summary>The scenario's live layer, for EditActions. Main thread only.</summary>
+        public DeltaLayer Layer => layer;
+
+        /// <summary>Immutable copy of the layer, safe to hand to a worker. Re-captured after every change.</summary>
+        public BrowseEdits Edits { get; private set; } = BrowseEdits.Empty;
+
+        /// <summary>Bumped on every re-capture of <see cref="Edits"/>; panels compare it to know when to rebuild.</summary>
+        public int EditsRevision { get; private set; }
+
+        public BrowseOrigin Origin { get; private set; }
+
+        /// <summary>Bumped whenever <see cref="Origin"/> changes (a swap materialized another system).</summary>
+        public int OriginRevision { get; private set; }
+
+        /// <summary>"Distances from Hjalmar's Star" or "Distances from the centre of sector 420.0.0".</summary>
+        public string OriginLabel { get; private set; } = "";
+
+        /// <summary>The current system's star, or null between systems / before the first swap.</summary>
+        public Vbid CurrentSystem => originStar;
+
+        /// <summary>The sector the origin is in: the current system's, otherwise <see cref="FallbackSector"/>.</summary>
+        public SectorCoord HomeSector { get; private set; } = FallbackSector;
+
+        /// <summary>
+        /// The context for the loaded save, or null when it has no galaxy yet. Main thread; cheap enough to call
+        /// every frame (a few reference comparisons unless something changed).
+        /// </summary>
+        public static GalaxyContext Get()
+        {
+            var sc = GalaxyScenario.Instance;
+            if (sc == null || !sc.IsInitialized) return null;
+
+            if (current == null || current.Seed != sc.Seed || current.DensityPerMille != sc.DensityPerMille)
+            {
+                current?.Unbind();
+                current = new GalaxyContext(sc.Seed, sc.DensityPerMille);
+            }
+            current.Bind(sc);
+            return current;
+        }
+
+        /// <summary>Universal time for live values. Main thread.</summary>
+        public static double Ut =>
+            Planetarium.fetch != null ? Planetarium.GetUniversalTime() : (HighLogic.CurrentGame?.UniversalTime ?? 0.0);
+
+        /// <summary>The one muted line of the no-galaxy state.</summary>
+        public static void BuildNoGalaxy(El host) => UIF.Muted(host, NoGalaxyText, Theme.FontSm).Body();
+
+        /// <summary>Region name at a sector's centre ("Kerdun Arm, outer reach"). Pure, cheap; main thread is fine.</summary>
+        public string RegionName(SectorCoord sector) => Regions.Classify(sector).FullName;
+
+        /// <summary>
+        /// The generated stars of a sector, from the cache or generated now. Thread-safe: call it on a worker
+        /// (a core sector is ~20 000 stars and takes tens of milliseconds).
+        /// </summary>
+        public SectorStars Sector(SectorCoord sector)
+        {
+            lock (cacheGate)
+            {
+                if (cache.TryGetValue(sector, out var hit))
+                {
+                    lru.Remove(sector);
+                    lru.AddFirst(sector);
+                    return hit;
+                }
+            }
+
+            // Outside the lock: two workers asking for the same new sector both generate it, which is wasted
+            // work but correct (the result is deterministic), and nobody waits behind a 50 ms generation.
+            var stars = SectorStars.Generate(Stars, sector, Regions);
+
+            lock (cacheGate)
+            {
+                if (!cache.ContainsKey(sector))
+                {
+                    cache[sector] = stars;
+                    lru.AddFirst(sector);
+                    while (lru.Count > SectorCacheSize)
+                    {
+                        cache.Remove(lru.Last.Value);
+                        lru.RemoveLast();
+                    }
+                }
+            }
+            return stars;
+        }
+
+        private void Bind(GalaxyScenario sc)
+        {
+            if (!ReferenceEquals(layer, sc.Edits))
+            {
+                if (layer != null) layer.Changed -= OnLayerChanged;
+                layer = sc.Edits;
+                layer.Changed += OnLayerChanged;
+                editsDirty = true;
+            }
+
+            if (editsDirty)
+            {
+                editsDirty = false;
+                Edits = BrowseEdits.Capture(layer);
+                EditsRevision++;
+                // The current star may just have been renamed.
+                if (originStar != null) OriginLabel = "Distances from " + Edits.DisplayName(originStar, originCatalogName);
+            }
+
+            Vbid cs = sc.CurrentSystem;
+            if (!originBuilt || !Equals(cs, originStar)) BuildOrigin(cs);
+        }
+
+        private void Unbind()
+        {
+            if (layer != null) layer.Changed -= OnLayerChanged;
+            layer = null;
+        }
+
+        // DeltaLayer raises this from Rename/SetFavorite, which only ever run on the main thread.
+        private void OnLayerChanged(Vbid id) => editsDirty = true;
+
+        private void BuildOrigin(Vbid cs)
+        {
+            originBuilt = true;
+            OriginRevision++;
+
+            if (cs != null && cs.Seed == Seed && cs.Depth == 0 && cs.StarIndex < Stars.StarCount(cs.Sector))
+            {
+                StarRecord star = Stars.GenerateStar(cs.Sector, cs.StarIndex);
+                originStar = cs;
+                originCatalogName = star.CatalogName;
+                Origin = BrowseOrigin.AtStar(star, Parameters);
+                HomeSector = cs.Sector;
+                OriginLabel = "Distances from " + Edits.DisplayName(cs, star.CatalogName);
+                return;
+            }
+
+            // No home-star mapping exists yet: until a system is materialized there is no generated star the
+            // player is "at", so distances are measured from the centre of FallbackSector, co-moving with
+            // galactic rotation the way a home star would. The label says so rather than pretending.
+            originStar = null;
+            Origin = BrowseOrigin.CoMoving(GalaxyPosition.CentreOf(FallbackSector, Parameters), Parameters);
+            HomeSector = FallbackSector;
+            OriginLabel = "Distances from the centre of sector " + FallbackSector;
+        }
+    }
+}
