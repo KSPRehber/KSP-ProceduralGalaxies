@@ -14,11 +14,13 @@ namespace ProceduralGalaxies.Core.Generation
     {
         private readonly ulong _seed;
         private readonly GalaxyParameters _p;
+        private readonly SpiralArms _arms;
 
         public SectorGenerator(ulong seed, GalaxyParameters parameters)
         {
             _seed = seed;
             _p = parameters ?? throw new ArgumentNullException(nameof(parameters));
+            _arms = new SpiralArms(parameters);
         }
 
         public ulong Seed => _seed;
@@ -52,6 +54,9 @@ namespace ProceduralGalaxies.Core.Generation
             // because micro <= 4e12 and a Q20 factor <= 2^20.
             micro = (micro * (radialQ30 >> 10)) >> 20;
             micro = (micro * (verticalQ30 >> 10)) >> 20;
+            // Spiral arms: deterministic DetMath factor, quantised to Q16 before it touches the integer count.
+            long armQ16 = (long)DetMath.Floor(_arms.DensityFactor(cx, cy) * 65536 + 0.5);
+            micro = (micro * armQ16) >> 16;
             return (micro << 16) / 1_000_000;
         }
 

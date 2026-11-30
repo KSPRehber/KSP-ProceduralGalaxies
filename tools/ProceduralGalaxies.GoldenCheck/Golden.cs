@@ -29,6 +29,11 @@ namespace ProceduralGalaxies.GoldenCheck
         public static IEnumerable<string> Lines()
         {
             yield return "# generatorVersion " + GeneratorVersion.Current.ToString(CultureInfo.InvariantCulture);
+            foreach (string text in new[] { "Kerbal", "Jebediah's Galaxy", "42" })
+            {
+                GalaxySeed.TryParse(text, out ulong textSeed);
+                yield return "# text seed \"" + text + "\" = " + GalaxySeed.Format(textSeed);
+            }
             yield return "# seed sector starCount digest";
             foreach (ulong seed in Seeds)
             {
@@ -94,6 +99,25 @@ namespace ProceduralGalaxies.GoldenCheck
             return h;
         }
 
-        public static string Render() => string.Join("\n", Lines()) + "\n" + string.Join("\n", SystemLines()) + "\n";
+        public static IEnumerable<string> RegionLines()
+        {
+            yield return "# seed sector region";
+            foreach (ulong seed in Seeds)
+            {
+                var map = new RegionMap(seed, GalaxyParameters.Default);
+                for (int i = 0; i < 24; i++)
+                {
+                    // A spiral walk through the disc, plus the fixed golden sectors.
+                    long r = 40 + i * 30;
+                    var s = new SectorCoord(r * ((i % 4) - 1) / 2, r * (((i + 1) % 4) - 1) / 2, i % 7 == 0 ? 50 : 0);
+                    yield return seed.ToString("X16", CultureInfo.InvariantCulture) + " " + s + " " + map.Classify(s).FullName;
+                }
+                foreach (SectorCoord s in Sectors)
+                    yield return seed.ToString("X16", CultureInfo.InvariantCulture) + " " + s + " " + map.Classify(s).FullName;
+            }
+        }
+
+        public static string Render() =>
+            string.Join("\n", Lines()) + "\n" + string.Join("\n", SystemLines()) + "\n" + string.Join("\n", RegionLines()) + "\n";
     }
 }

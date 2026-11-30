@@ -15,6 +15,10 @@ namespace ProceduralGalaxies.Core.Systems
         private static readonly string[] Middles = { "l", "r", "n", "m", "v", "k", "d", "s", "th", "rr", "ll", "nd" };
         private static readonly string[] Endings = { "bin", "ol", "mo", "dun", "las", "ve", "ius", "ar", "on", "ex", "ra", "is", "oth", "un" };
 
+        private static readonly string[] Joiners = { "r", "l", "n", "v", "d" };
+
+        private static bool IsVowel(char c) => "aeiouy".IndexOf(c) >= 0;
+
         private static readonly string[] Roman = { "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII" };
 
         /// <summary>Planet designation letter: index 0 is "b" (the star is "a"), continuing "c", "d"...; past "z" it becomes "b2"...</summary>
@@ -39,7 +43,12 @@ namespace ProceduralGalaxies.Core.Systems
                 sb.Append(Middles[draw.Int(0, Middles.Length - 1)]);
                 sb.Append(Nuclei[draw.Int(0, Nuclei.Length - 1)]);
             }
-            sb.Append(Endings[draw.Int(0, Endings.Length - 1)]);
+            string ending = Endings[draw.Int(0, Endings.Length - 1)];
+            // Avoid vowel pile-ups ("Burooon") where a vowel-initial ending meets a vowel: insert a consonant,
+            // chosen from the name's length so no extra draw is needed.
+            if (IsVowel(sb[sb.Length - 1]) && IsVowel(ending[0]))
+                sb.Append(Joiners[sb.Length % Joiners.Length]);
+            sb.Append(ending);
             return sb.ToString();
         }
     }

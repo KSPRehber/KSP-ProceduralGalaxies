@@ -50,3 +50,37 @@ namespace ProceduralGalaxies.Core.Tests
         }
     }
 }
+
+namespace ProceduralGalaxies.Core.Tests
+{
+    public class GalaxySeedTests
+    {
+        [Theory]
+        [InlineData("00000000DEADBEEF", 0xDEADBEEFUL)]
+        [InlineData("0x00000000deadbeef", 0xDEADBEEFUL)]
+        [InlineData("  0123456789ABCDEF ", 0x0123456789ABCDEFUL)]
+        public void HexSeeds_RoundTrip(string text, ulong expected)
+        {
+            Assert.True(GalaxySeed.TryParse(text, out ulong seed));
+            Assert.Equal(expected, seed);
+            Assert.True(GalaxySeed.TryParse(GalaxySeed.Format(seed), out ulong again));
+            Assert.Equal(seed, again);
+        }
+
+        [Fact]
+        public void TextSeeds_AreStableAndCaseInsensitive()
+        {
+            Assert.True(GalaxySeed.TryParse("Kerbal", out ulong a));
+            Assert.True(GalaxySeed.TryParse("  kerbal ", out ulong b));
+            Assert.True(GalaxySeed.TryParse("Kerbol", out ulong c));
+            Assert.Equal(a, b);
+            Assert.NotEqual(a, c);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        [InlineData("   ")]
+        public void Blank_MeansRandom(string? text) => Assert.False(GalaxySeed.TryParse(text, out _));
+    }
+}

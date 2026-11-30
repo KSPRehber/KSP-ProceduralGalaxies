@@ -134,6 +134,109 @@ namespace ProceduralGalaxies.Core.Determinism
 
         public static double Clamp(double x, double min, double max) => x < min ? min : (x > max ? max : x);
 
+        // ---- Trigonometry ------------------------------------------------------------------------
+        // Cody-Waite split of pi/2 (fdlibm) so range reduction stays exact for |x| up to ~1e5.
+        private const double PioHi = 1.57079632673412561417e+00;
+        private const double PioLo = 6.07710050650619224932e-11;
+
+        /// <summary>Sine. Accurate to ~1e-15 for |x| &lt; 1e5 (generation only needs small angles).</summary>
+        public static double Sin(double x) => SinCos(x, false);
+
+        /// <summary>Cosine. Accurate to ~1e-15 for |x| &lt; 1e5.</summary>
+        public static double Cos(double x) => SinCos(x, true);
+
+        private static double SinCos(double x, bool cosine)
+        {
+            if (double.IsNaN(x) || double.IsInfinity(x)) return double.NaN;
+            double kd = Floor(x / (Pi / 2) + 0.5);
+            double r = (x - kd * PioHi) - kd * PioLo; // |r| <= pi/4
+            long quadrant = (long)kd + (cosine ? 1 : 0);
+            int q = (int)(((quadrant % 4) + 4) % 4);
+            double r2 = r * r;
+            switch (q)
+            {
+                case 0: return SinPoly(r, r2);
+                case 1: return CosPoly(r2);
+                case 2: return -SinPoly(r, r2);
+                default: return -CosPoly(r2);
+            }
+        }
+
+        private static double SinPoly(double r, double r2)
+        {
+            // Taylor to r^19; error < 1e-17 on |r| <= pi/4.
+            double p = -1.0 / 121645100408832000.0;   // -1/19!
+            p = p * r2 + 1.0 / 355687428096000.0;     // 1/17!
+            p = p * r2 - 1.0 / 1307674368000.0;
+            p = p * r2 + 1.0 / 6227020800.0;
+            p = p * r2 - 1.0 / 39916800.0;
+            p = p * r2 + 1.0 / 362880.0;
+            p = p * r2 - 1.0 / 5040.0;
+            p = p * r2 + 1.0 / 120.0;
+            p = p * r2 - 1.0 / 6.0;
+            return r + r * r2 * p;
+        }
+
+        private static double CosPoly(double r2)
+        {
+            double p = 1.0 / 6402373705728000.0;      // 1/18!
+            p = p * r2 - 1.0 / 20922789888000.0;      // 1/16!
+            p = p * r2 + 1.0 / 87178291200.0;
+            p = p * r2 - 1.0 / 479001600.0;
+            p = p * r2 + 1.0 / 3628800.0;
+            p = p * r2 - 1.0 / 40320.0;
+            p = p * r2 + 1.0 / 720.0;
+            p = p * r2 - 1.0 / 24.0;
+            p = p * r2 + 0.5;
+            return 1 - r2 * p;
+        }
+
+        /// <summary>Arctangent of y/x in (−π, π], with the usual quadrant rules.</summary>
+        public static double Atan2(double y, double x)
+        {
+            if (double.IsNaN(x) || double.IsNaN(y)) return double.NaN;
+            if (x == 0 && y == 0) return 0;
+            double ax = x < 0 ? -x : x;
+            double ay = y < 0 ? -y : y;
+            double a = ay <= ax ? Atan01(ay / ax) : Pi / 2 - Atan01(ax / ay);
+            if (x < 0) a = Pi - a;
+            return y < 0 ? -a : a;
+        }
+
+        public static double Atan(double x) => Atan2(x, 1);
+
+        /// <summary>atan on [0, 1]: shift by π/8 steps so the series argument stays below tan(π/16).</summary>
+        private static double Atan01(double t)
+        {
+            // atan(t) = c + atan((t - tan c)/(1 + t tan c)) with c in {0, π/8, π/4, 3π/8}.
+            const double Tan8 = 0.41421356237309504880;   // tan(π/8)
+            const double Tan4 = 1.0;
+            const double Tan38 = 2.41421356237309504880;  // tan(3π/8)
+            double c, tc;
+            if (t < 0.19891236737965800691) { c = 0; tc = 0; }                  // tan(π/16)
+            else if (t < 0.66817863791929891999) { c = Pi / 8; tc = Tan8; }      // tan(3π/16)
+            else if (t <= 1.0) { c = Pi / 4; tc = Tan4; }
+            else { c = 3 * Pi / 8; tc = Tan38; }
+            double u = c == 0 ? t : (t - tc) / (1 + t * tc);
+            // Odd series to u^27, |u| <= tan(π/16) ~ 0.199: error < 1e-19.
+            double u2 = u * u;
+            double p = 1.0 / 27;
+            p = -p * u2 + 1.0 / 25;
+            p = -p * u2 + 1.0 / 23;
+            p = -p * u2 + 1.0 / 21;
+            p = -p * u2 + 1.0 / 19;
+            p = -p * u2 + 1.0 / 17;
+            p = -p * u2 + 1.0 / 15;
+            p = -p * u2 + 1.0 / 13;
+            p = -p * u2 + 1.0 / 11;
+            p = -p * u2 + 1.0 / 9;
+            p = -p * u2 + 1.0 / 7;
+            p = -p * u2 + 1.0 / 5;
+            p = -p * u2 + 1.0 / 3;
+            p = -p * u2 + 1.0;
+            return c + u * p;
+        }
+
         private static double ScaleByPowerOfTwo(double value, int k)
         {
             // Apply 2^k in up to three exact steps so intermediate factors stay normal.

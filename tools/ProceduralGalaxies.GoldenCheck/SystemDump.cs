@@ -41,6 +41,23 @@ namespace ProceduralGalaxies.GoldenCheck
             foreach (var m in b.Moons) Body(sb, m, indent + "    ");
         }
 
+        /// <summary>--regions &lt;seed text&gt;: the seed, generated core and arm names, and a ring of sample regions.</summary>
+        public static int Regions(string seedText)
+        {
+            if (!GalaxySeed.TryParse(seedText, out ulong seed)) seed = GalaxySeed.Random();
+            var map = new RegionMap(seed, GalaxyParameters.Default);
+            Console.WriteLine("seed " + GalaxySeed.Format(seed));
+            Console.WriteLine("core: " + map.CoreName + " Core");
+            for (int j = 0; j < GalaxyParameters.Default.ArmCount; j++) Console.WriteLine("arm " + (j + 1) + ": " + map.ArmName(j) + " Arm");
+            for (int deg = 0; deg < 360; deg += 30)
+            {
+                double a = deg * Math.PI / 180;
+                Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "  27000 ly @ {0,3} deg: {1}", deg,
+                    map.Classify(27000 * Math.Cos(a), 27000 * Math.Sin(a), 0).FullName));
+            }
+            return 0;
+        }
+
         public static int Run(string[] args)
         {
             // --system <seed hex> <x.y.z> <first index> [count]
