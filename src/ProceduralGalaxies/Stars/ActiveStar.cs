@@ -81,16 +81,19 @@ namespace ProceduralGalaxies.Stars
         /// KSP-scale luminosity (W) of a pool star from the materialized system's stored spec; NaN when unknown (not a
         /// pool slot, or no system materialized).
         /// </summary>
-        internal static double LuminosityOf(CelestialBody star)
+        internal static double LuminosityOf(CelestialBody star) => SpecOf(star)?.LuminosityW ?? double.NaN;
+
+        /// <summary>The stored star spec of a pool star (null for Kerbol, a non-star, or no materialized system).</summary>
+        internal static Core.Ksp.KspStarSpec SpecOf(CelestialBody star)
         {
-            if (IsKerbol(star)) return double.NaN;
+            if (IsKerbol(star)) return null;
             PoolSlot slot = PoolRegistry.Find(star);
             MaterializedSystem sys = GalaxyScenario.Instance?.Materialized;
-            if (slot == null || sys == null) return double.NaN;
+            if (slot == null || sys == null) return null;
             foreach (SlotAssignment a in sys.Bodies)
                 if (a.Slot == slot.Definition.Slot && a.Spec.Star != null)
-                    return a.Spec.Star.LuminosityW;
-            return double.NaN;
+                    return a.Spec.Star;
+            return null;
         }
 
         /// <summary>Called from the CalculateValues postfix: remembers stock's Kerbol value, then writes the scene star's.</summary>
@@ -135,6 +138,7 @@ namespace ProceduralGalaxies.Stars
             if (Sun.Instance != null) Sun.Instance.sun = star;
             if (SunFlare.Instance != null) SunFlare.Instance.sun = star;
             ApplyLuminosity();
+            StarLight.Apply(star, FlightGlobals.ActiveVessel);
             int retargeted = 0;
             foreach (Vessel v in FlightGlobals.VesselsLoaded)
                 foreach (Part p in v.parts)
