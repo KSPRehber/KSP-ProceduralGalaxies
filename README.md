@@ -2,7 +2,7 @@
 
 A standalone (no Kopernicus) mod for Kerbal Space Program 1.12.5 that generates an entire galaxy from a seed.
 
-**Status:** research phase. Research reports will appear in `docs/research/`.
+**Status:** research complete — start with [`docs/research/00-SUMMARY.md`](docs/research/00-SUMMARY.md). Next milestone: M1 pool spike.
 
 ## Planned concept
 - Galaxy exists as seeded, hierarchical data (galaxy → sectors → star systems → bodies), generated on background threads.
