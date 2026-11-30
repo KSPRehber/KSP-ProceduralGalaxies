@@ -287,6 +287,9 @@ namespace ProceduralGalaxies.Pool
             ResetWarpLimits(b);
             FarColliderGuard.Rebuild();
             slot.CurrentId = spec.Id;
+            // Scaled-space textures follow from the same field, built off the main thread (step 5).
+            if (s.HasPending && s.PendingField != null) ScaledLooks.Request(slot, spec, s.PendingField);
+            else ScaledLooks.Restore(slot);
             s.HasPending = false;
             s.PendingField = null;
             s.PendingScaledVertices = null;
@@ -799,6 +802,7 @@ namespace ProceduralGalaxies.Pool
             b.sphereOfInfluence = 0;
             b.hillSphere = 0;
 
+            ScaledLooks.Restore(slot);
             // Give back the generated scaled mesh (about 2 MB each, research 17 §5): the template's shared mesh returns.
             if (s.GeneratedMesh != null && b.scaledBody != null)
             {

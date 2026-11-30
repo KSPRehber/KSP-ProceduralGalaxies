@@ -52,6 +52,10 @@ namespace ProceduralGalaxies.Dev
             var d = Ok("status");
             d["scene"] = HighLogic.LoadedScene.ToString();
             d["debugFlag"] = DebugFlag.Enabled;
+            d["looks"] = new Dictionary<string, object>
+            {
+                { "texturesApplied", ScaledLooks.TexturesApplied }, { "uploadMs", ScaledLooks.UploadMs }, { "lastWorkerMs", ScaledLooks.LastWorkerMs },
+            };
             d["poolReady"] = PoolRegistry.IsReady;
             d["reskinnerSet"] = SwapTransaction.Reskinner != null;
             d["stockBodyCount"] = PoolInjector.StockBodyCount;
@@ -282,6 +286,9 @@ namespace ProceduralGalaxies.Dev
                 d["afgExpectedOuter"] = b.Radius * b.afg.scaleToApply / 6000.0;
             }
             d["children"] = b.orbitingBodies != null ? b.orbitingBodies.Count : -1;
+            Renderer sr = b.scaledBody != null ? b.scaledBody.GetComponent<Renderer>() : null;
+            if (sr != null && sr.sharedMaterial != null && sr.sharedMaterial.HasProperty("_MainTex"))
+                d["scaledMainTex"] = sr.sharedMaterial.GetTexture("_MainTex")?.name;
             d["referenceBody"] = b.referenceBody != null ? b.referenceBody.bodyName : null;
             d["sma"] = b.orbit != null ? (object)b.orbit.semiMajorAxis : null;
             // Scaled-space position magnitude (scaled units, 1/6000 of metres): large values mean float steps of
