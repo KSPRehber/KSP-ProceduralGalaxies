@@ -27,7 +27,7 @@ namespace ProceduralGalaxies
         /// <summary>Star density, per mille of realistic (1000 = 100 %). Locked with the seed.</summary>
         public int DensityPerMille { get; private set; } = 1000;
         public int SaveGeneratorVersion { get; private set; } = GeneratorVersion.Current;
-        public int SavePoolVersion { get; private set; } = PoolLayout.Version;
+        public int SavePoolVersion { get; private set; } = Pool.PoolLayout.Version;
         public DeltaLayer Edits { get; } = new DeltaLayer();
 
         public static event System.Action<GalaxyScenario> GalaxyCreated;
@@ -46,7 +46,7 @@ namespace ProceduralGalaxies
             Seed = seed;
             DensityPerMille = Mathf.Clamp(densityPerMille, 100, 1000);
             SaveGeneratorVersion = GeneratorVersion.Current;
-            SavePoolVersion = PoolLayout.Version;
+            SavePoolVersion = Pool.PoolLayout.Version;
             IsInitialized = true;
             Log.Info("Galaxy created: seed " + GalaxySeed.Format(Seed) + ", density " + DensityPerMille / 10 + " %");
             GalaxyCreated?.Invoke(this);
@@ -81,11 +81,11 @@ namespace ProceduralGalaxies
             }
 
             SaveGeneratorVersion = ReadInt(node, "generatorVersion", GeneratorVersion.Current);
-            SavePoolVersion = ReadInt(node, "poolVersion", PoolLayout.Version);
+            SavePoolVersion = ReadInt(node, "poolVersion", Pool.PoolLayout.Version);
             if (SaveGeneratorVersion != GeneratorVersion.Current)
                 Log.Warn("Save was made with generatorVersion " + SaveGeneratorVersion + ", running " + GeneratorVersion.Current);
-            if (SavePoolVersion != PoolLayout.Version)
-                Log.Error("Save was made with poolVersion " + SavePoolVersion + ", running " + PoolLayout.Version +
+            if (SavePoolVersion != Pool.PoolLayout.Version)
+                Log.Error("Save was made with poolVersion " + SavePoolVersion + ", running " + Pool.PoolLayout.Version +
                           ". Vessel body references may be wrong.");
 
             var entries = new List<KeyValuePair<string, BodyEdit>>();

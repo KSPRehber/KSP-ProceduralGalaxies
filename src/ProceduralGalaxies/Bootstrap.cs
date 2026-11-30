@@ -18,7 +18,7 @@ namespace ProceduralGalaxies
         {
             Log.Info("v" + Assembly.GetExecutingAssembly().GetName().Version +
                      ", generatorVersion " + GeneratorVersion.Current +
-                     ", poolVersion " + PoolLayout.Version);
+                     ", poolVersion " + Pool.PoolLayout.Version);
 
             Conflicts = Compatibility.FindConflicts();
             foreach (string c in Conflicts) Log.Error("Incompatible mod installed. " + c);
