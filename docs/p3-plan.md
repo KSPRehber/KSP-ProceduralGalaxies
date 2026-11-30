@@ -1,6 +1,6 @@
 # P3 plan: any generated system on a full pool
 
-> **Status (2026-11-30): steps 0–4 done.** Research: 15 (terrain), 16 (templates and scaled looks), 17 (pool size).
+> **Status (2026-11-30): steps 0–5 done.** Research: 15 (terrain), 16 (templates and scaled looks), 17 (pool size).
 
 P3 (00-SUMMARY §8): any star the player picks materializes on the pool. Its planets and moons get terrain, scaled-space
 looks, atmospheres and biomes generated from the seed, and everything stays valid for KSP.
@@ -424,6 +424,35 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
   - a screenshot per kind, for the owner's review of looks;
   - main-thread time per texture;
   - memory per body.
+
+**Done (2026-11-30).**
+- **Core:**
+  - `Imaging/Dxt`: our own BC1/BC3 encoder with full mip chains in Unity's raw layout.
+  - `Surface/SurfaceTextures`: colour and gloss, and the normal map packed (255, y, y, x); water by depth on ocean
+    worlds.
+  - `Surface/GiantLook`: a one-channel band pattern and three colour ramps.
+  - Under Mono: 2048×1024 surface maps in 0.34 s, 1024×512 in 0.08 s, bands in 0.11 s (rows in parallel).
+- **Plugin (`Pool/ScaledLooks`):**
+  - A system appears at once; each body's textures are built on a worker and swapped into `renderer.material` when
+    ready.
+  - Airless bodies lose the rim; bodies with air get a rim ramp in their sky colour.
+  - Giants get the pattern and ramps on the gas giant shader, or baked bands at graphics quality 0.
+  - Stars are recoloured from their blackbody colour (surface and coronas).
+  - Park restores the template's values and frees our textures.
+- **In game** (the 19-body test system):
+  - Every texture was in place within about 1 s of the system appearing.
+  - Main-thread upload: 9.7 ms in total for 18 bodies.
+  - The ocean world shows blue seas, continents and polar ice. The rocky world, the icy and the grey moons show their
+    own maps. The three giants are banded (two pale gold, one cyan). The 2 952 K star is orange.
+- **Memory:** 5.3 MiB per body with 2048-wide maps (radius ≥ 450 km), 1.3 MiB at 1024, about 1.4 MiB per giant. The
+  test system holds about 28 MiB of generated textures.
+- **Not checked yet:**
+  - the graphics-quality-0 path for giants;
+  - which way `_MovementTexture` runs (Jool's band speeds are kept);
+  - the `_rimColorRamp` v axis (the ramp does not vary with v);
+  - the hot Jupiter emissive multiplier;
+  - lava and rocky-with-air looks in game.
+- **Taste, for the owner:** band contrast (subtle now), star colour strength, water colours, normal-map strength.
 
 ### Step 6: biomes (may slip to P4)
 - `PGBiomeMap : CBAttributeMapSO`:
