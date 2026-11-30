@@ -53,13 +53,31 @@ namespace ProceduralGalaxies.PhysicsFixes
             if (vessel == null) return false;
             OrbitDriver od = vessel.orbitDriver;
             if (od == null || od.referenceBody == null || od.driverTransform == null) return false;
-            // Verified in M1: od.pos is current at FlightDriver.Start for orbiting and landed focus vessels; after the
-            // correction they sat 0-5 m from the world origin. The plausibility check in SetOffsetToFocusVessel still
-            // falls back to stock if it is wildly off.
+            // od.pos is current for orbiting vessels and right after OrbitDriver.updateFromParameters (PostOrbitSet). It is
+            // stale for landed vessels at FlightDriver.Start (600 km off for a rover on Kerbin's runway in M1); use
+            // TryGetSurfaceWorldPosition for those.
             Vector3d comOffset = (QuaternionD)od.driverTransform.rotation * (Vector3d)vessel.localCoM;
             position = od.referenceBody.position + od.pos - comOffset;
             return IsFinite(position);
         }
+
+        /// <summary>
+        /// World position of a landed, splashed or pre-launch vessel from its saved latitude, longitude and altitude on its
+        /// body, in double precision. Landed vessels ride the rotating body, so their orbit position is stale at load.
+        /// </summary>
+        public static bool TryGetSurfaceWorldPosition(ProtoVessel pv, out Vector3d position)
+        {
+            position = Vector3d.zero;
+            if (pv == null || !IsOnSurface(pv.situation)) return false;
+            int index = pv.orbitSnapShot != null ? pv.orbitSnapShot.ReferenceBodyIndex : -1;
+            List<CelestialBody> bodies = FlightGlobals.Bodies;
+            if (bodies == null || index < 0 || index >= bodies.Count || bodies[index] == null) return false;
+            position = bodies[index].GetWorldSurfacePosition(pv.latitude, pv.longitude, pv.altitude);
+            return IsFinite(position);
+        }
+
+        internal static bool IsOnSurface(Vessel.Situations s) =>
+            s == Vessel.Situations.LANDED || s == Vessel.Situations.SPLASHED || s == Vessel.Situations.PRELAUNCH;
 
         /// <summary>Replacement for the SetOffset call in PSystemSetup.Set*. Signature must stay (Vector3d).</summary>
         internal static void SetOffsetToKsc(Vector3d stockPosition)
@@ -81,7 +99,7 @@ namespace ProceduralGalaxies.PhysicsFixes
                 Log.Warn("PreciseFloatingOrigin: KSC position failed, using stock value: " + e.Message);
                 target = stockPosition;
             }
-            FloatingOrigin.SetOffset(target);
+            SetOffsetAndResetTerrainShader(target);
         }
 
         /// <summary>Replacement for the SetOffset call(s) in FlightDriver.Start. Signature must stay (Vector3d).</summary>
@@ -93,8 +111,12 @@ namespace ProceduralGalaxies.PhysicsFixes
                 // FocusVesselAfterLoad indexes the save's protoVessels, not FlightGlobals.Vessels (their orders can differ).
                 int index = FlightDriver.FocusVesselAfterLoad;
                 List<ProtoVessel> protos = HighLogic.CurrentGame?.flightState?.protoVessels;
-                Vessel focus = protos != null && index >= 0 && index < protos.Count ? protos[index]?.vesselRef : null;
-                if (PhysicsSettings.PreciseFloatingOrigin && focus != null && TryGetVesselWorldPosition(focus, out Vector3d precise))
+                ProtoVessel proto = protos != null && index >= 0 && index < protos.Count ? protos[index] : null;
+                Vessel focus = proto?.vesselRef;
+                Vector3d precise = Vector3d.zero;
+                bool havePrecise = PhysicsSettings.PreciseFloatingOrigin && focus != null &&
+                                   (TryGetSurfaceWorldPosition(proto, out precise) || TryGetVesselWorldPosition(focus, out precise));
+                if (havePrecise)
                 {
                     // Stock's float error is a few ULPs of |stockPosition|; anything far beyond that means we picked the
                     // wrong vessel (e.g. a new-launch path with a stale FocusVesselAfterLoad), so keep stock.
@@ -122,7 +144,7 @@ namespace ProceduralGalaxies.PhysicsFixes
                 Log.Warn("PreciseFloatingOrigin: vessel position failed, using stock value: " + e.Message);
                 target = stockPosition;
             }
-            FloatingOrigin.SetOffset(target);
+            SetOffsetAndResetTerrainShader(target);
         }
 
         /// <summary>
@@ -162,8 +184,33 @@ namespace ProceduralGalaxies.PhysicsFixes
                 Log.Warn("PreciseFloatingOrigin: active-vessel position failed, using stock value: " + e.Message);
                 target = stockPosition;
             }
-            FloatingOrigin.SetOffset(target);
+            SetOffsetAndResetTerrainShader(target);
         }
+
+        /// <summary>
+        /// FloatingOrigin.SetOffset adds every shift to FloatingOrigin.TerrainShaderOffset, which the terrain shader reads
+        /// as a float (_floatingOriginOffset) for its texture coordinates. Stock zeroes it only on level load, camera
+        /// change and map exit. After a jump of hundreds of km near the ProxyStar (flight start or a teleport after the
+        /// level reset), it stayed huge and the terrain texture smeared into radial streaks until the player toggled map
+        /// view (seen in M1). Big jumps reset it as map exit does; normal small shifts keep accumulating so the texture
+        /// stays continuous.
+        /// </summary>
+        private static void SetOffsetAndResetTerrainShader(Vector3d target)
+        {
+            FloatingOrigin.SetOffset(target);
+            if (target.magnitude <= TerrainShaderResetShiftM) return;
+            try
+            {
+                FloatingOrigin.ResetTerrainShaderOffset();
+            }
+            catch (Exception e)
+            {
+                Log.Warn("PreciseFloatingOrigin: terrain shader offset reset failed: " + e.Message);
+            }
+        }
+
+        /// <summary>Origin shifts above this (m) reset the terrain shader offset; stock's own shifts are 0.5-6 km.</summary>
+        internal const double TerrainShaderResetShiftM = 1e5;
 
         internal static bool IsFinite(Vector3d v) =>
             !double.IsNaN(v.x) && !double.IsNaN(v.y) && !double.IsNaN(v.z) &&
