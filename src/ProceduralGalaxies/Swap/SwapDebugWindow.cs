@@ -85,6 +85,8 @@ namespace ProceduralGalaxies.Swap
                 GUI.enabled = planet?.Body != null && !planet.IsParked && FlightGlobals.ActiveVessel != null;
                 if (GUILayout.Button("Put active vessel in orbit of the planet slot"))
                     Guard(() => status = PutInSlotOrbit(planet));
+                if (GUILayout.Button("Land active vessel on the planet slot"))
+                    Guard(() => status = LandOnSlot(planet, 0, 0, 10));
                 GUI.enabled = true;
             }
             else if (HighLogic.LoadedScene == GameScenes.TRACKSTATION && sc != null)
@@ -150,6 +152,19 @@ namespace ProceduralGalaxies.Swap
             if (sma >= body.sphereOfInfluence) return "Planet slot SOI is too small for a test orbit.";
             FlightGlobals.fetch.SetShipOrbit(body.flightGlobalsIndex, 0, sma, 0, 0, 0, 0, 0);
             return "Set orbit: " + (sma - body.Radius) / 1000 + " km above " + body.bodyName;
+        }
+
+        /// <summary>
+        /// Test helper for M1 steps 4 and 7: puts the active vessel <paramref name="height"/> m above the terrain at
+        /// <paramref name="lat"/>/<paramref name="lon"/> on the slot and eases it down, using the same stock call as the
+        /// Alt+F12 cheat menu's Set Position (upright, never under water).
+        /// M1-VERIFY: SetVesselPosition with easeToSurface behaves as in the cheat menu for a re-skinned pool body.
+        /// </summary>
+        internal static string LandOnSlot(Pool.PoolSlot slot, double lat, double lon, double height)
+        {
+            CelestialBody body = slot.Body;
+            FlightGlobals.fetch.SetVesselPosition(body.flightGlobalsIndex, lat, lon, height, 0, 0, true, true);
+            return "Set position: " + height + " m above the terrain at " + lat + ", " + lon + " on " + body.bodyName + ", easing down";
         }
 
         private static string SlotMapText(GalaxyScenario sc)

@@ -32,6 +32,7 @@ namespace ProceduralGalaxies.Dev
                 case "POST /park": return InTrackStation(() => "Parked " + VesselParking.ParkPoolVessels(GalaxyScenario.Instance));
                 case "POST /restore": return Restore();
                 case "POST /orbit-planet-slot": return OrbitPlanetSlot();
+                case "POST /land-on-planet-slot": return LandOnPlanetSlot(body);
                 case "POST /swap": return StartSwap(body);
                 case "POST /gc": return CollectGarbage();
                 default: return null;
@@ -149,6 +150,15 @@ namespace ProceduralGalaxies.Dev
             d["mapTarget"] = cam != null && b.MapObject != null && cam.targets.Contains(b.MapObject);
             d["orbitDraw"] = b.orbitDriver != null && b.orbitDriver.Renderer != null ? b.orbitDriver.Renderer.drawMode.ToString() : null;
             d["pqsEnabled"] = b.pqsController != null ? (object)b.pqsController.enabled : null;
+            if (b.pqsController != null)
+                d["pqs"] = new Dictionary<string, object>
+                {
+                    { "started", b.pqsController.isStarted },
+                    { "alive", b.pqsController.isAlive },
+                    { "active", b.pqsController.isActive },
+                    { "quads", b.pqsController.quads != null },
+                    { "inPqsArray", BodyReskinner.InPqsArray(b.pqsController) },
+                };
             d["scaledActive"] = b.scaledBody != null ? (object)b.scaledBody.activeSelf : null;
             return d;
         }
@@ -174,6 +184,10 @@ namespace ProceduralGalaxies.Dev
                 { "ecc", o?.eccentricity },
                 { "inc", o?.inclination },
                 { "crew", v.GetCrewCount() },
+                // Distance of the vessel from Unity's world origin: the floating origin should keep this near zero; far
+                // from it, float precision makes meshes jitter or look jagged.
+                { "worldDistance", (double)v.transform.position.magnitude },
+                { "packed", v.packed },
             };
         }
 
@@ -245,6 +259,24 @@ namespace ProceduralGalaxies.Dev
             if (planet?.Body == null || planet.IsParked) return Refuse("The planet slot is parked (materialize a system first).");
             if (FlightGlobals.ActiveVessel == null) return Refuse("No active vessel.");
             return Run(() => SwapDebugWindow.PutInSlotOrbit(planet));
+        }
+
+        private static object LandOnPlanetSlot(IDictionary<string, object> body)
+        {
+            if (!HighLogic.LoadedSceneIsFlight) return Refuse("Only in flight.");
+            PoolSlot planet = PoolRegistry.Get(1);
+            if (planet?.Body == null || planet.IsParked) return Refuse("The planet slot is parked (materialize a system first).");
+            if (FlightGlobals.ActiveVessel == null) return Refuse("No active vessel.");
+            if (!Num(body, "lat", 0, out double lat) || !Num(body, "lon", 0, out double lon) || !Num(body, "height", 10, out double height))
+                return Refuse("lat, lon and height must be numbers.");
+            return Run(() => SwapDebugWindow.LandOnSlot(planet, lat, lon, height));
+        }
+
+        private static bool Num(IDictionary<string, object> body, string key, double fallback, out double value)
+        {
+            value = fallback;
+            string text = Str(body, key);
+            return string.IsNullOrEmpty(text) || double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
         }
 
         private static object StartSwap(IDictionary<string, object> body)
