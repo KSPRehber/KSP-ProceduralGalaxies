@@ -1,0 +1,228 @@
+using System;
+using System.Collections.Generic;
+using ProceduralGalaxies.Core.Astro;
+using ProceduralGalaxies.Core.Generation;
+using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Orbits;
+
+namespace ProceduralGalaxies.Core.Travel
+{
+    /// <summary>The destination star values the planner needs, in KSP units (as materialized into the ProxyStar slot).</summary>
+    public sealed class TripStar
+    {
+        public TripStar(Vbid id, GalaxyPosition position, double gravParameter, double radiusM, double sphereOfInfluenceM,
+            double planetZoneInnerM = 0, double planetZoneOuterM = 0, string? name = null)
+        {
+            if (!(gravParameter > 0) || double.IsInfinity(gravParameter)) throw new ArgumentOutOfRangeException(nameof(gravParameter));
+            if (!(radiusM > 0) || double.IsInfinity(radiusM)) throw new ArgumentOutOfRangeException(nameof(radiusM));
+            if (!(sphereOfInfluenceM > radiusM)) throw new ArgumentOutOfRangeException(nameof(sphereOfInfluenceM));
+            if (!(planetZoneInnerM >= 0) || !(planetZoneOuterM >= planetZoneInnerM) || double.IsInfinity(planetZoneOuterM))
+                throw new ArgumentOutOfRangeException(nameof(planetZoneOuterM), "Planet zone must be 0 <= inner <= outer < infinity.");
+            Id = id ?? throw new ArgumentNullException(nameof(id));
+            Position = position;
+            GravParameter = gravParameter;
+            RadiusM = radiusM;
+            SphereOfInfluenceM = sphereOfInfluenceM;
+            PlanetZoneInnerM = planetZoneInnerM;
+            PlanetZoneOuterM = planetZoneOuterM;
+            Name = name;
+        }
+
+        /// <summary>
+        /// From the materialized star spec and its planets: the planet zone spans the lowest planet periapsis to the highest
+        /// planet apoapsis. <paramref name="sphereOfInfluenceM"/> overrides the spec's SOI (pass the ProxyStar SOI, or +∞ for
+        /// the root star).
+        /// </summary>
+        public static TripStar FromSpecs(KspBodySpec star, GalaxyPosition position, IEnumerable<KspBodySpec>? bodies = null,
+            double? sphereOfInfluenceM = null)
+        {
+            if (star == null) throw new ArgumentNullException(nameof(star));
+            double inner = double.PositiveInfinity, outer = 0;
+            if (bodies != null)
+                foreach (KspBodySpec b in bodies)
+                {
+                    if (b.Role != KspBodyRole.Planet || b.Orbit == null) continue;
+                    inner = Math.Min(inner, b.Orbit.PeriapsisM);
+                    outer = Math.Max(outer, b.Orbit.ApoapsisM);
+                }
+            if (double.IsPositiveInfinity(inner)) inner = 0;
+            return new TripStar(star.Id, position, star.GravParameter, star.RadiusM, sphereOfInfluenceM ?? star.SphereOfInfluenceM,
+                inner, outer, star.DisplayName);
+        }
+
+        public Vbid Id { get; }
+        public GalaxyPosition Position { get; }
+        public double GravParameter { get; }
+        public double RadiusM { get; }
+
+        /// <summary>The star's SOI (m): the ProxyStar's explicit SOI, or +∞ for the root.</summary>
+        public double SphereOfInfluenceM { get; }
+
+        /// <summary>Lowest planet periapsis (m); 0 with <see cref="PlanetZoneOuterM"/> 0 when the system has no planets.</summary>
+        public double PlanetZoneInnerM { get; }
+
+        /// <summary>Highest planet apoapsis (m).</summary>
+        public double PlanetZoneOuterM { get; }
+
+        public bool HasPlanetZone => PlanetZoneOuterM > 0;
+        public string? Name { get; }
+    }
+
+    /// <summary>Everything the Travel screen and the swap need for one trip.</summary>
+    public sealed class TripPlan
+    {
+        internal TripPlan(TravelMode mode, Vbid origin, TripStar destination, double distanceLy, double travelDistanceM, double cruiseSpeedMps,
+            double durationS, double departureUt, double departureDeltaVMps, double arrivalDeltaVMps, ArrivalPlan? arrival,
+            IReadOnlyList<string> issues, IReadOnlyList<string> warnings)
+        {
+            Mode = mode;
+            Origin = origin;
+            Destination = destination;
+            DistanceLy = distanceLy;
+            TravelDistanceM = travelDistanceM;
+            CruiseSpeedMps = cruiseSpeedMps;
+            DurationS = durationS;
+            DepartureUt = departureUt;
+            DepartureDeltaVMps = departureDeltaVMps;
+            ArrivalDeltaVMps = arrivalDeltaVMps;
+            Arrival = arrival;
+            Issues = issues;
+            Warnings = warnings;
+        }
+
+        public TravelMode Mode { get; }
+        public Vbid Origin { get; }
+        public TripStar Destination { get; }
+
+        /// <summary>Star-to-star distance (real ly, for display).</summary>
+        public double DistanceLy { get; }
+
+        /// <summary>Distance used for travel time (m): real distance × <see cref="TravelSettings.InterstellarDistanceScale"/>.</summary>
+        public double TravelDistanceM { get; }
+
+        /// <summary>Cruise speed (m/s); NaN for a jump.</summary>
+        public double CruiseSpeedMps { get; }
+
+        /// <summary>UT skipped by the trip (s): "Travel time" for a cruise, "Time skipped" for a jump.</summary>
+        public double DurationS { get; }
+
+        public double DepartureUt { get; }
+        public double ArrivalUt => DepartureUt + DurationS;
+        public double DepartureDeltaVMps { get; }
+        public double ArrivalDeltaVMps { get; }
+
+        /// <summary>The pre-aimed arrival; null only when the plan failed before aiming.</summary>
+        public ArrivalPlan? Arrival { get; }
+
+        /// <summary>Blocking problems (user-facing). Empty when the trip can be taken.</summary>
+        public IReadOnlyList<string> Issues { get; }
+
+        public IReadOnlyList<string> Warnings { get; }
+        public bool IsValid => Issues.Count == 0 && Arrival != null;
+    }
+
+    /// <summary>
+    /// Distance, duration, arrival UT and the pre-aimed arrival hyperbola for a trip (research 09 §6 step 3).
+    /// <para>Frame convention (<b>TBD by owner</b>): each system's orbit frame is taken parallel to the galactic
+    /// sector axes (+z = galactic north = system reference north), so the incoming asymptote is the galactic
+    /// travel direction unchanged.</para>
+    /// </summary>
+    public sealed class TripPlanner
+    {
+        private readonly TravelSettings _settings;
+        private readonly GalaxyParameters _galaxy;
+
+        public TripPlanner(TravelSettings settings, GalaxyParameters galaxy)
+        {
+            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _galaxy = galaxy ?? throw new ArgumentNullException(nameof(galaxy));
+        }
+
+        public TravelSettings Settings => _settings;
+
+        /// <summary>UT skipped by a trip of <paramref name="distanceLy"/> real light-years in <paramref name="mode"/> (s).</summary>
+        public double DurationFor(TravelMode mode, double distanceLy)
+        {
+            if (mode == TravelMode.Jump) return _settings.JumpDurationS;
+            return distanceLy * _settings.InterstellarDistanceScale * Units.LightYear / _settings.CruiseSpeedMps;
+        }
+
+        /// <summary>
+        /// Plans a trip from the star at <paramref name="originPosition"/> to <paramref name="destination"/>, leaving at
+        /// <paramref name="departureUt"/> (the UT of the swap). <paramref name="requestedPeriapsisM"/> overrides the
+        /// preferred arrival periapsis (still clamped to the safe range).
+        /// </summary>
+        public TripPlan Plan(TravelMode mode, Vbid origin, GalaxyPosition originPosition, TripStar destination, double departureUt,
+            double? requestedPeriapsisM = null)
+        {
+            if (origin == null) throw new ArgumentNullException(nameof(origin));
+            if (destination == null) throw new ArgumentNullException(nameof(destination));
+            var issues = new List<string>();
+            var warnings = new List<string>();
+            TravelSettings s = _settings;
+            string destName = string.IsNullOrEmpty(destination.Name) ? "the destination" : destination.Name!;
+
+            if (double.IsNaN(departureUt) || double.IsInfinity(departureUt) || departureUt < 0)
+                issues.Add("The departure time is not valid.");
+            if (origin.Equals(destination.Id))
+                issues.Add("The destination is the system you are in.");
+
+            var (dx, dy, dz) = originPosition.DeltaTo(destination.Position, _galaxy);
+            var delta = new Double3(dx, dy, dz);
+            double distanceLy = delta.Length;
+            if (!(distanceLy > 0))
+                issues.Add("The destination is at the same position as the current star.");
+            if (mode == TravelMode.Jump && distanceLy > s.JumpMaxRangeLy)
+                issues.Add(destName + " is " + TravelFormat.LightYears(distanceLy) + " away; a jump reaches " +
+                           TravelFormat.LightYears(s.JumpMaxRangeLy) + ".");
+
+            double travelM = distanceLy * s.InterstellarDistanceScale * Units.LightYear;
+            double duration = DurationFor(mode, distanceLy);
+            double cruise = mode == TravelMode.Cruise ? s.CruiseSpeedMps : double.NaN;
+            if (duration > s.MaxTripDurationS)
+                issues.Add("The trip would skip " + TravelFormat.Duration(duration) + "; the limit is " + TravelFormat.Duration(s.MaxTripDurationS) + ".");
+            double arrivalUt = departureUt + duration;
+            if (arrivalUt > s.MaxUniversalTimeS)
+                issues.Add("Arrival would be at " + TravelFormat.Date(arrivalUt) + ", past the game's time limit of " +
+                           TravelFormat.Date(s.MaxUniversalTimeS) + ".");
+
+            // --- Entry radius inside the target SOI ---------------------------------------------------------------
+            double entryR = s.EntryRadiusM;
+            double soiLimit = (1 - s.EntrySoiMarginFraction) * destination.SphereOfInfluenceM;
+            if (entryR >= soiLimit)
+                issues.Add("The entry radius " + TravelFormat.Distance(entryR) + " is not inside " + destName + "'s sphere of influence (" +
+                           TravelFormat.Distance(destination.SphereOfInfluenceM) + ") with margin.");
+            if (destination.HasPlanetZone && entryR < destination.PlanetZoneOuterM)
+                warnings.Add("You arrive inside the orbit of the outermost planet.");
+
+            // --- Periapsis: outside the star, inside the planet zone ----------------------------------------------
+            double qMin = s.MinPeriapsisStarRadii * destination.RadiusM;
+            double qMax = 0.5 * entryR;
+            double q = requestedPeriapsisM ?? s.PreferredPeriapsisM;
+            if (!(q > 0) || double.IsInfinity(q)) q = s.PreferredPeriapsisM;
+            if (destination.HasPlanetZone) q = Math.Max(destination.PlanetZoneInnerM, Math.Min(destination.PlanetZoneOuterM, q));
+            if (q < qMin) q = qMin;
+            if (q > qMax)
+            {
+                q = qMax;
+                warnings.Add("The arrival periapsis is limited to half the entry radius.");
+            }
+            if (qMin > qMax)
+                issues.Add("The entry radius is too close to " + destName + " for a safe arrival.");
+
+            double excess = Math.Max(TravelSettings.MinimumExcessSpeedMps, s.ArrivalExcessSpeedMps);
+
+            ArrivalPlan? arrival = null;
+            if (distanceLy > 0 && !double.IsNaN(arrivalUt) && !double.IsInfinity(arrivalUt) && entryR > q)
+            {
+                arrival = ArrivalAiming.Aim(destination.GravParameter, excess, delta / distanceLy, q, entryR, arrivalUt);
+                if (arrival.PeriapsisUt > s.MaxUniversalTimeS)
+                    warnings.Add("Periapsis is after the game's time limit; you would coast for " + TravelFormat.Duration(arrival.TimeToPeriapsisS) + ".");
+            }
+
+            return new TripPlan(mode, origin, destination, distanceLy, travelM, cruise, duration, departureUt,
+                s.DepartureDeltaVCostMps, s.ArrivalDeltaVCostMps, arrival, issues, warnings);
+        }
+    }
+}
