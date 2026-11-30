@@ -1,7 +1,6 @@
 # P3 plan: any generated system on a full pool
 
-> **Status (2026-11-30): step 0 done** (results in research 15 §10 and 16 §10). Research: 15 (terrain), 16 (templates and
-> scaled looks), 17 (pool size).
+> **Status (2026-11-30): steps 0–3 done.** Research: 15 (terrain), 16 (templates and scaled looks), 17 (pool size).
 
 P3 (00-SUMMARY §8): any star the player picks materializes on the pool. Its planets and moons get terrain, scaled-space
 looks, atmospheres and biomes generated from the seed, and everything stays valid for KSP.
@@ -324,6 +323,39 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
     asteroid spawn and CommNet;
   - `pgtest` (a v1 save) loads through the prefix path;
   - a moon is re-parented live between two planet slots, with its orbit line and map hierarchy checked.
+
+**Done (2026-11-30).** All checks in game on the Almost-Stock install.
+- **Startup**, against `PG_POOL_SLOTS=2` on the same machine:
+
+  | | 2 slots | 40 slots |
+  |---|---|---|
+  | Injection | 9 ms | 31 ms |
+  | Fix-up | 6 ms | 19 ms |
+  | Ready after spawn | 516 ms | 611 ms |
+
+  - About +0.13 s of startup.
+  - Memory at the main menu after GC: +26 MB managed and +1 MB Unity native.
+- **Injection:**
+  - Duna clones lost 5 anomalies each and Laythe clones 2. Laythe's ocean cut-out map is disabled.
+  - The 8 Jool clones dropped the material switcher after spawn.
+  - Every slot sits at its expected index.
+- **The v1 save `pgtest`** loaded through the prefix path: its system was re-applied and 14 pool vessels confirmed. It
+  is written back as v2.
+- **Materializing:**
+  - A 10-body system (giants, moons, companion) applied in 1.3 s; a 19-body one (ocean world, moons with air) in
+    2.9 s. Main thread, mostly scaled meshes; step 4 moves those to workers.
+  - Moon slots re-parented to the right planet slots, including when switching between the two systems.
+  - Every AFG shell matched its body. The ocean slot showed its ocean.
+- **Soak:** with 21 hidden slots, every scene, flight, map view, F5/F9 and a main-menu reload ran with 0 errors. No
+  parked slot came back.
+- **Codec:** every new value round-trips bit for bit, in game and offline (294 bodies). Looks survive save and reload.
+  A save written before the codec loads with template looks until the system is re-materialized.
+- **Not exercised** (no such save exists): migrating a non-prefix older layout, and refusing a newer one.
+- **For step 4:**
+  - A stored `SurfaceSpec` from another terrain version, or a materialized body without a surface (pre-P3 test saves),
+    needs a policy. Proposal: regenerate it from the VBID and log it; only test saves have such bodies today.
+  - Measure in game what bugs 3–6 change: the AFG cleared without air, fader distances, the ocean radius, meshes freed
+    on park.
 
 ### Step 4: terrain in game
 - **`PGTerrainMod : PQSMod`** reads the slot's `TerrainField`.

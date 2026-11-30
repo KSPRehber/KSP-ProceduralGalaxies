@@ -248,3 +248,20 @@ Proposal:
 - Re-parenting a live body across slots, and the `Planetarium.Orbits` order (V1 only).
 - The companion slot needs M2 lighting to handle a second star body; `SkinApplier` drops companions today.
 - The mapper drops about 9 % of generated moons for SOI reasons. Worth a look in the P3 generator and mapper work.
+
+---
+
+## 8. Re-run after P3 step 2 (2026-11-30)
+
+`tools/research/PoolStats/run-100k-p3-step2.txt`, mapper version 2 (`KspMapper(appearance: false)`; surfaces do not
+change which bodies fit).
+
+- **Layout v2 coverage is unchanged:** 40 slots (8 giant + 8 solid + 2 ocean planets, 20 moons) fit 99.26 % of F/G/K
+  systems and 99.90 % of all systems. The layout was frozen at 40 slots in P3 step 3.
+- **Companions:**
+  - Companions shown as bodies fell from 17.6 % to 6.1 % of systems.
+  - The others become background stars, because their SOI would reach their own star (34 651 cases) or a planet's.
+  - Planets are mapped first and win over the companion, so no planet is dropped for a companion.
+- **Moons:** about 46 000 are still dropped because their SOI is smaller than the moon plus 10 km of clearance. These
+  are moonlets deep in a giant's gravity, clamped up to the 10 km minimum radius. Removing atmospheres rescued only a
+  few dozen.
