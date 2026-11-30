@@ -1,0 +1,314 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Pool;
+using UnityEngine;
+
+namespace ProceduralGalaxies.Persistence
+{
+    /// <summary>
+    /// Writes a stable body identity next to every vessel's <c>ORBIT/REF</c> index on save, and turns it back into the
+    /// right <c>flightGlobalsIndex</c> on load (docs/research/03-persistence.md §2.2, §5). Unlike Kopernicus' IDENT hook,
+    /// a miss is never silent: it is logged as an error, and pool vessels that cannot be confirmed against the save's
+    /// slot map are parked by <see cref="Reconcile"/> instead of being left on whatever body now sits in the slot.
+    /// <para>Keys written into <c>VESSEL/ORBIT</c>:</para>
+    /// <list type="bullet">
+    /// <item><c>PG_BODY = &lt;VBID&gt;</c> for a pool body, or <c>PG_BODY = stock/&lt;bodyName&gt;</c> for a stock body.</item>
+    /// <item><c>PG_SLOT = &lt;slot number&gt;</c> for a pool body (the slot it was in when saved).</item>
+    /// </list>
+    /// A landed vessel has no separate body field in 1.12 saves: <c>lat/lon/alt</c> are relative to <c>ORBIT.REF</c>, and
+    /// <c>landedAt</c> holds a site/biome string (research 03 §2.1), so stamping ORBIT covers landed vessels too.
+    /// </summary>
+    public static class VbidStamping
+    {
+        public const string KeyBody = "PG_BODY";
+        public const string KeySlot = "PG_SLOT";
+        public const string StockPrefix = "stock/";
+
+        /// <summary>A pool vessel whose REF was resolved at ProtoVessel load and still has to be checked against the save's slot map.</summary>
+        internal sealed class PendingCheck
+        {
+            public Guid Pid;
+            public string Name;
+            public Vbid Body;
+            public int Slot;
+        }
+
+        private static readonly List<PendingCheck> pending = new List<PendingCheck>();
+
+        // Kept as instances so Remove really removes them (research 03 quirk 11).
+        private static readonly EventData<GameEvents.FromToAction<ProtoVessel, ConfigNode>>.OnEvent saveHandler = OnProtoVesselSave;
+        private static readonly EventData<GameEvents.FromToAction<ProtoVessel, ConfigNode>>.OnEvent loadHandler = OnProtoVesselLoad;
+        private static bool registered;
+
+        public static void Register()
+        {
+            if (registered) return;
+            GameEvents.onProtoVesselSave.Add(saveHandler);
+            GameEvents.onProtoVesselLoad.Add(loadHandler);
+            registered = true;
+            Log.Info("VBID stamping registered on onProtoVesselSave/onProtoVesselLoad");
+        }
+
+        public static void Unregister()
+        {
+            if (!registered) return;
+            GameEvents.onProtoVesselSave.Remove(saveHandler);
+            GameEvents.onProtoVesselLoad.Remove(loadHandler);
+            registered = false;
+        }
+
+        internal static int PendingCount => pending.Count;
+
+        // ------------------------------------------------------------------ save
+
+        private static void OnProtoVesselSave(GameEvents.FromToAction<ProtoVessel, ConfigNode> data)
+        {
+            try
+            {
+                // M1-VERIFY: Kopernicus assumes data.to is the VESSEL node and already holds ORBIT when this fires.
+                if (data.to == null) return;
+                ConfigNode orbit = data.to.GetNode("ORBIT");
+                string label = Label(data.to);
+                if (orbit == null)
+                {
+                    Log.Error("Vessel " + label + " saved without an ORBIT node; body identity not stamped");
+                    return;
+                }
+                int refIndex = data.from?.orbitSnapShot != null ? data.from.orbitSnapShot.ReferenceBodyIndex : ReadRef(orbit);
+                Stamp(orbit, refIndex, label);
+            }
+            catch (Exception e)
+            {
+                Log.Error("onProtoVesselSave stamping failed: " + e);
+            }
+        }
+
+        /// <summary>Writes PG_BODY/PG_SLOT for the body at <paramref name="refIndex"/>. Returns the stamped identity, or null.</summary>
+        public static string Stamp(ConfigNode orbit, int refIndex, string label)
+        {
+            CelestialBody body = BodyAt(refIndex);
+            if (body == null)
+            {
+                Log.Error("Vessel " + label + " has ORBIT.REF = " + refIndex + ", which is not a body index (" +
+                          (FlightGlobals.Bodies?.Count ?? 0) + " bodies); not stamped");
+                return null;
+            }
+
+            PoolSlot slot = PoolRegistry.Find(body);
+            if (slot == null)
+            {
+                string id = StockPrefix + body.bodyName;
+                orbit.SetValue(KeyBody, id, true);
+                orbit.RemoveValue(KeySlot);
+                return id;
+            }
+
+            orbit.SetValue(KeySlot, slot.Definition.Slot.ToString(CultureInfo.InvariantCulture), true);
+            if (slot.CurrentId == null)
+            {
+                // A vessel around a hidden slot should be impossible (slots are parked only after their vessels are).
+                orbit.RemoveValue(KeyBody);
+                Log.Error("Vessel " + label + " references pool slot " + slot.Definition.InternalName +
+                          ", which is parked (shows no virtual body). Saved with PG_SLOT only; it will be parked on load.");
+                return null;
+            }
+
+            string vbid = slot.CurrentId.ToString();
+            orbit.SetValue(KeyBody, vbid, true);
+            return vbid;
+        }
+
+        // ------------------------------------------------------------------ load
+
+        private static void OnProtoVesselLoad(GameEvents.FromToAction<ProtoVessel, ConfigNode> data)
+        {
+            try
+            {
+                if (data.to == null) return;
+                ConfigNode orbit = data.to.GetNode("ORBIT");
+                if (orbit == null) return;
+                int resolved = Resolve(data.to, orbit, true);
+                if (resolved < 0) return;
+
+                orbit.SetValue("REF", resolved.ToString(CultureInfo.InvariantCulture), true);
+                // M1-VERIFY: whether this event fires before or after the ProtoVessel constructor has read ORBIT.
+                // Setting both the node and the snapshot covers either order.
+                if (data.from?.orbitSnapShot != null) data.from.orbitSnapShot.ReferenceBodyIndex = resolved;
+            }
+            catch (Exception e)
+            {
+                Log.Error("onProtoVesselLoad resolve failed: " + e);
+            }
+        }
+
+        /// <summary>
+        /// Resolves a VESSEL node's stamped body to a flightGlobalsIndex. Returns -1 when there is no stamp (vanilla save)
+        /// or nothing sensible can be set; every miss is logged as an error. With <paramref name="track"/>, pool
+        /// vessels are queued for <see cref="Reconcile"/>.
+        /// </summary>
+        internal static int Resolve(ConfigNode vessel, ConfigNode orbit, bool track)
+        {
+            string label = Label(vessel);
+            string id = orbit.GetValue(KeyBody);
+            string slotText = orbit.GetValue(KeySlot);
+            int currentRef = ReadRef(orbit);
+
+            if (id == null && slotText == null)
+            {
+                // Unstamped: a vanilla save, or a vessel another mod built from a node. Fine unless it points into the pool.
+                CelestialBody b = BodyAt(currentRef);
+                if (b != null && PoolRegistry.IsPoolBody(b))
+                    Log.Error("Vessel " + label + " points at pool slot " + b.bodyName + " (REF " + currentRef +
+                              ") but carries no PG_BODY stamp; its body cannot be confirmed");
+                return -1;
+            }
+
+            if (id != null && id.StartsWith(StockPrefix, StringComparison.Ordinal))
+            {
+                string name = id.Substring(StockPrefix.Length);
+                CelestialBody stock = FindStock(name);
+                if (stock == null)
+                {
+                    Log.Error("Vessel " + label + " orbits stock body '" + name + "', which does not exist. REF " + currentRef +
+                              " left unchanged; do not fly this vessel before checking the save.");
+                    return -1;
+                }
+                if (stock.flightGlobalsIndex != currentRef)
+                    Log.Warn("Vessel " + label + ": REF " + currentRef + " re-pointed to " + name + " (" + stock.flightGlobalsIndex + ")");
+                return stock.flightGlobalsIndex;
+            }
+
+            Guid pid = ReadPid(vessel);
+            int savedSlot = -1;
+            if (slotText != null) int.TryParse(slotText, NumberStyles.None, CultureInfo.InvariantCulture, out savedSlot);
+
+            if (id == null || !Vbid.TryParse(id, out Vbid vbid))
+            {
+                Log.Error("Vessel " + label + " has an unreadable body stamp '" + (id ?? "<none>") + "' (slot " + savedSlot +
+                          "); it will be parked when the save's slot map is checked");
+                if (track) pending.Add(new PendingCheck { Pid = pid, Name = label, Body = null, Slot = savedSlot });
+                return -1;
+            }
+
+            // 1) The slot showing this VBID right now. 2) The slot it was saved in (provisional until Reconcile).
+            PoolSlot slot = PoolRegistry.FindShowing(vbid);
+            if (slot == null && savedSlot >= 0) slot = PoolRegistry.Get(savedSlot);
+            if (slot?.Body == null)
+            {
+                Log.Error("Vessel " + label + " orbits " + vbid + " but no pool slot can hold it (saved slot " + savedSlot +
+                          ", pool ready: " + PoolRegistry.IsReady + "). REF " + currentRef + " left unchanged; it will be parked.");
+                if (track) pending.Add(new PendingCheck { Pid = pid, Name = label, Body = vbid, Slot = savedSlot });
+                return -1;
+            }
+
+            if (track) pending.Add(new PendingCheck { Pid = pid, Name = label, Body = vbid, Slot = slot.Definition.Slot });
+            return slot.Body.flightGlobalsIndex;
+        }
+
+        /// <summary>Drops the pending check for a vessel whose REF was set explicitly (vessel restore).</summary>
+        internal static void Forget(Guid pid) => pending.RemoveAll(p => p.Pid == pid);
+
+        /// <summary>
+        /// Checks every pool vessel resolved since the last call against the save's slot map, after the scenario has
+        /// re-applied the stored skin. Vessels whose body is not where the save says are parked (with an error), never
+        /// left on the wrong body. Entries for vessels not in the current game (save previews) are discarded.
+        /// </summary>
+        internal static void Reconcile(GalaxyScenario scenario)
+        {
+            if (pending.Count == 0) return;
+            var checks = new List<PendingCheck>(pending);
+            pending.Clear();
+
+            FlightState state = HighLogic.CurrentGame?.flightState;
+            if (state == null) return;
+
+            int ok = 0, parked = 0;
+            foreach (PendingCheck c in checks)
+            {
+                ProtoVessel pv = state.protoVessels.Find(v => v.vesselID == c.Pid);
+                if (pv == null) continue;
+
+                Vbid expected = scenario.SlotVbid(c.Slot);
+                PoolSlot slot = PoolRegistry.Get(c.Slot);
+                bool match = c.Body != null && c.Body.Equals(expected) && slot?.Body != null &&
+                             c.Body.Equals(slot.CurrentId) && pv.orbitSnapShot != null &&
+                             pv.orbitSnapShot.ReferenceBodyIndex == slot.Body.flightGlobalsIndex;
+                if (match)
+                {
+                    ok++;
+                    continue;
+                }
+
+                Log.Error("Vessel " + c.Name + " expected " + (c.Body?.ToString() ?? "<unknown>") + " in slot " + c.Slot +
+                          ", but the save's slot map shows " + (expected?.ToString() ?? "<parked>") + ". Parking it instead of re-homing it.");
+                if (c.Body != null && VesselParking.Park(pv, scenario, c.Body) != null) parked++;
+                else Log.Error("Vessel " + c.Name + " could not be parked (no usable body identity); left in flight state with REF " +
+                               (pv.orbitSnapShot?.ReferenceBodyIndex ?? -1));
+            }
+            Log.Info("Pool vessel check: " + ok + " confirmed, " + parked + " parked");
+        }
+
+        // ------------------------------------------------------------------ helpers
+
+        internal static CelestialBody BodyAt(int index)
+        {
+            List<CelestialBody> bodies = FlightGlobals.Bodies;
+            if (bodies == null) return null;
+            if (index >= 0 && index < bodies.Count && bodies[index] != null && bodies[index].flightGlobalsIndex == index)
+                return bodies[index];
+            foreach (CelestialBody b in bodies)
+                if (b != null && b.flightGlobalsIndex == index) return b;
+            return null;
+        }
+
+        private static CelestialBody FindStock(string bodyName)
+        {
+            List<CelestialBody> bodies = FlightGlobals.Bodies;
+            if (bodies == null) return null;
+            foreach (CelestialBody b in bodies)
+                if (b != null && b.bodyName == bodyName && !PoolRegistry.IsPoolBody(b)) return b;
+            return null;
+        }
+
+        internal static int ReadRef(ConfigNode orbit)
+        {
+            string text = orbit?.GetValue("REF");
+            return text != null && int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int r) ? r : -1;
+        }
+
+        internal static Guid ReadPid(ConfigNode vessel)
+        {
+            string text = vessel?.GetValue("pid");
+            if (text == null) return Guid.Empty;
+            try
+            {
+                return new Guid(text);
+            }
+            catch (FormatException)
+            {
+                return Guid.Empty;
+            }
+        }
+
+        internal static string Label(ConfigNode vessel) =>
+            "'" + (vessel?.GetValue("name") ?? "?") + "' (pid " + (vessel?.GetValue("pid") ?? "?") + ")";
+
+        /// <summary>The star VBID (system id) of any body VBID.</summary>
+        public static Vbid SystemOf(Vbid body) => body == null ? null : new Vbid(body.Seed, body.Sector, body.StarIndex);
+    }
+
+    /// <summary>Registers the stamping hooks once, before the main menu can load a save.</summary>
+    [KSPAddon(KSPAddon.Startup.Instantly, true)]
+    public sealed class VbidStampingAddon : MonoBehaviour
+    {
+        private void Awake()
+        {
+            DontDestroyOnLoad(gameObject);
+            VbidStamping.Register();
+        }
+
+        private void OnDestroy() => VbidStamping.Unregister();
+    }
+}

@@ -1,0 +1,175 @@
+using System;
+using System.Text;
+using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Persistence;
+using ProceduralGalaxies.Pool;
+using UnityEngine;
+
+namespace ProceduralGalaxies.Swap
+{
+    /// <summary>
+    /// Developer switch for the pool debug tools. On when the environment variable <c>PG_DEBUG</c> is "1"/"true", or when
+    /// any GameData .cfg holds <c>PG_DEBUG { enabled = true }</c>.
+    /// </summary>
+    public static class DebugFlag
+    {
+        private static bool? cached;
+
+        public static bool Enabled
+        {
+            get
+            {
+                if (cached.HasValue) return cached.Value;
+                bool on = false;
+                string env = Environment.GetEnvironmentVariable("PG_DEBUG");
+                if (env == "1" || string.Equals(env, "true", StringComparison.OrdinalIgnoreCase)) on = true;
+                if (GameDatabase.Instance == null || !GameDatabase.Instance.IsReady()) return on; // ask again later
+                foreach (ConfigNode n in GameDatabase.Instance.GetConfigNodes("PG_DEBUG"))
+                {
+                    bool v = false;
+                    if (n.TryGetValue("enabled", ref v) && v) on = true;
+                }
+                cached = on;
+                if (on) Log.Info("PG_DEBUG is on: pool debug window available (mod key + P)");
+                return on;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Dev-only IMGUI window for the M1 pool spike, toggled with the KSP modifier key (Alt on Windows, right Shift on
+    /// Linux) + P while <see cref="DebugFlag"/> is on. Not player UI: the uGUI navigator is the real interface.
+    /// </summary>
+    [KSPAddon(KSPAddon.Startup.AllGameScenes, false)]
+    public sealed class SwapDebugWindow : MonoBehaviour
+    {
+        private const int WindowId = 0x50474442; // "PGDB"
+        private static bool visible;
+        private Rect rect = new Rect(80, 80, 460, 10);
+        private bool showSlotMap;
+        private string status = "";
+
+        private void Update()
+        {
+            if (!DebugFlag.Enabled) return;
+            if (GameSettings.MODIFIER_KEY.GetKey(false) && Input.GetKeyDown(KeyCode.P)) visible = !visible;
+        }
+
+        private void OnGUI()
+        {
+            if (!visible || !DebugFlag.Enabled) return;
+            rect = GUILayout.Window(WindowId, rect, Draw, "ProceduralGalaxies pool debug", GUILayout.Width(460));
+        }
+
+        private void Draw(int id)
+        {
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            SwapTransaction tx = SwapTransaction.Instance;
+            GUILayout.Label("Scene " + HighLogic.LoadedScene + " | pool ready " + PoolRegistry.IsReady + " | reskinner " +
+                            (SwapTransaction.Reskinner != null ? "set" : "NOT SET"));
+            GUILayout.Label("System " + (sc?.CurrentSystem?.ToString() ?? "<none>") + " | parked vessels " + (sc?.Parked.Count ?? 0) +
+                            " | revert blocked " + (sc?.RevertBlocked ?? false));
+            if (tx != null) GUILayout.Label("Swap: " + tx.Step + (tx.LastMessage.Length > 0 ? " - " + tx.LastMessage : ""));
+
+            if (HighLogic.LoadedSceneIsFlight)
+            {
+                string why = SwapTransaction.CheckTraveller(SwapMode.SwapABA);
+                GUI.enabled = why == null;
+                if (GUILayout.Button("Swap A→B→A")) Start(SwapMode.SwapABA);
+                GUI.enabled = SwapTransaction.CheckTraveller(SwapMode.ParkRestore) == null;
+                if (GUILayout.Button("Park/restore active vessel")) Start(SwapMode.ParkRestore);
+                GUI.enabled = true;
+                if (why != null) GUILayout.Label("Swap unavailable: " + why);
+
+                var planet = Pool.PoolRegistry.Get(1);
+                GUI.enabled = planet?.Body != null && !planet.IsParked && FlightGlobals.ActiveVessel != null;
+                if (GUILayout.Button("Put active vessel in orbit of the planet slot"))
+                    Guard(() => status = PutInSlotOrbit(planet));
+                GUI.enabled = true;
+            }
+            else if (HighLogic.LoadedScene == GameScenes.TRACKSTATION && sc != null)
+            {
+                GUI.enabled = tx == null || !tx.Busy;
+                if (GUILayout.Button(sc.CurrentSystem == null ? "Materialize test system A" : "Materialize another test system"))
+                    Guard(() => MaterializeTest(sc));
+                if (GUILayout.Button("Park vessels at pool slots"))
+                    Guard(() => status = "Parked " + VesselParking.ParkPoolVessels(sc));
+                GUI.enabled = sc.CurrentSystem != null && (tx == null || !tx.Busy);
+                if (GUILayout.Button("Restore parked vessels of current system"))
+                    Guard(() => status = "Restored " + VesselParking.RestoreSystem(sc.CurrentSystem, sc));
+                GUI.enabled = true;
+            }
+
+            if (GUILayout.Button(showSlotMap ? "Hide slot map" : "Show slot map")) showSlotMap = !showSlotMap;
+            if (showSlotMap) GUILayout.Label(SlotMapText(sc));
+            if (status.Length > 0) GUILayout.Label(status);
+            GUI.DragWindow();
+        }
+
+        private void Start(SwapMode mode)
+        {
+            if (SwapTransaction.Instance == null) status = "SwapTransaction addon missing";
+            else if (!SwapTransaction.Instance.TryStart(mode, out string reason)) status = "Not started: " + reason;
+        }
+
+        private void Guard(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception e)
+            {
+                status = e.GetType().Name + ": " + e.Message;
+                Log.Error("Debug window action failed: " + e);
+            }
+        }
+
+        private void MaterializeTest(GalaxyScenario sc)
+        {
+            // Only safe with no vessel around the pool; park them first so they are not dragged onto the new bodies.
+            int parked = VesselParking.ParkPoolVessels(sc);
+            MaterializeSpec spec = TestSystems.Find(sc.Seed, sc.DensityPerMille, sc.CurrentSystem);
+            if (spec == null)
+            {
+                status = "No test system found";
+                return;
+            }
+            MaterializedSystem sys = SkinApplier.Build(spec.Source.Star.Id, spec.Bodies, spec.Profile.Name);
+            bool ok = sys != null && SkinApplier.Apply(sc, sys, "debug");
+            int restored = sc.CurrentSystem != null ? VesselParking.RestoreSystem(sc.CurrentSystem, sc) : 0;
+            status = (ok ? "Materialized " : "Errors materializing ") + spec.Source.DisplayName + "; parked " + parked + ", restored " + restored;
+        }
+
+        /// <summary>
+        /// Test helper for M1 step 4: circular equatorial orbit 2 radii above the planet slot's centre (clear of any
+        /// atmosphere), using the same stock call as the Alt+F12 cheat menu's Set Orbit.
+        /// M1-VERIFY: SetShipOrbit behaves as in the cheat menu for a pool body (vessel unpacked safely, no Kraken).
+        /// </summary>
+        private static string PutInSlotOrbit(Pool.PoolSlot slot)
+        {
+            CelestialBody body = slot.Body;
+            double sma = Math.Max(body.Radius * 2, body.Radius + body.atmosphereDepth + 20_000);
+            if (sma >= body.sphereOfInfluence) return "Planet slot SOI is too small for a test orbit.";
+            FlightGlobals.fetch.SetShipOrbit(body.flightGlobalsIndex, 0, sma, 0, 0, 0, 0, 0);
+            return "Set orbit: " + (sma - body.Radius) / 1000 + " km above " + body.bodyName;
+        }
+
+        private static string SlotMapText(GalaxyScenario sc)
+        {
+            var sb = new StringBuilder();
+            foreach (PoolSlot s in PoolRegistry.Slots)
+            {
+                sb.Append(s.Definition.InternalName).Append(" [").Append(s.Definition.Role).Append("] index ")
+                  .Append(s.Body != null ? s.Body.flightGlobalsIndex.ToString() : "-")
+                  .Append("\n  live:  ").Append(s.CurrentId?.ToString() ?? "<parked>")
+                  .Append("\n  saved: ").Append(sc?.SlotVbid(s.Definition.Slot)?.ToString() ?? "<parked>");
+                if (s.Body != null)
+                    sb.Append("\n  R ").Append(s.Body.Radius.ToString("0")).Append(" m, GM ").Append(s.Body.gravParameter.ToString("G6"))
+                      .Append(", SOI ").Append(s.Body.sphereOfInfluence.ToString("G4"));
+                sb.Append('\n');
+            }
+            return sb.ToString().TrimEnd();
+        }
+    }
+}

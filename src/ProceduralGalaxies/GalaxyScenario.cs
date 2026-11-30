@@ -3,6 +3,8 @@ using System.Globalization;
 using ProceduralGalaxies.Core.Delta;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Persistence;
+using ProceduralGalaxies.PhysicsFixes;
 using UnityEngine;
 
 namespace ProceduralGalaxies
@@ -11,7 +13,9 @@ namespace ProceduralGalaxies
     /// Per-save galaxy state: seed, density, versions and the player's edits. The galaxy itself is never
     /// saved; it is regenerated from the seed. A new save starts uninitialized; the galaxy is created once,
     /// either automatically (random seed) or from the setup window, and its seed and density never change after.
-    /// Later milestones add the slot map, parked vessels and the materialized system's stored values here.
+    /// <para>Pool state (M1): the slot→VBID map (<c>SLOTMAP</c>), the current system, the materialized system's exact
+    /// body values (<c>MATERIALIZED</c>, re-applied on load), parked vessels per system (<c>PARKED</c>), the swap
+    /// journal (<c>SWAP</c>) and the revert block. See Persistence/ and Swap/.</para>
     /// </summary>
     [KSPScenario(ScenarioCreationOptions.AddToAllGames,
         GameScenes.SPACECENTER, GameScenes.TRACKSTATION, GameScenes.FLIGHT, GameScenes.EDITOR)]
@@ -29,6 +33,36 @@ namespace ProceduralGalaxies
         public int SaveGeneratorVersion { get; private set; } = GeneratorVersion.Current;
         public int SavePoolVersion { get; private set; } = Pool.PoolLayout.Version;
         public DeltaLayer Edits { get; } = new DeltaLayer();
+
+        private const string SlotMapNode = "SLOTMAP";
+        private const string SwapNode = "SWAP";
+        private readonly Dictionary<int, Vbid> slotMap = new Dictionary<int, Vbid>();
+
+        /// <summary>Which virtual body each pool slot shows in this save (absent = parked).</summary>
+        public IReadOnlyDictionary<int, Vbid> SlotMap => slotMap;
+        /// <summary>Star VBID of the materialized system, or null when the pool is parked.</summary>
+        public Vbid CurrentSystem => Materialized?.SystemId;
+        /// <summary>Exact values of the system the pool shows; null when parked.</summary>
+        public MaterializedSystem Materialized { get; private set; }
+        public ParkedVesselStore Parked { get; } = new ParkedVesselStore();
+        /// <summary>Set by a swap; blocks revert in the flight that follows it, cleared by the next rollout.</summary>
+        public bool RevertBlocked { get; set; }
+        /// <summary>Swap transaction journal (<c>SWAP</c> node), or null when no swap is in progress.</summary>
+        public ConfigNode SwapJournal { get; set; }
+        /// <summary>False when the save's poolVersion differs from this build: pool state is then kept but never applied.</summary>
+        public bool PoolCompatible => SavePoolVersion == Pool.PoolLayout.Version;
+
+        public Vbid SlotVbid(int slot) => slotMap.TryGetValue(slot, out Vbid id) ? id : null;
+
+        /// <summary>Records what the pool now shows (called by the swap code after re-skinning).</summary>
+        public void SetMaterialized(MaterializedSystem system)
+        {
+            Materialized = system;
+            rawMaterialized = null;
+            slotMap.Clear();
+            if (system == null) return;
+            foreach (SlotAssignment a in system.Bodies) slotMap[a.Slot] = a.Spec.Id;
+        }
 
         public static event System.Action<GalaxyScenario> GalaxyCreated;
 
@@ -64,6 +98,7 @@ namespace ProceduralGalaxies
 
         public override void OnLoad(ConfigNode node)
         {
+            EventOrderProbe.Mark("GalaxyScenario.OnLoad");
             string seedText = node.GetValue("seed");
             if (seedText != null && ulong.TryParse(seedText, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ulong seed))
             {
@@ -99,7 +134,68 @@ namespace ProceduralGalaxies
             }
             int skipped = Edits.Load(entries);
             if (skipped > 0) Log.Warn("Skipped " + skipped + " unreadable body edits in save");
+
+            LoadPoolState(node);
         }
+
+        private void LoadPoolState(ConfigNode node)
+        {
+            slotMap.Clear();
+            Materialized = null;
+            ConfigNode map = node.GetNode(SlotMapNode);
+            if (map != null)
+            {
+                foreach (ConfigNode slot in map.GetNodes("SLOT"))
+                {
+                    int index = -1;
+                    if (slot.TryGetValue("index", ref index) && Vbid.TryParse(slot.GetValue("vbid"), out Vbid id)) slotMap[index] = id;
+                    else Log.Error("SLOTMAP: unreadable entry " + slot.GetValue("index") + " = " + slot.GetValue("vbid"));
+                }
+            }
+
+            ConfigNode mat = node.GetNode(MaterializedSystem.NodeName);
+            if (mat != null)
+            {
+                Materialized = MaterializedSystem.Load(mat);
+                if (Materialized == null)
+                {
+                    // Keep the raw node so a bad decode never erases the stored skin from the save.
+                    rawMaterialized = mat.CreateCopy();
+                    Log.Error("Stored system could not be decoded; the pool will not be re-skinned from this save");
+                }
+                else
+                {
+                    rawMaterialized = null;
+                    string current = node.GetValue("currentSystem");
+                    if (current != null && current != Materialized.SystemId.ToString())
+                        Log.Error("currentSystem " + current + " differs from MATERIALIZED system " + Materialized.SystemId);
+                    foreach (SlotAssignment a in Materialized.Bodies)
+                        if (!a.Spec.Id.Equals(SlotVbid(a.Slot)))
+                            Log.Error("SLOTMAP slot " + a.Slot + " = " + SlotVbid(a.Slot) + " disagrees with MATERIALIZED body " + a.Spec.Id);
+                }
+            }
+
+            Parked.Load(node);
+            SwapJournal = node.GetNode(SwapNode)?.CreateCopy();
+            bool blocked = false;
+            node.TryGetValue("revertBlocked", ref blocked);
+            RevertBlocked = blocked;
+
+            Log.Info("Pool state loaded: poolVersion " + SavePoolVersion + ", system " + (CurrentSystem?.ToString() ?? "<none>") +
+                     ", " + slotMap.Count + " slots mapped, " + Parked.Count + " vessels parked" +
+                     (SwapJournal != null ? ", swap journal step " + SwapJournal.GetValue("step") : ""));
+
+            if (!PoolCompatible)
+            {
+                Log.Error("Pool layout changed since this save (poolVersion " + SavePoolVersion + " vs " + Pool.PoolLayout.Version +
+                          "); not re-skinning the pool and not checking pool vessels");
+                return;
+            }
+            Swap.SkinApplier.EnsureApplied(this);
+            VbidStamping.Reconcile(this);
+        }
+
+        private ConfigNode rawMaterialized;
 
         public override void OnSave(ConfigNode node)
         {
@@ -116,6 +212,30 @@ namespace ProceduralGalaxies
                 if (kv.Value.CustomName != null) edit.AddValue("name", kv.Value.CustomName);
                 if (kv.Value.Favorite) edit.AddValue("favorite", true);
             }
+            SavePoolState(node);
+        }
+
+        private void SavePoolState(ConfigNode node)
+        {
+            if (Materialized != null) node.AddValue("currentSystem", Materialized.SystemId.ToString());
+            if (slotMap.Count > 0)
+            {
+                ConfigNode map = node.AddNode(SlotMapNode);
+                var keys = new List<int>(slotMap.Keys);
+                keys.Sort();
+                foreach (int k in keys)
+                {
+                    ConfigNode slot = map.AddNode("SLOT");
+                    slot.AddValue("index", k);
+                    slot.AddValue("name", Pool.PoolRegistry.Get(k)?.Definition.InternalName ?? "?");
+                    slot.AddValue("vbid", slotMap[k].ToString());
+                }
+            }
+            if (Materialized != null) node.AddNode(Materialized.Save());
+            else if (rawMaterialized != null) node.AddNode(rawMaterialized.CreateCopy());
+            Parked.Save(node);
+            if (SwapJournal != null) node.AddNode(SwapJournal.CreateCopy());
+            if (RevertBlocked) node.AddValue("revertBlocked", true);
         }
 
         private static int ReadInt(ConfigNode node, string key, int fallback)

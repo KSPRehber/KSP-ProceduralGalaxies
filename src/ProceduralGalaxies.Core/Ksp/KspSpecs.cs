@@ -90,7 +90,8 @@ namespace ProceduralGalaxies.Core.Ksp
     /// <summary>Everything the main thread needs to re-skin one pool slot. All values in KSP units.</summary>
     public sealed class KspBodySpec
     {
-        internal KspBodySpec(Vbid id, Vbid? parent, KspBodyRole role, string displayName, BodyKind? bodyKind, bool hasSolidSurface,
+        /// <summary>Normally built by <see cref="KspMapper"/>; public so the plugin can rebuild stored specs from a save.</summary>
+        public KspBodySpec(Vbid id, Vbid? parent, KspBodyRole role, string displayName, BodyKind? bodyKind, bool hasSolidSurface,
             double radiusM, double gravParameter, double rotationPeriodS, bool tidallyLocked, double axialTiltDeg, KspOrbitSpec? orbit,
             double sphereOfInfluenceM, double hillSphereM, KspAtmosphereSpec? atmosphere, double[] timeWarpAltitudeLimits,
             double inverseRotThresholdAltitudeM, double flyingAltitudeThresholdM, double spaceAltitudeThresholdM, KspStarSpec? star)
