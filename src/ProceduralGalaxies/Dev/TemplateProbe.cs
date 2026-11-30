@@ -31,6 +31,7 @@ namespace ProceduralGalaxies.Dev
                 case "POST /probe-afg": return Afg(body);
                 case "POST /probe-gasgiant": return GasGiant(body);
                 case "POST /probe-focus": return Focus(body);
+                case "POST /terrain-at": return TerrainAt(body);
                 default: return null;
             }
         }
@@ -409,6 +410,49 @@ namespace ProceduralGalaxies.Dev
             PlanetariumCamera.fetch.SetTarget(cb.MapObject);
             if (Num(body, "distance", out double dist)) PlanetariumCamera.fetch.SetDistance((float)dist);
             return new Dictionary<string, object> { { "ok", true }, { "message", "Focused " + cb.bodyName } };
+        }
+
+        // ------------------------------------------------------------------ /terrain-at
+
+        /// <summary>
+        /// Body: slot, and lat/lon (degrees) or "grid": n (an n × 2n grid). For each point: stock's
+        /// <c>TerrainAltitude</c> (through PQS and the terrain mod) beside the field's own height and biome at the direction
+        /// built from the step 0 convention (x = cos lat cos lon, y = sin lat, z = cos lat sin lon). They must agree.
+        /// </summary>
+        private static object TerrainAt(IDictionary<string, object> body)
+        {
+            if (!Num(body, "slot", out double slotNum)) return Refuse("slot required");
+            Pool.PoolSlot slot = Pool.PoolRegistry.Get((int)slotNum);
+            CelestialBody cb = slot?.Body;
+            if (cb == null || cb.pqsController == null) return Refuse("No PQS on that slot.");
+            Pool.PGTerrainMod mod = cb.pqsController.GetComponentInChildren<Pool.PGTerrainMod>(true);
+            if (mod?.Field == null) return Refuse("Slot has no terrain field.");
+            var points = new List<object>();
+            var latLon = new List<double[]>();
+            if (Num(body, "grid", out double gridN))
+            {
+                int n = Math.Max(2, Math.Min(90, (int)gridN));
+                for (int i = 0; i < n; i++)
+                    for (int j = 0; j < 2 * n; j++)
+                        latLon.Add(new[] { -90 + 180.0 * (i + 0.5) / n, -180 + 360.0 * (j + 0.5) / (2 * n) });
+            }
+            else if (Num(body, "lat", out double la) && Num(body, "lon", out double lo)) latLon.Add(new[] { la, lo });
+            else return Refuse("lat and lon, or grid, required.");
+            double worst = 0;
+            foreach (double[] p in latLon)
+            {
+                double lat = p[0] * Math.PI / 180, lon = p[1] * Math.PI / 180;
+                double x = Math.Cos(lat) * Math.Cos(lon), y = Math.Sin(lat), z = Math.Cos(lat) * Math.Sin(lon);
+                Core.Surface.SurfaceSample s = mod.Field.Sample(x, y, z);
+                double stock = cb.TerrainAltitude(p[0], p[1], true);
+                worst = Math.Max(worst, Math.Abs(stock - s.Height));
+                points.Add(new Dictionary<string, object>
+                {
+                    { "lat", p[0] }, { "lon", p[1] }, { "stockAltitude", stock }, { "fieldHeight", s.Height },
+                    { "biome", mod.Field.Biomes[s.Biome] },
+                });
+            }
+            return new Dictionary<string, object> { { "ok", true }, { "body", cb.bodyName }, { "worstDifference", worst }, { "points", points } };
         }
 
         // ------------------------------------------------------------------ helpers

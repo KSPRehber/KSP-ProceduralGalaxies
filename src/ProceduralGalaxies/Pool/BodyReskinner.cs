@@ -113,13 +113,9 @@ namespace ProceduralGalaxies.Pool
                     }
                 }
 
-                s.HeightMaps = pqs.GetComponentsInChildren<PQSMod_VertexHeightMap>(true);
-                s.HeightMapDeformity = new double[s.HeightMaps.Length];
-                for (int i = 0; i < s.HeightMaps.Length; i++) s.HeightMapDeformity[i] = s.HeightMaps[i].heightMapDeformity;
-                s.Simplex = pqs.GetComponentInChildren<PQSMod_VertexSimplexHeight>(true);
-                s.Noise = pqs.GetComponentInChildren<PQSMod_VertexHeightNoise>(true);
-                if (s.Simplex != null) s.TemplateSeed = s.Simplex.seed;
-                else if (s.Noise != null) s.TemplateSeed = s.Noise.seed;
+                s.Terrain = pqs.GetComponentInChildren<PGTerrainMod>(true);
+                if (s.Terrain == null) Log.Error("Pool: " + Name(slot) + " has no terrain mod; its surface stays a smooth sphere.");
+                s.TemplateOcean = b.ocean;
             }
 
             OrbitRendererBase r = b.orbitDriver != null ? b.orbitDriver.Renderer : null;
@@ -142,7 +138,7 @@ namespace ProceduralGalaxies.Pool
             }
 
             Log.Info("Pool: baseline " + Name(slot) + " R=" + F(s.TemplateRadius) + " pqsR=" + F(s.PqsRadius) +
-                     " heightMaps=" + (s.HeightMaps?.Length ?? 0) + " simplex=" + (s.Simplex != null) + " noise=" + (s.Noise != null) +
+                     " terrainMod=" + (s.Terrain != null) +
                      " afg=" + (afg != null) + " scale=" + s.ScaledLocalScale + " drawMode=" + s.DrawMode);
         }
 
@@ -291,6 +287,9 @@ namespace ProceduralGalaxies.Pool
             ResetWarpLimits(b);
             FarColliderGuard.Rebuild();
             slot.CurrentId = spec.Id;
+            s.HasPending = false;
+            s.PendingField = null;
+            s.PendingScaledVertices = null;
             phase.Mark("final");
 
             Log.Info("Pool: Apply " + Name(slot) + " <- " + spec.Id + " '" + spec.DisplayName + "' R=" + F(radius) + " GM=" + F(spec.GravParameter) +
@@ -592,17 +591,14 @@ namespace ProceduralGalaxies.Pool
             // Child spheres (an ocean) sit at sea level, which is the body radius (research 15 §3.4).
             foreach (PQS child in pqs.GetComponentsInChildren<PQS>(true))
                 if (child != pqs) child.radius = b.Radius;
-            // Relief stays proportional to radius.
-            if (s.HeightMaps != null)
-                for (int i = 0; i < s.HeightMaps.Length; i++)
-                    if (s.HeightMaps[i] != null) s.HeightMaps[i].heightMapDeformity = s.HeightMapDeformity[i] * ratio;
 
-            // The one M1 terrain parameter: a noise seed derived from the VBID. Deterministic: SplitMix64 over
-            // the canonical id text (never string.GetHashCode).
-            int seed = SeedFor(spec);
-            if (s.Simplex != null) s.Simplex.seed = seed;
-            else if (s.Noise != null) s.Noise.seed = seed;
-            else Log.Warn("Pool: " + Name(slot) + " template PQS has no simplex/noise height mod; only radius changes.");
+            // The terrain: the field prepared for this body (stored surface, or regenerated), or a smooth sphere.
+            TerrainField field = s.HasPending ? s.PendingField : null;
+            if (!s.HasPending && spec.HasSolidSurface)
+                Log.Warn("Pool: " + Name(slot) + " applied without prepared terrain; its surface is a smooth sphere.");
+            if (s.Terrain != null) s.Terrain.Field = field;
+            // Buoyancy, splashes and contracts read this flag; the ocean sphere only draws the water (research 15 §5).
+            b.ocean = s.TemplateOcean && (field == null || field.Spec.HasOcean);
 
             if (!pqs.gameObject.activeInHierarchy)
             {
@@ -622,16 +618,9 @@ namespace ProceduralGalaxies.Pool
                 Log.Error("Pool: RebuildSphere on " + Name(slot) + " threw: " + e);
             }
             double ms = sw.Elapsed.TotalMilliseconds;
-            Log.Info("Pool: M1 cost RebuildSphere " + Name(slot) + " = " + ms.ToString("F2", CultureInfo.InvariantCulture) + " ms (seed " + seed + ", R " + F(pqs.radius) + ")");
+            Log.Info("Pool: RebuildSphere " + Name(slot) + " = " + ms.ToString("F2", CultureInfo.InvariantCulture) + " ms (R " + F(pqs.radius) +
+                     ", terrain " + (field != null ? field.Spec.Kind + " " + F(field.Spec.MinHeightM) + ".." + F(field.Spec.MaxHeightM) + " m" : "smooth") + ")");
             return ms;
-        }
-
-        private static int SeedFor(KspBodySpec spec)
-        {
-            ulong h = 0x9E3779B97F4A7C15UL;
-            string text = spec.Id.ToString();
-            foreach (char c in text) h = Core.Determinism.AddressHash.Combine(h, (ulong)c);
-            return (int)Core.Determinism.AddressHash.High32(h);
         }
 
         private double ApplyScaled(PoolSlot slot, SlotState s, double ratio)
@@ -656,7 +645,7 @@ namespace ProceduralGalaxies.Pool
                 return 0;
             }
 
-            Mesh mesh = BuildScaledMesh(slot, reference, pqs);
+            Mesh mesh = BuildScaledMesh(slot, reference, s.HasPending ? s.PendingScaledVertices : null);
             float meshRadius = ReferenceMeshRadius;
             if (b.Radius < MinScaledRadiusM)
             {
@@ -692,90 +681,77 @@ namespace ProceduralGalaxies.Pool
         }
 
         /// <summary>
-        /// Clean-room equivalent of the behaviour of Kopernicus ComputeScaledSpaceMesh on a live PQS: run every
-        /// enabled direct-child PQSMod's height function over the reference geosphere's vertex directions.
+        /// The scaled-space mesh: the reference geosphere's triangles and UVs with vertices from
+        /// <paramref name="vertices"/> (built off the main thread from the body's terrain field, see
+        /// <c>Swap.TerrainPrep</c>), or the smooth reference sphere when there are none.
         /// </summary>
-        private static Mesh BuildScaledMesh(PoolSlot slot, Mesh reference, PQS pqs)
+        private static Mesh BuildScaledMesh(PoolSlot slot, Mesh reference, Vector3[] vertices)
         {
-            CelestialBody b = slot.Body;
             var mesh = new Mesh();
             if (reference.vertexCount > 65535) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32; // before triangles
-            Vector3[] verts = reference.vertices;
-            Vector2[] uv = reference.uv;
-            mesh.vertices = verts;
+            bool shaped = vertices != null && vertices.Length == reference.vertexCount;
+            mesh.vertices = shaped ? vertices : reference.vertices;
             mesh.triangles = reference.triangles;
-            mesh.uv = uv;
-            mesh.normals = reference.normals;
-            mesh.tangents = reference.tangents;
+            mesh.uv = reference.uv;
             mesh.name = slot.Definition.InternalName + "_scaled";
-
-            var mods = new List<PQSMod>(pqs.GetComponentsInChildren<PQSMod>(true));
-            mods.Sort((x, y) => x.order.CompareTo(y.order));
-            var disabled = new List<PQSMod>();
-            foreach (PQSMod m in mods)
+            if (shaped)
             {
-                // Only mods directly under this sphere (not the ocean's or a child sphere's).
-                if (m.transform.parent != pqs.transform)
-                {
-                    if (m.modEnabled) disabled.Add(m);
-                    m.modEnabled = false;
-                }
-            }
-
-            double toScaled = ReferenceMeshRadius / b.Radius;
-            bool started = false;
-            try
-            {
-                // StartUpSphere (StartSphere(force: true)) sets the mods up for OnVertexBuildHeight. It also marks the sphere
-                // alive, and in flight (where the sphere has a target) builds quads and starts its update coroutine, so
-                // the finally block must reset it (see there). Flagged before the call: if StartUpSphere throws after
-                // marking the sphere alive, the reset is still needed.
-                started = true;
-                pqs.StartUpSphere();
-                pqs.isBuildingMaps = true;
-                var data = new PQS.VertexBuildData();
-                for (int i = 0; i < verts.Length; i++)
-                {
-                    Vector3 dir = verts[i].normalized;
-                    data.directionFromCenter = dir;
-                    data.vertHeight = b.Radius;
-                    data.u = i < uv.Length ? uv[i].x : 0;
-                    data.v = i < uv.Length ? uv[i].y : 0;
-                    foreach (PQSMod m in mods)
-                        if (m.modEnabled) m.OnVertexBuildHeight(data);
-                    if (pqs.mapOcean && data.vertHeight < b.Radius) data.vertHeight = b.Radius;
-                    verts[i] = dir * (float)(data.vertHeight * toScaled);
-                }
-                mesh.vertices = verts;
                 mesh.RecalculateNormals();
-                mesh.RecalculateBounds();
                 mesh.RecalculateTangents();
             }
-            catch (Exception e)
+            else
             {
-                Log.Error("Pool: scaled mesh generation for " + Name(slot) + " failed, using a smooth sphere: " + e);
-                Vector3[] smooth = reference.vertices;
-                mesh.vertices = smooth;
-                mesh.RecalculateBounds();
+                mesh.normals = reference.normals;
+                mesh.tangents = reference.tangents;
             }
-            finally
-            {
-                pqs.isBuildingMaps = false;
-                // Nested mods back on first: the reset below runs Mod_OnSphereStart at once (ResetAndWait's first step).
-                foreach (PQSMod m in disabled) m.modEnabled = true;
-                // Not DeactivateSphere: the sphere was never active, so that is a no-op, and it would stay isAlive with
-                // quads == null (RebuildSphere just destroyed them). PQS.ActivateSphere builds quads only when !isAlive,
-                // so the next activation threw in PQS.SetVisible, no terrain appeared, and a vessel landed on the slot
-                // "crashed through terrain" (first M1 landing test, after a swap). Leave it as stock's
-                // PSystemSetup.SetPQSActive leaves every body that is not the vessel's: ResetAndWait, whose coroutine
-                // lets PQSMod_CelestialBodyTransform.OnSphereStart bring it alive once it becomes the main body.
-                if (started)
-                {
-                    if (pqs.gameObject.activeInHierarchy) pqs.ResetAndWait();
-                    else pqs.ResetSphere();
-                }
-            }
+            mesh.RecalculateBounds();
             return mesh;
+        }
+
+        // ------------------------------------------------------------------------------------------------
+        // Terrain preparation
+        // ------------------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// Hands the next <see cref="Apply"/> of <paramref name="slot"/> its terrain field and its scaled-mesh vertices
+        /// (both may be null: a smooth sphere). Main thread.
+        /// </summary>
+        internal void PrepareTerrain(PoolSlot slot, TerrainField field, Vector3[] scaledVertices)
+        {
+            SlotState s = State(slot);
+            s.PendingField = field;
+            s.PendingScaledVertices = scaledVertices;
+            s.HasPending = true;
+        }
+
+        /// <summary>Unit directions of the reference geosphere's vertices, read once on the main thread for worker jobs.</summary>
+        internal Vector3[] ReferenceDirections()
+        {
+            if (referenceDirections == null && ReferenceGeosphere != null)
+            {
+                Vector3[] v = ReferenceGeosphere.vertices;
+                for (int i = 0; i < v.Length; i++) v[i] = v[i].normalized;
+                referenceDirections = v;
+            }
+            return referenceDirections;
+        }
+
+        private Vector3[] referenceDirections;
+
+        /// <summary>
+        /// Subdivision levels to add to a slot sphere's preset (negative: remove): log2 of the slot's radius over its
+        /// template's, so vertex spacing stays near the template's. <paramref name="pqsName"/> is a slot PQS name
+        /// ("PGSlot05", "PGSlot10Ocean").
+        /// </summary>
+        internal static int LevelShiftFor(string pqsName)
+        {
+            if (pqsName == null || !pqsName.StartsWith("PGSlot", StringComparison.Ordinal) || pqsName.Length < 8) return 0;
+            if (!int.TryParse(pqsName.Substring(6, 2), NumberStyles.None, CultureInfo.InvariantCulture, out int index)) return 0;
+            PoolSlot slot = PoolRegistry.Get(index);
+            if (slot?.Body == null) return 0;
+            SlotState s = PoolInjector.Reskinner.State(slot);
+            if (!(s.TemplateRadius > 0) || !(slot.Body.Radius > 0)) return 0;
+            return (int)Math.Round(Math.Log(slot.Body.Radius / s.TemplateRadius, 2));
         }
 
         // ------------------------------------------------------------------------------------------------
@@ -1122,11 +1098,12 @@ namespace ProceduralGalaxies.Pool
             public PQSMod_CelestialBodyTransform Cbt;
             public double CbtDeactivate, CbtHqDeactivate;
             public float FadeStart, FadeEnd, FadeHqStart, FadeHqEnd;
-            public PQSMod_VertexHeightMap[] HeightMaps;
-            public double[] HeightMapDeformity;
-            public PQSMod_VertexSimplexHeight Simplex;
-            public PQSMod_VertexHeightNoise Noise;
-            public int TemplateSeed;
+            public PGTerrainMod Terrain;
+            public bool TemplateOcean;
+            /// <summary>Set by <see cref="PrepareTerrain"/> for the next Apply; consumed (cleared) by it.</summary>
+            public TerrainField PendingField;
+            public Vector3[] PendingScaledVertices;
+            public bool HasPending;
             public OrbitRendererBase Renderer;
             public OrbitRendererBase.DrawMode DrawMode;
             public OrbitRendererBase.DrawIcons DrawIcons;

@@ -301,9 +301,31 @@ namespace ProceduralGalaxies.Dev
                     { "quads", b.pqsController.quads != null },
                     { "inPqsArray", BodyReskinner.InPqsArray(b.pqsController) },
                     { "maxLevel", b.pqsController.maxLevel },
+                    { "terrain", TerrainInfo(b.pqsController) },
                     { "minDetailDistance", b.pqsController.minDetailDistance },
                 };
             d["scaledActive"] = b.scaledBody != null ? (object)b.scaledBody.activeSelf : null;
+            return d;
+        }
+
+        private static Dictionary<string, object> TerrainInfo(PQS pqs)
+        {
+            PGTerrainMod t = pqs.GetComponentInChildren<PGTerrainMod>(true);
+            if (t == null) return null;
+            var d = new Dictionary<string, object>
+            {
+                { "field", t.Field != null ? t.Field.Spec.Kind.ToString() : "smooth" },
+                { "modEnabled", t.modEnabled },
+                { "quadsBuilt", t.QuadsBuilt },
+                { "usPerQuad", t.QuadsBuilt > 0 ? t.QuadMicroseconds / t.QuadsBuilt : 0 },
+            };
+            if (t.Field != null)
+            {
+                d["minHeight"] = t.Field.Spec.MinHeightM;
+                d["maxHeight"] = t.Field.Spec.MaxHeightM;
+                d["ocean"] = t.Field.Spec.HasOcean;
+                d["biomes"] = string.Join(",", new List<string>(t.Field.Biomes).ToArray());
+            }
             return d;
         }
 

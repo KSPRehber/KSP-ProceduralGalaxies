@@ -304,7 +304,52 @@ namespace ProceduralGalaxies.Pool
             {
                 StripStrays(pb.pqsVersion.gameObject, name);
                 StripAnomalies(pb.pqsVersion.gameObject, name);
+                InstallTerrain(pb.pqsVersion, name);
             }
+        }
+
+        /// <summary>
+        /// Mod types of the template's root sphere that stay on: activation and fades, colliders, shader UVs and globals,
+        /// ocean coast detail and Breaking Ground surface features (research 15 §3.4, §10). Every other height or colour
+        /// mod is switched off (never destroyed) and <see cref="PGTerrainMod"/> draws the terrain.
+        /// </summary>
+        private static readonly HashSet<string> KeptModTypes = new HashSet<string>
+        {
+            nameof(PQSMod_CelestialBodyTransform), nameof(PQSMod_QuadMeshColliders), nameof(PQSMod_UVPlanetRelativePosition),
+            nameof(PQSMod_MaterialSetDirection), nameof(PQSMod_AerialPerspectiveMaterial), nameof(PQSMod_AltitudeUV),
+            nameof(PQSMod_QuadEnhanceCoast), nameof(PQSROCControl), nameof(PQSMod_RemoveQuadMap), nameof(PGTerrainMod),
+        };
+
+        private static void InstallTerrain(PQS pqs, string name)
+        {
+            var off = new List<string>();
+            foreach (PQSMod mod in pqs.GetComponentsInChildren<PQSMod>(true))
+            {
+                if (mod == null || OwnerSphere(mod) != pqs || KeptModTypes.Contains(mod.GetType().Name)) continue;
+                if (mod.modEnabled) off.Add(mod.GetType().Name.Replace("PQSMod_", ""));
+                mod.modEnabled = false;
+            }
+            var go = new GameObject("PGTerrain");
+            go.layer = pqs.gameObject.layer;
+            go.transform.parent = pqs.transform;
+            go.transform.localPosition = Vector3.zero;
+            go.transform.localRotation = Quaternion.identity;
+            var terrain = go.AddComponent<PGTerrainMod>();
+            terrain.sphere = pqs;
+            terrain.order = PGTerrainMod.ModOrder;
+            terrain.modEnabled = true;
+            Log.Info("Pool: " + name + " terrain mod installed; template mods off: " + string.Join(", ", off.ToArray()));
+        }
+
+        /// <summary>The sphere a mod belongs to: the nearest PQS above it (an ocean's mods belong to the ocean).</summary>
+        private static PQS OwnerSphere(PQSMod mod)
+        {
+            for (Transform t = mod.transform; t != null; t = t.parent)
+            {
+                PQS q = t.GetComponent<PQS>();
+                if (q != null) return q;
+            }
+            return null;
         }
 
         /// <summary>

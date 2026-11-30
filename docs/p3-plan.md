@@ -1,6 +1,6 @@
 # P3 plan: any generated system on a full pool
 
-> **Status (2026-11-30): steps 0–3 done.** Research: 15 (terrain), 16 (templates and scaled looks), 17 (pool size).
+> **Status (2026-11-30): steps 0–4 done.** Research: 15 (terrain), 16 (templates and scaled looks), 17 (pool size).
 
 P3 (00-SUMMARY §8): any star the player picks materializes on the pool. Its planets and moons get terrain, scaled-space
 looks, atmospheres and biomes generated from the seed, and everything stays valid for KSP.
@@ -375,6 +375,35 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
   - a rover landed on each solid kind;
   - colliders match what is drawn;
   - zero "PQS … Restarted" lines in the log.
+
+**Done (2026-11-30).**
+- **Code:**
+  - `Pool/PGTerrainMod.cs`, installed at injection with the template's height and colour mods off (infrastructure mods
+    kept).
+  - `Swap/TerrainPrep.cs`: fields and scaled meshes on worker threads, plus the surface policy below.
+  - The `SlotTerrainPreset` postfix shifts the subdivision levels by log2(R / R_template).
+  - The ocean flag follows the surface.
+- **Surface policy:** a stored surface is used when `IsValid`. Otherwise (saved before P3, or another terrain version)
+  it is regenerated from the VBID, with a warning.
+- **Coordinates:** stock's `TerrainAltitude(lat, lon)` (through PQS) equals the field's height at the direction built
+  from the step 0 convention to within 6e-11 m, at 9 000 points on 5 bodies (dev route `/terrain-at`).
+- **Re-skin:** the 19-body system applies in 211 ms (2.9 s in step 3). Its 15 scaled meshes take 42 ms on workers.
+- **Levels:** from 6 (56 km moon) to 10 (495 km ocean world). Vertex spacing stays near the template's.
+- **Landings** (Bug-E buggy, set down 10 m up, brakes on): 12 of 13 attempts landed and stayed, 0.77–0.94 m above
+  the ground, 26/26 parts.
+  - Bodies: an ice world (shore), a rocky airless world (a 7.1 km ridge crest, a crater edge), the ocean world (shore
+    ×4, highlands), a cratered moon (a 4.7 km ridge), a 56 km icy moon (ridge).
+  - On the two low-gravity moons the buggy takes up to a minute to settle.
+- **One unexplained loss.** The first ocean-world landing "crashed through terrain" about 7 s after it was set down. It
+  arrived straight from another pool body.
+  - It did not happen again in 6 further ocean landings, including the same hop.
+  - Suspect: the colliders of a freshly activated sphere. Step 7's landed round trips test it again.
+- **Save/reload and F5/F9** with the buggy on the ocean world's highlands: 26/26 parts, height changed by 9–11 cm.
+  No PQS restarts and no exceptions.
+- **Cost per quad:** 800–1 100 µs for the whole quad build (our field, normals, mesh and colliders). The field's share
+  is about 225 × 2 µs.
+- **Looks:** the ground now uses our vertex colours over the template's detail textures. The scaled textures are still
+  Duna's (step 5).
 
 ### Step 5: scaled looks and atmospheres
 - **Core:** an equirectangular colour, gloss and height grid from the field, normals, mips, and the BC1/BC3 encoder, on

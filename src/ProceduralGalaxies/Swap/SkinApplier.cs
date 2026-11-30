@@ -88,6 +88,12 @@ namespace ProceduralGalaxies.Swap
             FrameSafety.ClearStaleInverseRotation();
 
             var total = Stopwatch.StartNew();
+            // Terrain fields and scaled meshes for every solid body first (worker threads), then the slots.
+            if (reskinner is BodyReskinner prep)
+            {
+                try { TerrainPrep.Prepare(scenario, system, prep); }
+                catch (Exception e) { Log.Error("Skin [" + why + "] terrain preparation failed; surfaces will be smooth: " + e); }
+            }
             bool ok = true;
             var assigned = new HashSet<int>();
             foreach (SlotAssignment a in system.Bodies)
