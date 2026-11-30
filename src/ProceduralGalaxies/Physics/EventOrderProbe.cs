@@ -22,7 +22,9 @@ namespace ProceduralGalaxies.PhysicsFixes
     {
         public const string Prefix = "[PG event] ";
         private static int sequence;
-        private static bool subscribed;
+        // The handlers are instance methods: KSP's EvtDelegate reads evt.Target.GetType(), so subscribing a static method
+        // throws NullReferenceException inside GameEvents.Add and nothing is subscribed (seen in the first M1 run).
+        private static EventOrderProbe owner;
 
         /// <summary>Logs a marker in the event sequence, e.g. <c>EventOrderProbe.Mark("GalaxyScenario.OnLoad")</c>.</summary>
         public static void Mark(string what)
@@ -39,8 +41,8 @@ namespace ProceduralGalaxies.PhysicsFixes
         private void Awake()
         {
             DontDestroyOnLoad(gameObject);
-            if (subscribed) return;
-            subscribed = true;
+            if (owner != null) return;
+            owner = this;
             GameEvents.onGameStateLoad.Add(OnGameStateLoad);
             GameEvents.onGameStatePostLoad.Add(OnGameStatePostLoad);
             GameEvents.onGameStateCreated.Add(OnGameStateCreated);
@@ -55,8 +57,8 @@ namespace ProceduralGalaxies.PhysicsFixes
 
         private void OnDestroy()
         {
-            if (!subscribed) return;
-            subscribed = false;
+            if (owner != this) return;
+            owner = null;
             GameEvents.onGameStateLoad.Remove(OnGameStateLoad);
             GameEvents.onGameStatePostLoad.Remove(OnGameStatePostLoad);
             GameEvents.onGameStateCreated.Remove(OnGameStateCreated);
@@ -71,17 +73,18 @@ namespace ProceduralGalaxies.PhysicsFixes
         private static string Describe(ConfigNode node) =>
             node == null ? "(null node)" : "node '" + node.name + "' (" + node.CountNodes + " subnodes, " + node.CountValues + " values)";
 
-        private static void OnGameStateLoad(ConfigNode node) => Mark("onGameStateLoad: " + Describe(node));
+        private void OnGameStateLoad(ConfigNode node) => Mark("onGameStateLoad: " + Describe(node));
 
-        private static void OnGameStatePostLoad(ConfigNode node) => Mark("onGameStatePostLoad: " + Describe(node));
+        private void OnGameStatePostLoad(ConfigNode node) => Mark("onGameStatePostLoad: " + Describe(node));
 
-        private static void OnGameStateCreated(Game game) =>
+        private void OnGameStateCreated(Game game) =>
             Mark("onGameStateCreated: " + (game != null ? "'" + game.Title + "'" : "(null game)"));
 
-        private static void OnGameNewStart() => Mark("onGameNewStart");
+        private void OnGameNewStart() => Mark("onGameNewStart");
 
-        // M1-VERIFY: whether this fires inside new ProtoVessel(node, game) (research Q2); the log order answers it.
-        private static void OnProtoVesselLoad(GameEvents.FromToAction<ProtoVessel, ConfigNode> data)
+        // Verified in M1: it fires at the start of the ProtoVessel(ConfigNode, Game) constructor, before any field is read
+        // (so the name and pid are still empty), and again from ProtoVessel.Load with a null node.
+        private void OnProtoVesselLoad(GameEvents.FromToAction<ProtoVessel, ConfigNode> data)
         {
             ProtoVessel pv = data.from;
             Mark("onProtoVesselLoad: " + (pv != null
@@ -89,13 +92,13 @@ namespace ProceduralGalaxies.PhysicsFixes
                 : "(null ProtoVessel)"));
         }
 
-        private static void OnGameSceneLoadRequested(GameScenes scene) => Mark("onGameSceneLoadRequested: -> " + scene);
+        private void OnGameSceneLoadRequested(GameScenes scene) => Mark("onGameSceneLoadRequested: -> " + scene);
 
-        private static void OnLevelWasLoaded(GameScenes scene) => Mark("onLevelWasLoaded: " + scene);
+        private void OnLevelWasLoaded(GameScenes scene) => Mark("onLevelWasLoaded: " + scene);
 
-        private static void OnLevelWasLoadedGUIReady(GameScenes scene) => Mark("onLevelWasLoadedGUIReady: " + scene);
+        private void OnLevelWasLoadedGUIReady(GameScenes scene) => Mark("onLevelWasLoadedGUIReady: " + scene);
 
-        private static void OnFlightReady() => Mark("onFlightReady");
+        private void OnFlightReady() => Mark("onFlightReady");
     }
 
     /// <summary>Hooks PSystemManager.OnPSystemReady, which only exists once the PSystemSpawn scene starts.</summary>
@@ -108,14 +111,14 @@ namespace ProceduralGalaxies.PhysicsFixes
             PSystemManager mgr = PSystemManager.Instance;
             if (mgr == null)
             {
-                // M1-VERIFY: PSystemManager.Instance is set before PSystemSpawn addons wake (Kopernicus relies on it).
+                // Verified in M1: PSystemManager.Instance is set before PSystemSpawn addons wake.
                 EventOrderProbe.Mark("PSystemManager.Instance is null at PSystemSpawn Awake; OnPSystemReady not hooked");
                 return;
             }
             mgr.OnPSystemReady.Add(OnPSystemReady);
         }
 
-        private static void OnPSystemReady()
+        private void OnPSystemReady()
         {
             int n = FlightGlobals.Bodies != null ? FlightGlobals.Bodies.Count : -1;
             EventOrderProbe.Mark("PSystemManager.OnPSystemReady: FlightGlobals.Bodies=" + n.ToString(CultureInfo.InvariantCulture));

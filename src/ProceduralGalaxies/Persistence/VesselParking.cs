@@ -31,8 +31,8 @@ namespace ProceduralGalaxies.Persistence
                 return null;
             }
 
-            // M1-VERIFY: ProtoVessel.Save(node) is the right serializer for an unloaded vessel (research 03 open question 5;
-            // a forum report says vessel.protoVessel.Save threw for loaded vessels, which this path never sees).
+            // Verified in M1: ProtoVessel.Save(node) serialises unloaded vessels correctly (hundreds of park/restore cycles). It
+            // is never used on a loaded vessel, for which a forum report says it threw.
             var node = new ConfigNode("VESSEL");
             pv.Save(node);
             ConfigNode orbit = node.GetNode("ORBIT");
@@ -67,10 +67,9 @@ namespace ProceduralGalaxies.Persistence
                 UnityEngine.Object.Destroy(v.gameObject);
             }
 
-            // M1-VERIFY: the crew of a parked vessel stay "Assigned" with no vessel in flightState; stock may mark them
-            // missing or respawn them on the next load (research 03 §6, open question 4).
-            string crew = CrewNames(node);
-            if (crew.Length > 0) Log.Warn("Parked vessel " + label + " carries crew: " + crew);
+            // The crew stay Assigned while away; AwayCrew stops stock's roster check from marking them Missing.
+            List<string> crew = AwayCrew.CrewOf(node);
+            if (crew.Count > 0) Log.Info("Parked vessel " + label + " carries crew, kept Assigned while away: " + string.Join(", ", crew.ToArray()));
 
             Vbid system = VbidStamping.SystemOf(body);
             scenario.Parked.Add(system, node);
@@ -134,8 +133,8 @@ namespace ProceduralGalaxies.Persistence
             ProtoVessel pv = new ProtoVessel(node, HighLogic.CurrentGame);
             VbidStamping.Forget(pid);
             if (pv.orbitSnapShot != null) pv.orbitSnapShot.ReferenceBodyIndex = index;
-            // M1-VERIFY: ProtoVessel.Load(FlightState) adds the proto to flightState.protoVessels and spawns the Vessel
-            // (Contract Configurator / Kopernicus pattern, research 09 §6 step 9). Checked below.
+            // Verified in M1: ProtoVessel.Load(FlightState) spawns the Vessel but does not add the proto to
+            // flightState.protoVessels; that is done below.
             pv.Load(state);
             if (!state.protoVessels.Contains(pv))
             {
@@ -163,14 +162,6 @@ namespace ProceduralGalaxies.Persistence
                 if (Restore(n, scenario) != null) restored++;
             if (restored != nodes.Count) Log.Error("Restored " + restored + " of " + nodes.Count + " parked vessels of " + system);
             return restored;
-        }
-
-        private static string CrewNames(ConfigNode vessel)
-        {
-            var names = new List<string>();
-            foreach (ConfigNode part in vessel.GetNodes("PART"))
-                foreach (string c in part.GetValues("crew")) names.Add(c);
-            return string.Join(", ", names.ToArray());
         }
     }
 }

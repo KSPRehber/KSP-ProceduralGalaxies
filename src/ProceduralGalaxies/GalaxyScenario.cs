@@ -25,6 +25,13 @@ namespace ProceduralGalaxies
 
         public static GalaxyScenario Instance { get; private set; }
 
+        /// <summary>
+        /// The game this scenario was loaded for. The pool shows this game's skin only; saves of any other Game object
+        /// (stock's main-menu load writes persistent.sfs before Game.Start, F9 saves the quickloaded game, revert backups)
+        /// must not take body identities from the pool (VbidStamping).
+        /// </summary>
+        internal Game LoadedFor { get; private set; }
+
         /// <summary>False for a brand-new save until a seed has been chosen.</summary>
         public bool IsInitialized { get; private set; }
         public ulong Seed { get; private set; }
@@ -99,6 +106,7 @@ namespace ProceduralGalaxies
         public override void OnLoad(ConfigNode node)
         {
             EventOrderProbe.Mark("GalaxyScenario.OnLoad");
+            LoadedFor = HighLogic.CurrentGame;
             string seedText = node.GetValue("seed");
             if (seedText != null && ulong.TryParse(seedText, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ulong seed))
             {

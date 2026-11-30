@@ -127,7 +127,8 @@ namespace ProceduralGalaxies.Pool
             }
             else
             {
-                // M1-VERIFY: OrbitDriver.Renderer is assigned by stock at spawn (it is null in the prefab).
+                // M1-VERIFY: OrbitDriver.Renderer is assigned by stock at spawn (it is null in the prefab). M1: it was still null
+                // at startup for both slots ("no orbit renderer at baseline") but present in later scenes.
                 Log.Warn("Pool: " + Name(slot) + " has no orbit renderer at baseline; map orbit refresh will be skipped.");
             }
 
@@ -326,7 +327,8 @@ namespace ProceduralGalaxies.Pool
         /// </summary>
         public void EnforceParkedHidden()
         {
-            // M1-VERIFY: whether stock re-adds inactive bodies to PlanetariumCamera.targets / Planetarium.Orbits per scene (logged if so).
+            // Verified in M1: stock does not re-add inactive bodies to PlanetariumCamera.targets / Planetarium.Orbits on scene
+            // changes (the warning never fired); the check stays as a guard.
             foreach (PoolSlot slot in PoolRegistry.Slots)
             {
                 if (slot.Body == null) continue;
@@ -566,9 +568,8 @@ namespace ProceduralGalaxies.Pool
                 return 0;
             }
 
-            // M1-VERIFY: RebuildSphere on a sphere that is not the scene's active PQS (Tracking Station) only
-            // resets it and lets the next activation build quads, rather than building visible quads now
-            // (Kopernicus PQS_StartSphere patch hints at a frozen-quads case above deactivateAltitude).
+            // Verified in M1: RebuildSphere on a sphere that is not the active one only resets it. Nothing started it again
+            // until the slot was in PSystemSetup.pqsArray (SyncPqsArray); see also BuildScaledMesh's reset.
             var sw = Stopwatch.StartNew();
             try
             {
@@ -682,11 +683,12 @@ namespace ProceduralGalaxies.Pool
             bool started = false;
             try
             {
-                // M1-VERIFY: StartUpSphere + isBuildingMaps on a live, non-current sphere sets up mods for
-                // OnVertexBuildHeight without spawning quads, and DeactivateSphere afterwards is harmless (Kittopia does
-                // this at runtime through Kopernicus).
-                pqs.StartUpSphere();
+                // StartUpSphere (StartSphere(force: true)) sets the mods up for OnVertexBuildHeight. It also marks the sphere
+                // alive, and in flight (where the sphere has a target) builds quads and starts its update coroutine, so
+                // the finally block must reset it (see there). Flagged before the call: if StartUpSphere throws after
+                // marking the sphere alive, the reset is still needed.
                 started = true;
+                pqs.StartUpSphere();
                 pqs.isBuildingMaps = true;
                 var data = new PQS.VertexBuildData();
                 for (int i = 0; i < verts.Length; i++)
@@ -716,8 +718,19 @@ namespace ProceduralGalaxies.Pool
             finally
             {
                 pqs.isBuildingMaps = false;
-                if (started) pqs.DeactivateSphere();
+                // Nested mods back on first: the reset below runs Mod_OnSphereStart at once (ResetAndWait's first step).
                 foreach (PQSMod m in disabled) m.modEnabled = true;
+                // Not DeactivateSphere: the sphere was never active, so that is a no-op, and it would stay isAlive with
+                // quads == null (RebuildSphere just destroyed them). PQS.ActivateSphere builds quads only when !isAlive,
+                // so the next activation threw in PQS.SetVisible, no terrain appeared, and a vessel landed on the slot
+                // "crashed through terrain" (first M1 landing test, after a swap). Leave it as stock's
+                // PSystemSetup.SetPQSActive leaves every body that is not the vessel's: ResetAndWait, whose coroutine
+                // lets PQSMod_CelestialBodyTransform.OnSphereStart bring it alive once it becomes the main body.
+                if (started)
+                {
+                    if (pqs.gameObject.activeInHierarchy) pqs.ResetAndWait();
+                    else pqs.ResetSphere();
+                }
             }
             return mesh;
         }
@@ -770,6 +783,7 @@ namespace ProceduralGalaxies.Pool
             // Colliders: hidden through GameObject state only (FarColliderGuard owns Collider.enabled).
             if (b.scaledBody != null) b.scaledBody.SetActive(false);
             b.gameObject.SetActive(false);
+            SyncPqsArray(slot, false);
             s.Hidden = true;
             Log.Info("Pool: hid " + Name(slot) + " (index " + b.flightGlobalsIndex + ")");
         }
@@ -792,6 +806,7 @@ namespace ProceduralGalaxies.Pool
             if (b.sphereOfInfluence != 0 || b.hillSphere != 0) { b.sphereOfInfluence = b.hillSphere = 0; back.Append("SOI "); }
             if (b.scaledBody != null && b.scaledBody.activeSelf) { b.scaledBody.SetActive(false); back.Append("scaled "); }
             if (b.gameObject.activeSelf) { b.gameObject.SetActive(false); back.Append("body "); }
+            if (SyncPqsArray(slot, false)) back.Append("pqsArray ");
             if (back.Length > 0)
                 Log.Warn("Pool: parked " + Name(slot) + " had come back in scene " + HighLogic.LoadedScene + ": " + back + "-> hidden again.");
         }
@@ -819,6 +834,7 @@ namespace ProceduralGalaxies.Pool
             }
 
             SyncParent(b, parent);
+            SyncPqsArray(slot, true);
 
             // M1-VERIFY: Planetarium.Orbits order does not matter on re-add (01 §5.3 open point); inserted by index.
             if (b.orbitDriver != null && !Planetarium.Orbits.Contains(b.orbitDriver))
@@ -827,6 +843,60 @@ namespace ProceduralGalaxies.Pool
             s.Hidden = false;
             Log.Info("Pool: showed " + Name(slot) + " under " + (parent != null ? parent.bodyName : "null"));
         }
+
+        private static readonly PqsArrayAccess PqsArray = new PqsArrayAccess();
+
+        /// <summary>
+        /// Puts the slot's PQS spheres into (or takes them out of) <c>PSystemSetup.pqsArray</c>. Stock fills that array
+        /// once, at startup, with FindObjectsOfType, which skips inactive objects, and the pool slots are hidden by then.
+        /// Flight, the Space Center and the editors then run <c>SetPQSActive</c> over the array on scene start (the
+        /// Tracking Station does not): ForceStart for the focus body, ResetAndWait for the rest. A shown slot left out of it never gets either, so its terrain only appeared by accident (first M1
+        /// landing test). Returns true if the array changed.
+        /// </summary>
+        internal static bool SyncPqsArray(PoolSlot slot, bool include)
+        {
+            PSystemSetup setup = PSystemSetup.Instance;
+            CelestialBody b = slot.Body;
+            if (setup == null || b == null) return false;
+            PQS[] current = PqsArray.Get(setup);
+            if (current == null) return false; // SetupSystem has not run yet; it will find the slot if it is shown then
+            var list = new List<PQS>(current);
+            bool changed = false;
+            foreach (PQS p in b.GetComponentsInChildren<PQS>(true))
+            {
+                if (include && !list.Contains(p)) { list.Add(p); changed = true; }
+                else if (!include && list.Remove(p)) changed = true;
+            }
+            if (changed) PqsArray.Set(setup, list.ToArray());
+            return changed;
+        }
+
+        /// <summary>Access to the internal <c>PSystemSetup.pqsArray</c> (1.12.5).</summary>
+        internal sealed class PqsArrayAccess
+        {
+            private readonly FieldInfo field = typeof(PSystemSetup).GetField("pqsArray", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+
+            public PQS[] Get(PSystemSetup setup)
+            {
+                if (field == null)
+                {
+                    Log.Error("Pool: PSystemSetup.pqsArray not found; pool slot terrain will not be activated by stock");
+                    return null;
+                }
+                return (PQS[])field.GetValue(setup);
+            }
+
+            public void Set(PSystemSetup setup, PQS[] value) => field?.SetValue(setup, value);
+
+            public bool Contains(PQS pqs)
+            {
+                PSystemSetup setup = PSystemSetup.Instance;
+                PQS[] a = setup != null && field != null ? (PQS[])field.GetValue(setup) : null;
+                return a != null && Array.IndexOf(a, pqs) >= 0;
+            }
+        }
+
+        internal static bool InPqsArray(PQS pqs) => pqs != null && PqsArray.Contains(pqs);
 
         private static void InsertByIndex<T>(List<T> list, T item, Func<T, int> key)
         {
@@ -913,14 +983,19 @@ namespace ProceduralGalaxies.Pool
             cam.targets.Insert(at, mo);
         }
 
+        private static float stockMaxDistance;
+
         /// <summary>
         /// Recomputes PlanetariumCamera.maxDistance the way Kopernicus does at spawn: 3 x the largest apoapsis of the
         /// root's visible direct children, in scaled units, cast to float (07 §1.2, §6.3). Nobody else maintains it.
+        /// Never below the stock value seen on the first call: with every slot hidden the map must zoom out as far as
+        /// stock (the first M1 run showed 3 x Eeloo's apoapsis is 5.7e7, under stock's 1e8).
         /// </summary>
         public static void RecomputeMapLimits()
         {
             PlanetariumCamera cam = PlanetariumCamera.fetch;
             if (cam == null || FlightGlobals.Bodies == null || FlightGlobals.Bodies.Count == 0) return;
+            if (stockMaxDistance <= 0f) stockMaxDistance = cam.maxDistance;
             CelestialBody root = FlightGlobals.Bodies[0];
             double max = root.Radius * 100.0;
             if (root.orbitingBodies != null)
@@ -929,7 +1004,7 @@ namespace ProceduralGalaxies.Pool
                         max = Math.Max(max, c.orbit.semiMajorAxis * (1.0 + c.orbit.eccentricity));
             float factor = ScaledSpace.Instance != null ? ScaledSpace.Instance.scaleFactor : ScaledSpaceFactor;
             float before = cam.maxDistance;
-            cam.maxDistance = (float)(max * 3.0 / factor);
+            cam.maxDistance = Math.Max(stockMaxDistance, (float)(max * 3.0 / factor));
             if (Math.Abs(before - cam.maxDistance) > 1e-3f * Math.Max(1f, before))
                 Log.Info("Pool: PlanetariumCamera.maxDistance " + before + " -> " + cam.maxDistance + " (max apoapsis " + F(max) + " m)");
         }
@@ -946,8 +1021,8 @@ namespace ProceduralGalaxies.Pool
 
         private static void ResetWarpLimits(CelestialBody b)
         {
-            // M1-VERIFY (quirk 18: NRE outside flight): whether resetTimeWarpLimits rewrites timeWarpAltitudeLimits
-            // (then ours are put back) or only pushes them into TimeWarp.
+            // Verified in M1 (quirk 18: NRE outside flight): resetTimeWarpLimits rewrites timeWarpAltitudeLimits, so ours
+            // are put back (logged as "spec values restored").
             if (TimeWarp.fetch == null || b.timeWarpAltitudeLimits == null) return;
             float[] ours = (float[])b.timeWarpAltitudeLimits.Clone();
             try { b.resetTimeWarpLimits(); }

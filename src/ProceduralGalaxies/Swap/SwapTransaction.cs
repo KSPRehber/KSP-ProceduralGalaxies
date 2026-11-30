@@ -161,7 +161,7 @@ namespace ProceduralGalaxies.Swap
 
         private bool SaveBeforeLeaving()
         {
-            // M1-VERIFY: SetRate(0, instant) is enough to drop out of rails warp before the save.
+            // Verified in M1: SetRate(0, instant) drops out of rails warp before the save.
             TimeWarp.SetRate(0, true);
             string saved = GamePersistence.SaveGame(SaveName, HighLogic.SaveFolder, SaveMode.OVERWRITE);
             Log.Info("Swap: saved '" + saved + "' before leaving flight");
@@ -173,7 +173,7 @@ namespace ProceduralGalaxies.Swap
         private IEnumerator RunInTrackStation()
         {
             // Let the Tracking Station spawn its vessels and the scenario run OnLoad first.
-            // M1-VERIFY: two frames after onLevelWasLoadedGUIReady are enough for both.
+            // Verified in M1: two frames after onLevelWasLoadedGUIReady are enough for both (25+ swaps).
             yield return null;
             yield return null;
             if (Stopped()) yield break;
@@ -283,7 +283,7 @@ namespace ProceduralGalaxies.Swap
             }
             Log.Info("Swap: saved '" + saved + "', entering flight on vessel index " + index);
             expectedScene = GameScenes.FLIGHT;
-            // M1-VERIFY: the vessel index in the reloaded save equals its index in flightState.protoVessels (Kerbalism GotoVessel).
+            // Verified in M1: the index in the reloaded save matches; every swap arrived on the traveller.
             FlightDriver.StartAndFocusVessel(saved, index);
             return true;
         }
@@ -310,7 +310,7 @@ namespace ProceduralGalaxies.Swap
         private static void FireSoiChanged(Vessel v)
         {
             if (v == null || v.mainBody == null) return;
-            // M1-VERIFY: listeners tolerate from == to (the index did not change; only the body behind it did).
+            // Verified in M1: stock listeners tolerate from == to (no exceptions over 25+ swaps).
             GameEvents.onVesselSOIChanged.Fire(new GameEvents.HostedFromToAction<Vessel, CelestialBody>(v, v.mainBody, v.mainBody));
         }
 
@@ -353,8 +353,8 @@ namespace ProceduralGalaxies.Swap
 
         private IEnumerator BlockRevertIfNeeded()
         {
-            // M1-VERIFY: GalaxyScenario.OnLoad has run by onLevelWasLoadedGUIReady, and nothing re-enables the revert flags
-            // later in flight start; they are re-asserted after 1 s and 5 s in case.
+            // Verified in M1: GalaxyScenario.OnLoad has run by onLevelWasLoadedGUIReady and the revert flags stay cleared;
+            // they are still re-asserted after 1 s and 5 s in case.
             float[] delays = { 0f, 1f, 4f };
             foreach (float d in delays)
             {

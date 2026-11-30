@@ -27,6 +27,25 @@ namespace ProceduralGalaxies.Persistence
 
         public IEnumerable<string> Systems => bySystem.Keys;
 
+        /// <summary>Every parked VESSEL node, all systems.</summary>
+        public IEnumerable<ConfigNode> AllVessels
+        {
+            get
+            {
+                foreach (List<ConfigNode> list in bySystem.Values)
+                    foreach (ConfigNode v in list) yield return v;
+            }
+        }
+
+        /// <summary>Every parked VESSEL node in a saved scenario node (the format <see cref="Save"/> writes), unparsed.</summary>
+        public static IEnumerable<ConfigNode> VesselNodes(ConfigNode parent)
+        {
+            ConfigNode root = parent?.GetNode(NodeName);
+            if (root == null) yield break;
+            foreach (ConfigNode sys in root.GetNodes(SystemNode))
+                foreach (ConfigNode v in sys.GetNodes("VESSEL")) yield return v;
+        }
+
         public void Add(Vbid system, ConfigNode vessel)
         {
             string key = system.ToString();

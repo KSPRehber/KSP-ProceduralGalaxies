@@ -85,13 +85,15 @@ namespace ProceduralGalaxies.Swap
                 GUI.enabled = planet?.Body != null && !planet.IsParked && FlightGlobals.ActiveVessel != null;
                 if (GUILayout.Button("Put active vessel in orbit of the planet slot"))
                     Guard(() => status = PutInSlotOrbit(planet));
+                if (GUILayout.Button("Land active vessel on the planet slot"))
+                    Guard(() => status = LandOnSlot(planet, 7, 23, 10)); // off the equator/0° meridian quad seams
                 GUI.enabled = true;
             }
             else if (HighLogic.LoadedScene == GameScenes.TRACKSTATION && sc != null)
             {
                 GUI.enabled = tx == null || !tx.Busy;
                 if (GUILayout.Button(sc.CurrentSystem == null ? "Materialize test system A" : "Materialize another test system"))
-                    Guard(() => MaterializeTest(sc));
+                    Guard(() => status = MaterializeTest(sc));
                 if (GUILayout.Button("Park vessels at pool slots"))
                     Guard(() => status = "Parked " + VesselParking.ParkPoolVessels(sc));
                 GUI.enabled = sc.CurrentSystem != null && (tx == null || !tx.Busy);
@@ -125,34 +127,44 @@ namespace ProceduralGalaxies.Swap
             }
         }
 
-        private void MaterializeTest(GalaxyScenario sc)
+        /// <summary>Shared with the dev agent-bridge routes (Dev/AgentBridgeHost.cs). Returns the status line.</summary>
+        internal static string MaterializeTest(GalaxyScenario sc)
         {
             // Only safe with no vessel around the pool; park them first so they are not dragged onto the new bodies.
             int parked = VesselParking.ParkPoolVessels(sc);
             MaterializeSpec spec = TestSystems.Find(sc.Seed, sc.DensityPerMille, sc.CurrentSystem);
-            if (spec == null)
-            {
-                status = "No test system found";
-                return;
-            }
+            if (spec == null) return "No test system found";
             MaterializedSystem sys = SkinApplier.Build(spec.Source.Star.Id, spec.Bodies, spec.Profile.Name);
             bool ok = sys != null && SkinApplier.Apply(sc, sys, "debug");
             int restored = sc.CurrentSystem != null ? VesselParking.RestoreSystem(sc.CurrentSystem, sc) : 0;
-            status = (ok ? "Materialized " : "Errors materializing ") + spec.Source.DisplayName + "; parked " + parked + ", restored " + restored;
+            return (ok ? "Materialized " : "Errors materializing ") + spec.Source.DisplayName + "; parked " + parked + ", restored " + restored;
         }
 
         /// <summary>
         /// Test helper for M1 step 4: circular equatorial orbit 2 radii above the planet slot's centre (clear of any
         /// atmosphere), using the same stock call as the Alt+F12 cheat menu's Set Orbit.
-        /// M1-VERIFY: SetShipOrbit behaves as in the cheat menu for a pool body (vessel unpacked safely, no Kraken).
+        /// Verified in M1: works for a pool body (orbit tests and 25+ swaps, no Kraken).
         /// </summary>
-        private static string PutInSlotOrbit(Pool.PoolSlot slot)
+        internal static string PutInSlotOrbit(Pool.PoolSlot slot)
         {
             CelestialBody body = slot.Body;
             double sma = Math.Max(body.Radius * 2, body.Radius + body.atmosphereDepth + 20_000);
             if (sma >= body.sphereOfInfluence) return "Planet slot SOI is too small for a test orbit.";
             FlightGlobals.fetch.SetShipOrbit(body.flightGlobalsIndex, 0, sma, 0, 0, 0, 0, 0);
             return "Set orbit: " + (sma - body.Radius) / 1000 + " km above " + body.bodyName;
+        }
+
+        /// <summary>
+        /// Test helper for M1 steps 4 and 7: puts the active vessel <paramref name="height"/> m above the terrain at
+        /// <paramref name="lat"/>/<paramref name="lon"/> on the slot and eases it down, using the same stock call as the
+        /// Alt+F12 cheat menu's Set Position (upright, never under water).
+        /// Verified in M1, after the PostOrbitSet floating-origin fix: a rover and a lander land and stay put.
+        /// </summary>
+        internal static string LandOnSlot(Pool.PoolSlot slot, double lat, double lon, double height)
+        {
+            CelestialBody body = slot.Body;
+            FlightGlobals.fetch.SetVesselPosition(body.flightGlobalsIndex, lat, lon, height, 0, 0, true, true);
+            return "Set position: " + height + " m above the terrain at " + lat + ", " + lon + " on " + body.bodyName + ", easing down";
         }
 
         private static string SlotMapText(GalaxyScenario sc)
