@@ -2,7 +2,7 @@
 
 A standalone (no Kopernicus) mod for Kerbal Space Program 1.12.5 that generates an entire galaxy from a seed.
 
-**Status:** P0 foundations. Research is in [`docs/research/`](docs/research/); start with
+**Status:** core and M1 code complete; waiting for the M1 test on a real KSP install. Start with [`docs/HANDOFF.md`](docs/HANDOFF.md).
 [`00-SUMMARY.md`](docs/research/00-SUMMARY.md). Next milestone: **M1 pool spike** (needs a real KSP install).
 
 ## Concept
