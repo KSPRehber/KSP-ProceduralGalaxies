@@ -7,7 +7,8 @@ dev-only `pg` routes (`src/ProceduralGalaxies/Dev/AgentBridgeHost.cs`), with scr
 applied before the scene's vessels are created. Re-skin costs a few hundred ms. The memory growth seen over swaps is
 stock KSP's, not the mod's. The run found and fixed six bugs, including two that destroyed vessels landed on a pool
 body. It confirmed two open problems: parked crew respawn (since fixed) and what happens to a save when the mod is
-removed (needs a design decision).
+removed (needs a design decision). Later testing found three more
+terrain and floating-origin bugs (7–9), also fixed.
 
 ## Setup
 
@@ -213,6 +214,29 @@ it comes from stock's reload, not from the swap.
    - A second prefix covers `CalculationComplete`, which dereferences the target unchecked: a calculation still running
      when the vessel switches to such a planet ends in stock's "calculation failed" branch (found in code review).
 
+7. **Pool slots lost their terrain-detail preset.**
+   - Cause: stock looks presets up by the PQS GameObject's name, and slots are renamed clones. The log showed "Cannot
+     find preset 'High' for pqs 'PGSlot01'".
+   - Fix: a prefix on `PQSCache.PQSGlobalPresetList.GetPreset` maps the slot name to its template's. The slot now has
+     Duna's High preset (`maxLevel` 9, `minDetailDistance` 8).
+8. **Terrain texture smeared into radial streaks after loading near a pool planet**, until map view was toggled
+   (reported in game).
+   - Cause: `FloatingOrigin.SetOffset` adds every shift to `TerrainShaderOffset`, which the terrain shader reads as a
+     float, and stock zeroes it only on level load, camera change and map exit.
+   - Fix: origin corrections over 100 km now reset it, as map exit does. It reads 0 after flight start and after a
+     teleport.
+9. **A landed focus vessel's orbit position is stale at flight start.**
+   - Measured: 600 km off for a rover on Kerbin's runway, where the plausibility check caught it. Near the ProxyStar
+     the check's tolerance (~1e9 m) would have accepted it.
+   - Fix: landed, splashed and pre-launch focus vessels now use their saved latitude, longitude and altitude
+     (`GetWorldSurfacePosition`). Result: 0.2–5 m from the world origin on Kerbin and on the pool planet.
+
+**Terrain seam (not a mod bug, ~70% confidence).** A thin crack across the terrain near (0, 0) on the pool planet
+sits on the equator and the 0° meridian. Those are edges between root-quad children at every subdivision level,
+where stock KSP has long-known seams (Squad bug tracker #13213 and #13744). Every dev landing went to (0, 0); the
+default spot is now (7, 23). Not confirmed against stock Duna yet: set a rover down at (0, 0) on Duna with Alt+F12
+and look.
+
 ## Open problems (decisions for the owner)
 
 1. **Parked crew respawn** (the review finding). Confirmed, then fixed.
@@ -260,7 +284,8 @@ it comes from stock's reload, not from the swap.
   again until the slot was added to `pqsArray` (Bug 4).
 
 These are now marked "Verified in M1" in the source, with the evidence, along with a few more the later tests
-answered: the floating-origin notes, the scheduling and revert notes in `SwapTransaction`, `ProtoVessel.Save`/`Load`
+answered: the floating-origin notes (one, that a landed vessel's orbit position is current at flight start, turned out
+wrong: see Bug 9), the scheduling and revert notes in `SwapTransaction`, `ProtoVessel.Save`/`Load`
 in `VesselParking` (`Load` does not add the proto to the flight state), stock not re-adding hidden bodies to map
 lists, and `resetTimeWarpLimits`. 29 notes remain open, mostly contracts, CommNet and values M2 or later phases touch.
 
