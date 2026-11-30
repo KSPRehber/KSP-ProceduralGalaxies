@@ -115,10 +115,19 @@ namespace ProceduralGalaxies.Swap
                 if (assigned.Contains(slot.Definition.Slot) || slot.IsParked) continue;
                 ok &= ParkSlot(reskinner, slot, why);
             }
+            if (!ok)
+            {
+                // Never record a system the slots do not actually show: hide everything and record "parked", so the save,
+                // the slot map and the live bodies agree (vessels referencing the slots are then parked by Reconcile).
+                Log.Error("Skin [" + why + "] system " + system.SystemId + " failed after " + total.ElapsedMilliseconds +
+                          " ms; parking every slot so the save stays consistent");
+                ParkAll(scenario, why + " rollback");
+                return false;
+            }
             scenario.SetMaterialized(system);
             Log.Info("Skin [" + why + "] system " + system.SystemId + " applied to " + system.Bodies.Count + " slots in " +
-                     total.ElapsedMilliseconds + " ms" + (ok ? "" : " WITH ERRORS"));
-            return ok;
+                     total.ElapsedMilliseconds + " ms");
+            return true;
         }
 
         /// <summary>Hides every slot and clears the scenario's current system.</summary>
@@ -184,6 +193,11 @@ namespace ProceduralGalaxies.Swap
                 // M1-VERIFY: re-skinning during FLIGHT scenario load (F9 across a swap) before vessels unpack.
                 Log.Warn("Re-skinning the pool during FLIGHT load (quickload across a swap?)");
 
+            // The vessels already in this save were stored against this very skin, so the "no vessels in the SOI"
+            // guard (meant for swaps) must not refuse it; otherwise the skin is skipped and Reconcile parks them.
+            var body = SwapTransaction.Reskinner as BodyReskinner;
+            bool previous = body != null && body.AllowWithVessels;
+            if (body != null) body.AllowWithVessels = true;
             try
             {
                 if (want == null) ParkAll(scenario, "load");
@@ -192,6 +206,10 @@ namespace ProceduralGalaxies.Swap
             catch (Exception e)
             {
                 Log.Error("Re-applying the stored skin failed: " + e);
+            }
+            finally
+            {
+                if (body != null) body.AllowWithVessels = previous;
             }
         }
     }

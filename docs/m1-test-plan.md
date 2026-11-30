@@ -52,6 +52,12 @@ With both slots parked, visit every scene and check for exceptions or visual art
 - [ ] The vessel comes back with the same `pid`/`persistentId`, the same orbit, and the same crew.
 - [ ] Repeat with a vessel **landed** on the planet slot: same position, not under the terrain, not exploding.
 - [ ] Revert to launch is blocked after the swap.
+- [ ] Repeat with a **crewed** vessel. Parked crew stay "Assigned" with no vessel (code review finding, not fixed
+      yet): check the Astronaut Complex after a save/reload with the vessel parked, wait out the respawn timer, then
+      restore. If a kerbal is respawned or shown missing, parking must take the crew out of the roster and put them
+      back on restore.
+- [ ] Load a save with a vessel orbiting the planet slot **from the main menu in a fresh session**: the skin is
+      re-applied and the vessel stays in orbit (not parked). This is the load path the review fixed.
 
 ## 5. Lifecycle paths
 - [ ] Load the save from the main menu after a swap: the slots show the same skin (from the stored values).

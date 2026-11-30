@@ -61,6 +61,9 @@ namespace ProceduralGalaxies.Persistence
 
         internal static int PendingCount => pending.Count;
 
+        /// <summary>Drops queued checks without acting on them (save with an incompatible pool layout).</summary>
+        internal static void DiscardPending() => pending.Clear();
+
         // ------------------------------------------------------------------ save
 
         private static void OnProtoVesselSave(GameEvents.FromToAction<ProtoVessel, ConfigNode> data)

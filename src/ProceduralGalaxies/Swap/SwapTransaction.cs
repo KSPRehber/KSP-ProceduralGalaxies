@@ -65,6 +65,7 @@ namespace ProceduralGalaxies.Swap
         public string LastMessage { get; private set; } = "";
         public bool Busy => Step != SwapStep.Idle && Step != SwapStep.Done && Step != SwapStep.Failed;
 
+        private bool aborted;
         private Guid travellerPid;
         private string travellerName;
         private GameScenes expectedScene;
@@ -140,6 +141,7 @@ namespace ProceduralGalaxies.Swap
             }
 
             Vessel v = FlightGlobals.ActiveVessel;
+            aborted = false;
             Mode = mode;
             travellerPid = v.id;
             travellerName = v.vesselName;
@@ -174,6 +176,7 @@ namespace ProceduralGalaxies.Swap
             // M1-VERIFY: two frames after onLevelWasLoadedGUIReady are enough for both.
             yield return null;
             yield return null;
+            if (Stopped()) yield break;
             GalaxyScenario sc = GalaxyScenario.Instance;
             if (sc == null)
             {
@@ -190,12 +193,13 @@ namespace ProceduralGalaxies.Swap
                 if (!Run(SwapStep.SkinB, () => SkinToB(sc, a))) yield break;
                 // A few frames showing B, so PQS/scaled-space work queued by the re-skin actually runs.
                 for (int i = 0; i < 5; i++) yield return null;
-                if (!Run(SwapStep.SkinBackA, () => SkinBackToA(sc, a, aStored))) yield break;
+                if (Stopped() || !Run(SwapStep.SkinBackA, () => SkinBackToA(sc, a, aStored))) yield break;
                 yield return null;
             }
 
-            if (!Run(SwapStep.Restoring, () => Restore(sc))) yield break;
+            if (Stopped() || !Run(SwapStep.Restoring, () => Restore(sc))) yield break;
             yield return null;
+            if (Stopped()) yield break;
             Run(SwapStep.EnteringFlight, () => EnterFlight(sc));
         }
 
@@ -366,8 +370,25 @@ namespace ProceduralGalaxies.Swap
 
         // ------------------------------------------------------------------ plumbing
 
+        /// <summary>
+        /// True once the swap has failed or the Tracking Station is no longer the scene. This object outlives scenes, so
+        /// the coroutine checks it after every yield instead of carrying on in whatever scene came next.
+        /// </summary>
+        private bool Stopped()
+        {
+            if (aborted) return true;
+            if (HighLogic.LoadedScene == GameScenes.TRACKSTATION) return false;
+            Fail("left the Tracking Station during step " + Step);
+            return true;
+        }
+
         private bool Run(SwapStep step, Func<bool> action)
         {
+            if (aborted)
+            {
+                Log.Warn("Swap step " + step + " skipped: the swap already failed");
+                return false;
+            }
             Enter(step);
             bool ok;
             try
@@ -407,6 +428,7 @@ namespace ProceduralGalaxies.Swap
 
         private void Fail(string reason)
         {
+            aborted = true;
             Log.Error("Swap " + Mode + " FAILED: " + reason + ". Pool vessels may be parked; use the PG debug window to restore them.");
             Step = SwapStep.Failed;
             LastMessage = "Failed: " + reason;

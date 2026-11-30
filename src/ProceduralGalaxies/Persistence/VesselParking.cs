@@ -148,7 +148,7 @@ namespace ProceduralGalaxies.Persistence
             if (pv.persistentId != persistentId)
                 Log.Error("Restored " + label + " has a new persistentId " + pv.persistentId + " (was " + persistentId + ")");
 
-            if (pv.vesselRef != null) GameEvents.onNewVesselCreated.Fire(pv.vesselRef);
+            // Deliberately no onNewVesselCreated: listeners treat it as a fresh launch (contracts, progress, Kerbalism).
             scenario.Parked.Remove(VbidStamping.SystemOf(body), parked);
             Log.Info("Restored " + label + " at " + body + " (slot " + slot.Definition.InternalName + ", REF " + index + ")");
             return pv;

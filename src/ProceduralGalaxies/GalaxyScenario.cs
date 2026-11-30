@@ -189,6 +189,7 @@ namespace ProceduralGalaxies
             {
                 Log.Error("Pool layout changed since this save (poolVersion " + SavePoolVersion + " vs " + Pool.PoolLayout.Version +
                           "); not re-skinning the pool and not checking pool vessels");
+                VbidStamping.DiscardPending();
                 return;
             }
             Swap.SkinApplier.EnsureApplied(this);

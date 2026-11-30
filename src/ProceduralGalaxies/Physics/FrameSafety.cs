@@ -273,11 +273,16 @@ namespace ProceduralGalaxies.PhysicsFixes
             if (instance == this) instance = null;
         }
 
+        private float restoreDeltaTime;
+
         internal void StartDeltaTimeClamp(int frames)
         {
             if (frames <= 0) return;
             if (clampFramesLeft <= 0)
+            {
+                restoreDeltaTime = Time.maximumDeltaTime;
                 Log.Info("FrameSafety: maximumDeltaTime " + Time.maximumDeltaTime + " -> clamp for " + frames + " frames.");
+            }
             clampFramesLeft = Math.Max(clampFramesLeft, frames);
             ApplyClamp();
         }
@@ -297,7 +302,8 @@ namespace ProceduralGalaxies.PhysicsFixes
             // Re-asserted every frame: KSPCF's own FlightSceneLoadKraken restore could land inside our window.
             ApplyClamp();
             if (--clampFramesLeft > 0) return;
-            Time.maximumDeltaTime = Mathf.Clamp(GameSettings.PHYSICS_FRAME_DT_LIMIT, 0.03f, 0.12f);
+            // Restore what was set before the clamp (another mod or KSP may own it), not a recomputed default.
+            Time.maximumDeltaTime = restoreDeltaTime > 0 ? restoreDeltaTime : Mathf.Clamp(GameSettings.PHYSICS_FRAME_DT_LIMIT, 0.03f, 0.12f);
             Log.Info("FrameSafety: maximumDeltaTime restored to " + Time.maximumDeltaTime + ".");
         }
     }

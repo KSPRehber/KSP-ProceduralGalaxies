@@ -89,10 +89,11 @@ namespace ProceduralGalaxies.PhysicsFixes
             Vector3d target = stockPosition;
             try
             {
+                // FocusVesselAfterLoad indexes the save's protoVessels, not FlightGlobals.Vessels (their orders can differ).
                 int index = FlightDriver.FocusVesselAfterLoad;
-                List<Vessel> vessels = FlightGlobals.Vessels;
-                if (PhysicsSettings.PreciseFloatingOrigin && vessels != null && index >= 0 && index < vessels.Count &&
-                    TryGetVesselWorldPosition(vessels[index], out Vector3d precise))
+                List<ProtoVessel> protos = HighLogic.CurrentGame?.flightState?.protoVessels;
+                Vessel focus = protos != null && index >= 0 && index < protos.Count ? protos[index]?.vesselRef : null;
+                if (PhysicsSettings.PreciseFloatingOrigin && focus != null && TryGetVesselWorldPosition(focus, out Vector3d precise))
                 {
                     // Stock's float error is a few ULPs of |stockPosition|; anything far beyond that means we picked the
                     // wrong vessel (e.g. a new-launch path with a stale FocusVesselAfterLoad), so keep stock.
