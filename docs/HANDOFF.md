@@ -52,7 +52,7 @@ The repo is private, so git asks you to sign in. GitHub Desktop or the GitHub CL
 | Galaxy map data | Star colours, brightness, cloud LOD, picking | The renderer (shaders, cameras) |
 | Travel logic | Checks, planner, arrival aiming, trip state | Cruise speed, jump cost, arrival ΔV; the in-game flow |
 | M1 pool test | Injection, re-skin, save stamping, parking, swap, physics fixes, debug window; reviewed, 7 bugs fixed | Run `docs/m1-test-plan.md`; check 54 `M1-VERIFY` notes |
-| Parked crew | Flagged in review, not fixed | Test with a crewed ship, then decide the fix |
+| Parked crew | Fixed locally: away crew stay Assigned (`Persistence/AwayCrew.cs`), verified in game (`docs/m1-results.md`) | — |
 | UI | Boundless Missions framework, toolbar, navigator, Galaxy/Favorites/Settings panels, seed setup | Check 9 `UI-VERIFY` notes in game |
 | Not started | — | System and Travel tabs, star lighting (M2), map renderer, travel flow |
 

@@ -5,8 +5,8 @@ dev-only `pg` routes (`src/ProceduralGalaxies/Dev/AgentBridgeHost.cs`), with scr
 
 **Verdict: no kill or pivot signal.** Pool injection, re-skin, parking and the A→B→A swap all work. The skin is
 applied before the scene's vessels are created. Re-skin costs a few hundred ms. The memory growth seen over swaps is
-stock KSP's, not the mod's. The run found and fixed three bugs. It confirmed two open problems that need a design
-decision: parked crew respawn, and what happens to a save when the mod is removed.
+stock KSP's, not the mod's. The run found and fixed three bugs. It confirmed two open problems: parked crew respawn
+(since fixed) and what happens to a save when the mod is removed (needs a design decision).
 
 ## Setup
 
@@ -47,7 +47,7 @@ decision: parked crew respawn, and what happens to a save when the mod is remove
 - The stored A values round-trip bit-exactly and match regeneration.
 - **Fresh session, main-menu load with a vessel orbiting the planet slot:** the skin is re-applied (282 ms) and the
   vessel stays in orbit with the exact saved SMA. This needed the stamping fix (Bug 3).
-- **Crewed vessel:** the parked-crew problem is confirmed; see Open problem 1.
+- **Crewed vessel:** the parked-crew problem was confirmed, then fixed; see Open problem 1.
 - **Not run:** a vessel landed on the planet slot. There is no tooling yet to land one.
 
 ### §5 Lifecycle: pass, except removing the mod
@@ -142,13 +142,21 @@ has about 60 px of empty space under its buttons (a `UI-VERIFY` candidate).
 
 ## Open problems (decisions for the owner)
 
-1. **Parked crew respawn** (the review finding, now confirmed).
-   - With a crewed vessel parked, a save and reload sets the kerbal to `Missing` with a respawn time. After that time,
-     the first Space Center visit makes them `Available` while they are still aboard the parked vessel. They can then
-     fly another ship and be duplicated when the vessel is restored.
-   - Restoring before the respawn leaves the kerbal aboard but `Missing` until the next reload, which repairs it to
-     `Assigned`.
-   - The test plan's suggested fix: take parked crew out of the roster on park and put them back on restore.
+1. **Parked crew respawn** (the review finding). Confirmed, then fixed.
+   - **The problem:** stock's `KerbalRoster.ValidateAssignments` runs on every `Game.Updated()` (each save). It marked a
+     kerbal aboard a parked vessel `Missing` with a 2000 s respawn time. After that time, the first Space Center visit
+     made them `Available` while still aboard the vessel, free to fly another ship and be duplicated on restore. With
+     respawn off, stock would have killed them instead.
+   - **The fix** (`Persistence/AwayCrew.cs`) follows research 03 §6 and the summary's "away crew": a Harmony postfix on
+     `ValidateAssignments` keeps kerbals aboard parked vessels `Assigned`. The away list comes from the live scenario's
+     parked vessels, or from the save's own `GalaxyScenario` node when the live scenario belongs to another game.
+   - **Why not the test plan's alternative** (taking parked crew out of the roster): this way they keep their logs and
+     XP, no name can be reused while they are away, and without the mod stock's own missing/respawn rule brings them
+     home.
+   - **Known gap:** the Astronaut Complex builds its Assigned list from vessels in the flight state, so away crew are
+     counted on that tab but not listed.
+   - **Verified in game:** Jeb stays `Assigned` when parked, after an in-scene save, after a reload from the main menu,
+     past the respawn time, at the Space Center, restored aboard his vessel, and through a crewed A→B→A swap.
 2. **Removing the mod breaks the save and deletes foreign-system vessels.**
    - Without the mod, loading a modded save throws `ArgumentOutOfRangeException` in `OrbitSnapshot.Load` (REF 18 with
      only 17 bodies). Half-loaded vessels then throw `NullReferenceException` every frame (about 3 000 within seconds,

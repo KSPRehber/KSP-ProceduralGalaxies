@@ -67,10 +67,9 @@ namespace ProceduralGalaxies.Persistence
                 UnityEngine.Object.Destroy(v.gameObject);
             }
 
-            // M1-VERIFY: the crew of a parked vessel stay "Assigned" with no vessel in flightState; stock may mark them
-            // missing or respawn them on the next load (research 03 §6, open question 4).
-            string crew = CrewNames(node);
-            if (crew.Length > 0) Log.Warn("Parked vessel " + label + " carries crew: " + crew);
+            // The crew stay Assigned while away; AwayCrew stops stock's roster check from marking them Missing.
+            List<string> crew = AwayCrew.CrewOf(node);
+            if (crew.Count > 0) Log.Info("Parked vessel " + label + " carries crew, kept Assigned while away: " + string.Join(", ", crew.ToArray()));
 
             Vbid system = VbidStamping.SystemOf(body);
             scenario.Parked.Add(system, node);
@@ -163,14 +162,6 @@ namespace ProceduralGalaxies.Persistence
                 if (Restore(n, scenario) != null) restored++;
             if (restored != nodes.Count) Log.Error("Restored " + restored + " of " + nodes.Count + " parked vessels of " + system);
             return restored;
-        }
-
-        private static string CrewNames(ConfigNode vessel)
-        {
-            var names = new List<string>();
-            foreach (ConfigNode part in vessel.GetNodes("PART"))
-                foreach (string c in part.GetValues("crew")) names.Add(c);
-            return string.Join(", ", names.ToArray());
         }
     }
 }
