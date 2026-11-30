@@ -326,6 +326,24 @@ button,input{font:inherit;color:inherit}
       <div class="col g8" id="travelWinBody"></div>
     </div>
 
+    <div class="float" id="setupWin" hidden role="dialog" aria-labelledby="setupWinTitle">
+      <div class="fhead">
+        <span class="sm b" id="setupWinTitle">Create this save's galaxy</span><span class="grow"></span>
+        <button class="btn ghost h22 w26" data-act="setup-close" aria-label="Close">X</button>
+      </div>
+      <div class="col g8">
+        <span class="xs muted">Shown once, on the first visit to the Space Center of a new save.</span>
+        <span class="xs muted up">Seed</span>
+        <input class="field" id="setupSeed" maxlength="64" placeholder="Leave blank for a random galaxy" aria-label="Galaxy seed" autocomplete="off">
+        <span class="xs muted" id="setupSeedHint">Any text works. The same text always makes the same galaxy.</span>
+        <div class="field-grid"><div class="f"><span>Seed code</span><span class="sm num" id="setupSeedCode">Random</span></div>
+          <div class="f"><span>Star density</span><span class="sm num">100%</span></div></div>
+        <span class="xs muted">Star density comes from the new-game settings page. Neither can be changed later.</span>
+        <div class="row h28"><button class="btn primary h28 grow" data-act="setup-create">Create galaxy</button>
+          <button class="btn ghost h28 grow" data-act="setup-close">Cancel</button></div>
+      </div>
+    </div>
+
     <div class="toasts" id="toasts" aria-live="polite"></div>
   </div>
 </div>
@@ -549,6 +567,34 @@ async function copy(text, el) {
   catch { if (el) { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
     toast('Copy not available here', el ? 'The text is selected. Press Ctrl+C to copy it.' : text); }
 }
+
+
+// ---------------------------------------------------------------- galaxy setup (exact port of Core GalaxySeed.TryParse)
+const M64 = (1n << 64n) - 1n, GAMMA = 0x9E3779B97F4A7C15n;
+const smix = z => { z &= M64; z = ((z ^ (z >> 30n)) * 0xBF58476D1CE4E5B9n) & M64; z = ((z ^ (z >> 27n)) * 0x94D049BB133111EBn) & M64; return z ^ (z >> 31n); };
+const scomb = (h, v) => smix((h + GAMMA + smix(v)) & M64);
+function seedFromText(text) {
+  let t = text.trim(); if (!t) return null; if (t.length > 64) t = t.slice(0, 64);
+  const hx = t.toLowerCase().startsWith('0x') ? t.slice(2) : t;
+  if (/^[0-9a-fA-F]{16}$/.test(hx)) return BigInt('0x' + hx);
+  const lower = t.toLowerCase(); let h = 0x5047534545440001n;
+  for (let i = 0; i < lower.length; i++) h = scomb(h, BigInt(lower.charCodeAt(i)));
+  return scomb(h, BigInt(t.length));
+}
+const seedHex = v => v.toString(16).toUpperCase().padStart(16, '0');
+function updateSetupSeed() {
+  const v = seedFromText($('#setupSeed').value);
+  $('#setupSeedCode').textContent = v == null ? 'Random' : seedHex(v);
+  const hex = /^(0x)?[0-9a-fA-F]{16}$/i.test($('#setupSeed').value.trim());
+  $('#setupSeedHint').textContent = hex ? 'A 16-digit seed code is used exactly as typed.' : 'Any text works. The same text always makes the same galaxy.';
+}
+function openSetup() {
+  const win = $('#setupWin'); win.hidden = false; updateSetupSeed();
+  const sc = $('#scene').getBoundingClientRect();
+  if (!win._placed) { win.style.left = Math.max(12, (sc.width - win.offsetWidth) / 2) + 'px'; win.style.top = Math.max(12, sc.height * 0.18) + 'px'; win._placed = true; }
+  $('#setupSeed').focus();
+}
+document.addEventListener('input', e => { if (e.target && e.target.id === 'setupSeed') updateSetupSeed(); });
 
 // ---------------------------------------------------------------- virtualized list (row pool, fixed row height, slot = i % pool)
 function vlist(host, { rowH, build, bind, update, key }) {
@@ -996,8 +1042,6 @@ function stepper(key, label, hint) {
     <span class="sm num v">${nf(v)} ly</span><button class="btn ghost h24 w24 icon" data-act="step" data-k="${key}" data-d="1" ${i >= arr.length - 1 ? 'disabled' : ''} aria-label="More">+</button></span></div>`;
 }
 function renderSettings() {
-  const dens = [[100, '10%'], [250, '25%'], [500, '50%'], [1000, '100%']];
-  const pend = S.densityPending;
   content.innerHTML = `<div class="col g8 grow" style="min-height:0"><div class="row h26"><span class="t-base b">Settings</span></div>
   <div class="scroll grow col g8" data-scroll="settings">
     <div class="card pad12 col g8"><span class="sm b">Galaxy</span>
@@ -1005,11 +1049,10 @@ function renderSettings() {
       <div class="row h30"><input class="field grow" id="seedField" value="${SEED_HEX}" disabled aria-label="Galaxy seed">
         <button class="btn ghost" data-act="copy" data-v="${SEED_HEX}" style="width:64px">Copy</button></div>
       <div class="row g8">${badge('Locked', tok('--status-warning'))}<span class="xs muted">This save already has a galaxy. Start a new save to use another seed.</span></div>
+      <button class="btn ghost h28" data-act="setup-open">Preview new-save setup</button>
       <span class="xs muted up">Star density</span>
-      <div class="row h24 g4">${dens.map(([v, l]) => chip(l, (pend ?? S.density) === v, 'density', v, 'flex:1 1 0')).join('')}</div>
-      ${pend != null && pend !== S.density ? `<span class="xs muted">Changing density changes which stars exist. Stars past the new count disappear from the map and lists; favorites on them stay in the save but are hidden.</span>
-        <div class="row h28"><button class="btn destructive h28 grow" data-act="density-apply">Change to ${pend / 10}%</button><button class="btn ghost h28 grow" data-act="density-cancel">Cancel</button></div>`
-        : `<span class="xs muted">${nf(sector(S.current ? S.current.k : S.focus).n)} stars in this sector at ${S.density / 10}%.</span>`}
+      <div class="row h30"><input class="field grow" id="densityField" value="${S.density / 10}%" disabled aria-label="Star density"></div>
+      <span class="xs muted">Set when this save was created, together with the seed. ${nf(sector(S.current ? S.current.k : S.focus).n)} stars in this sector.</span>
     </div>
     <div class="card pad12 col g4"><span class="sm b">Map detail</span>
       ${stepper('cloud', 'Draw as clouds beyond', 'Farther regions are drawn as nebula clouds.')}
@@ -1122,6 +1165,10 @@ content.addEventListener('click', e => {
     case 'warp1': S.warp = 1; renderWarp(); render(); toast('Time warp set to 1×'); break;
     case 'clearnodes': S.nodes = 0; $('#nodeVal').textContent = '0'; toast('Maneuver nodes deleted', '2 nodes removed from Long Haul I.'); render(); break;
     case 'review': openConfirm(); break;
+    case 'setup-open': openSetup(); break;
+    case 'setup-close': $('#setupWin').hidden = true; break;
+    case 'setup-create': { const v = seedFromText($('#setupSeed').value); $('#setupWin').hidden = true;
+      toast('Galaxy created', v == null ? 'Random seed. This is a preview: the mockup keeps its own galaxy.' : `Seed ${seedHex(v)}. This is a preview: the mockup keeps its own galaxy.`); break; }
     case 'density': S.densityPending = +v === S.density ? null : +v; render(); break;
     case 'density-cancel': S.densityPending = null; render(); break;
     case 'density-apply': S.density = S.densityPending; S.densityPending = null; secCache.clear(); sysCache.clear(); S.sel = null; S.sysStar = null;
@@ -1206,7 +1253,8 @@ function sprite(color) { const c = document.createElement('canvas'); c.width = c
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return c; }
 const SPR = { warm: sprite(tok('--nebula-warm')), cool: sprite(tok('--nebula-cool')), pink: sprite(tok('--nebula-pink')), core: sprite(tok('--nebula-core')) };
 // spiral arms (visual stand-in for the P3 arm model) as nebula blobs
-const ARMS = ['Arm I', 'Arm II', 'Arm III', 'Arm IV'], blobs = [];
+// Names are what RegionMap generates for this seed (dotnet run --project tools/ProceduralGalaxies.GoldenCheck -f net8.0 -- --regions 9E3779B97F4A7C15).
+const ARMS = ['Rirrira', 'Thandaimo', 'Zylas', 'Brerrilas'], CORE = 'Burooron', blobs = [];
 for (let k = 0; k < 4; k++) for (let j = 0; j < 70; j++) {
   const t = j / 69, r = 3500 + t * 50000, th = k * Math.PI / 2 + Math.log(r / 3500) / 0.2126, hh = h32(k, j, 7, 7);
   const jr = (U(hh) - 0.5) * r * 0.12, jt = (U(mix(hh)) - 0.5) * 0.18;
@@ -1215,9 +1263,13 @@ for (let k = 0; k < 4; k++) for (let j = 0; j < 70; j++) {
 }
 blobs.push({ x: 0, y: 0, r: 9000, a: 0.9, spr: 'core', arm: -1, part: '' }, { x: 0, y: 0, r: 4000, a: 0.9, spr: 'core', arm: -1, part: '' });
 function regionName(k) { const [sx, sy] = parseK(k), x = sx * SECTOR + 32, y = sy * SECTOR + 32;
-  if (Math.hypot(x, y) < 6000) return 'Core'; let best = null, bd = 1e18;
-  for (const b of blobs) { if (b.arm < 0) continue; const d = Math.hypot(b.x - x, b.y - y); if (d < bd) { bd = d; best = b; } }
-  return bd < 6000 ? `${ARMS[best.arm]}, ${best.part}` : 'Inter-arm'; }
+  if (Math.hypot(x, y) < 6000) return CORE + ' Core';
+  const near = [Infinity, Infinity, Infinity, Infinity], part = ['', '', '', ''];
+  for (const b of blobs) { if (b.arm < 0) continue; const d = Math.hypot(b.x - x, b.y - y); if (d < near[b.arm]) { near[b.arm] = d; part[b.arm] = b.part; } }
+  const order = [0, 1, 2, 3].sort((a, b) => near[a] - near[b]), a = order[0];
+  if (near[a] < 6000) return `${ARMS[a]} Arm, ${part[a]} reach`;
+  const pair = [a, order[1]].sort((p, q) => p - q);
+  return `${ARMS[pair[0]]}\u2013${ARMS[pair[1]]} Rift, ${part[a]} reach`; }
 const dust = Array.from({ length: 260 }, (_, n) => [U(h32(n, 1, 2, 3)), U(h32(n, 4, 5, 6)), U(h32(n, 7, 8, 9))]);
 let drawnSectors = [];
 function resolveFactor(sx, sy) { // continuous LOD: zoom AND distance from the map centre

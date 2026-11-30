@@ -348,7 +348,7 @@ While travelling, the tab shows Selection "En route to …", a progress bar, Rem
 
 | Card | Contents |
 |---|---|
-| Galaxy | SEED: read-only TextField (`Interactable(false)`) + [Copy]; Badge "Locked" + muted "This save already has a galaxy. Start a new save to use another seed." STAR DENSITY: chips 10 / 25 / 50 / 100 %, with an inline Destructive / Ghost confirm explaining that stars past the new count disappear and favourites on them are hidden; muted line with the current sector's star count |
+| Galaxy | SEED: read-only TextField (`Interactable(false)`) + [Copy]; Badge "Locked" + muted "This save already has a galaxy. Start a new save to use another seed." STAR DENSITY: read-only TextField, muted "Set when this save was created, together with the seed." plus the current sector's star count |
 | Map detail | Steppers: "Draw as clouds beyond" 512–3 072 ly; "Resolve stars within" 64–512 ly; "Show names within" 8–64 ly |
 | Lists | "Live update rate" chips 4 / 5 / 8 / 10 Hz; Switch "Favorites first"; Switch "Open the galaxy map with this window" |
 | About | `MOD VERSION`, `GENERATOR VERSION`, `POOL LAYOUT` rows (muted xs label left, FontSm value right), like BM's About card |
@@ -441,14 +441,15 @@ BM's 146 px white PNGs (`Compose`, `Cross`, `Inbox`, `Refresh`, `Submit`, `Trash
 
 ## 12. Open questions
 
-1. **Where is the seed chosen?** Settings shows it read-only once a save has a galaxy. A new game needs an entry point: a `GameParameters.CustomParameterNode` page in new-game setup, or a first-run dialog in the Space Center. The second could reuse this window.
-2. **Is density part of the galaxy or a preference?** Stars are indexed per sector, so lowering density removes high-index stars and hides favourites on them. The mockup treats density as editable with a confirm. Locking it with the seed is safer.
-3. **Body catalogue names** are not in Core yet. Proposed: letter per planet from `b`, Roman numeral per moon. This needs a decision before P3 so names stay stable.
-4. **Cruise speed and jump cost.** 09 leaves `v_cruise` "by design" and the jump trigger open (part, resource, cooldown). The Travel estimate needs both. The mockup assumes 0.15 c and a one-day jump with no ΔV.
-5. **Arrival ΔV model.** The mockup shows a capture estimate at R_entry = 500 Gm with an assumed 1.2 km/s v∞. This needs the real re-insertion design from P4.
-6. **Regions.** The map shows named arm regions (`Core`, `Arm II, outer`). Core has no arm model yet (`GalaxyParameters` notes arms are P3). Region names may need to be generated.
-7. **Z navigation.** Sectors are 3D. The map is top-down with a layer stepper. Do players need a side view or a 3D orbit camera for the galaxy map?
-8. **Science per virtual body.** Renames are display-only (C3). If the opt-in VBID science keying ships, should the detail page show per-body science progress?
-9. **Shared UI code with BM.** Copying `Theme`/`UIF`/`Sprites`/`SidebarController` is the fastest path. A small shared source package would stop the two drifting, but couples two mods' release cycles. This is the owner's call.
-10. **Scrollbar style.** BM lists have no scrollbar. Adding one only to the virtual list is a small departure from BM's look. The alternative is jump-to-letter or jump-to-distance controls.
-11. **Monospace digits.** Confirm on KSP's TMP build that `NotoSans-Regular SDF` figures are equal-width, or set `monospace` on numeric labels.
+Decided (owner, 2026-11-30):
+- **Seed and density are chosen at save creation and locked.** New-game settings has a "Procedural Galaxies" page (`GalaxyGameParameters`: star density 10–100 %, "Choose the galaxy seed" switch). With the switch on, a setup window on the first Space Center visit takes the seed as text (any text is hashed; a 16-digit hex code is used as is; blank picks one at random). Settings then shows both read-only.
+- **UI code is copied from Boundless Missions** into `src/ProceduralGalaxies/UI/Framework`, relicensed MIT by its author, names unchanged.
+- **Virtual lists get the thin scrollbar** from section 4.
+- **Regions are generated** (`RegionMap`): core, named spiral arms with inner/middle/outer reaches, the rifts between arms, halo north/south, outer rim. Arm and core names come from the seed.
+- **Body catalogue names** follow `Names`: planets `b`, `c`, ... by order from the star; moons `I`, `II`, ...
+- **Cruise speed, jump cost and arrival ΔV** are set later during local development.
+
+Still open:
+1. **Z navigation.** Sectors are 3D. The map is top-down with a layer stepper. Do players need a side view or a 3D orbit camera for the galaxy map?
+2. **Science per virtual body.** Renames are display-only (C3). If the opt-in VBID science keying ships, should the detail page show per-body science progress?
+3. **Monospace digits.** Confirm on KSP's TMP build that `NotoSans-Regular SDF` figures are equal-width, or set `monospace` on numeric labels.
