@@ -37,9 +37,18 @@ namespace ProceduralGalaxies.Persistence
 
         private static readonly List<PendingCheck> pending = new List<PendingCheck>();
 
-        // Kept as instances so Remove really removes them (research 03 quirk 11).
-        private static readonly EventData<GameEvents.FromToAction<ProtoVessel, ConfigNode>>.OnEvent saveHandler = OnProtoVesselSave;
-        private static readonly EventData<GameEvents.FromToAction<ProtoVessel, ConfigNode>>.OnEvent loadHandler = OnProtoVesselLoad;
+        // Kept as instances so Remove really removes them (research 03 quirk 11). Bound to a Sink object, not to the
+        // static methods: KSP's EvtDelegate reads evt.Target.GetType(), so a static handler throws NullReferenceException
+        // inside GameEvents.Add and nothing is subscribed (seen in the first M1 run).
+        private static readonly Sink sink = new Sink();
+        private static readonly EventData<GameEvents.FromToAction<ProtoVessel, ConfigNode>>.OnEvent saveHandler = sink.OnSave;
+        private static readonly EventData<GameEvents.FromToAction<ProtoVessel, ConfigNode>>.OnEvent loadHandler = sink.OnLoad;
+
+        private sealed class Sink
+        {
+            public void OnSave(GameEvents.FromToAction<ProtoVessel, ConfigNode> data) => OnProtoVesselSave(data);
+            public void OnLoad(GameEvents.FromToAction<ProtoVessel, ConfigNode> data) => OnProtoVesselLoad(data);
+        }
         private static bool registered;
 
         public static void Register()

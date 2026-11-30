@@ -29,6 +29,8 @@ dotnet run --project tools/ProceduralGalaxies.GoldenCheck -f net8.0 -- tests/gol
 - Never remove pool bodies from KSP's body lists and never rename `bodyName`: vessel saves reference bodies by index.
   Changing pool slot count or order bumps `PoolLayout.Version`.
 - Unity and KSP objects are touched only on the main thread; background work uses Core objects only.
+- `GameEvents` / `EventData` handlers must be instance methods (or non-capturing lambdas), never static methods: KSP's
+  `EvtDelegate` reads `evt.Target.GetType()`, so a static handler throws inside `Add` and is never subscribed.
 - Mark assumptions about stock KSP behaviour that only a decompile or in-game test can confirm with
   `// M1-VERIFY:`, and unverified UI layout with `// UI-VERIFY:`.
 - Do not copy code from GPL/LGPL mods (Kopernicus, Scatterer, HyperEdit…): study behaviour, write our own.
