@@ -28,10 +28,10 @@ namespace ProceduralGalaxies.Dev
             {
                 case "GET /status": return Status();
                 case "POST /galaxy": return CreateGalaxy(body);
-                case "POST /materialize": return InTrackStation(() => SwapDebugWindow.MaterializeTest(GalaxyScenario.Instance));
+                case "POST /materialize": return Materialize(body);
                 case "POST /park": return InTrackStation(() => "Parked " + VesselParking.ParkPoolVessels(GalaxyScenario.Instance));
                 case "POST /restore": return Restore();
-                case "POST /orbit-planet-slot": return OrbitPlanetSlot();
+                case "POST /orbit-planet-slot": return OrbitPlanetSlot(body);
                 case "POST /land-on-planet-slot": return LandOnPlanetSlot(body);
                 case "POST /swap": return StartSwap(body);
                 case "POST /gc": return CollectGarbage();
@@ -273,6 +273,15 @@ namespace ProceduralGalaxies.Dev
             d["soi"] = b.sphereOfInfluence;
             d["atmosphere"] = b.atmosphere;
             d["atmosphereDepth"] = b.atmosphereDepth;
+            d["ocean"] = b.ocean;
+            d["afgSet"] = b.afg != null;
+            if (b.afg != null)
+            {
+                d["afgScaleToApply"] = b.afg.scaleToApply;
+                d["afgOuterRadius"] = b.afg.outerRadius;
+                d["afgExpectedOuter"] = b.Radius * b.afg.scaleToApply / 6000.0;
+            }
+            d["children"] = b.orbitingBodies != null ? b.orbitingBodies.Count : -1;
             d["referenceBody"] = b.referenceBody != null ? b.referenceBody.bodyName : null;
             d["sma"] = b.orbit != null ? (object)b.orbit.semiMajorAxis : null;
             // Scaled-space position magnitude (scaled units, 1/6000 of metres): large values mean float steps of
@@ -387,10 +396,35 @@ namespace ProceduralGalaxies.Dev
             return InTrackStation(() => "Restored " + VesselParking.RestoreSystem(sc.CurrentSystem, sc));
         }
 
-        private static object OrbitPlanetSlot()
+        /// <summary>
+        /// Body: <c>want</c> = comma list of TestSystems.Want flags (Giant, Moons, Ocean, Companion, MoonWithAir), or
+        /// <c>star</c> = a star VBID to materialize exactly.
+        /// </summary>
+        private static object Materialize(IDictionary<string, object> body)
+        {
+            TestSystems.Want want = TestSystems.Want.AnyPlanet;
+            string wantText = Str(body, "want");
+            if (wantText != null)
+                foreach (string part in wantText.Split(','))
+                {
+                    if (part.Trim().Length == 0) continue;
+                    try { want |= (TestSystems.Want)Enum.Parse(typeof(TestSystems.Want), part.Trim(), true); }
+                    catch (ArgumentException) { return Refuse("Unknown want '" + part + "'."); }
+                }
+            Vbid star = null;
+            string starText = Str(body, "star");
+            if (starText != null && !Vbid.TryParse(starText, out star)) return Refuse("Bad star VBID '" + starText + "'.");
+            return InTrackStation(() => SwapDebugWindow.MaterializeTest(GalaxyScenario.Instance, want, star));
+        }
+
+        /// <summary>The slot a flight test targets: body <c>slot</c> (number), default 1 (the first solid planet).</summary>
+        private static PoolSlot TargetSlot(IDictionary<string, object> body) =>
+            PoolRegistry.Get(Num(body, "slot", 1, out double n) ? (int)n : 1);
+
+        private static object OrbitPlanetSlot(IDictionary<string, object> body)
         {
             if (!HighLogic.LoadedSceneIsFlight) return Refuse("Only in flight.");
-            PoolSlot planet = PoolRegistry.Get(1);
+            PoolSlot planet = TargetSlot(body);
             if (planet?.Body == null || planet.IsParked) return Refuse("The planet slot is parked (materialize a system first).");
             if (FlightGlobals.ActiveVessel == null) return Refuse("No active vessel.");
             return Run(() => SwapDebugWindow.PutInSlotOrbit(planet));
@@ -399,7 +433,7 @@ namespace ProceduralGalaxies.Dev
         private static object LandOnPlanetSlot(IDictionary<string, object> body)
         {
             if (!HighLogic.LoadedSceneIsFlight) return Refuse("Only in flight.");
-            PoolSlot planet = PoolRegistry.Get(1);
+            PoolSlot planet = TargetSlot(body);
             if (planet?.Body == null || planet.IsParked) return Refuse("The planet slot is parked (materialize a system first).");
             if (FlightGlobals.ActiveVessel == null) return Refuse("No active vessel.");
             // Default spot off the equator and the 0° meridian: those are root-quad edges, where stock PQS shows seams.

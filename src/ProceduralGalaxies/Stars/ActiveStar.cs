@@ -269,3 +269,28 @@ namespace ProceduralGalaxies.Stars
         }
     }
 }
+
+namespace ProceduralGalaxies.Stars
+{
+    /// <summary>
+    /// Stock measures a body's solar day against the orbit of its ancestor that circles Kerbol: for a pool body that is
+    /// the ProxyStar's 1e13 m orbit, so the "solar day" collapses to the sidereal rotation and tidally locked worlds lose
+    /// their endless day. Recompute it against the body's own star (research 12, H7). It feeds the day-night swing of
+    /// vacuum-body temperatures. Pool bodies only; stars keep stock's value.
+    /// </summary>
+    [HarmonyLib.HarmonyPatch(typeof(CelestialBody), nameof(CelestialBody.CBUpdate))]
+    internal static class ActiveStar_SolarDayLength
+    {
+        private static void Postfix(CelestialBody __instance)
+        {
+            CelestialBody b = __instance;
+            if (b.isStar || !b.rotates || b.rotationPeriod == 0 || !Pool.PoolRegistry.IsPoolBody(b)) return;
+            CelestialBody star = ActiveStar.StarOf(b);
+            CelestialBody around = b;
+            for (int i = 0; around != null && around.referenceBody != star && i < 16; i++) around = around.referenceBody;
+            if (around == null || around.referenceBody != star || around.orbit == null || around.orbit.period == 0) return;
+            double diff = around.orbit.period - b.rotationPeriod;
+            b.solarDayLength = diff == 0 ? double.MaxValue : around.orbit.period * b.rotationPeriod / diff;
+        }
+    }
+}

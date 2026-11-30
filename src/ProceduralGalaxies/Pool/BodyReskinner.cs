@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Surface;
 using ProceduralGalaxies.PhysicsFixes;
 using UnityEngine;
 
@@ -75,14 +76,22 @@ namespace ProceduralGalaxies.Pool
                 s.TemplateScaledMesh = mf != null ? mf.sharedMesh : null;
                 var col = b.scaledBody.GetComponent<SphereCollider>();
                 s.ScaledColliderRadius = col != null ? col.radius : ReferenceMeshRadius;
+                s.Fader = b.scaledBody.GetComponent<ScaledSpaceFader>();
+                if (s.Fader != null)
+                {
+                    s.FaderStart = s.Fader.fadeStart;
+                    s.FaderEnd = s.Fader.fadeEnd;
+                    s.FaderHqStart = s.Fader.highQualityShaderFadeStart;
+                    s.FaderHqEnd = s.Fader.highQualityShaderFadeEnd;
+                }
             }
 
             AtmosphereFromGround afg = b.afg != null ? b.afg : (b.scaledBody != null ? b.scaledBody.GetComponentInChildren<AtmosphereFromGround>(true) : null);
             s.Afg = afg;
             if (afg != null)
             {
-                s.AfgInner = afg.innerRadius;
-                s.AfgOuter = afg.outerRadius;
+                s.AfgScaleToApply = afg.scaleToApply;
+                s.AfgWaveLength = afg.waveLength;
             }
 
             PQS pqs = b.pqsController;
@@ -154,13 +163,13 @@ namespace ProceduralGalaxies.Pool
             // 1. Guard ------------------------------------------------------------------------------------
             CheckQuiet(slot, "Apply");
             bool isProxy = slot.Definition.Role == SlotRole.ProxyStar;
-            if (isProxy != spec.IsStar)
+            if (slot.Definition.IsStar != spec.IsStar)
                 Log.Warn("Pool: " + Name(slot) + " role " + slot.Definition.Role + " receives spec role " + spec.Role + ".");
             phase.Mark("guard");
 
             // 2. Radius and gravity: Radius first; GM authoritative, the rest derived from it -----------------
             double radius = spec.RadiusM;
-            if (!isProxy && radius < MinScaledRadiusM)
+            if (!slot.Definition.IsStar && radius < MinScaledRadiusM)
                 Log.Warn("Pool: " + Name(slot) + " radius " + F(radius) + " m is below " + MinScaledRadiusM + " m; the scaled body may render black (critique C4).");
             double ratio = s.TemplateRadius > 0 ? radius / s.TemplateRadius : 1.0;
             b.Radius = radius;
@@ -221,6 +230,14 @@ namespace ProceduralGalaxies.Pool
                     s.Cbt.planetFade.highQualityShaderFadeStart = (float)(s.FadeHqStart * ratio);
                     s.Cbt.planetFade.highQualityShaderFadeEnd = (float)(s.FadeHqEnd * ratio);
                 }
+            }
+            if (s.Fader != null)
+            {
+                // Scaled-space fade distances are metres from the surface; they follow the radius like planetFade (research 16 §2.1).
+                s.Fader.fadeStart = (float)(s.FaderStart * ratio);
+                s.Fader.fadeEnd = (float)(s.FaderEnd * ratio);
+                if (s.FaderHqStart > 0) s.Fader.highQualityShaderFadeStart = (float)(s.FaderHqStart * ratio);
+                if (s.FaderHqEnd > 0) s.Fader.highQualityShaderFadeEnd = (float)(s.FaderHqEnd * ratio);
             }
             phase.Mark("thresholds");
 
@@ -297,9 +314,10 @@ namespace ProceduralGalaxies.Pool
 
             CheckQuiet(slot, "Park");
 
-            // Children first (R10, Kittopia refuses bodies that still have moons).
+            // Children first (R10, Kittopia refuses bodies that still have moons): the slots that orbit this one now, which
+            // for a moon slot is the planet it was re-parented to, not its layout parent.
             foreach (PoolSlot child in PoolRegistry.Slots)
-                if (child.Definition.ParentSlot == slot.Definition.Slot && child.Body != null && !State(child).Hidden)
+                if (child != slot && child.Body != null && !State(child).Hidden && child.Body.referenceBody == b)
                     Park(child);
             phase.Mark("children");
 
@@ -401,6 +419,8 @@ namespace ProceduralGalaxies.Pool
                 b.atmDensityASL = 0;
                 b.atmPressureASL = 0;
                 if (s.Afg != null && s.Afg.gameObject.activeSelf) s.Afg.gameObject.SetActive(false);
+                // The flight reflection probe uses any non-null afg, active or not (research 16 §1.2).
+                b.afg = null;
                 return;
             }
 
@@ -425,22 +445,37 @@ namespace ProceduralGalaxies.Pool
             b.atmosphereUseTemperatureCurve = true;
             b.atmosphereTemperatureCurveIsNormalized = false;
             b.atmosphereTemperatureCurve = BuildCurve(atm.TemperatureCurve);
-            // The sun-multiplier, latitude and axial bias curves stay the template's (spec has none yet; quirk 32).
 
-            if (s.Afg != null)
+            // Latitude, day, season and orbit offsets (research 12 §5); without them the template's (Duna's) stay.
+            KspTemperatureOffsets t = atm.TemperatureOffsets;
+            if (t != null)
             {
-                if (!s.Afg.gameObject.activeSelf) s.Afg.gameObject.SetActive(true);
-                // Inner/outer radius are in scaled units and follow the body radius; derived members recomputed
-                // the way Kopernicus' AFG loader does after an edit.
-                // M1-VERIFY: stock may overwrite AFG values on scene load (Kopernicus AtmosphereFixer re-applies for 0.5 s).
-                AtmosphereFromGround afg = s.Afg;
-                afg.innerRadius = (float)(s.AfgInner * ratio);
-                afg.outerRadius = (float)(s.AfgOuter * ratio);
-                afg.outerRadius2 = afg.outerRadius * afg.outerRadius;
-                afg.innerRadius2 = afg.innerRadius * afg.innerRadius;
-                float shell = afg.outerRadius - afg.innerRadius;
-                if (shell > 0) afg.scale = 1f / shell;
-                if (afg.scaleDepth != 0) afg.scaleOverScaleDepth = afg.scale / afg.scaleDepth;
+                b.latitudeTemperatureBiasCurve = BuildCurve(t.LatitudeBias);
+                b.latitudeTemperatureSunMultCurve = BuildCurve(t.LatitudeSunMult);
+                b.axialTemperatureSunBiasCurve = BuildCurve(t.AxialSunBias);
+                b.axialTemperatureSunMultCurve = BuildCurve(t.AxialSunMult);
+                b.atmosphereTemperatureSunMultCurve = BuildCurve(t.AltitudeSunMult);
+                b.eccentricityTemperatureBiasCurve = BuildCurve(t.EccentricityBias);
+            }
+
+            AtmosphereFromGround afg = s.Afg;
+            if (afg == null) return;
+            if (!afg.gameObject.activeSelf) afg.gameObject.SetActive(true);
+            b.afg = afg;
+
+            // The glow shell: scaleToApply sets its size, waveLength its colour. Writing the radii does nothing: the shader
+            // gets them from UpdateAtmosphere(true), which recomputes every radius from the body radius (research 16 §5.5,
+            // measured in P3 step 0: the shader kept Duna's shell until this call).
+            AtmosphereLook look = spec.Appearance?.Atmosphere;
+            afg.scaleToApply = look != null ? (float)look.ScaleToApply : s.AfgScaleToApply;
+            afg.waveLength = look != null
+                ? new Color((float)look.WaveLengthR, (float)look.WaveLengthG, (float)look.WaveLengthB, s.AfgWaveLength.a)
+                : s.AfgWaveLength;
+            if (afg.doScale && afg.scaleToApply > 0) afg.transform.localScale = Vector3.one * afg.scaleToApply;
+            if (afg.KrESun != 0) // Start has run: it sets the scattering constants and the fields UpdateAtmosphere uses
+            {
+                try { afg.UpdateAtmosphere(true); }
+                catch (Exception e) { Log.Error("Pool: " + Name(slot) + " AFG update failed: " + e.Message); }
             }
         }
 
@@ -471,7 +506,11 @@ namespace ProceduralGalaxies.Pool
             if (p.IsParked)
                 throw new InvalidOperationException("Pool: parent slot " + p.Definition.InternalName + " of " + Name(slot) + " is parked; apply the parent first.");
             if (p.Definition.Slot != slot.Definition.ParentSlot)
-                Log.Warn("Pool: " + Name(slot) + " re-parented across slots (layout parent " + slot.Definition.ParentSlot + ", now " + p.Definition.Slot + ").");
+            {
+                string msg = "Pool: " + Name(slot) + " orbits " + p.Definition.InternalName + " (layout parent " + slot.Definition.ParentSlot + ").";
+                if (slot.Definition.Role == SlotRole.Moon) Log.Info(msg);
+                else Log.Warn(msg);
+            }
             return p.Body;
         }
 
@@ -550,6 +589,9 @@ namespace ProceduralGalaxies.Pool
             if (pqs == null) return 0;
 
             pqs.radius = b.Radius;
+            // Child spheres (an ocean) sit at sea level, which is the body radius (research 15 §3.4).
+            foreach (PQS child in pqs.GetComponentsInChildren<PQS>(true))
+                if (child != pqs) child.radius = b.Radius;
             // Relief stays proportional to radius.
             if (s.HeightMaps != null)
                 for (int i = 0; i < s.HeightMaps.Length; i++)
@@ -780,6 +822,15 @@ namespace ProceduralGalaxies.Pool
             // "Nothing finds it as a main body any more."
             b.sphereOfInfluence = 0;
             b.hillSphere = 0;
+
+            // Give back the generated scaled mesh (about 2 MB each, research 17 §5): the template's shared mesh returns.
+            if (s.GeneratedMesh != null && b.scaledBody != null)
+            {
+                var mf = b.scaledBody.GetComponent<MeshFilter>();
+                if (mf != null && mf.sharedMesh == s.GeneratedMesh && s.TemplateScaledMesh != null) mf.sharedMesh = s.TemplateScaledMesh;
+                UnityEngine.Object.Destroy(s.GeneratedMesh);
+                s.GeneratedMesh = null;
+            }
 
             // Colliders: hidden through GameObject state only (FarColliderGuard owns Collider.enabled).
             if (b.scaledBody != null) b.scaledBody.SetActive(false);
@@ -1064,7 +1115,10 @@ namespace ProceduralGalaxies.Pool
             public Mesh TemplateScaledMesh;
             public Mesh GeneratedMesh;
             public AtmosphereFromGround Afg;
-            public float AfgInner, AfgOuter;
+            public float AfgScaleToApply;
+            public Color AfgWaveLength;
+            public ScaledSpaceFader Fader;
+            public float FaderStart, FaderEnd, FaderHqStart, FaderHqEnd;
             public PQSMod_CelestialBodyTransform Cbt;
             public double CbtDeactivate, CbtHqDeactivate;
             public float FadeStart, FadeEnd, FadeHqStart, FadeHqEnd;

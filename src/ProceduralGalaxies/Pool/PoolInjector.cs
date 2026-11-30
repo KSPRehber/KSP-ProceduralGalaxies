@@ -25,7 +25,8 @@ namespace ProceduralGalaxies.Pool
     /// Both facts are checked in OnPSystemReady.</item>
     /// <item><b>Planet = clone of Duna</b>: solid surface, an atmosphere with its AFG shell (so atmosphere can be
     /// toggled without building an AFG), no ocean PQS, not the home world, no KSC.</item>
-    /// <item><b>Moon = clone of Ike</b> (no atmosphere, no ocean); unused by layout version 1.</item>
+    /// <item><b>Moon = clone of Duna</b> too (9–21 % of moons have air, Ike has no AFG); ocean planets are Laythe clones,
+    /// giants Jool clones, the companion star a second Sun clone (layout v2, docs/p3-plan.md decision 1).</item>
     /// </list>
     /// </summary>
     [KSPAddon(KSPAddon.Startup.PSystemSpawn, true)]
@@ -108,7 +109,7 @@ namespace ProceduralGalaxies.Pool
             // Verified in M1 (decompile): PSystemManager.PostSetup sorts localBodies by flightGlobalsIndex, then fills FlightGlobals.Bodies.
             Log.Info("Pool: stock prefab has " + all.Count + " bodies; root '" + Name(root) + "'.");
 
-            PSystemBody home = null, jool = null, duna = null, ike = null;
+            PSystemBody home = null, jool = null, duna = null, laythe = null;
             foreach (PSystemBody p in all)
             {
                 if (p.celestialBody == null) continue;
@@ -117,12 +118,13 @@ namespace ProceduralGalaxies.Pool
                 {
                     case "Jool": jool = p; break;
                     case "Duna": duna = p; break;
-                    case "Ike": ike = p; break;
+                    case "Laythe": laythe = p; break;
                 }
             }
             if (duna == null) duna = FallbackPlanet(all, root, home);
-            if (ike == null) ike = duna;
             if (duna == null) throw new InvalidOperationException("no planet template found in the stock prefab");
+            if (laythe == null) { Log.Warn("Pool: Laythe not found; ocean slots are Duna clones without an ocean."); laythe = duna; }
+            if (jool == null) { Log.Warn("Pool: Jool not found; giant slots are Duna clones."); jool = duna; }
 
             // Reference geosphere for scaled-mesh generation (01 §3.2: Jool's mesh, sea level 1000 units).
             MeshFilter joolMesh = jool != null && jool.scaledVersion != null ? jool.scaledVersion.GetComponent<MeshFilter>() : null;
@@ -154,7 +156,7 @@ namespace ProceduralGalaxies.Pool
             {
                 var one = Stopwatch.StartNew();
                 PSystemBody parent = def.ParentSlot < 0 ? root : created[def.ParentSlot];
-                PSystemBody template = def.Role == SlotRole.ProxyStar ? root : def.Role == SlotRole.Planet ? duna : ike;
+                PSystemBody template = def.IsStar ? root : def.Role == SlotRole.OceanPlanet ? laythe : def.Role == SlotRole.GiantPlanet ? jool : duna;
                 PSystemBody clone = CloneTemplate(template, def);
                 ConfigureClone(clone, def, parent, ground);
                 parent.children.Add(clone); // appended last: apoapsis order is kept (01 §1.2), indices stay after stock
@@ -250,11 +252,14 @@ namespace ProceduralGalaxies.Pool
             cb.scienceValues = CopyScience(cb.scienceValues);
             cb.progressTree = new CelestialBodySubtree(cb);
 
-            if (def.Role == SlotRole.ProxyStar)
+            if (def.IsStar)
             {
                 cb.isStar = true;
-                cb.sphereOfInfluence = PoolLayout.ProxySphereOfInfluenceM;
-                cb.hillSphere = PoolLayout.ProxySphereOfInfluenceM;
+                if (def.Role == SlotRole.ProxyStar)
+                {
+                    cb.sphereOfInfluence = PoolLayout.ProxySphereOfInfluenceM;
+                    cb.hillSphere = PoolLayout.ProxySphereOfInfluenceM;
+                }
                 if (pb.scaledVersion != null)
                 {
                     // Verified in M1: Planetarium.fetch.Sun stays Kerbol whether the ProxyStar slot is shown or hidden.
@@ -280,7 +285,8 @@ namespace ProceduralGalaxies.Pool
             pb.orbitDriver.celestialBody = cb;
             cb.orbitDriver = pb.orbitDriver;
 
-            double sma = def.Role == SlotRole.ProxyStar ? PoolLayout.ProxyDistanceM : PlaceholderPlanetSmaM;
+            // Placeholder orbits, one per slot so no two parked slots share a position (they are hidden right after spawn).
+            double sma = def.Role == SlotRole.ProxyStar ? PoolLayout.ProxyDistanceM : PlaceholderPlanetSmaM * (1 + 0.1 * (def.Slot - 1));
             CelestialBody parentCb = parent.celestialBody;
             var orbit = new Orbit(0, 0, sma, 0, 0, 0, 0, parentCb);
             pb.orbitDriver.orbit = orbit;
@@ -294,7 +300,33 @@ namespace ProceduralGalaxies.Pool
 
             StripStrays(pb.gameObject, name);
             if (pb.scaledVersion != null) StripStrays(pb.scaledVersion, name);
-            if (pb.pqsVersion != null) StripStrays(pb.pqsVersion.gameObject, name);
+            if (pb.pqsVersion != null)
+            {
+                StripStrays(pb.pqsVersion.gameObject, name);
+                StripAnomalies(pb.pqsVersion.gameObject, name);
+            }
+        }
+
+        /// <summary>
+        /// Removes the template's surface anomalies and decals (Duna has five, Laythe two; research 15 §10), which would
+        /// otherwise sit on every generated planet, and switches off map-driven ocean cut-outs: Laythe's ocean removes its
+        /// quads wherever Laythe has land, which would cut Laythe-shaped holes into a generated sea.
+        /// </summary>
+        private static void StripAnomalies(GameObject root, string name)
+        {
+            int n = 0;
+            foreach (PQSCity city in root.GetComponentsInChildren<PQSCity>(true))
+                if (city != null) { DestroyImmediate(city.gameObject); n++; }
+            foreach (PQSCity2 city in root.GetComponentsInChildren<PQSCity2>(true))
+                if (city != null) { DestroyImmediate(city.gameObject); n++; }
+            foreach (PQSMod_MapDecal decal in root.GetComponentsInChildren<PQSMod_MapDecal>(true))
+                if (decal != null) { DestroyImmediate(decal); n++; }
+            foreach (PQSMod_MapDecalTangent decal in root.GetComponentsInChildren<PQSMod_MapDecalTangent>(true))
+                if (decal != null) { DestroyImmediate(decal); n++; }
+            int cut = 0;
+            foreach (PQSMod_RemoveQuadMap rq in root.GetComponentsInChildren<PQSMod_RemoveQuadMap>(true))
+                if (rq != null && rq.modEnabled) { rq.modEnabled = false; cut++; }
+            if (n > 0 || cut > 0) Log.Info("Pool: " + name + " removed " + n + " anomaly/decal object(s), disabled " + cut + " ocean cut-out map(s).");
         }
 
         /// <summary>KittopiaTech RemoveStrays behaviour: no facilities, cameras or other mods' components on the clone.</summary>
@@ -463,6 +495,15 @@ namespace ProceduralGalaxies.Pool
                 Log.Warn("Pool: " + n + " was not in " + parent.bodyName + ".orbitingBodies; added.");
                 parent.orbitingBodies.Add(b);
             }
+
+            // Jool clones: stock swaps the material by graphics setting in Awake (that already ran) and again whenever the
+            // settings change, which would drop generated textures (research 16 §4). The chosen material stays.
+            if (def.Role == SlotRole.GiantPlanet && b.scaledBody != null)
+                foreach (MaterialBasedOnGraphicsSetting m in b.scaledBody.GetComponentsInChildren<MaterialBasedOnGraphicsSetting>(true))
+                {
+                    Destroy(m);
+                    Log.Info("Pool: " + n + " removed MaterialBasedOnGraphicsSetting after spawn.");
+                }
 
             // Explicit SOI/Hill (stock may have computed its own from mass).
             if (def.Role == SlotRole.ProxyStar)

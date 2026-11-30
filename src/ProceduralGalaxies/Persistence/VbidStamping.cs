@@ -270,6 +270,33 @@ namespace ProceduralGalaxies.Persistence
             return slot.Body.flightGlobalsIndex;
         }
 
+        /// <summary>
+        /// Parks every pool vessel resolved since the last check by its stamped body, whatever slot it names: used when a
+        /// save's pool layout is incompatible, so slot numbers no longer mean the same bodies. A vessel without a usable
+        /// stamp (saves from before stamping) cannot be parked and is reported.
+        /// </summary>
+        internal static void ParkAllPending(GalaxyScenario scenario)
+        {
+            var checks = new List<PendingCheck>(pending);
+            pending.Clear();
+            FlightState state = HighLogic.CurrentGame?.flightState;
+            if (state == null) return;
+            int parked = 0, lost = 0;
+            foreach (PendingCheck c in checks)
+            {
+                ProtoVessel pv = state.protoVessels.Find(v => v.vesselID == c.Pid);
+                if (pv == null) continue;
+                if (c.Body != null && VesselParking.Park(pv, scenario, c.Body) != null) parked++;
+                else
+                {
+                    lost++;
+                    Log.Error("Vessel " + c.Name + " in an old pool slot has no usable body stamp; it stays in the flight state with REF " +
+                              (pv.orbitSnapShot?.ReferenceBodyIndex ?? -1) + ". Check it before flying.");
+                }
+            }
+            Log.Info("Pool layout migration: " + parked + " vessel(s) parked, " + lost + " without a stamp");
+        }
+
         /// <summary>Drops the pending check for a vessel whose REF was set explicitly (vessel restore).</summary>
         internal static void Forget(Guid pid) => pending.RemoveAll(p => p.Pid == pid);
 

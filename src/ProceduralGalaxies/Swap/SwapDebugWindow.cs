@@ -1,6 +1,7 @@
 using System;
 using System.Text;
 using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Persistence;
 using ProceduralGalaxies.PhysicsFixes;
 using ProceduralGalaxies.Pool;
@@ -143,12 +144,14 @@ namespace ProceduralGalaxies.Swap
         }
 
         /// <summary>Shared with the dev agent-bridge routes (Dev/AgentBridgeHost.cs). Returns the status line.</summary>
-        internal static string MaterializeTest(GalaxyScenario sc)
+        internal static string MaterializeTest(GalaxyScenario sc, TestSystems.Want want = TestSystems.Want.AnyPlanet, Vbid star = null)
         {
             // Only safe with no vessel around the pool; park them first so they are not dragged onto the new bodies.
             int parked = VesselParking.ParkPoolVessels(sc);
-            MaterializeSpec spec = TestSystems.Find(sc.Seed, sc.DensityPerMille, sc.CurrentSystem);
+            MaterializeSpec spec = star != null ? TestSystems.Regenerate(star, sc.DensityPerMille) : TestSystems.Find(sc.Seed, sc.DensityPerMille, sc.CurrentSystem, want);
             if (spec == null) return "No test system found";
+            foreach (MaterializeIssue i in spec.Issues)
+                if (i.Severity == IssueSeverity.Invalid) return "Refused: " + spec.Source.Star.Id + " maps with an invalid value: " + i;
             MaterializedSystem sys = SkinApplier.Build(spec.Source.Star.Id, spec.Bodies, spec.Profile.Name);
             bool ok = sys != null && SkinApplier.Apply(sc, sys, "debug");
             int restored = sc.CurrentSystem != null ? VesselParking.RestoreSystem(sc.CurrentSystem, sc) : 0;

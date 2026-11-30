@@ -17,41 +17,28 @@ namespace ProceduralGalaxies.Swap
     public static class SkinApplier
     {
         /// <summary>
-        /// Assigns bodies to slots by role: star → ProxyStar slot, planets → planet slots under it (in order), moons → moon
-        /// slots under their planet's slot. Companion stars and anything without a free slot are dropped (logged).
+        /// Assigns bodies to slots by archetype (layout v2): star → ProxyStar slot, companion → companion slot, giants →
+        /// giant slots, ocean worlds (a surface with an ocean) → ocean slots, other planets → solid planet slots, moons →
+        /// any moon slot (re-parented to their planet's slot when applied). Bodies are taken in mapping order, so parents
+        /// come before their moons; anything without a free slot or a placed parent is dropped (logged). The mapper
+        /// already fits the system to <see cref="PoolLayout.Limits"/>, so drops here mean a layout/limits mismatch.
         /// </summary>
         public static MaterializedSystem Build(Vbid systemId, IReadOnlyList<KspBodySpec> bodies, string profile)
         {
             var used = new HashSet<int>();
-            var slotOf = new Dictionary<Vbid, int>();
+            var placed = new HashSet<Vbid>();
             var result = new List<SlotAssignment>();
             foreach (KspBodySpec spec in bodies)
             {
-                SlotRole role;
-                int parentSlot;
-                switch (spec.Role)
+                SlotRole role = RoleFor(spec);
+                if (spec.Role != KspBodyRole.Star && (spec.Parent == null || !placed.Contains(spec.Parent)))
                 {
-                    case KspBodyRole.Star:
-                        role = SlotRole.ProxyStar;
-                        parentSlot = -1;
-                        break;
-                    case KspBodyRole.Planet:
-                    case KspBodyRole.Moon:
-                        role = spec.Role == KspBodyRole.Planet ? SlotRole.Planet : SlotRole.Moon;
-                        if (spec.Parent == null || !slotOf.TryGetValue(spec.Parent, out parentSlot))
-                        {
-                            Log.Warn("Skin " + systemId + ": " + spec.Id + " dropped, its parent has no slot");
-                            continue;
-                        }
-                        break;
-                    default:
-                        Log.Warn("Skin " + systemId + ": " + spec.Role + " " + spec.Id + " dropped, the M1 pool has no slot for it");
-                        continue;
+                    Log.Warn("Skin " + systemId + ": " + spec.Id + " dropped, its parent has no slot");
+                    continue;
                 }
-
                 SlotDefinition free = null;
                 foreach (SlotDefinition d in PoolLayout.Slots)
-                    if (d.Role == role && d.ParentSlot == parentSlot && !used.Contains(d.Slot))
+                    if (d.Role == role && !used.Contains(d.Slot))
                     {
                         free = d;
                         break;
@@ -62,7 +49,7 @@ namespace ProceduralGalaxies.Swap
                     continue;
                 }
                 used.Add(free.Slot);
-                slotOf[spec.Id] = free.Slot;
+                placed.Add(spec.Id);
                 result.Add(new SlotAssignment(free.Slot, spec));
             }
             if (result.Count == 0 || result[0].Spec.Role != KspBodyRole.Star)
@@ -71,6 +58,20 @@ namespace ProceduralGalaxies.Swap
                 return null;
             }
             return new MaterializedSystem(systemId, profile, GeneratorVersion.Current, result);
+        }
+
+        /// <summary>The slot archetype a mapped body needs.</summary>
+        public static SlotRole RoleFor(KspBodySpec spec)
+        {
+            switch (spec.Role)
+            {
+                case KspBodyRole.Star: return SlotRole.ProxyStar;
+                case KspBodyRole.CompanionStar: return SlotRole.CompanionStar;
+                case KspBodyRole.Moon: return SlotRole.Moon;
+                default:
+                    if (!spec.HasSolidSurface) return SlotRole.GiantPlanet;
+                    return spec.Appearance?.Surface?.HasOcean == true ? SlotRole.OceanPlanet : SlotRole.Planet;
+            }
         }
 
         /// <summary>

@@ -56,8 +56,11 @@ namespace ProceduralGalaxies
         public bool RevertBlocked { get; set; }
         /// <summary>Swap transaction journal (<c>SWAP</c> node), or null when no swap is in progress.</summary>
         public ConfigNode SwapJournal { get; set; }
-        /// <summary>False when the save's poolVersion differs from this build: pool state is then kept but never applied.</summary>
-        public bool PoolCompatible => SavePoolVersion == Pool.PoolLayout.Version;
+        /// <summary>
+        /// True when the save's slots are this build's first slots (<see cref="Pool.PoolLayout.IsPrefix"/>): its vessels
+        /// still point at the right bodies. Otherwise pool state is not applied (see <see cref="LoadPoolState"/>).
+        /// </summary>
+        public bool PoolCompatible => Pool.PoolLayout.IsPrefix(SavePoolVersion);
 
         public Vbid SlotVbid(int slot) => slotMap.TryGetValue(slot, out Vbid id) ? id : null;
 
@@ -128,8 +131,11 @@ namespace ProceduralGalaxies
             if (SaveGeneratorVersion != GeneratorVersion.Current)
                 Log.Warn("Save was made with generatorVersion " + SaveGeneratorVersion + ", running " + GeneratorVersion.Current);
             if (SavePoolVersion != Pool.PoolLayout.Version)
-                Log.Error("Save was made with poolVersion " + SavePoolVersion + ", running " + Pool.PoolLayout.Version +
-                          ". Vessel body references may be wrong.");
+            {
+                if (PoolCompatible) Log.Info("Save was made with poolVersion " + SavePoolVersion + ", a prefix of this build's " + Pool.PoolLayout.Version + ".");
+                else Log.Error("Save was made with poolVersion " + SavePoolVersion + ", running " + Pool.PoolLayout.Version +
+                               ". Vessel body references may be wrong.");
+            }
 
             var entries = new List<KeyValuePair<string, BodyEdit>>();
             foreach (ConfigNode edit in node.GetNodes(EditNode))
@@ -195,13 +201,29 @@ namespace ProceduralGalaxies
 
             if (!PoolCompatible)
             {
+                if (SavePoolVersion > Pool.PoolLayout.Version)
+                {
+                    // (c) A newer build's save: leave its pool state alone (it is written back unchanged) and touch nothing.
+                    Log.Error("This save was made by a newer build (poolVersion " + SavePoolVersion + " vs " + Pool.PoolLayout.Version +
+                              "); its pool state is kept but not applied, and its pool vessels are not checked. Update the mod.");
+                    VbidStamping.DiscardPending();
+                    return;
+                }
+                // (b) An older layout that is not a prefix of this one: slot numbers mean other bodies now. Park every pool
+                // vessel by its stamped body, so none is left orbiting the wrong (or a hidden) slot, and drop the stored skin.
                 Log.Error("Pool layout changed since this save (poolVersion " + SavePoolVersion + " vs " + Pool.PoolLayout.Version +
-                          "); not re-skinning the pool and not checking pool vessels");
-                VbidStamping.DiscardPending();
+                          "); parking its pool vessels by their stamps. Travel back to the system (or materialize it) to restore them.");
+                VbidStamping.ParkAllPending(this);
+                Materialized = null;
+                rawMaterialized = null;
+                slotMap.Clear();
+                SavePoolVersion = Pool.PoolLayout.Version;
                 return;
             }
             Swap.SkinApplier.EnsureApplied(this);
             VbidStamping.Reconcile(this);
+            // (a) A prefix layout (a v1 save under v2): from now on it is written as this build's layout.
+            SavePoolVersion = Pool.PoolLayout.Version;
         }
 
         private ConfigNode rawMaterialized;
