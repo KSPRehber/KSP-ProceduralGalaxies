@@ -36,6 +36,9 @@ namespace ProceduralGalaxies.Dev
                 case "POST /swap": return StartSwap(body);
                 case "POST /gc": return CollectGarbage();
                 case "POST /star-physics": return SetStarPhysics(body);
+                case "POST /map": return SetMapView(body);
+                case "GET /home-guards": return HomeGuards();
+                case "POST /home-guards": return SetHomeGuards(body);
                 default: return null;
             }
         }
@@ -93,6 +96,16 @@ namespace ProceduralGalaxies.Dev
                 { "solarLuminosity", PhysicsGlobals.Instance != null ? (object)PhysicsGlobals.SolarLuminosity : null },
                 { "stockLuminosity", double.IsNaN(Stars.ActiveStar.StockLuminosity) ? null : (object)Stars.ActiveStar.StockLuminosity },
                 { "solarLuminosityAtHome", PhysicsGlobals.Instance != null ? (object)PhysicsGlobals.SolarLuminosityAtHome : null },
+                { "lightScale", Stars.StarLight.LastScale },
+                { "lightIntensity", Sun.Instance != null && Sun.Instance.sunLight != null ? (object)Sun.Instance.sunLight.intensity : null },
+                { "lightColor", Sun.Instance != null && Sun.Instance.sunLight != null ? (object)Sun.Instance.sunLight.color.ToString() : null },
+                { "sunAU", Sun.Instance != null ? (object)Sun.Instance.AU : null },
+                { "flareAU", SunFlare.Instance != null ? (object)SunFlare.Instance.AU : null },
+                { "flareEnabled", SunFlare.Instance != null && SunFlare.Instance.sunFlare != null ? (object)SunFlare.Instance.sunFlare.enabled : null },
+                { "flareBrightness", SunFlare.Instance != null && SunFlare.Instance.sunFlare != null ? (object)SunFlare.Instance.sunFlare.brightness : null },
+                { "starScaledScale", scene != null && scene.scaledBody != null ? (object)scene.scaledBody.transform.localScale.x : null },
+                { "localTimeAtVessel", HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null && Sun.Instance != null
+                    ? (object)Sun.Instance.GetLocalTimeAtPosition(FlightGlobals.ActiveVessel.GetWorldPos3D(), FlightGlobals.ActiveVessel.mainBody) : null },
             };
             Vessel v = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
             if (v != null)
@@ -136,6 +149,59 @@ namespace ProceduralGalaxies.Dev
             var d = Ok("starPhysics " + PhysicsSettings.StarPhysics);
             d["star"] = StarStatus();
             return d;
+        }
+
+        /// <summary>Live answers of the queries the home-system guards filter (Stars/HomeSystemGuards.cs), for before/after checks.</summary>
+        private static object HomeGuards()
+        {
+            var d = Ok("home guards");
+            d["enabled"] = Stars.HomeSystemGuards.Enabled;
+            var hits = new Dictionary<string, object>();
+            foreach (var kv in Stars.HomeSystemGuards.Hits) hits[kv.Key] = kv.Value;
+            d["hits"] = hits;
+            Func<IEnumerable<CelestialBody>, List<object>> names = list =>
+            {
+                var r = new List<object>();
+                if (list != null) foreach (CelestialBody b in list) r.Add(b != null ? b.bodyName : null);
+                return r;
+            };
+            d["solarExtents"] = Try(() => FinePrint.Utilities.CelestialUtilities.GetSolarExtents());
+            foreach (double sma in new[] { 2e10, 1e11, 2e11 })
+                d["sentinel" + sma.ToString("0e0", CultureInfo.InvariantCulture)] = Try(() =>
+                {
+                    bool ok = SentinelMission.SentinelUtilities.FindInnerAndOuterBodies(sma, out CelestialBody inner, out CelestialBody outer);
+                    return ok + " " + inner?.bodyName + " / " + outer?.bodyName;
+                });
+            d["childrenOfSun"] = Try(() => names(FinePrint.Utilities.CelestialUtilities.ChildrenOf(Planetarium.fetch.Sun)));
+            d["nextUnreached"] = Try(() => names(FinePrint.Utilities.ProgressUtilities.GetNextUnreached(20, FinePrint.Utilities.MannedStatus.ANY)));
+            d["flybyComplete"] = Try(() => names(FinePrint.Utilities.ProgressUtilities.GetBodiesProgress(
+                FinePrint.Utilities.ProgressType.FLYBY, true, FinePrint.Utilities.MannedStatus.ANY)));
+            return d;
+        }
+
+        private static object Try(Func<object> f)
+        {
+            try { return f(); }
+            catch (Exception e) { return "threw " + e.GetType().Name + ": " + e.Message; }
+        }
+
+        private static object SetHomeGuards(IDictionary<string, object> body)
+        {
+            string on = Str(body, "enabled");
+            if (on == "true") Stars.HomeSystemGuards.Enabled = true;
+            else if (on == "false") Stars.HomeSystemGuards.Enabled = false;
+            else return Refuse("enabled must be true or false.");
+            return HomeGuards();
+        }
+
+        private static object SetMapView(IDictionary<string, object> body)
+        {
+            if (!HighLogic.LoadedSceneIsFlight) return Refuse("Only in flight.");
+            string on = Str(body, "on");
+            if (on == "true") { if (!MapView.MapIsEnabled) MapView.EnterMapView(); }
+            else if (on == "false") { if (MapView.MapIsEnabled) MapView.ExitMapView(); }
+            else return Refuse("on must be true or false.");
+            return Ok("map " + (on == "true" ? "on" : "off"));
         }
 
         private static List<object> CrewRoster()
@@ -209,6 +275,9 @@ namespace ProceduralGalaxies.Dev
             d["atmosphereDepth"] = b.atmosphereDepth;
             d["referenceBody"] = b.referenceBody != null ? b.referenceBody.bodyName : null;
             d["sma"] = b.orbit != null ? (object)b.orbit.semiMajorAxis : null;
+            // Scaled-space position magnitude (scaled units, 1/6000 of metres): large values mean float steps of
+            // magnitude/2^23 in where the planet and its orbit line are drawn.
+            d["scaledPosMag"] = b.scaledBody != null ? (object)(double)b.scaledBody.transform.position.magnitude : null;
             d["isStar"] = b.isStar;
             PlanetariumCamera cam = PlanetariumCamera.fetch;
             d["mapTarget"] = cam != null && b.MapObject != null && cam.targets.Contains(b.MapObject);
