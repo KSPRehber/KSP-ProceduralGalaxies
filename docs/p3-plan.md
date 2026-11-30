@@ -11,6 +11,29 @@ looks, atmospheres and biomes generated from the seed, and everything stays vali
 
 The three studies read the game's code and its prefab data. Where they disagree with research 01 or 05, they win.
 
+## What is generated, and what comes from the template
+Every body in a foreign system is generated from the seed (galaxy seed → star → system → body), so one seed gives every
+player the same galaxy. The home system stays stock.
+
+A slot's **template** is the stock body it is copied from at startup. KSP only builds bodies while the game loads, so a
+slot copies a stock body with the right parts (terrain system, ocean sphere, atmosphere shell, gas-giant or star
+components) and all its content is overwritten.
+
+- **Generated:**
+  - name; radius, mass and gravity; orbit, rotation, tilt and tidal lock;
+  - atmosphere: pressure, temperature, depth, oxygen, sky and glow colour;
+  - terrain heights, craters, sea level, ground colours and ice caps;
+  - the look from orbit and in map view;
+  - gas-giant bands, band speeds and colours;
+  - star colour, size and brightness;
+  - biomes.
+- **From the template:**
+  - the close-up ground detail (the fine rock and sand textures seen within a few hundred metres), tinted by the
+    generated colours;
+  - the gas giants' normal and detail-cloud textures;
+  - the Sun's surface pattern, recoloured per star;
+  - the shaders themselves. Our own shaders are P5 work.
+
 ## Where P3 starts
 - **Core already has** the system generator (`Core/Systems/`) and the KSP mapper (`Core/Ksp/`). The mapper:
   - scales to KSP units;
@@ -116,7 +139,9 @@ The three studies read the game's code and its prefab data. Where they disagree 
    - Mips and the BC1/BC3 encoder are our own code in Core. The main thread only calls `LoadRawTextureData` and
      `Apply(false, true)`.
    - The scaled mesh heights also come from the Core field, on a worker.
-   - **Gas giants:** generated colour ramps only. Jool's band layout is shared; new band patterns are P5 work.
+   - **Gas giants:** a generated band pattern (`_CloudPatternTexture`, 2048×1024 DXT1, about 1.3 MiB), band speeds
+     (`_MovementTexture`) and the three colour ramps, so giants do not all look like recoloured Jools. Jool's normal and
+     detail textures stay shared. Graphics quality 0 gets a baked colour `_MainTex` instead.
    - **Stars:** the Sun clone's material and coronas are recoloured from the blackbody colour.
    - **Lava worlds:** baked dark colours. They cannot glow, because no stock scaled shader has an emission slot (P5).
    - **Rings:** not in P3. Stock has no ring object (P5).
@@ -161,7 +186,8 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
    `maxLevel` and `PQS.cacheVertCount`;
 2. the terrain shader's name and properties, for `surfaceMaterial` and the four quality materials;
 3. the scaled UV longitude origin against the PQS longitude, sampled from the reference mesh's vertices;
-4. the gas-giant pattern channel and ramp axis, by setting a rainbow ramp on Jool;
+4. which channel of `_CloudPatternTexture` the gas-giant shader reads, the ramp axis, and how `_MovementTexture` maps
+   to latitude, by setting test textures on Jool;
 5. the AFG at twice the radius: does the glow match only after `UpdateAtmosphere(true)`?
 
 **Done when** the UNVERIFIED rows of research 15 and 16 carry the results.
@@ -246,7 +272,12 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
   - textures go to `renderer.material`, never a property block;
   - ours are destroyed on re-skin and Park, and the template's are restored on Park.
 - **Shaders:** RimAerial for every solid body: `_rimBlend` 0 when airless, a rim ramp from the sky colour otherwise.
-- **Giants:** ramps through `GasGiantMaterialControls`, plus a band `_MainTex` for graphics quality 0.
+- **Giants:**
+  - Core generates the band pattern from the seed: latitude bands of varying width and contrast, turbulence along band
+    edges, and storms. It also generates the band speeds and the three colour ramps.
+  - The plugin sets the textures on the material, and the speeds through `GasGiantMaterialControls`' property setters
+    (it caches them in `OnEnable`).
+  - A baked colour `_MainTex` for graphics quality 0.
 - **Stars:** recolour the material and the coronas.
 - **AFG:** `waveLength`, `scaleToApply`, then `UpdateAtmosphere(true)`.
 - **In game:**
@@ -295,13 +326,13 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
 
 ## Owner input
 I chose defaults so work can start. Each one is a constant or a table, easy to change later:
-- **Taste:** palettes and relief per kind, crater density, sky colours. Reviewed from step 5 screenshots.
+- **Taste:** palettes and relief per kind, crater density, sky colours, gas-giant bands. Reviewed from step 5 screenshots.
 - **Texture size:** 2k for solid bodies (about 80 MiB for a 15-body system). A setting could offer 1k or 4k.
 - **Pool size:** 40 (99.3 % of F/G/K systems). 46 slots would fit 99.94 % at about 6 more clones.
 - **Biome names:** plain and the same in every system.
 
 ## Not in P3
 - Travel between systems, parked vessels per system and save keying (P4).
-- Scatter, lava glow, rings, new gas-giant bands, shader bundles (P5).
+- Scatter, lava glow, rings, generated ground detail textures, shader bundles (P5).
 - Science and progress keyed per system, contracts in foreign systems (P4 owner decisions).
 - Binary-star flux, M2's star-light taste values.
