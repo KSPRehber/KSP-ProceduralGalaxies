@@ -29,11 +29,25 @@ namespace ProceduralGalaxies.Core.Surface
         private const double CraterFrequency = 2.4;
         /// <summary>Margin added to each side of the sampled height range, as a share of that range.</summary>
         private const double BoundMargin = 0.25;
+        /// <summary>Crater scales at most (each 3× finer): the cost per point is about 0.25 µs per scale under Mono.</summary>
+        private const int MaxCraterScales = 3;
+        /// <summary>
+        /// Smallest crater radius: about four max-level vertex spacings (~70 m), so the collider mesh follows the bowl.
+        /// At 200 m, the mesh sat up to 27 m off the exact height on crater walls.
+        /// </summary>
+        private const double MinCraterRadiusM = 300;
+        /// <summary>A biome is listed only if at least this share of the sampled points falls in it.</summary>
+        private const double MinBiomeShare = 0.005;
         /// <summary>Directions sampled to place sea level and the height bands.</summary>
         internal const int SampleCount = 2048;
 
-        /// <summary>The surface of <paramref name="body"/>, or null for bodies without one (giants).</summary>
-        public static SurfaceSpec? Generate(BodyData body, KspBodySpec ksp)
+        /// <summary>
+        /// The surface of <paramref name="body"/>, or null for bodies without one (giants). <paramref name="allowOcean"/>
+        /// is false when an ocean world is shown in a slot without an ocean sphere: its basins stay dry.
+        /// <paramref name="maxSpanM"/> caps the height range (lowest to highest point), on top of the atmosphere cap;
+        /// the mapper uses it to keep peaks under the altitude thresholds a small SOI allows.
+        /// </summary>
+        public static SurfaceSpec? Generate(BodyData body, KspBodySpec ksp, bool allowOcean = true, double maxSpanM = double.MaxValue)
         {
             if (body == null) throw new ArgumentNullException(nameof(body));
             if (ksp == null) throw new ArgumentNullException(nameof(ksp));
@@ -69,24 +83,24 @@ namespace ProceduralGalaxies.Core.Surface
             double relief = DetMath.Clamp(k.ReliefM * gravityFactor * reliefRoll, 300, 0.1 * radius);
             bool mountains = mountainRoll < k.MountainChance;
             double mountainAmp = mountains ? relief * k.MountainShare : 0;
-            double continentAmp = relief * (mountains ? 1 - k.MountainShare * 0.5 : 1);
+            double continentAmp = relief * k.ContinentShare * (mountains ? 1 - k.MountainShare * 0.5 : 1);
 
             // Craters: thick air erodes them.
             double erosion = pressureKPa > 10 ? 0.3 : pressureKPa > 1 ? 0.6 : 1;
-            double craterPresence = k.CraterPresence * (0.6 + 0.8 * craterRoll) * erosion;
-            double craterDepth = k.CraterDepth * (pressureKPa > 10 ? 0.6 : 1);
+            double craterPresence = Math.Min(0.95, k.CraterPresence * (0.6 + 0.8 * craterRoll) * erosion);
+            double craterDepth = k.CraterDepth * (pressureKPa > 10 ? 0.6 : atm == null ? 1.25 : 1);
             int craterScales = 0;
             if (craterPresence > 0.01)
-                for (double f = CraterFrequency; craterScales < 4 && TerrainField.CraterMinRadiusCells / f * radius >= MinFeatureM * 0.75; f *= 3)
+                for (double f = CraterFrequency; craterScales < MaxCraterScales && TerrainField.CraterMinRadiusCells / f * radius >= MinCraterRadiusM; f *= 3)
                     craterScales++;
 
             // Band-limit: no octave finer than MinFeatureM (feature size ≈ radius / frequency).
             double maxFrequency = radius / MinFeatureM;
-            int continentOctaves = Octaves(continentFrequency, maxFrequency, 3, 8);
+            int continentOctaves = Octaves(continentFrequency, maxFrequency, 3, 7);
             double mountainFrequency = continentFrequency * 4;
-            int mountainOctaves = mountains ? Octaves(mountainFrequency, maxFrequency, 2, 6) : 0;
+            int mountainOctaves = mountains ? Octaves(mountainFrequency, maxFrequency, 2, 5) : 0;
 
-            bool ocean = kind == BodyKind.Ocean;
+            bool ocean = kind == BodyKind.Ocean && allowOcean;
             double capStart = PolarCapStart(kind, body.EquilibriumTempK, atm != null) + 0.05 * capRoll;
             if (capStart > 0.98) capStart = 1.5;
 
@@ -94,23 +108,25 @@ namespace ProceduralGalaxies.Core.Surface
             double accent = k.AccentMin + (k.AccentMax - k.AccentMin) * accentRoll;
             if (ocean && body.Atmosphere?.HasOxygen != true) accent *= 0.4;
 
-            // Fit the relief under the atmosphere, judged on the bounds the spec will carry (sampled range plus margins).
+            // Fit the relief under the atmosphere and the ceiling, judged on the bounds the spec will carry (sampled range
+            // plus margins).
+            double ceiling = Math.Min(atm != null ? MaxReliefOfAtmosphere * atm.DepthM : double.MaxValue, maxSpanM);
             var draft = Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                 mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, 0, ocean, capStart, pal, accent,
-                0, 0, 0, 1);
+                0, 0, 0, 1, TerrainField.AllBiomes);
             var field = new TerrainField(draft);
             double[] heights = SampleHeights(field);
             Array.Sort(heights);
             double span = (heights[heights.Length - 1] - heights[0]) * (1 + 2 * BoundMargin);
-            if (atm != null && span > MaxReliefOfAtmosphere * atm.DepthM)
+            if (span > ceiling)
             {
-                double s = MaxReliefOfAtmosphere * atm.DepthM / span;
+                double s = ceiling / span;
                 continentAmp *= s;
                 mountainAmp *= s;
                 craterDepth *= s;
                 draft = Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                     mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, 0, ocean, capStart, pal, accent,
-                    0, 0, 0, 1);
+                    0, 0, 0, 1, TerrainField.AllBiomes);
                 field = new TerrainField(draft);
                 heights = SampleHeights(field);
                 Array.Sort(heights);
@@ -125,9 +141,15 @@ namespace ProceduralGalaxies.Core.Surface
             double bandHigh = Quantile(heights, 0.98) + offset;
             if (bandHigh < bandLow + 10) bandHigh = bandLow + 10;
 
+            // List only the biomes that occur: classify the sample directions on the finished surface.
+            SurfaceSpec unmasked = Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
+                mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, offset, ocean, capStart, pal, accent,
+                min, max, bandLow, bandHigh, TerrainField.AllBiomes);
+            int mask = TerrainField.SampledBiomes(new TerrainField(unmasked), SampleCount, MinBiomeShare);
+
             return Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                 mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, offset, ocean, capStart, pal, accent,
-                min, max, bandLow, bandHigh);
+                min, max, bandLow, bandHigh, mask);
         }
 
         /// <summary>Heights at <see cref="SampleCount"/> Fibonacci-sphere directions.</summary>
@@ -170,9 +192,9 @@ namespace ProceduralGalaxies.Core.Surface
 
         private static SurfaceSpec Build(ulong seed, BodyKind kind, double radius, double cf, int co, double cg, double ca, double mf, int mo,
             double ma, double mt, int cs, double cp, double cd, double offset, bool ocean, double capStart, Palette p, double accent,
-            double min, double max, double bandLow, double bandHigh) =>
+            double min, double max, double bandLow, double bandHigh, int biomeMask) =>
             new SurfaceSpec(Version, kind, seed, radius, cf, co, cg, ca, mf, mo, ma, mt, CraterFrequency, cs, cp, cd, offset, ocean, capStart,
-                p.Low, p.Mid, p.High, p.Accent, p.Polar, p.Seabed, accent, min, max, bandLow, bandHigh);
+                p.Low, p.Mid, p.High, p.Accent, p.Polar, p.Seabed, accent, min, max, bandLow, bandHigh, biomeMask);
 
         /// <summary>|sin latitude| where ice caps start, from the equilibrium temperature; above 1 = none. Taste.</summary>
         private static double PolarCapStart(BodyKind kind, double tempK, bool hasAtmosphere)
@@ -184,18 +206,18 @@ namespace ProceduralGalaxies.Core.Surface
                 case BodyKind.Lava:
                     return 1.5; // already icy, or far too hot
                 case BodyKind.Moon:
-                    return tempK < 150 ? 0.88 : 1.5;
+                    return tempK < 150 ? 0.92 : 1.5;
                 default:
-                    if (tempK < 180) return 0.55;
-                    if (tempK < 230) return 0.75;
-                    if (tempK < 275 || (hasAtmosphere && tempK < 290)) return 0.88;
+                    if (tempK < 180) return 0.75;
+                    if (tempK < 230) return 0.83;
+                    if (tempK < 275 || (hasAtmosphere && tempK < 290)) return 0.90;
                     return 1.5;
             }
         }
 
         private struct KindRules
         {
-            public double ReliefM, MountainChance, MountainShare, CraterPresence, CraterDepth, AccentMin, AccentMax;
+            public double ReliefM, ContinentShare, MountainChance, MountainShare, CraterPresence, CraterDepth, AccentMin, AccentMax;
         }
 
         /// <summary>Per-kind relief, ranges and craters (taste; stock bodies span about 6–11 km peak to trough).</summary>
@@ -203,12 +225,12 @@ namespace ProceduralGalaxies.Core.Surface
         {
             switch (kind)
             {
-                case BodyKind.Lava: return new KindRules { ReliefM = 2200, MountainChance = 0.25, MountainShare = 0.4, CraterPresence = 0.25, CraterDepth = 0.6, AccentMin = 0.25, AccentMax = 0.5 };
-                case BodyKind.Ice: return new KindRules { ReliefM = 2800, MountainChance = 0.6, MountainShare = 0.35, CraterPresence = 0.45, CraterDepth = 0.8, AccentMin = 0.2, AccentMax = 0.5 };
-                case BodyKind.Ocean: return new KindRules { ReliefM = 4000, MountainChance = 0.8, MountainShare = 0.6, CraterPresence = 0.1, CraterDepth = 0.4, AccentMin = 0.5, AccentMax = 0.9 };
-                case BodyKind.Moon: return new KindRules { ReliefM = 3800, MountainChance = 0.3, MountainShare = 0.3, CraterPresence = 0.7, CraterDepth = 1.0, AccentMin = 0.3, AccentMax = 0.6 };
-                case BodyKind.IcyMoon: return new KindRules { ReliefM = 2800, MountainChance = 0.5, MountainShare = 0.3, CraterPresence = 0.55, CraterDepth = 0.8, AccentMin = 0.3, AccentMax = 0.6 };
-                default: return new KindRules { ReliefM = 4500, MountainChance = 0.7, MountainShare = 0.5, CraterPresence = 0.55, CraterDepth = 1.0, AccentMin = 0.1, AccentMax = 0.35 };
+                case BodyKind.Lava: return new KindRules { ReliefM = 2200, ContinentShare = 1, MountainChance = 0.25, MountainShare = 0.4, CraterPresence = 0.25, CraterDepth = 0.6, AccentMin = 0.25, AccentMax = 0.5 };
+                case BodyKind.Ice: return new KindRules { ReliefM = 2800, ContinentShare = 1, MountainChance = 0.6, MountainShare = 0.35, CraterPresence = 0.45, CraterDepth = 0.8, AccentMin = 0.2, AccentMax = 0.5 };
+                case BodyKind.Ocean: return new KindRules { ReliefM = 4000, ContinentShare = 1, MountainChance = 0.8, MountainShare = 0.6, CraterPresence = 0.1, CraterDepth = 0.4, AccentMin = 0.5, AccentMax = 0.9 };
+                case BodyKind.Moon: return new KindRules { ReliefM = 3800, ContinentShare = 0.25, MountainChance = 0.3, MountainShare = 0.3, CraterPresence = 0.75, CraterDepth = 1.8, AccentMin = 0.3, AccentMax = 0.6 };
+                case BodyKind.IcyMoon: return new KindRules { ReliefM = 2800, ContinentShare = 0.35, MountainChance = 0.5, MountainShare = 0.3, CraterPresence = 0.6, CraterDepth = 1.4, AccentMin = 0.3, AccentMax = 0.6 };
+                default: return new KindRules { ReliefM = 4500, ContinentShare = 1, MountainChance = 0.7, MountainShare = 0.5, CraterPresence = 0.55, CraterDepth = 1.0, AccentMin = 0.1, AccentMax = 0.35 };
             }
         }
 
@@ -226,8 +248,8 @@ namespace ProceduralGalaxies.Core.Surface
             switch (kind)
             {
                 case BodyKind.Lava:
-                    p = Mix(tone, C(0.10, 0.09, 0.09), C(0.19, 0.16, 0.15), C(0.33, 0.27, 0.23),
-                                  C(0.16, 0.12, 0.11), C(0.25, 0.20, 0.17), C(0.40, 0.32, 0.26), C(0.42, 0.12, 0.05));
+                    p = Mix(tone, C(0.13, 0.12, 0.12), C(0.24, 0.22, 0.21), C(0.42, 0.38, 0.35),
+                                  C(0.18, 0.14, 0.12), C(0.30, 0.25, 0.21), C(0.47, 0.40, 0.34), C(0.52, 0.19, 0.06));
                     break;
                 case BodyKind.Ice:
                     p = Mix(tone, C(0.70, 0.76, 0.82), C(0.82, 0.86, 0.90), C(0.93, 0.95, 0.97),

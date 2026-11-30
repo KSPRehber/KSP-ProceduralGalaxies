@@ -61,7 +61,25 @@ namespace ProceduralGalaxies.GoldenCheck
                         h = D(h, k.Value);
                         h = D(h, k.OutTangent);
                     }
+                    var t = b.Atmosphere.TemperatureOffsets;
+                    if (t != null)
+                        foreach (var curve in new[] { t.LatitudeBias, t.LatitudeSunMult, t.AxialSunBias, t.AxialSunMult, t.AltitudeSunMult, t.EccentricityBias })
+                            foreach (var k in curve)
+                            {
+                                h = D(h, k.Time);
+                                h = D(h, k.Value);
+                                h = D(h, k.OutTangent);
+                            }
                 }
+                var sky = b.Appearance?.Atmosphere;
+                if (sky != null)
+                {
+                    h = D(h, sky.WaveLengthR);
+                    h = D(h, sky.WaveLengthG);
+                    h = D(h, sky.WaveLengthB);
+                    h = D(h, sky.ScaleToApply);
+                }
+                if (b.Appearance?.Surface != null) h = D(h, b.Appearance.Surface.MaxHeightM);
                 if (b.Star != null) h = D(h, b.Star.FluxAtReferenceWm2);
             }
             foreach (var issue in m.Issues) h = Str(h, issue.ToString());

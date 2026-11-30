@@ -214,8 +214,8 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
 
 ### Step 1: Core surface model
 - **`Core/Noise/`**, our own code:
-  - 3D gradient noise, fBm, ridged noise, domain warp;
-  - craters from a 3×3×3 cell search;
+  - 3D gradient noise, fBm, ridged noise (no domain warp: not needed so far);
+  - craters from a cell search (2 × 2 × 2 cells, see the results below);
   - no allocation per call, no transcendentals.
 - **`Core/Surface/`:**
   - `SurfaceSpec` and `SurfaceGenerator`, from `BodyData` and VBID streams;
@@ -259,6 +259,48 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
 
   The mapper runs it. A test runs it on 100 000 generated systems and expects zero failures.
 - Re-run `PoolStats`. Add the numbers to research 17 and adjust the slot counts if they moved.
+
+**Done (2026-11-30).**
+- **Mapper (`KspMapper.Version` 2).** Mapping changes bump this version, not `GeneratorVersion`.
+  - Per-archetype `PoolLimits`. An ocean world with no ocean slot left takes a solid slot without its sea.
+  - Every moon is mapped first, then the largest ones are kept.
+  - A moon whose SOI has no room for air keeps its surface and loses its atmosphere.
+  - Each solid body gets its `SurfaceSpec` and, with air, an `AtmosphereLook` (sky colour, AFG `waveLength` and
+    `scaleToApply`). Together they are `KspBodySpec.Appearance`.
+  - The frame-switch and space altitudes sit at least 1 km above the highest terrain. On a tiny SOI, the terrain is
+    flattened instead.
+  - Temperature offset curves (`KspTemperatureOffsets`) for latitude, day, season and orbit keep the mean at the base
+    temperature and never drop below half of it.
+- **`KspValidator`** checks the rules listed above. It also checks that sibling SOI bands never meet, that thresholds
+  sit above the terrain, and the slot counts per archetype. The mapper reports a failure as an `Invalid` issue.
+- **Bugs it found on the way, all fixed:**
+  - In 11 % of systems an orbiting companion's SOI reached its own star. Such a companion is now a background star.
+  - Planets could cross the companion's SOI.
+  - On tiny-SOI moons, peaks rose above the space threshold.
+  - After retuning, crater presence could exceed 1.
+- **`GoldenCheck --validate`:** 125 347 systems from the four golden seeds (678 175 bodies), 0 problems.
+- **Golden file:** star, system and region lines are unchanged (all 280 system digests identical). The mapping and
+  surface lines changed. Mono matches .NET.
+- **Review fixes to step 1** (an independent reviewer):
+  - **Biome mask:** a biome is listed only if at least 0.5 % of the sample points fall in it, so none is unreachable.
+  - **Rounded ridge crests and softer crater rims.**
+    - Mesh-vs-exact height over 70 m segments: median 99.9th percentile 1.5 m. The worst bodies (small cratered
+      moons) reach 12 m at the 99.9th percentile and 22 m at single points.
+    - Step 4 puts a rover on a rim and a crest.
+  - **Crater centres projected onto the sphere**, so every crater shows its bowl. A brute-force 5 × 5 × 5 test
+    confirms the 2 × 2 × 2 search.
+  - **Safety:** NaN-safe clamp and colours, and stricter `IsValid` (colours, upper limits).
+- **Looks retuned from the TerrainPreview tool (`tools/research/TerrainPreview`):**
+  - moons are cratered;
+  - lava worlds are dark basalt with red-orange channels;
+  - icy lineae are visible;
+  - polar caps are smaller with ragged edges.
+- **Cost:** a full sample costs 1.73 µs mean, 2.18 µs at the 99th percentile and 2.22 µs worst under Mono (0.81 µs mean
+  under .NET). That is about 4× cheaper than stock Duna's height-only stack.
+  - Craters are the largest part, about 0.25 µs per scale, so scales are capped at 3.
+  - Octaves are capped at 7 + 5.
+- **For the owner:** some ocean worlds get 1 100–3 400 kPa atmospheres from the generator (Eve has 506 kPa). That is a
+  generator taste value.
 
 ### Step 3: pool layout v2 in the plugin
 - **`PoolLayout` v2:** 40 slots, each with an archetype and a template (decision 1).

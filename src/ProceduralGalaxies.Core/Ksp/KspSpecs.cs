@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Surface;
 using ProceduralGalaxies.Core.Systems;
 
 namespace ProceduralGalaxies.Core.Ksp
@@ -60,11 +61,46 @@ namespace ProceduralGalaxies.Core.Ksp
         public double OutTangent { get; }
     }
 
+    /// <summary>
+    /// The curves KSP adds to the base air temperature (research 12 §5): offset = latitudeBias(lat) +
+    /// latitudeSunMult(lat) · day factor + axialSunBias(season) · axialSunMult(lat) + eccentricityBias(orbit position),
+    /// scaled by altitudeSunMult(altitude). Latitude in degrees, −90…90; season = true anomaly in degrees.
+    /// </summary>
+    public sealed class KspTemperatureOffsets
+    {
+        public KspTemperatureOffsets(IReadOnlyList<CurveKey> latitudeBias, IReadOnlyList<CurveKey> latitudeSunMult,
+            IReadOnlyList<CurveKey> axialSunBias, IReadOnlyList<CurveKey> axialSunMult, IReadOnlyList<CurveKey> altitudeSunMult,
+            IReadOnlyList<CurveKey> eccentricityBias)
+        {
+            LatitudeBias = latitudeBias;
+            LatitudeSunMult = latitudeSunMult;
+            AxialSunBias = axialSunBias;
+            AxialSunMult = axialSunMult;
+            AltitudeSunMult = altitudeSunMult;
+            EccentricityBias = eccentricityBias;
+        }
+
+        /// <summary>KSP's <c>latitudeTemperatureBiasCurve</c>: latitude → K.</summary>
+        public IReadOnlyList<CurveKey> LatitudeBias { get; }
+        /// <summary><c>latitudeTemperatureSunMultCurve</c>: latitude → K at full day.</summary>
+        public IReadOnlyList<CurveKey> LatitudeSunMult { get; }
+        /// <summary><c>axialTemperatureSunBiasCurve</c>: season (true anomaly, degrees) → −1…1.</summary>
+        public IReadOnlyList<CurveKey> AxialSunBias { get; }
+        /// <summary><c>axialTemperatureSunMultCurve</c>: latitude → K of seasonal swing.</summary>
+        public IReadOnlyList<CurveKey> AxialSunMult { get; }
+        /// <summary><c>atmosphereTemperatureSunMultCurve</c>: altitude (m) → share of the offset that applies.</summary>
+        public IReadOnlyList<CurveKey> AltitudeSunMult { get; }
+        /// <summary><c>eccentricityTemperatureBiasCurve</c>: 0 at periapsis … 1 at apoapsis → K.</summary>
+        public IReadOnlyList<CurveKey> EccentricityBias { get; }
+    }
+
     public sealed class KspAtmosphereSpec
     {
         public KspAtmosphereSpec(double depthM, double pressureSeaLevelKPa, double temperatureSeaLevelK, double molarMass,
-            double adiabaticIndex, bool containsOxygen, IReadOnlyList<CurveKey> pressureCurve, IReadOnlyList<CurveKey> temperatureCurve)
+            double adiabaticIndex, bool containsOxygen, IReadOnlyList<CurveKey> pressureCurve, IReadOnlyList<CurveKey> temperatureCurve,
+            KspTemperatureOffsets? temperatureOffsets = null)
         {
+            TemperatureOffsets = temperatureOffsets;
             DepthM = depthM;
             PressureSeaLevelKPa = pressureSeaLevelKPa;
             TemperatureSeaLevelK = temperatureSeaLevelK;
@@ -85,6 +121,8 @@ namespace ProceduralGalaxies.Core.Ksp
         public IReadOnlyList<CurveKey> PressureCurve { get; }
         /// <summary>Altitude (m) → temperature (K).</summary>
         public IReadOnlyList<CurveKey> TemperatureCurve { get; }
+        /// <summary>Latitude, day, season and orbit offsets; null keeps the template body's curves.</summary>
+        public KspTemperatureOffsets? TemperatureOffsets { get; }
     }
 
     /// <summary>Everything the main thread needs to re-skin one pool slot. All values in KSP units.</summary>
@@ -94,8 +132,10 @@ namespace ProceduralGalaxies.Core.Ksp
         public KspBodySpec(Vbid id, Vbid? parent, KspBodyRole role, string displayName, BodyKind? bodyKind, bool hasSolidSurface,
             double radiusM, double gravParameter, double rotationPeriodS, bool tidallyLocked, double axialTiltDeg, KspOrbitSpec? orbit,
             double sphereOfInfluenceM, double hillSphereM, KspAtmosphereSpec? atmosphere, double[] timeWarpAltitudeLimits,
-            double inverseRotThresholdAltitudeM, double flyingAltitudeThresholdM, double spaceAltitudeThresholdM, KspStarSpec? star)
+            double inverseRotThresholdAltitudeM, double flyingAltitudeThresholdM, double spaceAltitudeThresholdM, KspStarSpec? star,
+            BodyAppearance? appearance = null)
         {
+            Appearance = appearance;
             Id = id;
             Parent = parent;
             Role = role;
@@ -144,6 +184,14 @@ namespace ProceduralGalaxies.Core.Ksp
         public double FlyingAltitudeThresholdM { get; }
         public double SpaceAltitudeThresholdM { get; }
         public KspStarSpec? Star { get; }
+        /// <summary>Surface and sky looks (terrain is physical too: it is the ground vessels land on). Null for stars.</summary>
+        public BodyAppearance? Appearance { get; }
+
+        /// <summary>A copy with <paramref name="appearance"/> and the altitude thresholds the terrain needs.</summary>
+        internal KspBodySpec With(BodyAppearance? appearance, double inverseRotThresholdAltitudeM, double spaceAltitudeThresholdM) =>
+            new KspBodySpec(Id, Parent, Role, DisplayName, BodyKind, HasSolidSurface, RadiusM, GravParameter, RotationPeriodS, TidallyLocked,
+                AxialTiltDeg, Orbit, SphereOfInfluenceM, HillSphereM, Atmosphere, TimeWarpAltitudeLimits, inverseRotThresholdAltitudeM,
+                FlyingAltitudeThresholdM, spaceAltitudeThresholdM, Star, appearance);
     }
 
     public sealed class KspStarSpec
@@ -175,6 +223,8 @@ namespace ProceduralGalaxies.Core.Ksp
         Adjusted,
         /// <summary>Something was left out (pool full, no room in SOI...).</summary>
         Dropped,
+        /// <summary>A value breaks a rule KSP relies on (<see cref="KspValidator"/>); do not materialize the system.</summary>
+        Invalid,
     }
 
     public sealed class MaterializeIssue

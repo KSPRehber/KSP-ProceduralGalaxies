@@ -103,11 +103,11 @@ namespace ProceduralGalaxies.Core.Tests.Surface
         [Fact]
         public void CraterProfile_HasFloorRimAndEnds()
         {
-            Assert.Equal(-CraterField.FloorDepth, CraterField.Profile(0), 9);
+            Assert.InRange(CraterField.Profile(0), -CraterField.FloorDepth, -0.7);   // flat floor, rounded into the walls
             Assert.Equal(0, CraterField.Profile(1 + CraterField.RimWidth), 9);
             Assert.Equal(0, CraterField.Profile(2));
-            double rim = Enumerable.Range(0, 200).Select(i => CraterField.Profile(1 + i * 0.002)).Max();
-            Assert.InRange(rim, 0.05, CraterField.RimHeight);
+            double rim = Enumerable.Range(0, 400).Select(i => CraterField.Profile(0.8 + i * 0.002)).Max();
+            Assert.InRange(rim, 0.02, CraterField.RimHeight);
         }
 
         [Fact]
@@ -123,6 +123,37 @@ namespace ProceduralGalaxies.Core.Tests.Surface
                 Assert.InRange(bowl, 0, 1);
             }
             Assert.Throws<ArgumentOutOfRangeException>(() => new CraterField(1, 6, 0.5, 0.1, 0.4, 0.1));
+        }
+
+        [Fact]
+        public void CraterSearch_MatchesA5x5x5BruteForce()
+        {
+            var rnd = new Random(21);
+            foreach (double f in new[] { 2.4, 7.2, 21.6, 64.8 })
+            {
+                var field = new CraterField(5, f, 0.9, 0.08, 0.37, 0.13);
+                for (int i = 0; i < 40_000; i++)
+                {
+                    UnitVector(rnd, out double x, out double y, out double z);
+                    if (i % 2 == 1)
+                    {
+                        // Put the point just beside a cell face or a half-cell line on one axis, where the shortcut decides.
+                        double c = Math.Floor(x * f) + (rnd.Next(2) == 0 ? 0 : 0.5) + (rnd.NextDouble() - 0.5) * 1e-9;
+                        double nx = c / f;
+                        if (Math.Abs(nx) < 1)
+                        {
+                            double s = Math.Sqrt((1 - nx * nx) / Math.Max(1e-300, y * y + z * z));
+                            x = nx;
+                            y *= s;
+                            z *= s;
+                        }
+                    }
+                    double a = field.Evaluate(x, y, z, out double ba);
+                    double b = field.EvaluateWide(x, y, z, out double bb);
+                    Assert.Equal(b, a);
+                    Assert.Equal(bb, ba);
+                }
+            }
         }
 
         internal static void UnitVector(Random rnd, out double x, out double y, out double z)
@@ -228,10 +259,19 @@ namespace ProceduralGalaxies.Core.Tests.Surface
             {
                 SurfaceSpec spec = SurfaceGenerator.Generate(body, ksp)!;
                 var field = new TerrainField(spec);
-                double below = SurfaceGenerator.SampleHeights(field).Count(h => h < 0) / (double)SurfaceGenerator.SampleCount;
+                // Independent random directions, not the generator's own sample points.
+                var rnd = new Random(body.Id.ToString().Length * 31 + (int)body.Kind);
+                int under = 0;
+                const int n = 20_000;
+                for (int i = 0; i < n; i++)
+                {
+                    NoiseTests.UnitVector(rnd, out double x, out double y, out double z);
+                    if (field.Height(x, y, z) < 0) under++;
+                }
+                double below = under / (double)n;
                 Assert.Equal(body.Kind == BodyKind.Ocean, spec.HasOcean);
-                if (spec.HasOcean) Assert.InRange(below, 0.44, 0.81);
-                else Assert.InRange(below, 0, 0.03);
+                if (spec.HasOcean) Assert.InRange(below, 0.42, 0.83);
+                else Assert.InRange(below, 0, 0.04);
                 Assert.Equal(spec.HasOcean, field.Biomes.Contains("Water"));
             }
         }
@@ -247,6 +287,68 @@ namespace ProceduralGalaxies.Core.Tests.Surface
             }
         }
 
+        [Theory]
+        [MemberData(nameof(SurfaceBodies.Kinds), MemberType = typeof(SurfaceBodies))]
+        public void Heights_AreContinuousAlongLongWalks(BodyKind kind)
+        {
+            // Walk great circles in 1e-6 rad steps (under a metre), crossing many noise and crater cells: a seam shows as a jump.
+            var rnd = new Random((int)kind + 300);
+            foreach (var (body, ksp) in SurfaceBodies.All.Where(b => b.Body.Kind == kind).Take(2))
+            {
+                var field = new TerrainField(SurfaceGenerator.Generate(body, ksp)!);
+                for (int walk = 0; walk < 4; walk++)
+                {
+                    NoiseTests.UnitVector(rnd, out double ax, out double ay, out double az);
+                    NoiseTests.UnitVector(rnd, out double tx, out double ty, out double tz);
+                    double d = tx * ax + ty * ay + tz * az;
+                    tx -= d * ax; ty -= d * ay; tz -= d * az;
+                    double tl = Math.Sqrt(tx * tx + ty * ty + tz * tz);
+                    tx /= tl; ty /= tl; tz /= tl;
+                    double prev = field.Height(ax, ay, az);
+                    for (int i = 1; i <= 20_000; i++)
+                    {
+                        double t = i * 1e-6, c = Math.Cos(t), sn = Math.Sin(t);
+                        double h = field.Height(ax * c + tx * sn, ay * c + ty * sn, az * c + tz * sn);
+                        Assert.True(Math.Abs(h - prev) < 10, body.Id + ": height jumps " + (h - prev) + " m in one step");
+                        prev = h;
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void EveryListedBiome_Occurs()
+        {
+            var rnd = new Random(44);
+            foreach (var (body, ksp) in SurfaceBodies.All)
+            {
+                var field = new TerrainField(SurfaceGenerator.Generate(body, ksp)!);
+                var count = new int[field.Biomes.Count];
+                for (int i = 0; i < 20_000; i++)
+                {
+                    NoiseTests.UnitVector(rnd, out double x, out double y, out double z);
+                    count[field.Sample(x, y, z).Biome]++;
+                }
+                for (int b = 0; b < count.Length; b++)
+                    Assert.True(count[b] > 0, body.Id + ": biome " + field.Biomes[b] + " never occurs");
+            }
+        }
+
+        [Fact]
+        public void BadInputs_GiveFiniteResults()
+        {
+            var (body, ksp) = SurfaceBodies.All[0];
+            var field = new TerrainField(SurfaceGenerator.Generate(body, ksp)!);
+            foreach (double v in new[] { double.NaN, double.PositiveInfinity, 0 })
+            {
+                SurfaceSample s = field.Sample(v, v, v);
+                Assert.False(double.IsNaN(s.Height) || double.IsInfinity(s.Height));
+                Assert.InRange(s.R, 0f, 1f);
+                Assert.InRange(s.A, 0f, 1f);
+                Assert.InRange(s.Biome, 0, field.Biomes.Count - 1);
+            }
+        }
+
         [Fact]
         public void GeneratedSpecs_AreValid_AndBrokenOnesAreCaught()
         {
@@ -257,9 +359,22 @@ namespace ProceduralGalaxies.Core.Tests.Surface
             var broken = new SurfaceSpec(g.Version, g.Kind, g.Seed, g.RadiusM, double.NaN, g.ContinentOctaves, g.ContinentGain,
                 g.ContinentAmplitudeM, g.MountainFrequency, g.MountainOctaves, g.MountainAmplitudeM, g.MountainThreshold, g.CraterFrequency,
                 g.CraterScales, g.CraterPresence, g.CraterDepthScale, g.SeaLevelOffsetM, g.HasOcean, g.PolarCapStart, g.LowColor, g.MidColor,
-                g.HighColor, g.AccentColor, g.PolarColor, g.SeabedColor, g.AccentAmount, g.MinHeightM, g.MaxHeightM, g.BandLowM, g.BandHighM);
+                g.HighColor, g.AccentColor, g.PolarColor, g.SeabedColor, g.AccentAmount, g.MinHeightM, g.MaxHeightM, g.BandLowM, g.BandHighM, g.BiomeMask);
             Assert.False(broken.IsValid(out string why));
             Assert.Equal("continents", why);
+            var nanColour = new SurfaceSpec(g.Version, g.Kind, g.Seed, g.RadiusM, g.ContinentFrequency, g.ContinentOctaves, g.ContinentGain,
+                g.ContinentAmplitudeM, g.MountainFrequency, g.MountainOctaves, g.MountainAmplitudeM, g.MountainThreshold, g.CraterFrequency,
+                g.CraterScales, g.CraterPresence, g.CraterDepthScale, g.SeaLevelOffsetM, g.HasOcean, g.PolarCapStart,
+                new SurfaceColor(double.NaN, 0, 0), g.MidColor, g.HighColor, g.AccentColor, g.PolarColor, g.SeabedColor, g.AccentAmount,
+                g.MinHeightM, g.MaxHeightM, g.BandLowM, g.BandHighM, g.BiomeMask);
+            Assert.False(nanColour.IsValid(out why));
+            Assert.Equal("colours", why);
+            var hugeFrequency = new SurfaceSpec(g.Version, g.Kind, g.Seed, g.RadiusM, 1e300, g.ContinentOctaves, g.ContinentGain,
+                g.ContinentAmplitudeM, g.MountainFrequency, g.MountainOctaves, g.MountainAmplitudeM, g.MountainThreshold, g.CraterFrequency,
+                g.CraterScales, g.CraterPresence, g.CraterDepthScale, g.SeaLevelOffsetM, g.HasOcean, g.PolarCapStart, g.LowColor, g.MidColor,
+                g.HighColor, g.AccentColor, g.PolarColor, g.SeabedColor, g.AccentAmount, g.MinHeightM, g.MaxHeightM, g.BandLowM, g.BandHighM,
+                g.BiomeMask);
+            Assert.False(hugeFrequency.IsValid(out why));
         }
 
         [Fact]

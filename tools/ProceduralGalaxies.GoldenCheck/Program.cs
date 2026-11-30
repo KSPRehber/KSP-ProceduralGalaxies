@@ -9,11 +9,13 @@ namespace ProceduralGalaxies.GoldenCheck
         {
             if (args.Length >= 4 && args[0] == "--system") return SystemDump.Run(args);
             if (args.Length >= 2 && args[0] == "--regions") return SystemDump.Regions(args[1]);
+            if (args.Length >= 1 && args[0] == "--validate")
+                return MapValidation.Run(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 100_000);
             if (args.Length >= 1 && args[0] == "--bench-terrain")
                 return SurfaceDigest.Bench(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 2000);
             if (args.Length < 1)
             {
-                Console.Error.WriteLine("usage: GoldenCheck <golden file> [-write] | --system <seed hex> <x.y.z> <index> [count] | --regions <seed text> | --bench-terrain [directions]");
+                Console.Error.WriteLine("usage: GoldenCheck <golden file> [-write] | --system <seed hex> <x.y.z> <index> [count] | --regions <seed text> | --bench-terrain [directions] | --validate [systems]");
                 return 2;
             }
 

@@ -45,8 +45,9 @@ namespace ProceduralGalaxies.Core.Surface
             double seaLevelOffsetM, bool hasOcean, double polarCapStart,
             SurfaceColor lowColor, SurfaceColor midColor, SurfaceColor highColor, SurfaceColor accentColor, SurfaceColor polarColor,
             SurfaceColor seabedColor, double accentAmount,
-            double minHeightM, double maxHeightM, double bandLowM, double bandHighM)
+            double minHeightM, double maxHeightM, double bandLowM, double bandHighM, int biomeMask)
         {
+            BiomeMask = biomeMask;
             Version = version;
             Kind = kind;
             Seed = seed;
@@ -140,24 +141,38 @@ namespace ProceduralGalaxies.Core.Surface
         /// </summary>
         public bool IsValid(out string reason)
         {
+            const double maxFrequency = 1e4, maxAmplitudeM = 1e6;
             reason = "";
-            if (Version != SurfaceGenerator.Version) reason = "terrain version " + Version + ", this build makes " + SurfaceGenerator.Version;
-            else if (!Positive(RadiusM)) reason = "radius";
-            else if (!Positive(ContinentFrequency) || ContinentOctaves < 1 || ContinentOctaves > 12 || !InRange(ContinentGain, 0, 1)) reason = "continents";
-            else if (!Finite(ContinentAmplitudeM) || ContinentAmplitudeM < 0) reason = "continent amplitude";
-            else if (!Positive(MountainFrequency) || MountainOctaves < 0 || MountainOctaves > 12 || !Finite(MountainAmplitudeM) ||
-                     MountainAmplitudeM < 0 || !Finite(MountainThreshold)) reason = "mountains";
-            else if (!Positive(CraterFrequency) || CraterScales < 0 || CraterScales > 6 || !InRange(CraterPresence, 0, 1) ||
-                     !Finite(CraterDepthScale) || CraterDepthScale < 0) reason = "craters";
-            else if (!Finite(SeaLevelOffsetM) || !Finite(PolarCapStart) || !InRange(AccentAmount, 0, 1)) reason = "offsets";
-            else if (!Finite(MinHeightM) || !Finite(MaxHeightM) || MinHeightM >= MaxHeightM) reason = "height bounds";
+            if (Version != SurfaceGenerator.Version)
+                reason = "terrain version " + Version.ToString(System.Globalization.CultureInfo.InvariantCulture) + ", this build makes " +
+                         SurfaceGenerator.Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            else if (!InRange(RadiusM, 1, 1e9)) reason = "radius";
+            else if (!InRange(ContinentFrequency, 1e-6, maxFrequency) || ContinentOctaves < 1 || ContinentOctaves > 12 ||
+                     !InRange(ContinentGain, 0, 1) || !InRange(ContinentAmplitudeM, 0, maxAmplitudeM)) reason = "continents";
+            else if (MountainOctaves < 0 || MountainOctaves > 12 || !InRange(MountainAmplitudeM, 0, maxAmplitudeM) ||
+                     !InRange(MountainThreshold, -2, 2) || (HasMountains && !InRange(MountainFrequency, 1e-6, maxFrequency))) reason = "mountains";
+            else if (CraterScales < 0 || CraterScales > 6 || !InRange(CraterPresence, 0, 1) || !InRange(CraterDepthScale, 0, 10) ||
+                     (HasCraters && !InRange(CraterFrequency, 1e-6, maxFrequency))) reason = "craters";
+            else if (!InRange(SeaLevelOffsetM, -maxAmplitudeM, maxAmplitudeM) || !InRange(PolarCapStart, -2, 2) || !InRange(AccentAmount, 0, 1))
+                reason = "offsets";
+            else if (!InRange(MinHeightM, -maxAmplitudeM, maxAmplitudeM) || !InRange(MaxHeightM, -maxAmplitudeM, maxAmplitudeM) ||
+                     MinHeightM >= MaxHeightM) reason = "height bounds";
             else if (!Finite(BandLowM) || !Finite(BandHighM) || BandLowM >= BandHighM) reason = "height bands";
+            else if (!Color(LowColor) || !Color(MidColor) || !Color(HighColor) || !Color(AccentColor) || !Color(PolarColor) || !Color(SeabedColor))
+                reason = "colours";
             return reason.Length == 0;
         }
 
+        private static bool Color(SurfaceColor c) => InRange(c.R, 0, 1) && InRange(c.G, 0, 1) && InRange(c.B, 0, 1);
         private static bool Finite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
         private static bool Positive(double v) => Finite(v) && v > 0;
         private static bool InRange(double v, double min, double max) => Finite(v) && v >= min && v <= max;
+
+        /// <summary>
+        /// Biome categories that occur on this body (bit = <see cref="BiomeCategory"/>), found by sampling. Lowlands,
+        /// Midlands and Highlands are always listed; a point that falls in an unlisted category takes its height band's.
+        /// </summary>
+        public int BiomeMask { get; }
 
         public bool HasMountains => MountainAmplitudeM > 0 && MountainOctaves > 0;
         public bool HasCraters => CraterScales > 0 && CraterPresence > 0 && CraterDepthScale > 0;

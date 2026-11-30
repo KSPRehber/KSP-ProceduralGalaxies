@@ -25,9 +25,10 @@ dotnet run --project tools/ProceduralGalaxies.GoldenCheck -f net8.0 -- tests/gol
   is small: no System.Numerics, System.Memory or netstandard. Warnings are errors.
 - Generation code follows `docs/determinism.md`: no `Math.Exp/Log/Pow/Sin/Cos` (use `DetMath`), no
   `System.Random` or `GetHashCode`, append-only hash streams, and any change to generated output bumps
-  `GeneratorVersion.Current` and regenerates the golden file with `-write`. Exception: terrain, surface colour and
-  biome changes bump `SurfaceGenerator.Version` instead (`GeneratorVersion` feeds every sector hash, so bumping it
-  regenerates the whole galaxy).
+  `GeneratorVersion.Current` and regenerates the golden file with `-write`. Exceptions: terrain, surface colour and
+  biome changes bump `SurfaceGenerator.Version`, and KSP mapping changes bump `KspMapper.Version` (`GeneratorVersion`
+  feeds every sector hash, so bumping it regenerates the whole galaxy). `GoldenCheck --validate` must report 0
+  problems after any mapping or surface change.
 - Never remove pool bodies from KSP's body lists and never rename `bodyName`: vessel saves reference bodies by index.
   Changing pool slot count or order bumps `PoolLayout.Version`.
 - Unity and KSP objects are touched only on the main thread; background work uses Core objects only.

@@ -50,23 +50,34 @@ namespace ProceduralGalaxies.Core.Ksp
                 starGmDivisor: 113 / (k * k), dayLengthMultiplier: Math.Min(1, 0.25 * Math.Sqrt(k)), atmosphereHeightMultiplier: Math.Min(1, 0.6 * Math.Sqrt(k)));
     }
 
-    /// <summary>Size of the KSP body pool a system must fit into (docs/research/00-SUMMARY.md §4).</summary>
+    /// <summary>
+    /// Free slots per archetype in the KSP body pool (docs/p3-plan.md decision 1, research 17). A planet takes a slot of
+    /// its archetype: giants a giant slot, Ocean-kind planets an ocean slot (or, when none is left, a solid slot without
+    /// their ocean), every other solid planet a solid slot. Moons take moon slots and can belong to any planet.
+    /// </summary>
     public sealed class PoolLimits
     {
-        public PoolLimits(int maxPlanets = 12, int maxMoons = 30, int maxMoonsPerPlanet = 8, double proxySphereOfInfluenceM = 4e12)
+        public PoolLimits(int maxGiantPlanets = 8, int maxSolidPlanets = 8, int maxOceanPlanets = 2, int maxMoons = 20,
+            int maxCompanions = 1, double proxySphereOfInfluenceM = 4e12)
         {
-            MaxPlanets = maxPlanets;
+            MaxGiantPlanets = maxGiantPlanets;
+            MaxSolidPlanets = maxSolidPlanets;
+            MaxOceanPlanets = maxOceanPlanets;
             MaxMoons = maxMoons;
-            MaxMoonsPerPlanet = maxMoonsPerPlanet;
+            MaxCompanions = maxCompanions;
             ProxySphereOfInfluenceM = proxySphereOfInfluenceM;
         }
 
-        public int MaxPlanets { get; }
+        public int MaxGiantPlanets { get; }
+        public int MaxSolidPlanets { get; }
+        public int MaxOceanPlanets { get; }
         public int MaxMoons { get; }
-        public int MaxMoonsPerPlanet { get; }
+        public int MaxCompanions { get; }
+        public int MaxPlanets => MaxGiantPlanets + MaxSolidPlanets + MaxOceanPlanets;
         /// <summary>Explicit SOI of the ProxyStar slot (≤ 0.4 × its distance from Kerbol; default for D = 1e13 m).</summary>
         public double ProxySphereOfInfluenceM { get; }
 
+        /// <summary>Pool layout v2: 8 giant, 8 solid and 2 ocean planet slots, 20 moon slots, 1 companion.</summary>
         public static PoolLimits Default { get; } = new PoolLimits();
     }
 }

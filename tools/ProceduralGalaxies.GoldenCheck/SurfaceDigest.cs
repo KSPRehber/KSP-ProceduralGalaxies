@@ -18,21 +18,11 @@ namespace ProceduralGalaxies.GoldenCheck
     {
         private const int Directions = 16;
 
-        /// <summary>Solid bodies of a mapped system with their surfaces, in mapping order.</summary>
-        public static IEnumerable<(BodyData Body, KspBodySpec Ksp, SurfaceSpec Surface)> Surfaces(StarSystemData sys, MaterializeSpec spec)
+        /// <summary>Solid bodies of a mapped system with the surfaces the mapper attached, in mapping order.</summary>
+        public static IEnumerable<(KspBodySpec Ksp, SurfaceSpec Surface)> Surfaces(MaterializeSpec spec)
         {
-            var byId = new Dictionary<string, BodyData>();
-            foreach (BodyData p in sys.Planets)
-            {
-                byId[p.Id.ToString()] = p;
-                foreach (BodyData m in p.Moons) byId[m.Id.ToString()] = m;
-            }
             foreach (KspBodySpec k in spec.Bodies)
-                if (byId.TryGetValue(k.Id.ToString(), out BodyData? b))
-                {
-                    SurfaceSpec? s = SurfaceGenerator.Generate(b, k);
-                    if (s != null) yield return (b, k, s);
-                }
+                if (k.Appearance?.Surface != null) yield return (k, k.Appearance.Surface);
         }
 
         public static ulong Of(SurfaceSpec s)
@@ -52,6 +42,7 @@ namespace ProceduralGalaxies.GoldenCheck
             h = AddressHash.Combine(h, (ulong)s.MountainOctaves);
             h = AddressHash.Combine(h, (ulong)s.CraterScales);
             h = AddressHash.Combine(h, s.HasOcean ? 1UL : 0UL);
+            h = AddressHash.Combine(h, (ulong)s.BiomeMask);
             foreach (SurfaceColor c in new[] { s.LowColor, s.MidColor, s.HighColor, s.AccentColor, s.PolarColor, s.SeabedColor })
                 h = D(D(D(h, c.R), c.G), c.B);
 
@@ -69,35 +60,55 @@ namespace ProceduralGalaxies.GoldenCheck
             return h;
         }
 
-        /// <summary>Times <see cref="TerrainField.Height"/> and <see cref="TerrainField.Sample"/> on the golden systems' bodies.</summary>
+        /// <summary>
+        /// Times <see cref="TerrainField.Height"/> and <see cref="TerrainField.Sample"/> on the golden systems' bodies:
+        /// the mean and, because the costliest bodies are also the largest (most terrain quads), the 99th percentile
+        /// and the worst body.
+        /// </summary>
         public static int Bench(int samplesPerBody)
         {
             var fields = new List<TerrainField>();
-            foreach (var (sys, spec) in Golden.SystemsForSurfaces())
-                foreach (var (_, _, s) in Surfaces(sys, spec))
+            foreach (var (_, spec) in Golden.SystemsForSurfaces())
+                foreach (var (_, s) in Surfaces(spec))
                     fields.Add(new TerrainField(s));
+            var dirs = new double[samplesPerBody * 3];
+            for (int i = 0; i < samplesPerBody; i++)
+                SurfaceGenerator.FibonacciDirection(i, samplesPerBody, out dirs[3 * i], out dirs[3 * i + 1], out dirs[3 * i + 2]);
             double sink = 0;
-            var sw = Stopwatch.StartNew();
-            foreach (TerrainField f in fields)
-                for (int i = 0; i < samplesPerBody; i++)
-                {
-                    SurfaceGenerator.FibonacciDirection(i, samplesPerBody, out double x, out double y, out double z);
-                    sink += f.Height(x, y, z);
-                }
-            double height = sw.Elapsed.TotalMilliseconds * 1000 / ((double)fields.Count * samplesPerBody);
-            sw.Restart();
-            foreach (TerrainField f in fields)
-                for (int i = 0; i < samplesPerBody; i++)
-                {
-                    SurfaceGenerator.FibonacciDirection(i, samplesPerBody, out double x, out double y, out double z);
-                    sink += f.Sample(x, y, z).R;
-                }
-            double sample = sw.Elapsed.TotalMilliseconds * 1000 / ((double)fields.Count * samplesPerBody);
-            Console.WriteLine(fields.Count + " bodies × " + samplesPerBody + " directions (direction maths included)");
-            Console.WriteLine("Height: " + height.ToString("0.00", CultureInfo.InvariantCulture) + " µs, Sample: " +
-                              sample.ToString("0.00", CultureInfo.InvariantCulture) + " µs   (checksum " +
+            var height = new double[fields.Count];
+            var sample = new double[fields.Count];
+            var sw = new Stopwatch();
+            for (int f = 0; f < fields.Count; f++)
+            {
+                TerrainField field = fields[f];
+                sw.Restart();
+                for (int i = 0; i < samplesPerBody; i++) sink += field.Height(dirs[3 * i], dirs[3 * i + 1], dirs[3 * i + 2]);
+                height[f] = sw.Elapsed.TotalMilliseconds * 1000 / samplesPerBody;
+                sw.Restart();
+                for (int i = 0; i < samplesPerBody; i++) sink += field.Sample(dirs[3 * i], dirs[3 * i + 1], dirs[3 * i + 2]).R;
+                sample[f] = sw.Elapsed.TotalMilliseconds * 1000 / samplesPerBody;
+            }
+            int worst = 0;
+            for (int f = 1; f < fields.Count; f++) if (sample[f] > sample[worst]) worst = f;
+            Console.WriteLine(fields.Count + " bodies × " + samplesPerBody + " directions; µs per point (mean / p99 / worst)");
+            Console.WriteLine("Height: " + Stats(height) + "   Sample: " + Stats(sample) + "   (checksum " +
                               sink.ToString("G6", CultureInfo.InvariantCulture) + ")");
+            SurfaceSpec w = fields[worst].Spec;
+            Console.WriteLine("worst: " + w.Kind + " R " + (w.RadiusM / 1000).ToString("0", CultureInfo.InvariantCulture) + " km, octaves " +
+                              w.ContinentOctaves + "+" + w.MountainOctaves + ", crater scales " + w.CraterScales);
             return 0;
+        }
+
+        private static string Stats(double[] v)
+        {
+            var sorted = (double[])v.Clone();
+            Array.Sort(sorted);
+            double mean = 0;
+            foreach (double x in v) mean += x;
+            mean /= v.Length;
+            return mean.ToString("0.00", CultureInfo.InvariantCulture) + " / " +
+                   sorted[(int)(0.99 * (sorted.Length - 1))].ToString("0.00", CultureInfo.InvariantCulture) + " / " +
+                   sorted[sorted.Length - 1].ToString("0.00", CultureInfo.InvariantCulture);
         }
 
         private static byte Byte(float v) => (byte)Math.Round(Math.Max(0, Math.Min(1, v)) * 255.0, MidpointRounding.AwayFromZero);

@@ -7,10 +7,14 @@ namespace ProceduralGalaxies.Core.Noise
     /// Seeded 3D gradient noise: a lattice with a hashed gradient at each corner and quintic interpolation, after the
     /// construction Perlin published in "Improving Noise" (2002). Written for this project.
     /// <para>Pure and thread-safe after construction: one immutable permutation table per instance and only
-    /// <c>+ − ×</c> and <c>Math.Floor</c>, so every IEEE-754 runtime gives the same bits (docs/determinism.md).</para>
+    /// <c>+ − × ÷</c>, <c>Math.Floor</c> and <c>Math.Sqrt</c>, so every IEEE-754 runtime gives the same bits
+    /// (docs/determinism.md).</para>
     /// </summary>
     public sealed class GradientNoise3
     {
+        /// <summary>Rounding of ridge crests, in noise units.</summary>
+        private const double RidgeRound = 0.08;
+
         /// <summary>Per-octave input offsets, so octaves do not share lattice points.</summary>
         private const double OctaveOffset = 37.19;
 
@@ -47,11 +51,15 @@ namespace ProceduralGalaxies.Core.Noise
             int a = p[xi] + yi, aa = p[a] + zi, ab = p[a + 1] + zi;
             int b = p[xi + 1] + yi, ba = p[b] + zi, bb = p[b + 1] + zi;
 
+            // Gradients written out (Mono does not inline a helper this size).
+            double[] gx = GX, gy = GY, gz = GZ;
             double x1 = x - 1, y1 = y - 1, z1 = z - 1;
-            double g000 = Grad(p[aa], x, y, z), g100 = Grad(p[ba], x1, y, z);
-            double g010 = Grad(p[ab], x, y1, z), g110 = Grad(p[bb], x1, y1, z);
-            double g001 = Grad(p[aa + 1], x, y, z1), g101 = Grad(p[ba + 1], x1, y, z1);
-            double g011 = Grad(p[ab + 1], x, y1, z1), g111 = Grad(p[bb + 1], x1, y1, z1);
+            int h0 = p[aa] & 15, h1 = p[ba] & 15, h2 = p[ab] & 15, h3 = p[bb] & 15;
+            int h4 = p[aa + 1] & 15, h5 = p[ba + 1] & 15, h6 = p[ab + 1] & 15, h7 = p[bb + 1] & 15;
+            double g000 = gx[h0] * x + gy[h0] * y + gz[h0] * z, g100 = gx[h1] * x1 + gy[h1] * y + gz[h1] * z;
+            double g010 = gx[h2] * x + gy[h2] * y1 + gz[h2] * z, g110 = gx[h3] * x1 + gy[h3] * y1 + gz[h3] * z;
+            double g001 = gx[h4] * x + gy[h4] * y + gz[h4] * z1, g101 = gx[h5] * x1 + gy[h5] * y + gz[h5] * z1;
+            double g011 = gx[h6] * x + gy[h6] * y1 + gz[h6] * z1, g111 = gx[h7] * x1 + gy[h7] * y1 + gz[h7] * z1;
 
             double x00 = g000 + u * (g100 - g000), x10 = g010 + u * (g110 - g010);
             double x01 = g001 + u * (g101 - g001), x11 = g011 + u * (g111 - g011);
@@ -79,8 +87,9 @@ namespace ProceduralGalaxies.Core.Noise
         }
 
         /// <summary>
-        /// Ridged multifractal: sharp crests where the noise crosses zero, each octave weighted by the one before so
-        /// detail gathers on the ridges. Normalised to [0, 1].
+        /// Ridged multifractal: crests where the noise crosses zero, each octave weighted by the one before so detail
+        /// gathers on the ridges. Normalised to [0, 1]. The crests are rounded (a smooth |n|), so a terrain mesh of a
+        /// few tens of metres follows them; with a true |n| the collider and the exact height part on every crest.
         /// </summary>
         public double Ridged(double x, double y, double z, int octaves, double lacunarity, double gain)
         {
@@ -88,7 +97,10 @@ namespace ProceduralGalaxies.Core.Noise
             for (int i = 0; i < octaves; i++)
             {
                 double n = Sample(x * f + off, y * f + off, z * f + off);
-                n = 1 - (n < 0 ? -n : n);
+                // Smooth |n|: a parabola within RidgeRound of zero, matching |n| and its slope at the joins.
+                double an = n < 0 ? -n : n;
+                if (an < RidgeRound) an = (n * n / RidgeRound + RidgeRound) * 0.5;
+                n = (1 - an) * (1 / (1 - 0.5 * RidgeRound));
                 n *= n;
                 n *= weight;
                 weight = n * 2;
@@ -107,11 +119,5 @@ namespace ProceduralGalaxies.Core.Noise
         private static readonly double[] GX = { 1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0, 1, 0, -1, 0 };
         private static readonly double[] GY = { 1, 1, -1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1 };
         private static readonly double[] GZ = { 0, 0, 0, 0, 1, 1, -1, -1, 1, 1, -1, -1, 0, 1, 0, -1 };
-
-        private static double Grad(int hash, double x, double y, double z)
-        {
-            int h = hash & 15;
-            return GX[h] * x + GY[h] * y + GZ[h] * z;
-        }
     }
 }

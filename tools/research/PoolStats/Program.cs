@@ -131,7 +131,8 @@ internal static class Program
     }
 
     // ---- sampling ----
-    private static readonly PoolLimits Unlimited = new PoolLimits(maxPlanets: 100_000, maxMoons: 100_000, maxMoonsPerPlanet: 100_000);
+    private static readonly PoolLimits Unlimited = new PoolLimits(maxGiantPlanets: 100_000, maxSolidPlanets: 100_000, maxOceanPlanets: 100_000,
+        maxMoons: 100_000, maxCompanions: 1);
 
     private static double Laplace(Random r, double h) => (r.NextDouble() < 0.5 ? -1 : 1) * -h * Math.Log(1 - r.NextDouble());
 

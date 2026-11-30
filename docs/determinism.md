@@ -30,6 +30,8 @@ Research background: `docs/research/05-threading-generation.md` and `10-astro-ge
    - **Exception: surfaces.** Changes to terrain, surface colours or biomes (`Core/Surface`, `Core/Noise`) bump
      `SurfaceGenerator.Version` instead, and regenerate the golden file. Each materialized body stores its
      `SurfaceSpec`, version included.
+   - **Exception: KSP mapping.** Changes to mapped values (`Core/Ksp`) bump `KspMapper.Version` instead.
+     Materialized systems store their mapped specs.
 7. **Store what physics uses.** Once a system is materialized into KSP bodies, its physical values are
    written to the save (bit-exact via `DoubleCodec.ToBits`) and read back from there, so physics never
    depends on regenerating identical doubles.

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using ProceduralGalaxies.Core.Astro;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Surface;
 using ProceduralGalaxies.Core.Systems;
 
 namespace ProceduralGalaxies.Core.Ksp
@@ -15,6 +16,16 @@ namespace ProceduralGalaxies.Core.Ksp
     /// </summary>
     public sealed class KspMapper
     {
+        /// <summary>
+        /// Mapping rules version. Bump it when mapped values change (not <c>GeneratorVersion</c>, which feeds every
+        /// sector hash). 1 = M1/M2 mapping; 2 = P3: per-archetype pool limits, smallest moons dropped first, atmospheres
+        /// removed instead of moons, temperature offsets, surfaces and looks, altitude thresholds above the terrain.
+        /// </summary>
+        public const int Version = 2;
+
+        /// <summary>Clearance between the highest terrain and the frame-switch and space thresholds.</summary>
+        private const double TerrainClearanceM = 1000;
+
         /// <summary>Reference distance for <c>SolarLuminosityAtHome</c>: Kerbin's semi-major axis (research 06).</summary>
         public const double ReferenceDistanceM = 13_599_840_256;
 
@@ -54,7 +65,11 @@ namespace ProceduralGalaxies.Core.Ksp
             bodies.Add(star);
 
             // --- Orbiting companion star ---------------------------------------------------------------
-            if (sys.Companion?.Layout == CompanionLayout.Orbiting)
+            // Its SOI band must stay clear of the primary; planets then stay inside its inner edge.
+            double companionInnerEdge = double.MaxValue;
+            if (sys.Companion?.Layout == CompanionLayout.Orbiting && _pool.MaxCompanions < 1)
+                issues.Add(new MaterializeIssue(sys.Star.Id.Child(99), IssueSeverity.Dropped, "Body pool has no companion star slot; shown as a background star."));
+            else if (sys.Companion?.Layout == CompanionLayout.Orbiting)
             {
                 var c = sys.Companion;
                 var cid = sys.Star.Id.Child(99);
@@ -64,24 +79,37 @@ namespace ProceduralGalaxies.Core.Ksp
                 double soi = Laplace(orbit.SemiMajorAxisM, cGm, starGm);
                 if (orbit.ApoapsisM + soi > 0.9 * _pool.ProxySphereOfInfluenceM)
                     issues.Add(new MaterializeIssue(cid, IssueSeverity.Dropped, "Companion orbit does not fit inside the ProxyStar SOI; shown as a background star."));
+                else if (orbit.PeriapsisM - soi < starRadius * 3)
+                    issues.Add(new MaterializeIssue(cid, IssueSeverity.Dropped, "Companion's sphere of influence reaches its star; shown as a background star."));
                 else
+                {
                     bodies.Add(StarBody(cid, sys.Star.Id, KspBodyRole.CompanionStar, sys.DisplayName + " B", cR, cGm, orbit, soi, c.Physics, c.Physics.LuminositySolar));
+                    companionInnerEdge = orbit.PeriapsisM - soi;
+                }
             }
 
             // --- Planets -------------------------------------------------------------------------------
             var planetSpecs = new List<(BodyData data, KspBodySpec spec)>();
             double prevOuterEdge = starRadius * 3;
+            int giants = 0, solids = 0, oceans = 0;
             foreach (BodyData p in sys.Planets)
             {
-                if (planetSpecs.Count >= _pool.MaxPlanets)
+                // Each planet needs a slot of its archetype; an ocean world may fall back to a solid slot without its ocean.
+                bool allowOcean = true;
+                if (p.IsGiant ? giants >= _pool.MaxGiantPlanets
+                    : p.Kind == BodyKind.Ocean ? oceans >= _pool.MaxOceanPlanets && solids >= _pool.MaxSolidPlanets
+                    : solids >= _pool.MaxSolidPlanets)
                 {
-                    issues.Add(new MaterializeIssue(p.Id, IssueSeverity.Dropped, "Body pool has no free planet slot."));
+                    issues.Add(new MaterializeIssue(p.Id, IssueSeverity.Dropped,
+                        "Body pool has no free " + (p.IsGiant ? "giant" : p.Kind == BodyKind.Ocean ? "ocean or solid" : "solid") + " planet slot."));
                     continue;
                 }
+                if (p.Kind == BodyKind.Ocean && oceans >= _pool.MaxOceanPlanets) allowOcean = false;
 
                 double a = p.Orbit.SemiMajorAxisM * _scale.OrbitScale;
+                double e = p.Orbit.Eccentricity;
                 var firstIssues = new List<MaterializeIssue>();
-                var spec = MapBody(p, sys.Star.Id, KspBodyRole.Planet, a, starGm, firstIssues);
+                var spec = MapBody(p, sys.Star.Id, KspBodyRole.Planet, a, starGm, e, allowOcean, firstIssues);
                 if (spec == null)
                 {
                     issues.AddRange(firstIssues);
@@ -103,7 +131,7 @@ namespace ProceduralGalaxies.Core.Ksp
                     double pushed = prevOuterEdge / denominator * 1.001;
                     issues.Add(new MaterializeIssue(p.Id, IssueSeverity.Adjusted, string.Format(System.Globalization.CultureInfo.InvariantCulture,
                         "Moved outward from {0:0} to {1:0} km to keep sphere of influence clear of its neighbour.", a / 1000, pushed / 1000)));
-                    var pushedSpec = MapBody(p, sys.Star.Id, KspBodyRole.Planet, pushed, starGm, issues);
+                    var pushedSpec = MapBody(p, sys.Star.Id, KspBodyRole.Planet, pushed, starGm, e, allowOcean, issues);
                     if (pushedSpec == null) continue;
                     spec = pushedSpec;
                 }
@@ -117,29 +145,37 @@ namespace ProceduralGalaxies.Core.Ksp
                     issues.Add(new MaterializeIssue(p.Id, IssueSeverity.Dropped, "Orbit lies outside the ProxyStar sphere of influence."));
                     continue;
                 }
+                if (spec.Orbit.ApoapsisM + spec.SphereOfInfluenceM > companionInnerEdge)
+                {
+                    issues.Add(new MaterializeIssue(p.Id, IssueSeverity.Dropped, "Orbit reaches the companion star's sphere of influence."));
+                    continue;
+                }
 
                 prevOuterEdge = spec.Orbit.ApoapsisM + spec.SphereOfInfluenceM;
+                if (p.IsGiant) giants++;
+                else if (p.Kind == BodyKind.Ocean && allowOcean) oceans++;
+                else
+                {
+                    solids++;
+                    if (p.Kind == BodyKind.Ocean)
+                        issues.Add(new MaterializeIssue(p.Id, IssueSeverity.Adjusted, "Body pool has no free ocean slot; shown without its ocean."));
+                }
                 planetSpecs.Add((p, spec));
                 bodies.Add(spec);
             }
 
             // --- Moons ---------------------------------------------------------------------------------
-            int moonTotal = 0;
+            // Map every moon that fits its parent, then keep the largest ones the pool can hold: a full pool drops the
+            // smallest moons system-wide, not every moon of the outer planets.
+            var moonCandidates = new List<KspBodySpec>();
             foreach (var (pData, pSpec) in planetSpecs)
             {
-                int perPlanet = 0;
                 double prevEdge = pSpec.RadiusM + (pSpec.Atmosphere?.DepthM ?? 0) + 10_000;
                 foreach (BodyData m in pData.Moons)
                 {
-                    if (moonTotal >= _pool.MaxMoons || perPlanet >= _pool.MaxMoonsPerPlanet)
-                    {
-                        issues.Add(new MaterializeIssue(m.Id, IssueSeverity.Dropped, "Body pool has no free moon slot."));
-                        continue;
-                    }
-
                     // Keep the moon at the same distance in parent radii, so clamped planet radii stay consistent.
                     double a = m.Orbit.SemiMajorAxisM / pData.RadiusM * pSpec.RadiusM;
-                    var spec = MapBody(m, pData.Id, KspBodyRole.Moon, a, pSpec.GravParameter, issues);
+                    var spec = MapBody(m, pData.Id, KspBodyRole.Moon, a, pSpec.GravParameter, pData.Orbit.Eccentricity, false, issues);
                     if (spec == null) continue;
 
                     if (spec.Orbit!.PeriapsisM - spec.SphereOfInfluenceM < prevEdge)
@@ -154,18 +190,42 @@ namespace ProceduralGalaxies.Core.Ksp
                     }
 
                     prevEdge = spec.Orbit.ApoapsisM + spec.SphereOfInfluenceM;
-                    bodies.Add(spec);
-                    moonTotal++;
-                    perPlanet++;
+                    moonCandidates.Add(spec);
                 }
             }
+            var keep = new HashSet<KspBodySpec>(moonCandidates);
+            if (moonCandidates.Count > _pool.MaxMoons)
+            {
+                var bySize = new List<KspBodySpec>(moonCandidates);
+                bySize.Sort((x, y) =>
+                {
+                    int c = y.RadiusM.CompareTo(x.RadiusM);
+                    return c != 0 ? c : string.CompareOrdinal(x.Id.ToString(), y.Id.ToString());
+                });
+                for (int i = Math.Max(0, _pool.MaxMoons); i < bySize.Count; i++)
+                {
+                    keep.Remove(bySize[i]);
+                    issues.Add(new MaterializeIssue(bySize[i].Id, IssueSeverity.Dropped, "Body pool has no free moon slot (the smallest moons are left out)."));
+                }
+            }
+            foreach (KspBodySpec m in moonCandidates)
+                if (keep.Contains(m)) bodies.Add(m);
+
+            foreach (string problem in KspValidator.Check(bodies, _pool))
+                issues.Add(new MaterializeIssue(sys.Star.Id, IssueSeverity.Invalid, problem));
 
             return new MaterializeSpec(sys, _scale, bodies, issues, contact);
         }
 
         // ---------------------------------------------------------------------------------------------
 
-        private KspBodySpec? MapBody(BodyData b, Vbid parent, KspBodyRole role, double semiMajorAxisM, double parentGm, List<MaterializeIssue> issues)
+        /// <summary>
+        /// Maps one planet or moon. <c>sunOrbitEccentricity</c> is the eccentricity of the orbit around the star that
+        /// carries the body (its own for a planet, its parent's for a moon); KSP's temperature reads it.
+        /// <c>allowOcean</c> is false when an ocean world is shown in a solid slot, without its ocean.
+        /// </summary>
+        private KspBodySpec? MapBody(BodyData b, Vbid parent, KspBodyRole role, double semiMajorAxisM, double parentGm,
+            double sunOrbitEccentricity, bool allowOcean, List<MaterializeIssue> issues)
         {
             bool solid = b.HasSolidSurface;
             double realG = Units.G * b.MassKg / (b.RadiusM * b.RadiusM);
@@ -182,12 +242,19 @@ namespace ProceduralGalaxies.Core.Ksp
             double hill = orbit.PeriapsisM * DetMath.Cbrt(gm / (3 * (parentGm + gm)));
 
             KspAtmosphereSpec? atm = null;
-            if (b.Atmosphere != null) atm = MapAtmosphere(b, radius, clampedGee * Units.G0, soi, issues);
+            if (b.Atmosphere != null) atm = MapAtmosphere(b, radius, clampedGee * Units.G0, soi, sunOrbitEccentricity, issues);
             double atmDepth = atm?.DepthM ?? 0;
 
+            if (atm != null && radius + atmDepth + 10_000 > soi)
+            {
+                // A tiny SOI (a moon deep in a giant's gravity) has no room for air: keep the moon, drop the atmosphere.
+                issues.Add(new MaterializeIssue(b.Id, IssueSeverity.Adjusted, "Atmosphere removed: the sphere of influence has no room for it."));
+                atm = null;
+                atmDepth = 0;
+            }
             if (radius + atmDepth + 10_000 > soi)
             {
-                issues.Add(new MaterializeIssue(b.Id, IssueSeverity.Dropped, "Sphere of influence is smaller than the body and its atmosphere."));
+                issues.Add(new MaterializeIssue(b.Id, IssueSeverity.Dropped, "Sphere of influence is smaller than the body."));
                 return null;
             }
 
@@ -206,11 +273,26 @@ namespace ProceduralGalaxies.Core.Ksp
             double flying = atm == null ? 0 : 0.257 * atmDepth;               // Kerbin: 18 km of 70 km
             double space = DetMath.Clamp(Math.Max(3.57 * atmDepth, 0.3 * radius), 10_000, Math.Max(10_000, 0.5 * (soi - radius)));
 
-            return new KspBodySpec(b.Id, parent, role, b.DisplayName, b.Kind, solid, radius, gm, rotation, b.TidallyLocked,
+            var spec = new KspBodySpec(b.Id, parent, role, b.DisplayName, b.Kind, solid, radius, gm, rotation, b.TidallyLocked,
                 b.AxialTiltRad * 180 / DetMath.Pi, orbit, soi, hill, atm, warp, frameSwitch, flying, space, null);
+
+            // Looks, and altitude thresholds clear of the highest terrain: a vessel parked on a peak must still be
+            // in the rotating frame and count as landed, not in space.
+            // Peaks need clearance below the space threshold, which must stay within half the SOI's room.
+            double maxSpan = Math.Max(1000, (0.5 * (soi - radius) - 3 * TerrainClearanceM) / 1.1);
+            SurfaceSpec? surface = SurfaceGenerator.Generate(b, spec, allowOcean, maxSpan);
+            AtmosphereLook? sky = AtmosphereLook.For(b, spec);
+            if (surface != null)
+            {
+                double top = surface.MaxHeightM + Math.Max(TerrainClearanceM, 0.1 * surface.MaxHeightM);
+                frameSwitch = Math.Min(Math.Max(frameSwitch, top), Math.Max(0.9 * (soi - radius), frameSwitch));
+                space = Math.Max(space, Math.Min(top + 2 * TerrainClearanceM, 0.5 * (soi - radius)));
+            }
+            return surface == null && sky == null ? spec : spec.With(new BodyAppearance(surface, sky), frameSwitch, space);
         }
 
-        private KspAtmosphereSpec MapAtmosphere(BodyData b, double radius, double gravity, double soi, List<MaterializeIssue> issues)
+        private KspAtmosphereSpec MapAtmosphere(BodyData b, double radius, double gravity, double soi, double sunOrbitEccentricity,
+            List<MaterializeIssue> issues)
         {
             var a = b.Atmosphere!;
             bool giant = !b.HasSolidSurface;
@@ -246,7 +328,9 @@ namespace ProceduralGalaxies.Core.Ksp
                 new CurveKey(depth, tTop, tSlope, tSlope),
             };
 
-            return new KspAtmosphereSpec(depth, p0, t0, a.MolarMassKgPerMol, a.AdiabaticIndex, a.HasOxygen, pressure, temperature);
+            return new KspAtmosphereSpec(depth, p0, t0, a.MolarMassKgPerMol, a.AdiabaticIndex, a.HasOxygen, pressure, temperature,
+                TemperatureOffsets.For(t0, p0, b.RotationPeriodS * _scale.DayLengthMultiplier, b.TidallyLocked, b.AxialTiltRad,
+                    sunOrbitEccentricity, depth));
         }
 
         private KspBodySpec StarBody(Vbid id, Vbid? parent, KspBodyRole role, string name, double radius, double gm, KspOrbitSpec? orbit,

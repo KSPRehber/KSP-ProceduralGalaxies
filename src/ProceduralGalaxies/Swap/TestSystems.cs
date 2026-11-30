@@ -12,9 +12,9 @@ namespace ProceduralGalaxies.Swap
     /// </summary>
     public static class TestSystems
     {
-        /// <summary>The M1 pool: one planet, no moons (00-SUMMARY §8 M1).</summary>
-        public static readonly PoolLimits M1Limits = new PoolLimits(maxPlanets: 1, maxMoons: 0, maxMoonsPerPlanet: 0,
-                                                                    proxySphereOfInfluenceM: Pool.PoolLayout.ProxySphereOfInfluenceM);
+        /// <summary>The M1 pool (layout v1): one solid planet slot (a Duna clone), no giant, ocean or moon slot.</summary>
+        public static readonly PoolLimits M1Limits = new PoolLimits(maxGiantPlanets: 0, maxSolidPlanets: 1, maxOceanPlanets: 0, maxMoons: 0,
+                                                                    maxCompanions: 1, proxySphereOfInfluenceM: Pool.PoolLayout.ProxySphereOfInfluenceM);
 
         // About 8.3 kpc from the centre in the disc plane, with 64 ly sectors.
         private const long StartSectorX = 417;

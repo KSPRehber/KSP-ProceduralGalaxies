@@ -36,7 +36,7 @@ namespace ProceduralGalaxies.Core.Surface
     /// (physics and landed placement), the scaled mesh, scaled textures, the biome map and the tests.
     /// <para>Directions are unit vectors in the body's local frame, +y north, as PQS and the scaled mesh use them
     /// (research 15 §10): stock latitude = asin(y), longitude = atan2(z, x).</para>
-    /// <para>Immutable and thread-safe; no allocation per call; only <c>+ − ×</c>, floor and sqrt. Heights stay inside
+    /// <para>Immutable and thread-safe; no allocation per call; only <c>+ − × ÷</c>, floor and sqrt. Heights stay inside
     /// [<see cref="SurfaceSpec.MinHeightM"/>, <see cref="SurfaceSpec.MaxHeightM"/>].</para>
     /// </summary>
     public sealed class TerrainField
@@ -44,20 +44,24 @@ namespace ProceduralGalaxies.Core.Surface
         private const double Lacunarity = 2.0;
         private const double MountainGain = 0.5;
         private const double ColorNoiseFrequency = 18;
+        /// <summary>Low-frequency noise for colour and biome patterns (lava channels, icy lineae, biome edges).</summary>
+        private const double PatternNoiseFrequency = 5;
+        /// <summary>Every biome category; the mask of a spec built before its biomes were sampled.</summary>
+        public const int AllBiomes = 0xFF;
+        private const int BandBiomes = (1 << (int)BiomeCategory.Lowlands) | (1 << (int)BiomeCategory.Midlands) | (1 << (int)BiomeCategory.Highlands);
         /// <summary>Range of crater radii in cells: 0.37 × (1 + RimWidth) stays within half a cell.</summary>
         internal const double CraterMinRadiusCells = 0.08, CraterMaxRadiusCells = 0.37;
         /// <summary>Only craters of the two largest scales count as the "Craters" biome.</summary>
         private const int BiomeCraterScales = 2;
 
         private readonly SurfaceSpec _s;
-        private readonly GradientNoise3 _continents, _mountains, _color;
+        private readonly GradientNoise3 _continents, _mountains, _color, _pattern;
         private readonly CraterField[] _craters;
         private readonly double _radius;
         private readonly double _bandScale;
         private readonly double _shoreM;
         private readonly bool _clamp;
         private readonly int[] _biomeOf = new int[8];
-        private readonly string[] _biomes;
 
         public TerrainField(SurfaceSpec spec)
         {
@@ -66,13 +70,14 @@ namespace ProceduralGalaxies.Core.Surface
             _continents = new GradientNoise3(AddressHash.Combine(spec.Seed, 1));
             _mountains = new GradientNoise3(AddressHash.Combine(spec.Seed, 2));
             _color = new GradientNoise3(AddressHash.Combine(spec.Seed, 3));
+            _pattern = new GradientNoise3(AddressHash.Combine(spec.Seed, 4));
             int scales = spec.HasCraters ? spec.CraterScales : 0;
             _craters = new CraterField[scales];
             double f = spec.CraterFrequency;
             for (int i = 0; i < scales; i++)
             {
                 _craters[i] = new CraterField(AddressHash.Combine(spec.Seed, 10 + (ulong)i), f, CraterPresenceAt(spec.CraterPresence, i),
-                    CraterMinRadiusCells, CraterMaxRadiusCells, CraterDepthRatioAt(i) * spec.CraterDepthScale);
+                    CraterMinRadiusCells, CraterMaxRadiusCells, Math.Min(MaxDepthRatio, CraterDepthRatioAt(i) * spec.CraterDepthScale));
                 f *= 3;
             }
             double band = spec.BandHighM - spec.BandLowM;
@@ -88,13 +93,13 @@ namespace ProceduralGalaxies.Core.Surface
                 _biomeOf[i] = names.Count;
                 names.Add(BiomeName(spec.Kind, c));
             }
-            _biomes = names.ToArray();
+            Biomes = Array.AsReadOnly(names.ToArray());
         }
 
         public SurfaceSpec Spec => _s;
 
         /// <summary>Biome display names, in a fixed order per spec. <see cref="SurfaceSample.Biome"/> indexes this list.</summary>
-        public IReadOnlyList<string> Biomes => _biomes;
+        public IReadOnlyList<string> Biomes { get; }
 
         /// <summary>Lowest raw height (before the sea-level offset) any direction can give, in metres.</summary>
         public double RawMinM
@@ -124,24 +129,54 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>Height, colour, height band and biome at unit direction (x, y, z).</summary>
         public SurfaceSample Sample(double x, double y, double z)
         {
+            SurfaceSample result = Evaluate(x, y, z, out BiomeCategory cat);
+            int index = _biomeOf[(int)cat];
+            if (index < 0) index = _biomeOf[(int)BandCategory(result.A)];
+            result.Biome = index;
+            return result;
+        }
+
+        /// <summary>
+        /// The biome categories that cover at least <paramref name="minShare"/> of <paramref name="n"/> Fibonacci
+        /// directions, plus the three height bands, as a <see cref="SurfaceSpec.BiomeMask"/>.
+        /// </summary>
+        internal static int SampledBiomes(TerrainField field, int n, double minShare)
+        {
+            var count = new int[8];
+            for (int i = 0; i < n; i++)
+            {
+                SurfaceGenerator.FibonacciDirection(i, n, out double x, out double y, out double z);
+                field.Evaluate(x, y, z, out BiomeCategory cat);
+                count[(int)cat]++;
+            }
+            int mask = BandBiomes;
+            for (int c = 0; c < count.Length; c++)
+                if (count[c] >= minShare * n && count[c] > 0) mask |= 1 << c;
+            return mask;
+        }
+
+        private SurfaceSample Evaluate(double x, double y, double z, out BiomeCategory cat)
+        {
             double h = Bound(Raw(x, y, z, out double c, out double ridge, out double bowl, out double bigBowl) + _s.SeaLevelOffsetM);
             double band = (h - _s.BandLowM) * _bandScale;
             if (band < 0) band = 0;
             else if (band > 1) band = 1;
             double v = _color.Sample(x * ColorNoiseFrequency, y * ColorNoiseFrequency, z * ColorNoiseFrequency);
+            double n = _pattern.Sample(x * PatternNoiseFrequency, y * PatternNoiseFrequency, z * PatternNoiseFrequency);
             double lat = y < 0 ? -y : y;
 
             SurfaceColor col = band < 0.5
                 ? SurfaceColor.Lerp(_s.LowColor, _s.MidColor, band * 2)
                 : SurfaceColor.Lerp(_s.MidColor, _s.HighColor, (band - 0.5) * 2);
-            col = Accent(col, band, v, c, h);
+            col = Accent(col, band, v, n, c, h);
             if (bowl > 0) col = col.Scaled(1 - 0.12 * bowl);
             col = col.Scaled(1 + 0.07 * v);
 
             bool polar = false;
             if (_s.HasPolarCaps && !(_s.HasOcean && h < 0))
             {
-                double p = (lat + 0.035 * v - _s.PolarCapStart) * 20;
+                // A ragged edge: large-scale relief and finer noise push the cap line around.
+                double p = (lat + 0.25 * c + 0.06 * v - _s.PolarCapStart) * 12;
                 if (p > 0)
                 {
                     if (p > 1) p = 1;
@@ -156,26 +191,25 @@ namespace ProceduralGalaxies.Core.Surface
                 col = SurfaceColor.Lerp(col, _s.SeabedColor, 0.5 + 0.5 * depth);
             }
 
-            BiomeCategory cat;
             if (_s.HasOcean && h < 0) cat = BiomeCategory.Water;
             else if (_s.HasOcean && h < _shoreM) cat = BiomeCategory.Shores;
             else if (polar) cat = BiomeCategory.Poles;
-            else if (_s.HasCraters && bigBowl > 0.35) cat = BiomeCategory.Craters;
+            else if (_s.HasCraters && bigBowl > 0.15) cat = BiomeCategory.Craters;
             else if (_s.HasMountains && ridge > 0.45) cat = BiomeCategory.Mountains;
-            else if (band < 0.33) cat = BiomeCategory.Lowlands;
-            else if (band < 0.66) cat = BiomeCategory.Midlands;
-            else cat = BiomeCategory.Highlands;
+            else cat = BandCategory(band + 0.18 * n); // the low-frequency noise breaks up height-contour rings
 
             return new SurfaceSample
             {
                 Height = h,
-                R = (float)col.R,
-                G = (float)col.G,
-                B = (float)col.B,
-                A = (float)band,
-                Biome = _biomeOf[(int)cat],
+                R = Channel(col.R),
+                G = Channel(col.G),
+                B = Channel(col.B),
+                A = Channel(band),
             };
         }
+
+        private static BiomeCategory BandCategory(double band) =>
+            band < 0.33 ? BiomeCategory.Lowlands : band < 0.66 ? BiomeCategory.Midlands : BiomeCategory.Highlands;
 
         /// <summary>
         /// Raw height (before the sea-level offset), plus what colour and biomes reuse: the large-scale value
@@ -211,7 +245,7 @@ namespace ProceduralGalaxies.Core.Surface
             return h;
         }
 
-        private SurfaceColor Accent(SurfaceColor col, double band, double v, double c, double h)
+        private SurfaceColor Accent(SurfaceColor col, double band, double v, double n, double c, double h)
         {
             double a = _s.AccentAmount;
             if (a <= 0) return col;
@@ -219,8 +253,10 @@ namespace ProceduralGalaxies.Core.Surface
             switch (_s.Kind)
             {
                 case BodyKind.Lava:
-                    // Dark flows across the lower plains, following the colour noise.
-                    t = (v - (1 - 2 * a)) * 4 * (1 - band);
+                    // Winding channels of darker, redder rock on the lower plains, along the pattern noise's zero line.
+                    double an = n + 0.25 * v;
+                    if (an < 0) an = -an;
+                    t = (0.22 * a - an) * 12 * (1.2 - band);
                     break;
                 case BodyKind.Ocean:
                     // Vegetation (or a darker land tint) on low and middle ground above the shore.
@@ -229,9 +265,10 @@ namespace ProceduralGalaxies.Core.Surface
                     break;
                 case BodyKind.Ice:
                 case BodyKind.IcyMoon:
-                    // Thin lineae where the colour noise crosses zero.
-                    double av = v < 0 ? -v : v;
-                    t = (0.06 * a - av) * 30;
+                    // Lineae where the pattern noise crosses zero, wiggled by the finer colour noise.
+                    double av = n + 0.15 * v;
+                    if (av < 0) av = -av;
+                    t = (0.1 * a - av) * 25;
                     break;
                 default:
                     // Dark maria in the large-scale lowlands.
@@ -250,10 +287,12 @@ namespace ProceduralGalaxies.Core.Surface
         private double Bound(double h)
         {
             if (!_clamp) return h;
+            if (!(h >= _s.MinHeightM)) return _s.MinHeightM; // also turns NaN (a NaN direction) into a finite height
             if (h > _s.MaxHeightM) return _s.MaxHeightM;
-            if (h < _s.MinHeightM) return _s.MinHeightM;
             return h;
         }
+
+        private static float Channel(double v) => v >= 0 ? (v <= 1 ? (float)v : 1f) : 0f; // NaN → 0
 
         internal static double CraterPresenceAt(double presence, int scale)
         {
@@ -261,11 +300,16 @@ namespace ProceduralGalaxies.Core.Surface
             return p > 0.9 ? 0.9 : p;
         }
 
-        /// <summary>Depth/diameter per scale: large basins are shallow, small craters deep (0.05 → 0.17).</summary>
+        /// <summary>Deepest crater, as depth/diameter: fresh simple craters on airless bodies reach about 0.2.</summary>
+        private const double MaxDepthRatio = 0.2;
+
+        /// <summary>Depth/diameter per scale: large basins are shallow, small craters deep (0.05 → 0.13).</summary>
         internal static double CraterDepthRatioAt(int scale) => 0.05 + 0.04 * scale;
 
         private static bool Has(SurfaceSpec s, BiomeCategory c)
         {
+            if ((BandBiomes & (1 << (int)c)) != 0) return true;
+            if ((s.BiomeMask & (1 << (int)c)) == 0) return false;
             switch (c)
             {
                 case BiomeCategory.Water:

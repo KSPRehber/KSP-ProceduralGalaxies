@@ -59,34 +59,23 @@ namespace ProceduralGalaxies.GoldenCheck
 
         public static IEnumerable<string> SystemLines()
         {
-            yield return "# seed star systemDigest kspSpecDigest planets moons issues";
-            var systems = new SystemGenerator(GalaxyParameters.Default);
-            var mapper = new KspMapper(ScaleProfile.Stock, PoolLimits.Default);
-            foreach (ulong seed in Seeds)
+            yield return "# mapperVersion " + KspMapper.Version.ToString(CultureInfo.InvariantCulture) + ": seed star systemDigest kspSpecDigest planets moons issues";
+            foreach (var (sys, spec) in SystemsForSurfaces())
             {
-                var gen = new SectorGenerator(seed, GalaxyParameters.Default);
-                foreach (var (sector, first, count) in SystemCases)
-                {
-                    for (int i = first; i < first + count; i++)
-                    {
-                        StarSystemData sys = systems.Generate(gen.GenerateStar(sector, i));
-                        MaterializeSpec spec = mapper.Map(sys);
-                        int moons = 0;
-                        foreach (var p in sys.Planets) moons += p.Moons.Count;
-                        yield return seed.ToString("X16", CultureInfo.InvariantCulture) + " " + sys.Star.Id + " " +
-                                     SystemDigest.Of(sys).ToString("X16", CultureInfo.InvariantCulture) + " " +
-                                     SystemDigest.Of(spec).ToString("X16", CultureInfo.InvariantCulture) + " " +
-                                     sys.Planets.Count.ToString(CultureInfo.InvariantCulture) + " " +
-                                     moons.ToString(CultureInfo.InvariantCulture) + " " +
-                                     spec.Issues.Count.ToString(CultureInfo.InvariantCulture);
-                    }
-                }
+                int moons = 0;
+                foreach (var p in sys.Planets) moons += p.Moons.Count;
+                yield return sys.Star.Id.Seed.ToString("X16", CultureInfo.InvariantCulture) + " " + sys.Star.Id + " " +
+                             SystemDigest.Of(sys).ToString("X16", CultureInfo.InvariantCulture) + " " +
+                             SystemDigest.Of(spec).ToString("X16", CultureInfo.InvariantCulture) + " " +
+                             sys.Planets.Count.ToString(CultureInfo.InvariantCulture) + " " +
+                             moons.ToString(CultureInfo.InvariantCulture) + " " +
+                             spec.Issues.Count.ToString(CultureInfo.InvariantCulture);
             }
         }
 
-        /// <summary>The pinned systems (as in <see cref="SystemLines"/>) with their KSP mapping.</summary>
-        public static IEnumerable<(StarSystemData System, MaterializeSpec Spec)> SystemsForSurfaces()
+        private static readonly Lazy<List<(StarSystemData, MaterializeSpec)>> Pinned = new Lazy<List<(StarSystemData, MaterializeSpec)>>(() =>
         {
+            var list = new List<(StarSystemData, MaterializeSpec)>();
             var systems = new SystemGenerator(GalaxyParameters.Default);
             var mapper = new KspMapper(ScaleProfile.Stock, PoolLimits.Default);
             foreach (ulong seed in Seeds)
@@ -96,10 +85,14 @@ namespace ProceduralGalaxies.GoldenCheck
                     for (int i = first; i < first + count; i++)
                     {
                         StarSystemData sys = systems.Generate(gen.GenerateStar(sector, i));
-                        yield return (sys, mapper.Map(sys));
+                        list.Add((sys, mapper.Map(sys)));
                     }
             }
-        }
+            return list;
+        });
+
+        /// <summary>The pinned systems (seeds × <see cref="SystemCases"/>) with their KSP mapping, generated once.</summary>
+        public static IReadOnlyList<(StarSystemData System, MaterializeSpec Spec)> SystemsForSurfaces() => Pinned.Value;
 
         /// <summary>Surfaces of every solid body in the pinned systems: one digest per system (terrain rules version in the header).</summary>
         public static IEnumerable<string> SurfaceLines()
@@ -110,7 +103,7 @@ namespace ProceduralGalaxies.GoldenCheck
             {
                 ulong h = 0x5355_5246_5359_5301UL;
                 int n = 0;
-                foreach (var (_, _, surface) in SurfaceDigest.Surfaces(sys, spec))
+                foreach (var (_, surface) in SurfaceDigest.Surfaces(spec))
                 {
                     h = AddressHash.Combine(h, SurfaceDigest.Of(surface));
                     n++;
