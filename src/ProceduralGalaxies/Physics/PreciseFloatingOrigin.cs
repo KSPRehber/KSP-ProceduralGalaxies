@@ -1,0 +1,186 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+
+namespace ProceduralGalaxies.PhysicsFixes
+{
+    /// <summary>
+    /// Double-precision floating-origin resets.
+    ///
+    /// Why (research 02 Q1, 00-SUMMARY §5 #3): stock resets the origin with <c>FloatingOrigin.SetOffset(Vector3d)</c>
+    /// fed from a float <c>transform.position</c>: of the KSC in <c>PSystemSetup.SetMainMenu/SetSpaceCentre/
+    /// SetTrackingStation/SetEditor</c>, and of the focus vessel in <c>FlightDriver.Start</c>. When the previous origin
+    /// was far away the float is off by tens to hundreds of km ("garbled KSC", 50–250 km for KSC → Eeloo orbit).
+    /// Our systems sit around 1e13 m from Kerbol, which makes it far worse.
+    ///
+    /// Fix: the patches below redirect those SetOffset calls to methods that recompute the target from double
+    /// state (the body's <c>position</c>/<c>rotation</c> plus the KSC's planet-relative position; the vessel's
+    /// orbit driver). Behaviour follows Kopernicus PreciseFloatingOrigin (LGPL; studied, not copied).
+    /// Gated by <see cref="PhysicsSettings.PreciseFloatingOrigin"/> at call time; when off, or when the precise
+    /// position cannot be computed, the stock float-derived position is used unchanged.
+    /// </summary>
+    public static class PreciseFloatingOrigin
+    {
+        private static readonly AccessTools.FieldRef<PQSCity, Vector3d> PlanetRelativePosition =
+            AccessTools.FieldRefAccess<PQSCity, Vector3d>("planetRelativePosition"); // protected; confirmed in 1.12.5 metadata
+
+        /// <summary>KSC world position from double body state. False if the home body, its PQS or the "KSC" PQSCity is missing.</summary>
+        public static bool TryGetKscWorldPosition(out Vector3d position)
+        {
+            position = Vector3d.zero;
+            CelestialBody home = FlightGlobals.GetHomeBody();
+            if (home == null || home.pqsController == null) return false;
+            // M1-VERIFY: the KSC PQSCity is a direct child of the home PQS named "KSC" (Kopernicus relies on this).
+            Transform kscTransform = home.pqsController.transform.Find("KSC");
+            PQSCity ksc = kscTransform != null ? kscTransform.GetComponent<PQSCity>() : null;
+            if (ksc == null) return false;
+            // M1-VERIFY: planetRelativePosition is in the body's local (unrotated) frame, in metres, and already set
+            // when PSystemSetup.Set* runs; world = body.position + body.rotation * local (as Kopernicus computes it).
+            position = home.position + home.rotation * PlanetRelativePosition(ksc);
+            return IsFinite(position);
+        }
+
+        /// <summary>
+        /// Vessel world position from double state: the same formula stock OrbitDriver.updateFromParameters uses to
+        /// place the vessel (reference body position + orbit-driver pos − CoM offset).
+        /// </summary>
+        public static bool TryGetVesselWorldPosition(Vessel vessel, out Vector3d position)
+        {
+            position = Vector3d.zero;
+            if (vessel == null) return false;
+            OrbitDriver od = vessel.orbitDriver;
+            if (od == null || od.referenceBody == null || od.driverTransform == null) return false;
+            // M1-VERIFY: od.pos is current for packed, on-rails vessels at FlightDriver.Start (Kopernicus assumes so).
+            // For landed (IDLE) vessels it may be stale; we accept it like Kopernicus does, and the plausibility check
+            // in SetOffsetToFocusVessel falls back to stock if it is wildly off.
+            Vector3d comOffset = (QuaternionD)od.driverTransform.rotation * (Vector3d)vessel.localCoM;
+            position = od.referenceBody.position + od.pos - comOffset;
+            return IsFinite(position);
+        }
+
+        /// <summary>Replacement for the SetOffset call in PSystemSetup.Set*. Signature must stay (Vector3d).</summary>
+        internal static void SetOffsetToKsc(Vector3d stockPosition)
+        {
+            Vector3d target = stockPosition;
+            try
+            {
+                if (PhysicsSettings.PreciseFloatingOrigin && TryGetKscWorldPosition(out Vector3d precise))
+                {
+                    double delta = (precise - stockPosition).magnitude;
+                    // M1-VERIFY: large deltas are expected after a far origin; we always trust the double result here.
+                    if (delta > 1000.0)
+                        Log.Info("PreciseFloatingOrigin: KSC origin corrected by " + delta.ToString("F0") + " m.");
+                    target = precise;
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Warn("PreciseFloatingOrigin: KSC position failed, using stock value: " + e.Message);
+                target = stockPosition;
+            }
+            FloatingOrigin.SetOffset(target);
+        }
+
+        /// <summary>Replacement for the SetOffset call(s) in FlightDriver.Start. Signature must stay (Vector3d).</summary>
+        internal static void SetOffsetToFocusVessel(Vector3d stockPosition)
+        {
+            Vector3d target = stockPosition;
+            try
+            {
+                int index = FlightDriver.FocusVesselAfterLoad;
+                List<Vessel> vessels = FlightGlobals.Vessels;
+                if (PhysicsSettings.PreciseFloatingOrigin && vessels != null && index >= 0 && index < vessels.Count &&
+                    TryGetVesselWorldPosition(vessels[index], out Vector3d precise))
+                {
+                    // Stock's float error is a few ULPs of |stockPosition|; anything far beyond that means we picked the
+                    // wrong vessel (e.g. a new-launch path with a stale FocusVesselAfterLoad), so keep stock.
+                    // M1-VERIFY: this tolerance (100 km + 1e-4·|pos|) vs the 50–250 km errors Kopernicus measured.
+                    double delta = (precise - stockPosition).magnitude;
+                    double tolerance = 1e5 + stockPosition.magnitude * 1e-4;
+                    if (delta <= tolerance)
+                    {
+                        if (delta > 1000.0)
+                            Log.Info("PreciseFloatingOrigin: flight origin corrected by " + delta.ToString("F0") + " m.");
+                        target = precise;
+                    }
+                    else
+                    {
+                        Log.Warn("PreciseFloatingOrigin: precise focus-vessel position differs from stock by " +
+                                 delta.ToString("F0") + " m (> " + tolerance.ToString("F0") + "); using stock.");
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Warn("PreciseFloatingOrigin: vessel position failed, using stock value: " + e.Message);
+                target = stockPosition;
+            }
+            FloatingOrigin.SetOffset(target);
+        }
+
+        internal static bool IsFinite(Vector3d v) =>
+            !double.IsNaN(v.x) && !double.IsNaN(v.y) && !double.IsNaN(v.z) &&
+            !double.IsInfinity(v.x) && !double.IsInfinity(v.y) && !double.IsInfinity(v.z);
+
+        /// <summary>Rewrites every <c>call FloatingOrigin.SetOffset(Vector3d)</c> in <paramref name="original"/> to <paramref name="replacement"/>.</summary>
+        internal static IEnumerable<CodeInstruction> RedirectSetOffset(
+            IEnumerable<CodeInstruction> instructions, MethodBase original, MethodInfo replacement)
+        {
+            MethodInfo setOffset = AccessTools.Method(typeof(FloatingOrigin), nameof(FloatingOrigin.SetOffset), new[] { typeof(Vector3d) });
+            int count = 0;
+            foreach (CodeInstruction ins in instructions)
+            {
+                if (setOffset != null && ins.Calls(setOffset))
+                {
+                    ins.opcode = System.Reflection.Emit.OpCodes.Call;
+                    ins.operand = replacement;
+                    count++;
+                }
+                yield return ins;
+            }
+            string name = original != null ? original.DeclaringType?.Name + "." + original.Name : "?";
+            // M1-VERIFY: stock IL was not visible (stripped DLL); we expect >= 1 SetOffset call in each target.
+            if (count == 0)
+                Log.Warn("PreciseFloatingOrigin: no FloatingOrigin.SetOffset call found in " + name + "; stock behaviour kept.");
+            else
+                Log.Info("PreciseFloatingOrigin: redirected " + count + " SetOffset call(s) in " + name + ".");
+        }
+    }
+
+    /// <summary>Harmony transpiler on the private PSystemSetup scene setters (names confirmed in 1.12.5 metadata).</summary>
+    [HarmonyPatch]
+    internal static class PreciseFloatingOrigin_PSystemSetup
+    {
+        private static readonly string[] Targets = { "SetMainMenu", "SetSpaceCentre", "SetTrackingStation", "SetEditor" };
+
+        [HarmonyTargetMethods]
+        private static IEnumerable<MethodBase> TargetMethods()
+        {
+            foreach (string name in Targets)
+            {
+                MethodInfo m = AccessTools.Method(typeof(PSystemSetup), name, Type.EmptyTypes);
+                if (m != null) yield return m;
+                else Log.Warn("PreciseFloatingOrigin: PSystemSetup." + name + " not found; not patched.");
+            }
+        }
+
+        [HarmonyTranspiler]
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original) =>
+            PreciseFloatingOrigin.RedirectSetOffset(instructions, original,
+                AccessTools.Method(typeof(PreciseFloatingOrigin), nameof(PreciseFloatingOrigin.SetOffsetToKsc)));
+    }
+
+    /// <summary>Harmony transpiler on the private FlightDriver.Start() (confirmed in 1.12.5 metadata).</summary>
+    [HarmonyPatch(typeof(FlightDriver), "Start")]
+    internal static class PreciseFloatingOrigin_FlightDriverStart
+    {
+        // M1-VERIFY: FlightDriver.Start has a single SetOffset call aimed at the focus vessel; if it also has one on
+        // the new-launch path, the plausibility check in SetOffsetToFocusVessel keeps stock behaviour there.
+        [HarmonyTranspiler]
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original) =>
+            PreciseFloatingOrigin.RedirectSetOffset(instructions, original,
+                AccessTools.Method(typeof(PreciseFloatingOrigin), nameof(PreciseFloatingOrigin.SetOffsetToFocusVessel)));
+    }
+}
