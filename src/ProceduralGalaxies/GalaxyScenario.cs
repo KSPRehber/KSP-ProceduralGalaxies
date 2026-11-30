@@ -1,15 +1,17 @@
-using System;
 using System.Collections.Generic;
 using System.Globalization;
 using ProceduralGalaxies.Core.Delta;
 using ProceduralGalaxies.Core.Determinism;
+using ProceduralGalaxies.Core.Model;
+using UnityEngine;
 
 namespace ProceduralGalaxies
 {
     /// <summary>
-    /// Per-save galaxy state: seed, versions and the player's edits. The galaxy itself is never
-    /// saved; it is regenerated from the seed. Later milestones add the slot map, parked vessels
-    /// and the materialized system's stored values here.
+    /// Per-save galaxy state: seed, density, versions and the player's edits. The galaxy itself is never
+    /// saved; it is regenerated from the seed. A new save starts uninitialized; the galaxy is created once,
+    /// either automatically (random seed) or from the setup window, and its seed and density never change after.
+    /// Later milestones add the slot map, parked vessels and the materialized system's stored values here.
     /// </summary>
     [KSPScenario(ScenarioCreationOptions.AddToAllGames,
         GameScenes.SPACECENTER, GameScenes.TRACKSTATION, GameScenes.FLIGHT, GameScenes.EDITOR)]
@@ -19,16 +21,41 @@ namespace ProceduralGalaxies
 
         public static GalaxyScenario Instance { get; private set; }
 
+        /// <summary>False for a brand-new save until a seed has been chosen.</summary>
+        public bool IsInitialized { get; private set; }
         public ulong Seed { get; private set; }
+        /// <summary>Star density, per mille of realistic (1000 = 100 %). Locked with the seed.</summary>
+        public int DensityPerMille { get; private set; } = 1000;
         public int SaveGeneratorVersion { get; private set; } = GeneratorVersion.Current;
         public int SavePoolVersion { get; private set; } = PoolLayout.Version;
         public DeltaLayer Edits { get; } = new DeltaLayer();
 
+        public static event System.Action<GalaxyScenario> GalaxyCreated;
+
         public override void OnAwake()
         {
             Instance = this;
-            Seed = NewSeed();
         }
+
+        /// <summary>
+        /// Creates this save's galaxy. Only works once per save; returns false if the galaxy already exists.
+        /// </summary>
+        public bool InitializeGalaxy(ulong seed, int densityPerMille)
+        {
+            if (IsInitialized) return false;
+            Seed = seed;
+            DensityPerMille = Mathf.Clamp(densityPerMille, 100, 1000);
+            SaveGeneratorVersion = GeneratorVersion.Current;
+            SavePoolVersion = PoolLayout.Version;
+            IsInitialized = true;
+            Log.Info("Galaxy created: seed " + GalaxySeed.Format(Seed) + ", density " + DensityPerMille / 10 + " %");
+            GalaxyCreated?.Invoke(this);
+            return true;
+        }
+
+        /// <summary>Settings chosen on the new-game page, or defaults when the page was never shown.</summary>
+        public static GalaxyGameParameters NewGameSettings() =>
+            HighLogic.CurrentGame?.Parameters?.CustomParams<GalaxyGameParameters>();
 
         private void OnDestroy()
         {
@@ -39,9 +66,19 @@ namespace ProceduralGalaxies
         {
             string seedText = node.GetValue("seed");
             if (seedText != null && ulong.TryParse(seedText, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ulong seed))
+            {
                 Seed = seed;
+                IsInitialized = true;
+                DensityPerMille = ReadInt(node, "densityPerMille", 1000);
+            }
             else
-                Log.Warn("Save has no galaxy seed; created " + Seed.ToString("X16", CultureInfo.InvariantCulture));
+            {
+                // A new save. Without the seed prompt, create the galaxy right away with a random seed.
+                IsInitialized = false;
+                GalaxyGameParameters settings = NewGameSettings();
+                if (settings != null && !settings.askForSeed)
+                    InitializeGalaxy(GalaxySeed.Random(), settings.densityPercent * 10);
+            }
 
             SaveGeneratorVersion = ReadInt(node, "generatorVersion", GeneratorVersion.Current);
             SavePoolVersion = ReadInt(node, "poolVersion", PoolLayout.Version);
@@ -66,7 +103,9 @@ namespace ProceduralGalaxies
 
         public override void OnSave(ConfigNode node)
         {
-            node.AddValue("seed", Seed.ToString("X16", CultureInfo.InvariantCulture));
+            if (!IsInitialized) return; // nothing to save until the galaxy exists
+            node.AddValue("seed", GalaxySeed.Format(Seed));
+            node.AddValue("densityPerMille", DensityPerMille);
             // Saves record the versions they were written with, so a future build can migrate them.
             node.AddValue("generatorVersion", SaveGeneratorVersion);
             node.AddValue("poolVersion", SavePoolVersion);
@@ -84,8 +123,5 @@ namespace ProceduralGalaxies
             int value = fallback;
             return node.TryGetValue(key, ref value) ? value : fallback;
         }
-
-        /// <summary>A fresh galaxy seed for a new save. Not part of generation, so non-determinism is fine here.</summary>
-        private static ulong NewSeed() => SplitMix64.Mix((ulong)Guid.NewGuid().GetHashCode() ^ (ulong)DateTime.UtcNow.Ticks);
     }
 }

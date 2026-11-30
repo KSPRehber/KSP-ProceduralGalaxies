@@ -21,7 +21,9 @@ src/ProceduralGalaxies.Core/          Pure C# (net48 + net8.0), no Unity/KSP. Th
   Orbits/                              Kepler propagation and live orbit readouts for the UI.
   Model/, Delta/                       VBIDs, star records, player renames and favorites.
 src/ProceduralGalaxies/               KSP plugin (net48, KSPBuildTools 1.1.1, Harmony 2): bootstrap,
-                                       conflict detection, per-save GalaxyScenario.
+                                       conflict detection, per-save GalaxyScenario, new-game settings page.
+  UI/Framework/                        uGUI toolkit adapted from Boundless Missions by its author (MIT here).
+  UI/                                  Navigator window, toolbar button, panels, galaxy setup window.
 tools/ProceduralGalaxies.GoldenCheck/ Determinism check, runs under .NET 8, .NET Framework and Mono.
 tools/gen_tables.py                   Regenerates the integer lookup tables (IMF, exp).
 tests/ProceduralGalaxies.Core.Tests/  xUnit tests (.NET 8).
@@ -78,6 +80,11 @@ dotnet run --project tools/ProceduralGalaxies.GoldenCheck -f net8.0 -- --system 
 ## Compatibility
 Incompatible by design: **Kopernicus** (replaces the same planetary-system prefab) and **Principia**
 (fixes its body tree once per session). The plugin detects both and warns at the main menu.
+
+## Starting a game
+New saves get a **Procedural Galaxies** page in the new-game settings: star density (10–100 %) and whether to
+choose the seed. With seed choice on, the first visit to the Space Center opens a window that takes any text
+as the seed (a 16-digit hex code is used as is; blank is random). Seed and density are then fixed for that save.
 
 ## License
 MIT, see [`LICENSE`](LICENSE). Code is written from scratch: no code is copied from GPL or LGPL mods
