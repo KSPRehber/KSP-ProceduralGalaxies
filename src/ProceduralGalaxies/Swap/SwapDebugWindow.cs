@@ -86,7 +86,7 @@ namespace ProceduralGalaxies.Swap
                 if (GUILayout.Button("Put active vessel in orbit of the planet slot"))
                     Guard(() => status = PutInSlotOrbit(planet));
                 if (GUILayout.Button("Land active vessel on the planet slot"))
-                    Guard(() => status = LandOnSlot(planet, 0, 0, 10));
+                    Guard(() => status = LandOnSlot(planet, 7, 23, 10)); // off the equator/0° meridian quad seams
                 GUI.enabled = true;
             }
             else if (HighLogic.LoadedScene == GameScenes.TRACKSTATION && sc != null)

@@ -55,6 +55,7 @@ namespace ProceduralGalaxies.Dev
             d["sun"] = Planetarium.fetch != null && Planetarium.fetch.Sun != null ? Planetarium.fetch.Sun.bodyName : null;
             d["conflicts"] = new List<object>(Bootstrap.Conflicts);
             d["farColliderDisabled"] = FarColliderGuard.DisabledBodyCount;
+            d["terrainShaderOffset"] = FloatingOrigin.fetch != null ? (object)FloatingOrigin.TerrainShaderOffset.magnitude : null;
             d["galaxy"] = sc == null ? null : Galaxy(sc);
             d["swap"] = tx == null ? null : new Dictionary<string, object>
             {
@@ -158,6 +159,8 @@ namespace ProceduralGalaxies.Dev
                     { "active", b.pqsController.isActive },
                     { "quads", b.pqsController.quads != null },
                     { "inPqsArray", BodyReskinner.InPqsArray(b.pqsController) },
+                    { "maxLevel", b.pqsController.maxLevel },
+                    { "minDetailDistance", b.pqsController.minDetailDistance },
                 };
             d["scaledActive"] = b.scaledBody != null ? (object)b.scaledBody.activeSelf : null;
             return d;
@@ -267,7 +270,8 @@ namespace ProceduralGalaxies.Dev
             PoolSlot planet = PoolRegistry.Get(1);
             if (planet?.Body == null || planet.IsParked) return Refuse("The planet slot is parked (materialize a system first).");
             if (FlightGlobals.ActiveVessel == null) return Refuse("No active vessel.");
-            if (!Num(body, "lat", 0, out double lat) || !Num(body, "lon", 0, out double lon) || !Num(body, "height", 10, out double height))
+            // Default spot off the equator and the 0° meridian: those are root-quad edges, where stock PQS shows seams.
+            if (!Num(body, "lat", 7, out double lat) || !Num(body, "lon", 23, out double lon) || !Num(body, "height", 10, out double height))
                 return Refuse("lat, lon and height must be numbers.");
             return Run(() => SwapDebugWindow.LandOnSlot(planet, lat, lon, height));
         }
