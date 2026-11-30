@@ -42,7 +42,7 @@ The repo is private, so git asks you to sign in. GitHub Desktop or the GitHub CL
 
 | Area | Done in the cloud | Needs your PC |
 |---|---|---|
-| Research | 10 reports, fact-checked, summary, critique, sources (`docs/research/`) | ILSpy answers for the open stock-code questions (test plan §6) |
+| Research | 17 reports, summary, critique, sources (`docs/research/`); 11–17 read the decompiled game and its assets | — |
 | Build and CI | KSPBuildTools project, CI on Linux/Windows with Mono and .NET, MIT licence | Build against your install |
 | Seeded galaxy | Sectors, spiral arms, regions, seed text; identical on every runtime CI tests | — |
 | Star systems | Stars, companions, planets, moons, rings, belts, atmospheres, names | Judge the look in game |
@@ -51,10 +51,11 @@ The repo is private, so git asks you to sign in. GitHub Desktop or the GitHub CL
 | UI data layer | Lists, search, sort, filters, live values, favorites, detail | — |
 | Galaxy map data | Star colours, brightness, cloud LOD, picking | The renderer (shaders, cameras) |
 | Travel logic | Checks, planner, arrival aiming, trip state | Cruise speed, jump cost, arrival ΔV; the in-game flow |
-| M1 pool test | Injection, re-skin, save stamping, parking, swap, physics fixes, debug window; reviewed, 7 bugs fixed | Run `docs/m1-test-plan.md`; check 54 `M1-VERIFY` notes |
+| M1 pool test | Done: injection, re-skin, save stamping, parking, swap, physics fixes, debug window; run in game (`docs/m1-results.md`) | Open `M1-VERIFY` notes (list below); career-only checks |
 | Parked crew | Fixed locally: away crew stay Assigned (`Persistence/AwayCrew.cs`), verified in game (`docs/m1-results.md`) | — |
 | UI | Boundless Missions framework, toolbar, navigator, Galaxy/Favorites/Settings panels, seed setup | Check 9 `UI-VERIFY` notes in game |
 | Star lighting (M2) | Done locally: active star for light, flux, heat and panels; home guards; ProxyStar distance 1e13 m chosen from a sweep (`docs/m2-results.md`) | Taste values for star brightness and colour |
+| Generated systems (P3) | Planned (`docs/p3-plan.md`): 40-slot pool, terrain, looks, atmospheres, biomes from the seed | — |
 | Not started | — | System and Travel tabs, map renderer, travel flow |
 
 Every guess about stock KSP behaviour is marked in the code. To list them:
@@ -65,18 +66,14 @@ grep -rn "M1-VERIFY" src/ProceduralGalaxies
 grep -rn "UI-VERIFY" src/ProceduralGalaxies/UI
 ```
 
-## 4. What to do first, in order
+## 4. What to do next, in order
 
-1. **Run M1** with `docs/m1-test-plan.md`. It is the gate for everything else: the design depends on a pooled body
-   being created, re-skinned and hidden without breaking saves.
-2. **Bring back** `KSP.log` (lines `[ProceduralGalaxies]` and `[PG event]`), the event order per scene load, the
-   `M1 cost` lines, memory over 20 swaps, and the ILSpy answers.
-3. **Decide from the results** (test plan "Kill or pivot signals"):
-   - all good → M2 (ProxyStar lighting, multi-star flux, solar panels);
-   - the skin does not survive scene changes → re-apply it on every scene start;
-   - the skin cannot be applied before vessels load → a `Game(ConfigNode)` postfix;
-   - `RebuildSphere` too slow or leaky → fixed archetype slots with parameter tweaks only.
-4. **Set the travel numbers** in `src/ProceduralGalaxies.Core/Travel/TravelSettings.cs` (all marked "TBD by owner").
+1. **P3** (`docs/p3-plan.md`): any star materializes on a 40-slot pool, with terrain, scaled looks, atmospheres and
+   biomes generated from the seed. Start with its step 0 probes.
+2. **Owner decisions** that do not block P3:
+   - the travel numbers in `src/ProceduralGalaxies.Core/Travel/TravelSettings.cs` (all marked "TBD by owner");
+   - star-light taste values (`docs/m2-results.md`, "Open");
+   - contracts in foreign systems, and progress and crew XP keyed by slot name (P4).
 
 ## 5. Decisions already made
 

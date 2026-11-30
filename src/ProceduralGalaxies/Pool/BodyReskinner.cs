@@ -635,7 +635,8 @@ namespace ProceduralGalaxies.Pool
             }
             s.GeneratedMesh = mesh;
 
-            // M1-VERIFY: stock scaled transforms use localScale = R / 6e6 with a 1000-unit mesh (Kopernicus R_JOOL convention).
+            // Verified in stock prefabs (research 16 §2.1): mesh radius × localScale = R / 6000 (1000-unit mesh, scale R / 6e6);
+            // the Sun is the one exception, drawn at 0.917 R.
             float scale = (float)(b.Radius / ReferenceRadiusM * (ReferenceMeshRadius / meshRadius));
             scaled.transform.localScale = new Vector3(scale, scale, scale);
             var col = scaled.GetComponent<SphereCollider>();

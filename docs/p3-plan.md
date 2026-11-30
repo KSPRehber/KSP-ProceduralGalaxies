@@ -1,0 +1,307 @@
+# P3 plan: any generated system on a full pool
+
+> **Status (2026-11-30): plan, not started.** Research: 15 (terrain), 16 (templates and scaled looks), 17 (pool size).
+
+P3 (00-SUMMARY §8): any star the player picks materializes on the pool. Its planets and moons get terrain, scaled-space
+looks, atmospheres and biomes generated from the seed, and everything stays valid for KSP.
+
+**Exit** (roadmap, plus the budgets in step 7):
+- 100 random systems materialize and validate in game.
+- Landed vessels survive a save/load round trip on generated terrain.
+
+The three studies read the game's code and its prefab data. Where they disagree with research 01 or 05, they win.
+
+## Where P3 starts
+- **Core already has** the system generator (`Core/Systems/`) and the KSP mapper (`Core/Ksp/`). The mapper:
+  - scales to KSP units;
+  - checks SOI, orbit fit, warp limits, the inverse-rotation threshold and the flying/space altitudes;
+  - reports every drop or adjustment as an issue;
+  - stores its specs in the save (`BodySpecCodec`, `MATERIALIZED`).
+- **Core has no surface model.** Bodies have a kind, radius, mass, albedo, temperature and atmosphere, but no terrain
+  parameters, and Core has no noise library.
+- **Pool layout v1** has two slots, a ProxyStar (Sun clone) and a planet (Duna clone). Test systems are picked by
+  `TestSystems.Find` with `M1Limits` (one planet, no moons).
+- **Terrain** is Duna's own PQSMods with one parameter rescaled. The scaled mesh is built from those mods on the main
+  thread, in 122–267 ms per body.
+- **Atmospheres.** Pressure and temperature curves come from the spec. The latitude, day-night and sun offset curves are
+  still Duna's, and `solarDayLength` is still measured against Kerbol (m2-results "Open").
+
+## What the research found
+- **Pool size (17).** One million generated systems, measured after mapping.
+  - F/G/K systems: p50 8 bodies, p99 29, max 41. All stars: p50 4, p99 22.
+  - Moons are always solid. Only the Ocean kind has an ocean, in 3–4 % of systems.
+  - The slot count depends on the template split, not the body count. With one atmosphere-capable solid template and
+    moons that re-parent to any planet slot, 40 slots fit 99.3 % of F/G/K systems.
+  - With today's fixed moon-to-planet slots, the same coverage needs 54–72 slots.
+- **Terrain (15).**
+  - Stock finds PQSMods by walking the PQS object's children on every `StartSphere`. A subclass of `PQSMod` is picked up
+    like a stock one.
+  - Stock noise is not cleanly deterministic: `Simplex` seeds from `UnityEngine.Random` into a static table, and several
+    mods use native curves and `Math.Asin`.
+  - Height must be a pure function of the direction from the centre, because `GetSurfaceHeight` (physics, landed
+    placement) calls the same height callbacks.
+  - A mod that throws makes the sphere rebuild every frame.
+  - Colliders are the rendered quad mesh, so they always match the heights.
+  - Biomes can be procedural through a `CBAttributeMapSO` subclass.
+- **Templates and looks (16).**
+  - The scaled look is fully runtime-settable: shader, textures, rim ramp, fader distances. What a template fixes is
+    structure: PQS or not, an ocean sphere or not, an AFG child or not, and the gas-giant and star components.
+  - Textures can be built and DXT-encoded on workers; the main thread only uploads them, as stock does for DDS files.
+  - Gas giants are coloured by small ramps that can be generated.
+  - AFG values derive from a sky colour and the atmosphere depth.
+
+## Bugs in the current code (fixed in step 3 unless noted)
+1. **Anomalies on every planet.** Only the "KSC" `PQSCity` is removed, so Duna's 5 anomalies sit on every generated
+   planet (16 §1.2).
+2. **The atmosphere glow keeps the template's size.** `BodyReskinner` writes the AFG radii, but nothing sends them to
+   the shader. The fix is `scaleToApply` plus `UpdateAtmosphere(true)` once the AFG's `Start` has run (16 §5.5).
+3. **`cb.afg` stays set when the atmosphere is off.** The flight reflection probe uses any non-null AFG (16 §1.2).
+4. **Scaled fader distances are not scaled with the radius** (16 §2.1).
+5. **The ocean sphere's radius is not set** by `ApplyPqs` (15 §3.4). Latent until ocean slots exist.
+6. **Generated scaled meshes are not freed on Park**, so up to about 56 MB stays held (17 §5).
+7. **Incompatible pool version.** A save with another `poolVersion` leaves its foreign vessels on hidden slots
+   (17 §6).
+
+## Decisions
+1. **Layout v2: 40 slots by archetype, with moons that re-parent.** It is append-only after v1, so slots 0 and 1 keep
+   their role, template and parent.
+
+   | Slots | Count | Archetype | Template |
+   |---|---|---|---|
+   | 0 | 1 | ProxyStar | Sun |
+   | 1, 3–9 | 8 | Solid planet | Duna |
+   | 2 | 1 | Companion star | Sun |
+   | 10–11 | 2 | Ocean planet | Laythe |
+   | 12–19 | 8 | Giant planet | Jool |
+   | 20–39 | 20 | Moon (re-parented at re-skin) | Duna |
+
+   - **Why not Laythe for every solid slot** (as 16 suggests)?
+     - Switching a Laythe ocean off is unverified and fragile: the parent caches its child spheres forever and still
+       starts an inactive one (15 §5).
+     - Two ocean slots already cover every ocean world in the sample (17 §4).
+   - **Why Duna, not Ike, for moons.**
+     - 9 % of moons and 21 % of icy moons have an atmosphere.
+     - Ike has no AFG, and one cannot be added after spawn (16 §1.2).
+     - Airless bodies switch the AFG off and keep the RimAerial shader with `_rimBlend` 0, as stock does for Eeloo.
+   - **Why planets before moons.** Every moon slot then has a higher index than every planet slot, so stock updates
+     parents before children with no re-sort. The role-agnostic 36-slot layout would need a parent-first re-sort.
+   - **Why 40 and not 46.** Misfits lose only small moons once the mapper drops the smallest moons first. A planet is
+     lost in at most 0.02 % of systems.
+   - **When to freeze it.** Re-run `tools/research/PoolStats` after the mapper changes in step 2, and adjust the counts
+     before freezing. The layout is frozen once, in step 3; v2 is the only layout bump in P3.
+2. **Terrain is our own `PQSMod` over a Core field.**
+   - Each body has one pure function from direction to height, colour and biome. It drives the PQS quads,
+     `GetSurfaceHeight`, the scaled mesh, the scaled textures, the biome map and the tests.
+   - At injection, every template height and colour mod, every `PQSCity`/`PQSCity2` and every `MapDecal*` is disabled
+     with `modEnabled = false`. They are never destroyed.
+   - The infrastructure mods stay: CBT, QuadMeshColliders, UVPlanetRelativePosition, MaterialSetDirection,
+     AerialPerspectiveMaterial and AltitudeUV.
+   - LandControl is disabled, so there is no scatter in P3.
+3. **Surface parameters are generated in Core and stored in the save.**
+   - A new `SurfaceSpec` per solid body: relief amplitude, crater density, sea level, palette, ice caps and biome
+     thresholds.
+   - It is drawn from new hash streams keyed by the body's VBID, and derived from kind, radius, gravity, temperature,
+     albedo and atmosphere.
+   - It is stored with the body spec in `MATERIALIZED`, so a materialized body keeps its terrain inputs.
+4. **Terrain output is versioned like generated output.**
+   - Landed vessels are saved by latitude, longitude and altitude, so ground that moves under them puts them inside the
+     terrain or in the air.
+   - Any change to field output bumps `GeneratorVersion`, and the golden check gains terrain samples, under .NET and
+     Mono.
+   - The noise uses only `+ − ×`, `floor` and integer hashing (`docs/determinism.md`).
+   - Scaled textures are cosmetic and stay out of the golden check.
+   - After a public release, changing terrain needs a migration that re-seats landed vessels (a P7 rule).
+5. **Scaled looks are generated on workers.**
+   - Colour (gloss in alpha) and normal maps: 2048×1024 DXT5 for solid bodies, 1024×512 for small moons.
+   - Mips and the BC1/BC3 encoder are our own code in Core. The main thread only calls `LoadRawTextureData` and
+     `Apply(false, true)`.
+   - The scaled mesh heights also come from the Core field, on a worker.
+   - **Gas giants:** generated colour ramps only. Jool's band layout is shared; new band patterns are P5 work.
+   - **Stars:** the Sun clone's material and coronas are recoloured from the blackbody colour.
+   - **Lava worlds:** baked dark colours. They cannot glow, because no stock scaled shader has an emission slot (P5).
+   - **Rings:** not in P3. Stock has no ring object (P5).
+6. **Atmospheres.**
+   - The generator adds a sky colour. The mapper derives the AFG values from it, so they are stored with the spec:
+     - `waveLength` = 0.475·(1/C)^¼ per channel;
+     - `scaleToApply` = 1 + 0.21·depth/R, clamped to 1.005–1.05, with a floor of 1.02 for giants;
+     - the rim ramp from the same colour.
+   - The temperature offset curves (latitude bias, sun multiplier, axial and eccentricity) come from the generator
+     instead of Duna.
+   - `solarDayLength` is computed against the body's own star.
+   - Scaling `Kr`/`Km` with pressure is a taste value, left at stock.
+7. **Biomes come from the same field.**
+   - A `CBAttributeMapSO` subclass with a fixed biome list per kind and plain names: Lowlands, Highlands, Craters, Poles,
+     Shores and so on.
+   - Science stays keyed by slot name; that is a P4 owner decision.
+   - This step can slip to P4. Until then, generated bodies show Duna's biomes.
+8. **Mapper changes.**
+   - `PoolLimits` counts per archetype. An ocean world that overflows falls back to a solid slot without its ocean,
+     reported as adjusted.
+   - Drop the smallest moons system-wide first, instead of every moon of the outer planets.
+   - About 9 % of generated moons are dropped because their atmosphere does not fit inside the SOI. Clamp the
+     atmosphere where that keeps the moon, and report it as adjusted.
+9. **Companion stars become bodies** in slot 2, for the `Orbiting` layout.
+   - They have no light or flare of their own. Flux and panels follow the primary, as in M2.
+   - Binary-star flux stays deferred (research 13, option c).
+10. **Save compatibility.**
+    - **(a) Prefix.** A save whose layout is a prefix of this build's loads as-is, and its version is raised on the next
+      save.
+    - **(b) Migration, for any other change.** Park every pool vessel by its `PG_BODY` stamp, then re-materialize the
+      system on the next Tracking Station visit. Vessels without a usable stamp go to a "lost" list with a message; they
+      are never left on an index.
+    - **(c) Refusal**, only for saves newer than the build.
+
+## Steps
+Each step ends with a commit and its own checks. In-game work uses the Almost-Stock instance and the KSP Agent Bridge,
+as in M1 and M2.
+
+### Step 0: in-game probes on the current build
+A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs and their clones:
+1. each PQS's mod stack, and its ocean child's: type, `order`, `modEnabled` and key fields. Also `maxFrameTime`,
+   `maxLevel` and `PQS.cacheVertCount`;
+2. the terrain shader's name and properties, for `surfaceMaterial` and the four quality materials;
+3. the scaled UV longitude origin against the PQS longitude, sampled from the reference mesh's vertices;
+4. the gas-giant pattern channel and ramp axis, by setting a rainbow ramp on Jool;
+5. the AFG at twice the radius: does the glow match only after `UpdateAtmosphere(true)`?
+
+**Done when** the UNVERIFIED rows of research 15 and 16 carry the results.
+
+### Step 1: Core surface model
+- **`Core/Noise/`**, our own code:
+  - 3D gradient noise, fBm, ridged noise, domain warp;
+  - craters from a 3×3×3 cell search;
+  - no allocation per call, no transcendentals.
+- **`Core/Surface/`:**
+  - `SurfaceSpec` and `SurfaceGenerator`, from `BodyData` and VBID streams;
+  - `TerrainField`, from direction to height, colour, height alpha and biome index;
+  - true minimum and maximum heights.
+- **Kinds:** Rocky, Lava, Ice, Ocean, Moon and IcyMoon. Giants have no surface.
+- **Relief** scales with radius and gravity. It is band-limited above about 4× the max-level vertex spacing
+  (15 §7), so the collider and `GetSurfaceHeight` agree.
+- **Tests:**
+  - height bounds hold over 10⁶ random directions;
+  - golden terrain samples are added to GoldenCheck and match under .NET and Mono;
+  - height plus colour costs ≤ 2 µs per vertex under Mono (net48 benchmark).
+- Bump `GeneratorVersion` and regenerate the golden file.
+
+### Step 2: Core mapper and generator
+- Per-archetype `PoolLimits`, the smallest-moon drop policy and the atmosphere clamp (decision 8).
+- Sky colour and the AFG values in `AtmosphereData`/`KspAtmosphereSpec`. The temperature offset curves from the
+  generator (decision 6).
+- **`KspValidator`**, one function that checks every invariant the plugin relies on:
+  - radius and GM above zero;
+  - SOI above radius plus atmosphere;
+  - each orbit inside its parent's SOI, with neighbours' SOIs clear at periapsis and apoapsis;
+  - warp limits rising with altitude, and atmosphere curves monotonic;
+  - terrain bounds inside the atmosphere and above the core;
+  - sea level inside the terrain bounds.
+
+  The mapper runs it. A test runs it on 100 000 generated systems and expects zero failures.
+- Re-run `PoolStats`. Add the numbers to research 17 and adjust the slot counts if they moved.
+
+### Step 3: pool layout v2 in the plugin
+- **`PoolLayout` v2:** 40 slots, each with an archetype and a template (decision 1).
+- **Injection, per archetype:**
+  - strip every `PQSCity`, `PQSCity2` and `MapDecal*` (bug 1);
+  - disable the template's terrain mods and add our terrain mod's GameObject;
+  - remove `MaterialBasedOnGraphicsSetting` from Jool clones;
+  - map the ocean preset name `PGSlotNNOcean` too, in M1's `SlotTerrainPreset` prefix.
+- **`SkinApplier`:**
+  - match slots by archetype;
+  - re-parent moons through `ResolveParent`;
+  - show a companion in slot 2.
+- **Fixes:** bugs 2–7, and `solarDayLength` against the body's own star.
+- **Save compatibility** (a), (b) and (c) of decision 10.
+- **A dev switch** truncates the layout, to measure startup cost at 2 against 40 slots. Saves made with it are test
+  saves.
+- **In game:**
+  - startup time and memory at 2 and 40 slots;
+  - the M1 hidden-slot soak with all 40 slots hidden: every scene, map view, the Tracking Station, a contract offer, an
+    asteroid spawn and CommNet;
+  - `pgtest` (a v1 save) loads through the prefix path;
+  - a moon is re-parented live between two planet slots, with its orbit line and map hierarchy checked.
+
+### Step 4: terrain in game
+- **`PGTerrainMod : PQSMod`** reads the slot's `TerrainField`.
+  - It requests custom normals and the colour channel, but not map coordinates.
+  - It has a unique `order` and true height bounds.
+  - It must never throw: the field is validated in Core, `OnSetup` falls back to a flat field, and the per-vertex code
+    has no throwing paths.
+- **`maxLevel` grows with the radius.** The preset prefix adds log2(R / R_template), so max-level vertex spacing stays
+  near Duna's 70 m.
+- **Material:** per-slot copies of the quality materials, chosen after the step 0 shader dump.
+- **Scaled mesh** heights come from the Core field on a worker; the main thread only assigns the mesh.
+- **Ocean slots:** sea level from `SurfaceSpec`, the ocean sphere's radius, `cb.ocean`, and the fog and AFG ocean
+  fields.
+- **In game:**
+  - µs per quad, timed from `OnQuadPreBuild` to `OnQuadBuilt`;
+  - a rover landed on each solid kind;
+  - colliders match what is drawn;
+  - zero "PQS … Restarted" lines in the log.
+
+### Step 5: scaled looks and atmospheres
+- **Core:** an equirectangular colour, gloss and height grid from the field, normals, mips, and the BC1/BC3 encoder, on
+  workers.
+- **Plugin:**
+  - textures go to `renderer.material`, never a property block;
+  - ours are destroyed on re-skin and Park, and the template's are restored on Park.
+- **Shaders:** RimAerial for every solid body: `_rimBlend` 0 when airless, a rim ramp from the sky colour otherwise.
+- **Giants:** ramps through `GasGiantMaterialControls`, plus a band `_MainTex` for graphics quality 0.
+- **Stars:** recolour the material and the coronas.
+- **AFG:** `waveLength`, `scaleToApply`, then `UpdateAtmosphere(true)`.
+- **In game:**
+  - a screenshot per kind, for the owner's review of looks;
+  - main-thread time per texture;
+  - memory per body.
+
+### Step 6: biomes (may slip to P4)
+- `PGBiomeMap : CBAttributeMapSO`:
+  - `GetAtt` is overridden;
+  - `Attributes[]` has `displayname` filled;
+  - `CompileToTexture` returns a small generated texture.
+- **In game:** a science experiment in two biomes reports both, and the biome map cheat shows the map.
+
+### Step 7: any star; exit tests
+- **Materialize any star.**
+  - The debug window and the bridge route `/materialize {star | random seed}` take any star.
+  - `TestSystems.M1Limits` goes away.
+- **Core test:** 100 000 systems are generated, mapped, validated and assigned to layout v2, with zero validation
+  failures. Coverage matches research 17.
+- **In game, `p3soak.py`:**
+  1. **100 random systems**, a fixed list from a seed:
+     - 60 F/G/K and 40 others, covering a white dwarf, a brown dwarf, a companion, an ocean world and the largest
+       system;
+     - each is materialized in the Tracking Station;
+     - `/status` checks every shown slot against its spec: radius, GM, SOI, atmosphere, ocean, parent and orbit;
+     - the run records exceptions, PQS restarts, time per swap, and memory after GC every 10 systems.
+  2. **Landed round trip on 6 generated bodies:** an airless moon, a rocky world with an atmosphere, an ice world, an
+     ocean shore, a high-relief small moon and the largest solid body.
+     - Land, set the brakes, save, go to the main menu, reload, and quickload with F9.
+     - Height and part count must be as before.
+  3. **Flight in 2 systems:**
+     - orbit a giant;
+     - aerobrake through a generated atmosphere and compare pressure and temperature with the curves;
+     - check map view.
+- **Budgets:**
+  - **Re-skin:** ≤ 1 s of main-thread time for a p99 F/G/K system. Worker time is reported too. Today's estimate is
+    3 s.
+  - **Startup:** at most 1.5 s more with 40 slots than with v1.
+  - **Memory:**
+    - 20 swaps between two large systems grow no more than stock does per scene change (M1: 18 MB per round trip, with
+      or without the mod);
+    - textures take about 5.3 MiB per solid body at 2k.
+  - **Terrain:** `PGTerrainMod` ≤ 2 µs per vertex, about 0.45 ms per quad.
+- Results go in `docs/p3-results.md`.
+
+## Owner input
+I chose defaults so work can start. Each one is a constant or a table, easy to change later:
+- **Taste:** palettes and relief per kind, crater density, sky colours. Reviewed from step 5 screenshots.
+- **Texture size:** 2k for solid bodies (about 80 MiB for a 15-body system). A setting could offer 1k or 4k.
+- **Pool size:** 40 (99.3 % of F/G/K systems). 46 slots would fit 99.94 % at about 6 more clones.
+- **Biome names:** plain and the same in every system.
+
+## Not in P3
+- Travel between systems, parked vessels per system and save keying (P4).
+- Scatter, lava glow, rings, new gas-giant bands, shader bundles (P5).
+- Science and progress keyed per system, contracts in foreign systems (P4 owner decisions).
+- Binary-star flux, M2's star-light taste values.
