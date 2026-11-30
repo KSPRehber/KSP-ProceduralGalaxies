@@ -91,7 +91,7 @@ namespace ProceduralGalaxies.Swap
             {
                 GUI.enabled = tx == null || !tx.Busy;
                 if (GUILayout.Button(sc.CurrentSystem == null ? "Materialize test system A" : "Materialize another test system"))
-                    Guard(() => MaterializeTest(sc));
+                    Guard(() => status = MaterializeTest(sc));
                 if (GUILayout.Button("Park vessels at pool slots"))
                     Guard(() => status = "Parked " + VesselParking.ParkPoolVessels(sc));
                 GUI.enabled = sc.CurrentSystem != null && (tx == null || !tx.Busy);
@@ -125,20 +125,17 @@ namespace ProceduralGalaxies.Swap
             }
         }
 
-        private void MaterializeTest(GalaxyScenario sc)
+        /// <summary>Shared with the dev agent-bridge routes (Dev/AgentBridgeHost.cs). Returns the status line.</summary>
+        internal static string MaterializeTest(GalaxyScenario sc)
         {
             // Only safe with no vessel around the pool; park them first so they are not dragged onto the new bodies.
             int parked = VesselParking.ParkPoolVessels(sc);
             MaterializeSpec spec = TestSystems.Find(sc.Seed, sc.DensityPerMille, sc.CurrentSystem);
-            if (spec == null)
-            {
-                status = "No test system found";
-                return;
-            }
+            if (spec == null) return "No test system found";
             MaterializedSystem sys = SkinApplier.Build(spec.Source.Star.Id, spec.Bodies, spec.Profile.Name);
             bool ok = sys != null && SkinApplier.Apply(sc, sys, "debug");
             int restored = sc.CurrentSystem != null ? VesselParking.RestoreSystem(sc.CurrentSystem, sc) : 0;
-            status = (ok ? "Materialized " : "Errors materializing ") + spec.Source.DisplayName + "; parked " + parked + ", restored " + restored;
+            return (ok ? "Materialized " : "Errors materializing ") + spec.Source.DisplayName + "; parked " + parked + ", restored " + restored;
         }
 
         /// <summary>
@@ -146,7 +143,7 @@ namespace ProceduralGalaxies.Swap
         /// atmosphere), using the same stock call as the Alt+F12 cheat menu's Set Orbit.
         /// M1-VERIFY: SetShipOrbit behaves as in the cheat menu for a pool body (vessel unpacked safely, no Kraken).
         /// </summary>
-        private static string PutInSlotOrbit(Pool.PoolSlot slot)
+        internal static string PutInSlotOrbit(Pool.PoolSlot slot)
         {
             CelestialBody body = slot.Body;
             double sma = Math.Max(body.Radius * 2, body.Radius + body.atmosphereDepth + 20_000);

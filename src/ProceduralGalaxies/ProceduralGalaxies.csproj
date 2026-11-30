@@ -18,6 +18,15 @@
     <KSPBT_ModPluginFolder>Plugins</KSPBT_ModPluginFolder>
   </PropertyGroup>
 
+  <!-- Dev-only routes for the KSP Agent Bridge (Dev/AgentBridgeHost.cs). Off unless PGAgentBridge=true, which a local
+       ProceduralGalaxies.csproj.user may set; CI and release builds never include them. A target, not a top-level
+       PropertyGroup, because the .user file is imported after this project body is evaluated. -->
+  <Target Name="PGAgentBridgeDefine" BeforeTargets="BeforeBuild" Condition="'$(PGAgentBridge)' == 'true'">
+    <PropertyGroup>
+      <DefineConstants>$(DefineConstants);PG_AGENT_BRIDGE</DefineConstants>
+    </PropertyGroup>
+  </Target>
+
   <ItemGroup>
     <PackageReference Include="KSPBuildTools" Version="1.1.1" />
   </ItemGroup>
