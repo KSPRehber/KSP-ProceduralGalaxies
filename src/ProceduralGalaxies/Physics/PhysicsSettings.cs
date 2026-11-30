@@ -27,6 +27,7 @@ namespace ProceduralGalaxies.PhysicsFixes
         private static bool preciseFloatingOrigin = true;
         private static bool clearStaleInverseRotation = true;
         private static bool eventOrderProbe = true;
+        private static bool starPhysics = true;
 
         /// <summary>FarColliderGuard (research 02 Q6).</summary>
         public static bool DisableFarColliders { get { EnsureLoaded(); return disableFarColliders; } }
@@ -39,6 +40,15 @@ namespace ProceduralGalaxies.PhysicsFixes
 
         /// <summary>"[PG event]" lines in KSP.log (00-SUMMARY §8 M1 step 6).</summary>
         public static bool EventOrderProbe { get { EnsureLoaded(); return eventOrderProbe; } }
+
+        /// <summary>
+        /// M2: the star a vessel's body orbits supplies its light, flux, heating and solar power (Stars/ActiveStar.cs).
+        /// Off gives stock behaviour (Kerbol for everything). <see cref="StarPhysicsOverride"/> lets dev tools switch it
+        /// at runtime for before/after measurements.
+        /// </summary>
+        public static bool StarPhysics { get { EnsureLoaded(); return StarPhysicsOverride ?? starPhysics; } }
+
+        internal static bool? StarPhysicsOverride;
 
         /// <summary>Re-read the PG_PHYSICS node on next access (e.g. after a ModuleManager reload).</summary>
         public static void Invalidate() => loaded = false;
@@ -57,11 +67,12 @@ namespace ProceduralGalaxies.PhysicsFixes
                     node.TryGetValue("preciseFloatingOrigin", ref preciseFloatingOrigin);
                     node.TryGetValue("clearStaleInverseRotation", ref clearStaleInverseRotation);
                     node.TryGetValue("eventOrderProbe", ref eventOrderProbe);
+                    node.TryGetValue("starPhysics", ref starPhysics);
                 }
                 Log.Info("Physics settings: disableFarColliders=" + disableFarColliders +
                          ", preciseFloatingOrigin=" + preciseFloatingOrigin +
                          ", clearStaleInverseRotation=" + clearStaleInverseRotation +
-                         ", eventOrderProbe=" + eventOrderProbe);
+                         ", eventOrderProbe=" + eventOrderProbe + ", starPhysics=" + starPhysics);
             }
             catch (Exception e)
             {

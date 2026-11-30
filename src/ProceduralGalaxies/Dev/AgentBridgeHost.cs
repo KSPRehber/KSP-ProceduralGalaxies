@@ -35,6 +35,7 @@ namespace ProceduralGalaxies.Dev
                 case "POST /land-on-planet-slot": return LandOnPlanetSlot(body);
                 case "POST /swap": return StartSwap(body);
                 case "POST /gc": return CollectGarbage();
+                case "POST /star-physics": return SetStarPhysics(body);
                 default: return null;
             }
         }
@@ -70,8 +71,70 @@ namespace ProceduralGalaxies.Dev
             foreach (PoolSlot s in PoolRegistry.Slots) slots.Add(Slot(s, sc));
             d["slots"] = slots;
             d["activeVessel"] = HighLogic.LoadedSceneIsFlight ? ActiveVessel() : null;
+            d["star"] = StarStatus();
             d["crewRoster"] = CrewRoster();
             d["memory"] = Memory();
+            return d;
+        }
+
+        /// <summary>M2 readouts: which star lights and heats the scene, and the numbers stock computes from it.</summary>
+        private static Dictionary<string, object> StarStatus()
+        {
+            CelestialBody scene = Stars.ActiveStar.ForScene();
+            var d = new Dictionary<string, object>
+            {
+                { "starPhysics", PhysicsSettings.StarPhysics },
+                { "override", PhysicsSettings.StarPhysicsOverride.HasValue ? (object)PhysicsSettings.StarPhysicsOverride.Value : null },
+                { "sceneStar", scene != null ? scene.bodyName : null },
+                { "sceneStarLuminosityW", Stars.ActiveStar.LuminosityOf(scene) is double l && !double.IsNaN(l) ? (object)l : null },
+                { "sunLightTarget", Sun.Instance != null && Sun.Instance.sun != null ? Sun.Instance.sun.bodyName : null },
+                { "flareTarget", SunFlare.Instance != null && SunFlare.Instance.sun != null ? SunFlare.Instance.sun.bodyName : null },
+                { "sunBody", FlightIntegrator.sunBody != null ? FlightIntegrator.sunBody.bodyName : null },
+                { "solarLuminosity", PhysicsGlobals.Instance != null ? (object)PhysicsGlobals.SolarLuminosity : null },
+                { "stockLuminosity", double.IsNaN(Stars.ActiveStar.StockLuminosity) ? null : (object)Stars.ActiveStar.StockLuminosity },
+                { "solarLuminosityAtHome", PhysicsGlobals.Instance != null ? (object)PhysicsGlobals.SolarLuminosityAtHome : null },
+            };
+            Vessel v = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
+            if (v != null)
+            {
+                d["vesselStar"] = Stars.ActiveStar.ForVessel(v)?.bodyName;
+                d["solarFlux"] = v.solarFlux;
+                d["directSunlight"] = v.directSunlight;
+                d["distanceToSun"] = v.distanceToSun;
+                d["externalTemperature"] = v.externalTemperature;
+                var panels = new List<object>();
+                double ecPerSecond = 0;
+                foreach (Part p in v.parts)
+                    foreach (PartModule m in p.Modules)
+                        if (m is ModuleDeployableSolarPanel sp)
+                        {
+                            ecPerSecond += sp.flowRate;
+                            panels.Add(new Dictionary<string, object>
+                            {
+                                { "part", p.partInfo?.name },
+                                { "state", sp.deployState.ToString() },
+                                { "trackingBody", sp.trackingBody != null ? sp.trackingBody.bodyName : null },
+                                { "flowRate", sp.flowRate },
+                                { "sunAOA", sp.sunAOA },
+                                { "chargeRate", sp.chargeRate },
+                            });
+                        }
+                d["panels"] = panels;
+                d["panelEcPerSecond"] = ecPerSecond;
+            }
+            return d;
+        }
+
+        private static object SetStarPhysics(IDictionary<string, object> body)
+        {
+            string on = Str(body, "on");
+            if (on == "true") PhysicsSettings.StarPhysicsOverride = true;
+            else if (on == "false") PhysicsSettings.StarPhysicsOverride = false;
+            else if (on == null || on == "" || on == "null") PhysicsSettings.StarPhysicsOverride = null;
+            else return Refuse("on must be true, false or null (use the setting from the config).");
+            Stars.ActiveStar.ApplyScene("dev route");
+            var d = Ok("starPhysics " + PhysicsSettings.StarPhysics);
+            d["star"] = StarStatus();
             return d;
         }
 

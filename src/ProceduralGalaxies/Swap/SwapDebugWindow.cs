@@ -2,6 +2,7 @@ using System;
 using System.Text;
 using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Persistence;
+using ProceduralGalaxies.PhysicsFixes;
 using ProceduralGalaxies.Pool;
 using UnityEngine;
 
@@ -100,6 +101,20 @@ namespace ProceduralGalaxies.Swap
                 if (GUILayout.Button("Restore parked vessels of current system"))
                     Guard(() => status = "Restored " + VesselParking.RestoreSystem(sc.CurrentSystem, sc));
                 GUI.enabled = true;
+            }
+
+            if (HighLogic.LoadedSceneIsFlight)
+            {
+                CelestialBody star = Stars.ActiveStar.ForScene();
+                GUILayout.Label("Star physics " + (PhysicsSettings.StarPhysics ? "on" : "off") + " | scene star " + star?.bodyName +
+                                " | sunBody " + FlightIntegrator.sunBody?.bodyName + " | flux " +
+                                (FlightGlobals.ActiveVessel != null ? FlightGlobals.ActiveVessel.solarFlux.ToString("G4") : "-") + " W/m2");
+                if (GUILayout.Button(PhysicsSettings.StarPhysics ? "Turn star physics off (light and heat from Kerbol)" : "Turn star physics on"))
+                    Guard(() =>
+                    {
+                        PhysicsSettings.StarPhysicsOverride = !PhysicsSettings.StarPhysics;
+                        Stars.ActiveStar.ApplyScene("debug window");
+                    });
             }
 
             if (GUILayout.Button(showSlotMap ? "Hide slot map" : "Show slot map")) showSlotMap = !showSlotMap;
