@@ -160,8 +160,10 @@ namespace ProceduralGalaxies.Core.Ksp
         /// <summary>KSP-scale luminosity (real L × orbitScale², so flux at scaled distances equals real flux at real distances).</summary>
         public double LuminosityW { get; }
         /// <summary>
-        /// Value for <c>PhysicsGlobals.SolarLuminosityAtHome</c>: flux in W/m² at the fixed reference distance
-        /// <see cref="KspMapper.ReferenceDistanceM"/> (Kerbin's orbit). Never below 1e-13 (research 06).
+        /// Flux in W/m² at the fixed reference distance <see cref="KspMapper.ReferenceDistanceM"/> (Kerbin's orbit), for
+        /// display. Never below 1e-13. Not for <c>PhysicsGlobals.SolarLuminosityAtHome</c>: stock solar panels divide by
+        /// that, so a per-star value would cancel luminosity out (research 12, 13). The game uses
+        /// <see cref="LuminosityW"/> as <c>PhysicsGlobals.solarLuminosity</c> instead (docs/m2-plan.md §3).
         /// </summary>
         public double FluxAtReferenceWm2 { get; }
         public StarKind Kind { get; }
