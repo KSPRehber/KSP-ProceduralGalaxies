@@ -1,0 +1,49 @@
+using System;
+using System.IO;
+
+namespace ProceduralGalaxies.GoldenCheck
+{
+    public static class Program
+    {
+        public static int Main(string[] args)
+        {
+            if (args.Length < 1)
+            {
+                Console.Error.WriteLine("usage: GoldenCheck <golden file> [-write]");
+                return 2;
+            }
+
+            string path = args[0];
+            string actual = Golden.Render();
+            Console.WriteLine("runtime: " + RuntimeName());
+
+            if (args.Length > 1 && args[1] == "-write")
+            {
+                File.WriteAllText(path, actual);
+                Console.WriteLine("wrote " + path);
+                return 0;
+            }
+
+            string expected = File.ReadAllText(path).Replace("\r\n", "\n");
+            if (expected == actual)
+            {
+                Console.WriteLine("golden OK");
+                return 0;
+            }
+
+            Console.Error.WriteLine("GOLDEN MISMATCH: generation differs from " + path);
+            string[] e = expected.Split('\n');
+            string[] a = actual.Split('\n');
+            for (int i = 0; i < Math.Max(e.Length, a.Length); i++)
+            {
+                string el = i < e.Length ? e[i] : "<missing>";
+                string al = i < a.Length ? a[i] : "<missing>";
+                if (el != al) Console.Error.WriteLine("  expected: " + el + "\n  actual:   " + al);
+            }
+            return 1;
+        }
+
+        private static string RuntimeName() =>
+            Type.GetType("Mono.Runtime") != null ? "Mono " + Environment.Version : ".NET " + Environment.Version;
+    }
+}

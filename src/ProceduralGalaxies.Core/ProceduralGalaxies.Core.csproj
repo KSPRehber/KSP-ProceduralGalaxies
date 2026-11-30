@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Pure C# galaxy model and generator. No Unity or KSP references, so it builds and
+    tests anywhere. net48 is the build KSP loads; net8.0 exists for fast unit tests.
+    KSP's Mono BCL is small (mscorlib, System, System.Core, System.Xml only):
+    do not use System.Numerics, System.Memory, System.Runtime.Serialization, etc.
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net48;net8.0</TargetFrameworks>
+    <RootNamespace>ProceduralGalaxies.Core</RootNamespace>
+    <AssemblyName>ProceduralGalaxies.Core</AssemblyName>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ProceduralGalaxies.Core.Tests" />
+  </ItemGroup>
+</Project>

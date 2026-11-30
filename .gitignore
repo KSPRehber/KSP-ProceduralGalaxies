@@ -1,8 +1,12 @@
 bin/
 obj/
-*.user
 .vs/
 .idea/
+*.user
 *.suo
-GameData/**/Plugins/*.dll
 *.pdb
+# Built plugin DLLs; KSPBuildTools copies them into GameData on build.
+GameData/**/Plugins/*.dll
+# Local developer settings, holds KSPBT_GameRoot (your KSP install path).
+*.csproj.user
+TestResults/

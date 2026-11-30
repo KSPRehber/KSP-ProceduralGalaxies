@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Pure C# core: unit tests plus the determinism (golden) check on every runtime that matters.
+  core:
+    name: Core tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.x
+
+      - name: Unit tests (.NET 8)
+        run: dotnet test tests/ProceduralGalaxies.Core.Tests -c Release
+
+      - name: Build golden check (net48)
+        run: dotnet build tools/ProceduralGalaxies.GoldenCheck -c Release -f net48
+
+      - name: Install Mono
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends mono-runtime libmono-system-core4.0-cil
+
+      # KSP runs on Mono; generation must match .NET 8 bit for bit.
+      - name: Golden check (Mono, net48)
+        if: runner.os == 'Linux'
+        run: mono tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe tests/golden/sectors.txt
+
+      - name: Golden check (.NET Framework, net48)
+        if: runner.os == 'Windows'
+        run: tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe tests/golden/sectors.txt
+
+  # KSP plugin: compiled against the stripped KSP 1.12.5 assemblies (KSPLibs) by KSPBuildTools.
+  plugin:
+    name: Plugin build
+    uses: KSPModdingLibs/KSPBuildTools/.github/workflows/build.yml@1.1.1
+    with:
+      solution-file-path: ProceduralGalaxies.sln
+      use-ckan: true

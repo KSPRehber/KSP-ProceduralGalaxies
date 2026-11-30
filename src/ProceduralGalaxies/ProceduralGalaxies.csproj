@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The KSP plugin. Built with KSPBuildTools against KSP 1.12.5's own assemblies.
+    Set KSPBT_GameRoot to your KSP install in ProceduralGalaxies.csproj.user (git-ignored);
+    see README "Building". CI uses the stripped KSPLibs assemblies instead.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>ProceduralGalaxies</RootNamespace>
+    <AssemblyName>ProceduralGalaxies</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <!-- Unity fields assigned by serialization; KSP API lacks nullable annotations. -->
+    <NoWarn>$(NoWarn);CS0649;CS1591</NoWarn>
+    <Nullable>disable</Nullable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <KSPBT_ModRoot>$(MSBuildThisFileDirectory)../../GameData/ProceduralGalaxies</KSPBT_ModRoot>
+    <KSPBT_ModPluginFolder>Plugins</KSPBT_ModPluginFolder>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="KSPBuildTools" Version="1.1.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../ProceduralGalaxies.Core/ProceduralGalaxies.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ModReference Include="0Harmony">
+      <DLLPath>GameData/000_Harmony/0Harmony.dll</DLLPath>
+      <CKANIdentifier>Harmony2</CKANIdentifier>
+    </ModReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <KSPVersionFile Include=".">
+      <Destination>$(KSPBT_ModRoot)/ProceduralGalaxies.version</Destination>
+      <URL>https://raw.githubusercontent.com/KSPRehber/KSP-ProceduralGalaxies/main/GameData/ProceduralGalaxies/ProceduralGalaxies.version</URL>
+      <Download>https://github.com/KSPRehber/KSP-ProceduralGalaxies/releases</Download>
+      <KSP_Version>1.12.5</KSP_Version>
+      <KSP_Version_Min>1.12.5</KSP_Version_Min>
+      <KSP_Version_Max>1.12.5</KSP_Version_Max>
+    </KSPVersionFile>
+  </ItemGroup>
+</Project>
