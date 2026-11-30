@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using HarmonyLib;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Pool;
 using UnityEngine;
@@ -51,6 +52,18 @@ namespace ProceduralGalaxies.Persistence
         }
         private static bool registered;
 
+        /// <summary>The stamp each vessel was built with (from the ProtoVessel constructor's node), by vessel pid.</summary>
+        private static readonly Dictionary<Guid, LoadedStamp> loadedStamps = new Dictionary<Guid, LoadedStamp>();
+
+        private struct LoadedStamp
+        {
+            public string Body;
+            public int Slot;
+        }
+
+        /// <summary>The Game whose Save is running (set by <see cref="VbidStamping_GameSave"/>), or null outside Game.Save.</summary>
+        internal static Game SavingGame;
+
         public static void Register()
         {
             if (registered) return;
@@ -89,7 +102,8 @@ namespace ProceduralGalaxies.Persistence
                     return;
                 }
                 int refIndex = data.from?.orbitSnapShot != null ? data.from.orbitSnapShot.ReferenceBodyIndex : ReadRef(orbit);
-                Stamp(orbit, refIndex, label);
+                Guid pid = data.from != null ? data.from.vesselID : ReadPid(data.to);
+                Stamp(orbit, refIndex, label, pid, PoolShowsSavingGame());
             }
             catch (Exception e)
             {
@@ -97,8 +111,26 @@ namespace ProceduralGalaxies.Persistence
             }
         }
 
+        /// <summary>
+        /// True when the pool's live skin belongs to the game being saved. Outside Game.Save (vessel parking, other mods
+        /// backing up a live vessel) the caller is in-scene code, so the live scenario's pool counts.
+        /// </summary>
+        private static bool PoolShowsSavingGame()
+        {
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (sc == null) return false;
+            return SavingGame == null || ReferenceEquals(sc.LoadedFor, SavingGame);
+        }
+
         /// <summary>Writes PG_BODY/PG_SLOT for the body at <paramref name="refIndex"/>. Returns the stamped identity, or null.</summary>
-        public static string Stamp(ConfigNode orbit, int refIndex, string label)
+        public static string Stamp(ConfigNode orbit, int refIndex, string label) => Stamp(orbit, refIndex, label, Guid.Empty, true);
+
+        /// <summary>
+        /// As <see cref="Stamp(ConfigNode, int, string)"/>. When <paramref name="poolIsThisGame"/> is false (the pool shows
+        /// another save's system, or nothing yet), or the slot is hidden, a pool vessel keeps the stamp it was loaded with,
+        /// if that stamp names the same slot: the live pool says nothing about this vessel's body then.
+        /// </summary>
+        internal static string Stamp(ConfigNode orbit, int refIndex, string label, Guid pid, bool poolIsThisGame)
         {
             CelestialBody body = BodyAt(refIndex);
             if (body == null)
@@ -118,6 +150,24 @@ namespace ProceduralGalaxies.Persistence
             }
 
             orbit.SetValue(KeySlot, slot.Definition.Slot.ToString(CultureInfo.InvariantCulture), true);
+            if (!poolIsThisGame || slot.CurrentId == null)
+            {
+                if (pid != Guid.Empty && loadedStamps.TryGetValue(pid, out LoadedStamp kept) && kept.Slot == slot.Definition.Slot &&
+                    kept.Body != null)
+                {
+                    orbit.SetValue(KeyBody, kept.Body, true);
+                    return kept.Body;
+                }
+            }
+            if (!poolIsThisGame)
+            {
+                // Never take the identity from a pool that shows another game: a missing stamp parks the vessel on load,
+                // a wrong one re-homes it onto the wrong body.
+                orbit.RemoveValue(KeyBody);
+                Log.Error("Vessel " + label + " in slot " + slot.Definition.InternalName + " was saved before its game's pool was loaded, " +
+                          "and no stamp was kept from its load. Saved with PG_SLOT only; it will be parked on load.");
+                return null;
+            }
             if (slot.CurrentId == null)
             {
                 // A vessel around a hidden slot should be impossible (slots are parked only after their vessels are).
@@ -141,6 +191,7 @@ namespace ProceduralGalaxies.Persistence
                 if (data.to == null) return;
                 ConfigNode orbit = data.to.GetNode("ORBIT");
                 if (orbit == null) return;
+                RememberLoadedStamp(data.to, orbit);
                 int resolved = Resolve(data.to, orbit, true);
                 if (resolved < 0) return;
 
@@ -262,6 +313,22 @@ namespace ProceduralGalaxies.Persistence
             Log.Info("Pool vessel check: " + ok + " confirmed, " + parked + " parked");
         }
 
+        /// <summary>Keeps the pool stamp a VESSEL node was built with, so saves made before the pool shows this game keep it.</summary>
+        private static void RememberLoadedStamp(ConfigNode vessel, ConfigNode orbit)
+        {
+            Guid pid = ReadPid(vessel);
+            if (pid == Guid.Empty) return;
+            string body = orbit.GetValue(KeyBody);
+            string slotText = orbit.GetValue(KeySlot);
+            if (body == null || slotText == null || body.StartsWith(StockPrefix, StringComparison.Ordinal) ||
+                !int.TryParse(slotText, NumberStyles.None, CultureInfo.InvariantCulture, out int slot))
+            {
+                loadedStamps.Remove(pid);
+                return;
+            }
+            loadedStamps[pid] = new LoadedStamp { Body = body, Slot = slot };
+        }
+
         // ------------------------------------------------------------------ helpers
 
         internal static CelestialBody BodyAt(int index)
@@ -322,5 +389,21 @@ namespace ProceduralGalaxies.Persistence
         }
 
         private void OnDestroy() => VbidStamping.Unregister();
+    }
+
+    /// <summary>
+    /// Records which Game is being saved, so <see cref="VbidStamping"/> knows whether the pool's live skin is that game's.
+    /// Game.Save(ConfigNode) is the one path every save takes (GamePersistence.SaveGame, GameBackup).
+    /// </summary>
+    [HarmonyPatch(typeof(Game), nameof(Game.Save), typeof(ConfigNode))]
+    internal static class VbidStamping_GameSave
+    {
+        private static void Prefix(Game __instance, out Game __state)
+        {
+            __state = VbidStamping.SavingGame;
+            VbidStamping.SavingGame = __instance;
+        }
+
+        private static void Finalizer(Game __state) => VbidStamping.SavingGame = __state;
     }
 }
