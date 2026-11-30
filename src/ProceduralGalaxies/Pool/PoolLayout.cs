@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace ProceduralGalaxies.Pool
@@ -43,11 +44,33 @@ namespace ProceduralGalaxies.Pool
         /// <summary>1 = M1 spike layout: one ProxyStar and one planet.</summary>
         public const int Version = 1;
 
-        /// <summary>Distance of the ProxyStar from Kerbol (research 09 §5; M2 sweeps 1e12–1e14 m).</summary>
-        public const double ProxyDistanceM = 1e13;
+        /// <summary>Default distance of the ProxyStar from Kerbol (research 09 §5).</summary>
+        public const double DefaultProxyDistanceM = 1e13;
 
-        /// <summary>Explicit ProxyStar SOI, ≤ 0.4 × distance (matches Core PoolLimits.Default).</summary>
-        public const double ProxySphereOfInfluenceM = 4e12;
+        /// <summary>
+        /// Distance of the ProxyStar from Kerbol. The environment variable <c>PG_PROXY_DISTANCE</c> (metres) overrides it
+        /// for the M2 distance sweep (1e12–1e14 m); it is read once, before the pool is injected. Saves made with an
+        /// override are only for that test: vessels around the ProxyStar would sit elsewhere with another distance.
+        /// </summary>
+        public static readonly double ProxyDistanceM = ReadProxyDistance();
+
+        /// <summary>Explicit ProxyStar SOI: 4e12 m, and never above 0.4 × the distance (so it cannot reach Kerbol).</summary>
+        public static readonly double ProxySphereOfInfluenceM = Math.Min(4e12, 0.4 * ProxyDistanceM);
+
+        private static double ReadProxyDistance()
+        {
+            string text = Environment.GetEnvironmentVariable("PG_PROXY_DISTANCE");
+            if (string.IsNullOrEmpty(text)) return DefaultProxyDistanceM;
+            if (double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double d) &&
+                d >= 1e11 && d <= 1e15)
+            {
+                Log.Warn("Pool: ProxyStar distance overridden to " + d.ToString("G4") + " m by PG_PROXY_DISTANCE (test only; saves made " +
+                         "this way are not compatible with the default " + DefaultProxyDistanceM.ToString("G4") + " m).");
+                return d;
+            }
+            Log.Error("Pool: PG_PROXY_DISTANCE '" + text + "' is not a distance between 1e11 and 1e15 m; using " + DefaultProxyDistanceM.ToString("G4"));
+            return DefaultProxyDistanceM;
+        }
 
         public static readonly IReadOnlyList<SlotDefinition> Slots = new[]
         {
