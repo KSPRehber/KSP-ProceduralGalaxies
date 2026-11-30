@@ -1,3 +1,4 @@
+using System;
 using ProceduralGalaxies.Core.Model;
 using Xunit;
 
@@ -82,5 +83,32 @@ namespace ProceduralGalaxies.Core.Tests
         [InlineData("")]
         [InlineData("   ")]
         public void Blank_MeansRandom(string? text) => Assert.False(GalaxySeed.TryParse(text, out _));
+    }
+}
+
+namespace ProceduralGalaxies.Core.Tests
+{
+    public class GalaxyPositionTests
+    {
+        private static readonly ProceduralGalaxies.Core.Generation.GalaxyParameters P = ProceduralGalaxies.Core.Generation.GalaxyParameters.Default;
+
+        [Fact]
+        public void Distance_IsExactAcrossSectorBoundaries()
+        {
+            var a = new GalaxyPosition(new SectorCoord(420, 0, 0), 63.9, 10, 10);
+            var b = new GalaxyPosition(new SectorCoord(421, 0, 0), 0.1, 10, 10);
+            Assert.Equal(0.2, a.DistanceLy(b, P), 12);
+        }
+
+        [Fact]
+        public void Offset_RenormalisesIntoSectors()
+        {
+            var a = new GalaxyPosition(new SectorCoord(0, 0, 0), 10, 10, 10);
+            var b = a.Offset(-20, 70, 0, P);
+            Assert.Equal(new SectorCoord(-1, 1, 0), b.Sector);
+            Assert.Equal(54, b.LocalXLy, 9);
+            Assert.Equal(16, b.LocalYLy, 9);
+            Assert.Equal(Math.Sqrt(20 * 20 + 70 * 70), a.DistanceLy(b, P), 9);
+        }
     }
 }
