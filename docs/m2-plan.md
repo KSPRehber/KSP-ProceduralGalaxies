@@ -1,5 +1,7 @@
 # M2 plan: ProxyStar light, heat and solar power
 
+> **Status (2026-11-30): done.** Results in `docs/m2-results.md`. The ProxyStar distance stays 1e13 m.
+
 M2 (00-SUMMARY §8): in a foreign system the ProxyStar is the light and heat source, and Kerbol gives none.
 
 **Exit:** a vessel in the ProxyStar system gets correct electric charge (EC) and heating, with no light from Kerbol.

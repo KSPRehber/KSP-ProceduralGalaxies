@@ -54,7 +54,8 @@ The repo is private, so git asks you to sign in. GitHub Desktop or the GitHub CL
 | M1 pool test | Injection, re-skin, save stamping, parking, swap, physics fixes, debug window; reviewed, 7 bugs fixed | Run `docs/m1-test-plan.md`; check 54 `M1-VERIFY` notes |
 | Parked crew | Fixed locally: away crew stay Assigned (`Persistence/AwayCrew.cs`), verified in game (`docs/m1-results.md`) | — |
 | UI | Boundless Missions framework, toolbar, navigator, Galaxy/Favorites/Settings panels, seed setup | Check 9 `UI-VERIFY` notes in game |
-| Not started | — | System and Travel tabs, star lighting (M2), map renderer, travel flow |
+| Star lighting (M2) | Done locally: active star for light, flux, heat and panels; home guards; ProxyStar distance 1e13 m chosen from a sweep (`docs/m2-results.md`) | Taste values for star brightness and colour |
+| Not started | — | System and Travel tabs, map renderer, travel flow |
 
 Every guess about stock KSP behaviour is marked in the code. To list them:
 ```bash
