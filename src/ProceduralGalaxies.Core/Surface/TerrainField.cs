@@ -1,0 +1,298 @@
+using System;
+using System.Collections.Generic;
+using ProceduralGalaxies.Core.Determinism;
+using ProceduralGalaxies.Core.Noise;
+using ProceduralGalaxies.Core.Systems;
+
+namespace ProceduralGalaxies.Core.Surface
+{
+    /// <summary>One point of a surface: height, vertex colour (alpha = the shader's height band) and biome.</summary>
+    public struct SurfaceSample
+    {
+        /// <summary>Metres above the body radius.</summary>
+        public double Height;
+        public float R, G, B;
+        /// <summary>Normalised height band for the terrain shader: 0 = low detail band, 1 = high band.</summary>
+        public float A;
+        /// <summary>Index into <see cref="TerrainField.Biomes"/>.</summary>
+        public int Biome;
+    }
+
+    /// <summary>The biome categories a surface can have. Display names depend on the body kind.</summary>
+    public enum BiomeCategory
+    {
+        Water,
+        Shores,
+        Poles,
+        Craters,
+        Mountains,
+        Lowlands,
+        Midlands,
+        Highlands,
+    }
+
+    /// <summary>
+    /// A body's surface as one pure function of direction. Every consumer uses it: PQS quads, <c>GetSurfaceHeight</c>
+    /// (physics and landed placement), the scaled mesh, scaled textures, the biome map and the tests.
+    /// <para>Directions are unit vectors in the body's local frame, +y north, as PQS and the scaled mesh use them
+    /// (research 15 §10): stock latitude = asin(y), longitude = atan2(z, x).</para>
+    /// <para>Immutable and thread-safe; no allocation per call; only <c>+ − ×</c>, floor and sqrt. Heights stay inside
+    /// [<see cref="SurfaceSpec.MinHeightM"/>, <see cref="SurfaceSpec.MaxHeightM"/>].</para>
+    /// </summary>
+    public sealed class TerrainField
+    {
+        private const double Lacunarity = 2.0;
+        private const double MountainGain = 0.5;
+        private const double ColorNoiseFrequency = 18;
+        /// <summary>Range of crater radii in cells: 0.37 × (1 + RimWidth) stays within half a cell.</summary>
+        internal const double CraterMinRadiusCells = 0.08, CraterMaxRadiusCells = 0.37;
+        /// <summary>Only craters of the two largest scales count as the "Craters" biome.</summary>
+        private const int BiomeCraterScales = 2;
+
+        private readonly SurfaceSpec _s;
+        private readonly GradientNoise3 _continents, _mountains, _color;
+        private readonly CraterField[] _craters;
+        private readonly double _radius;
+        private readonly double _bandScale;
+        private readonly double _shoreM;
+        private readonly bool _clamp;
+        private readonly int[] _biomeOf = new int[8];
+        private readonly string[] _biomes;
+
+        public TerrainField(SurfaceSpec spec)
+        {
+            _s = spec ?? throw new ArgumentNullException(nameof(spec));
+            _radius = spec.RadiusM;
+            _continents = new GradientNoise3(AddressHash.Combine(spec.Seed, 1));
+            _mountains = new GradientNoise3(AddressHash.Combine(spec.Seed, 2));
+            _color = new GradientNoise3(AddressHash.Combine(spec.Seed, 3));
+            int scales = spec.HasCraters ? spec.CraterScales : 0;
+            _craters = new CraterField[scales];
+            double f = spec.CraterFrequency;
+            for (int i = 0; i < scales; i++)
+            {
+                _craters[i] = new CraterField(AddressHash.Combine(spec.Seed, 10 + (ulong)i), f, CraterPresenceAt(spec.CraterPresence, i),
+                    CraterMinRadiusCells, CraterMaxRadiusCells, CraterDepthRatioAt(i) * spec.CraterDepthScale);
+                f *= 3;
+            }
+            double band = spec.BandHighM - spec.BandLowM;
+            _bandScale = band > 1 ? 1 / band : 1;
+            _shoreM = Math.Max(15, 0.02 * Math.Max(0, spec.BandHighM));
+            _clamp = spec.MaxHeightM > spec.MinHeightM;
+
+            var names = new List<string>();
+            for (int i = 0; i < _biomeOf.Length; i++)
+            {
+                var c = (BiomeCategory)i;
+                if (!Has(spec, c)) { _biomeOf[i] = -1; continue; }
+                _biomeOf[i] = names.Count;
+                names.Add(BiomeName(spec.Kind, c));
+            }
+            _biomes = names.ToArray();
+        }
+
+        public SurfaceSpec Spec => _s;
+
+        /// <summary>Biome display names, in a fixed order per spec. <see cref="SurfaceSample.Biome"/> indexes this list.</summary>
+        public IReadOnlyList<string> Biomes => _biomes;
+
+        /// <summary>Lowest raw height (before the sea-level offset) any direction can give, in metres.</summary>
+        public double RawMinM
+        {
+            get
+            {
+                double m = -_s.ContinentAmplitudeM;
+                foreach (CraterField c in _craters) m -= CraterField.FloorDepth * c.MaxDepth * _radius;
+                return m;
+            }
+        }
+
+        /// <summary>Highest raw height (before the sea-level offset) any direction can give, in metres.</summary>
+        public double RawMaxM
+        {
+            get
+            {
+                double m = _s.ContinentAmplitudeM + (_s.HasMountains ? _s.MountainAmplitudeM : 0);
+                foreach (CraterField c in _craters) m += CraterField.RimHeight * c.MaxDepth * _radius;
+                return m;
+            }
+        }
+
+        /// <summary>Height in metres above the body radius at unit direction (x, y, z).</summary>
+        public double Height(double x, double y, double z) => Bound(Raw(x, y, z, out _, out _, out _, out _) + _s.SeaLevelOffsetM);
+
+        /// <summary>Height, colour, height band and biome at unit direction (x, y, z).</summary>
+        public SurfaceSample Sample(double x, double y, double z)
+        {
+            double h = Bound(Raw(x, y, z, out double c, out double ridge, out double bowl, out double bigBowl) + _s.SeaLevelOffsetM);
+            double band = (h - _s.BandLowM) * _bandScale;
+            if (band < 0) band = 0;
+            else if (band > 1) band = 1;
+            double v = _color.Sample(x * ColorNoiseFrequency, y * ColorNoiseFrequency, z * ColorNoiseFrequency);
+            double lat = y < 0 ? -y : y;
+
+            SurfaceColor col = band < 0.5
+                ? SurfaceColor.Lerp(_s.LowColor, _s.MidColor, band * 2)
+                : SurfaceColor.Lerp(_s.MidColor, _s.HighColor, (band - 0.5) * 2);
+            col = Accent(col, band, v, c, h);
+            if (bowl > 0) col = col.Scaled(1 - 0.12 * bowl);
+            col = col.Scaled(1 + 0.07 * v);
+
+            bool polar = false;
+            if (_s.HasPolarCaps && !(_s.HasOcean && h < 0))
+            {
+                double p = (lat + 0.035 * v - _s.PolarCapStart) * 20;
+                if (p > 0)
+                {
+                    if (p > 1) p = 1;
+                    col = SurfaceColor.Lerp(col, _s.PolarColor, p * p * (3 - 2 * p));
+                    polar = p > 0.5;
+                }
+            }
+            if (_s.HasOcean && h < 0)
+            {
+                double depth = -h * _bandScale * 2;
+                if (depth > 1) depth = 1;
+                col = SurfaceColor.Lerp(col, _s.SeabedColor, 0.5 + 0.5 * depth);
+            }
+
+            BiomeCategory cat;
+            if (_s.HasOcean && h < 0) cat = BiomeCategory.Water;
+            else if (_s.HasOcean && h < _shoreM) cat = BiomeCategory.Shores;
+            else if (polar) cat = BiomeCategory.Poles;
+            else if (_s.HasCraters && bigBowl > 0.35) cat = BiomeCategory.Craters;
+            else if (_s.HasMountains && ridge > 0.45) cat = BiomeCategory.Mountains;
+            else if (band < 0.33) cat = BiomeCategory.Lowlands;
+            else if (band < 0.66) cat = BiomeCategory.Midlands;
+            else cat = BiomeCategory.Highlands;
+
+            return new SurfaceSample
+            {
+                Height = h,
+                R = (float)col.R,
+                G = (float)col.G,
+                B = (float)col.B,
+                A = (float)band,
+                Biome = _biomeOf[(int)cat],
+            };
+        }
+
+        /// <summary>
+        /// Raw height (before the sea-level offset), plus what colour and biomes reuse: the large-scale value
+        /// <paramref name="c"/>, the ridge strength, and how deep inside a crater the point is (any scale, and the
+        /// largest scales only).
+        /// </summary>
+        private double Raw(double x, double y, double z, out double c, out double ridge, out double bowl, out double bigBowl)
+        {
+            double cf = _s.ContinentFrequency;
+            c = _continents.Fbm(x * cf, y * cf, z * cf, _s.ContinentOctaves, Lacunarity, _s.ContinentGain);
+            double h = c * _s.ContinentAmplitudeM;
+            ridge = 0;
+            if (_s.HasMountains)
+            {
+                double m = (c - _s.MountainThreshold) * 4;
+                if (m > 0)
+                {
+                    if (m > 1) m = 1;
+                    m = m * m * (3 - 2 * m);
+                    double mf = _s.MountainFrequency;
+                    ridge = m * _mountains.Ridged(x * mf, y * mf, z * mf, _s.MountainOctaves, Lacunarity, MountainGain);
+                    h += ridge * _s.MountainAmplitudeM;
+                }
+            }
+            bowl = 0;
+            bigBowl = 0;
+            for (int i = 0; i < _craters.Length; i++)
+            {
+                h += _craters[i].Evaluate(x, y, z, out double b) * _radius;
+                if (b > bowl) bowl = b;
+                if (i < BiomeCraterScales && b > bigBowl) bigBowl = b;
+            }
+            return h;
+        }
+
+        private SurfaceColor Accent(SurfaceColor col, double band, double v, double c, double h)
+        {
+            double a = _s.AccentAmount;
+            if (a <= 0) return col;
+            double t;
+            switch (_s.Kind)
+            {
+                case BodyKind.Lava:
+                    // Dark flows across the lower plains, following the colour noise.
+                    t = (v - (1 - 2 * a)) * 4 * (1 - band);
+                    break;
+                case BodyKind.Ocean:
+                    // Vegetation (or a darker land tint) on low and middle ground above the shore.
+                    if (h <= _shoreM) return col;
+                    t = a * (1 - band * 1.4) * (0.7 + 0.3 * v);
+                    break;
+                case BodyKind.Ice:
+                case BodyKind.IcyMoon:
+                    // Thin lineae where the colour noise crosses zero.
+                    double av = v < 0 ? -v : v;
+                    t = (0.06 * a - av) * 30;
+                    break;
+                default:
+                    // Dark maria in the large-scale lowlands.
+                    t = a * (-c - 0.1) * 3;
+                    break;
+            }
+            if (t <= 0) return col;
+            if (t > 1) t = 1;
+            return SurfaceColor.Lerp(col, _s.AccentColor, t);
+        }
+
+        /// <summary>
+        /// The stored bounds are the sampled range plus a margin (<see cref="SurfaceGenerator"/>); the rare peak or pit
+        /// beyond them is clamped, so the bounds hold exactly. A draft spec (bounds not set yet) is not clamped.
+        /// </summary>
+        private double Bound(double h)
+        {
+            if (!_clamp) return h;
+            if (h > _s.MaxHeightM) return _s.MaxHeightM;
+            if (h < _s.MinHeightM) return _s.MinHeightM;
+            return h;
+        }
+
+        internal static double CraterPresenceAt(double presence, int scale)
+        {
+            double p = presence * (1 + 0.6 * scale);
+            return p > 0.9 ? 0.9 : p;
+        }
+
+        /// <summary>Depth/diameter per scale: large basins are shallow, small craters deep (0.05 → 0.17).</summary>
+        internal static double CraterDepthRatioAt(int scale) => 0.05 + 0.04 * scale;
+
+        private static bool Has(SurfaceSpec s, BiomeCategory c)
+        {
+            switch (c)
+            {
+                case BiomeCategory.Water:
+                case BiomeCategory.Shores: return s.HasOcean;
+                case BiomeCategory.Poles: return s.HasPolarCaps;
+                case BiomeCategory.Craters: return s.HasCraters;
+                case BiomeCategory.Mountains: return s.HasMountains;
+                default: return true;
+            }
+        }
+
+        /// <summary>Plain display names (letters and spaces only: KSP strips spaces into science subject IDs).</summary>
+        internal static string BiomeName(BodyKind kind, BiomeCategory c)
+        {
+            bool icy = kind == BodyKind.Ice || kind == BodyKind.IcyMoon;
+            switch (c)
+            {
+                case BiomeCategory.Water: return "Water";
+                case BiomeCategory.Shores: return "Shores";
+                case BiomeCategory.Poles: return kind == BodyKind.Moon ? "Polar Frost" : "Polar Ice";
+                case BiomeCategory.Craters: return "Craters";
+                case BiomeCategory.Mountains: return icy ? "Ridges" : "Mountains";
+                case BiomeCategory.Lowlands:
+                    return kind == BodyKind.Lava ? "Lava Plains" : icy ? "Ice Plains" : "Lowlands";
+                case BiomeCategory.Midlands: return kind == BodyKind.Lava ? "Basalt Fields" : "Midlands";
+                default: return "Highlands";
+            }
+        }
+    }
+}

@@ -1,0 +1,140 @@
+using System;
+using ProceduralGalaxies.Core.Systems;
+
+namespace ProceduralGalaxies.Core.Surface
+{
+    /// <summary>An sRGB colour with channels in 0–1, as terrain vertex colours use it.</summary>
+    public readonly struct SurfaceColor : IEquatable<SurfaceColor>
+    {
+        public readonly double R, G, B;
+
+        public SurfaceColor(double r, double g, double b)
+        {
+            R = r;
+            G = g;
+            B = b;
+        }
+
+        public SurfaceColor Scaled(double k) => new SurfaceColor(Clamp01(R * k), Clamp01(G * k), Clamp01(B * k));
+
+        public static SurfaceColor Lerp(SurfaceColor a, SurfaceColor b, double t) =>
+            new SurfaceColor(a.R + (b.R - a.R) * t, a.G + (b.G - a.G) * t, a.B + (b.B - a.B) * t);
+
+        public bool Equals(SurfaceColor o) => R.Equals(o.R) && G.Equals(o.G) && B.Equals(o.B);
+        public override bool Equals(object? obj) => obj is SurfaceColor c && Equals(c);
+        public override int GetHashCode() => R.GetHashCode() ^ (G.GetHashCode() * 397) ^ (B.GetHashCode() * 7919);
+        public override string ToString() => "(" + R.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + ", " +
+                                             G.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + ", " +
+                                             B.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + ")";
+
+        private static double Clamp01(double v) => v < 0 ? 0 : (v > 1 ? 1 : v);
+    }
+
+    /// <summary>
+    /// Everything that shapes one solid body's surface: terrain, colours and biome rules. Built by
+    /// <see cref="SurfaceGenerator"/> and stored in the save with the body, so a materialized body keeps its terrain
+    /// inputs (docs/determinism.md rule 7). <see cref="TerrainField"/> is a pure function of this spec.
+    /// Heights are in KSP metres above the body radius (KSP's sea level).
+    /// </summary>
+    public sealed class SurfaceSpec
+    {
+        public SurfaceSpec(int version, BodyKind kind, ulong seed, double radiusM,
+            double continentFrequency, int continentOctaves, double continentGain, double continentAmplitudeM,
+            double mountainFrequency, int mountainOctaves, double mountainAmplitudeM, double mountainThreshold,
+            double craterFrequency, int craterScales, double craterPresence, double craterDepthScale,
+            double seaLevelOffsetM, bool hasOcean, double polarCapStart,
+            SurfaceColor lowColor, SurfaceColor midColor, SurfaceColor highColor, SurfaceColor accentColor, SurfaceColor polarColor,
+            SurfaceColor seabedColor, double accentAmount,
+            double minHeightM, double maxHeightM, double bandLowM, double bandHighM)
+        {
+            Version = version;
+            Kind = kind;
+            Seed = seed;
+            RadiusM = radiusM;
+            ContinentFrequency = continentFrequency;
+            ContinentOctaves = continentOctaves;
+            ContinentGain = continentGain;
+            ContinentAmplitudeM = continentAmplitudeM;
+            MountainFrequency = mountainFrequency;
+            MountainOctaves = mountainOctaves;
+            MountainAmplitudeM = mountainAmplitudeM;
+            MountainThreshold = mountainThreshold;
+            CraterFrequency = craterFrequency;
+            CraterScales = craterScales;
+            CraterPresence = craterPresence;
+            CraterDepthScale = craterDepthScale;
+            SeaLevelOffsetM = seaLevelOffsetM;
+            HasOcean = hasOcean;
+            PolarCapStart = polarCapStart;
+            LowColor = lowColor;
+            MidColor = midColor;
+            HighColor = highColor;
+            AccentColor = accentColor;
+            PolarColor = polarColor;
+            SeabedColor = seabedColor;
+            AccentAmount = accentAmount;
+            MinHeightM = minHeightM;
+            MaxHeightM = maxHeightM;
+            BandLowM = bandLowM;
+            BandHighM = bandHighM;
+        }
+
+        /// <summary>Terrain rules version (<see cref="SurfaceGenerator.Version"/>) the spec was made with.</summary>
+        public int Version { get; }
+        public BodyKind Kind { get; }
+        /// <summary>Seed of every noise and crater field on this body.</summary>
+        public ulong Seed { get; }
+        public double RadiusM { get; }
+
+        /// <summary>Base frequency of the large-scale relief, in cycles per unit length on the unit sphere.</summary>
+        public double ContinentFrequency { get; }
+        public int ContinentOctaves { get; }
+        public double ContinentGain { get; }
+        /// <summary>Height of the large-scale relief at noise ±1, in metres.</summary>
+        public double ContinentAmplitudeM { get; }
+
+        public double MountainFrequency { get; }
+        public int MountainOctaves { get; }
+        /// <summary>Height of a full ridge, in metres. 0 = no mountain ranges.</summary>
+        public double MountainAmplitudeM { get; }
+        /// <summary>Large-scale relief value (−1…1) above which ranges rise.</summary>
+        public double MountainThreshold { get; }
+
+        /// <summary>Cell frequency of the largest crater scale; each further scale is 3× finer. 0 scales = no craters.</summary>
+        public double CraterFrequency { get; }
+        public int CraterScales { get; }
+        /// <summary>Probability that a cell of the largest scale holds a crater; finer scales are denser.</summary>
+        public double CraterPresence { get; }
+        /// <summary>Multiplier on crater depth (1 = the stock depth/diameter ratios).</summary>
+        public double CraterDepthScale { get; }
+
+        /// <summary>Added to every height so the ocean surface (if any) sits at the body radius.</summary>
+        public double SeaLevelOffsetM { get; }
+        public bool HasOcean { get; }
+        /// <summary>|sin latitude| above which the polar cap begins; 1 or more = no cap.</summary>
+        public double PolarCapStart { get; }
+
+        public SurfaceColor LowColor { get; }
+        public SurfaceColor MidColor { get; }
+        public SurfaceColor HighColor { get; }
+        /// <summary>Kind-specific accent: lava flows, vegetation, crater rays, icy lineae.</summary>
+        public SurfaceColor AccentColor { get; }
+        public SurfaceColor PolarColor { get; }
+        public SurfaceColor SeabedColor { get; }
+        /// <summary>How much of the surface shows the accent colour, 0–1.</summary>
+        public double AccentAmount { get; }
+
+        /// <summary>Lower bound of every height (metres): the sampled minimum less a margin; the field clamps to it.</summary>
+        public double MinHeightM { get; }
+        /// <summary>Upper bound of every height (metres): the sampled maximum plus a margin; the field clamps to it.</summary>
+        public double MaxHeightM { get; }
+        /// <summary>Height mapped to vertex alpha 0 (the shader's low detail band); about the 2nd percentile.</summary>
+        public double BandLowM { get; }
+        /// <summary>Height mapped to vertex alpha 1 (the shader's high band); about the 98th percentile.</summary>
+        public double BandHighM { get; }
+
+        public bool HasMountains => MountainAmplitudeM > 0 && MountainOctaves > 0;
+        public bool HasCraters => CraterScales > 0 && CraterPresence > 0 && CraterDepthScale > 0;
+        public bool HasPolarCaps => PolarCapStart < 1;
+    }
+}

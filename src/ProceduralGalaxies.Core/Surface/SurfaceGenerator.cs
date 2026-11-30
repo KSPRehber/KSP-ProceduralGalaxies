@@ -1,0 +1,280 @@
+using System;
+using ProceduralGalaxies.Core.Determinism;
+using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Systems;
+
+namespace ProceduralGalaxies.Core.Surface
+{
+    /// <summary>
+    /// Builds a solid body's <see cref="SurfaceSpec"/> from its generated data and its KSP mapping (radius, gravity,
+    /// atmosphere depth are KSP values, because the terrain is drawn in KSP).
+    /// <para>Determinism: one <see cref="Draw"/> per body from stream 5 on <see cref="SystemGenerator.BodyHash"/>, drawn in
+    /// a fixed order (append, never reorder); noise seeds from stream 6. Only <see cref="DetMath"/>. Terrain changes
+    /// bump <see cref="Version"/>, not <c>GeneratorVersion</c>: the generator version feeds every sector hash, so
+    /// bumping it would regenerate the whole galaxy.</para>
+    /// <para>Values marked "taste" are looks, to be judged in game.</para>
+    /// </summary>
+    public static class SurfaceGenerator
+    {
+        /// <summary>Terrain rules version, stored in every <see cref="SurfaceSpec"/>.</summary>
+        public const int Version = 1;
+
+        private const ulong SurfaceStream = 5;
+        private const ulong NoiseSeedStream = 6;
+
+        /// <summary>Shortest relief wavelength, in metres: about 4× the max-level vertex spacing (~70 m, research 15 §7).</summary>
+        private const double MinFeatureM = 400;
+        /// <summary>Highest terrain may reach this share of the atmosphere depth (the rest is sky above the peaks).</summary>
+        private const double MaxReliefOfAtmosphere = 0.6;
+        private const double CraterFrequency = 2.4;
+        /// <summary>Margin added to each side of the sampled height range, as a share of that range.</summary>
+        private const double BoundMargin = 0.25;
+        /// <summary>Directions sampled to place sea level and the height bands.</summary>
+        internal const int SampleCount = 2048;
+
+        /// <summary>The surface of <paramref name="body"/>, or null for bodies without one (giants).</summary>
+        public static SurfaceSpec? Generate(BodyData body, KspBodySpec ksp)
+        {
+            if (body == null) throw new ArgumentNullException(nameof(body));
+            if (ksp == null) throw new ArgumentNullException(nameof(ksp));
+            if (!body.HasSolidSurface) return null;
+
+            ulong bodyHash = SystemGenerator.BodyHash(body.Id);
+            var d = new Draw(AddressHash.Combine(bodyHash, SurfaceStream));
+            ulong seed = AddressHash.Combine(bodyHash, NoiseSeedStream);
+            BodyKind kind = body.Kind;
+            KindRules k = Rules(kind);
+
+            // Fixed draw order. Append new draws at the end.
+            double reliefRoll = d.LogRange(0.6, 1.6);
+            double continentFrequency = d.Range(1.4, 3.2);
+            double continentGain = d.Range(0.44, 0.58);
+            double mountainRoll = d.Uniform();
+            double mountainThreshold = d.Range(-0.1, 0.35);
+            double craterRoll = d.Uniform();
+            double oceanFraction = d.Range(0.45, 0.8);
+            double toneRoll = d.Uniform();
+            double hueRoll = d.Range(-1, 1);
+            double brightRoll = d.Range(-1, 1);
+            double accentRoll = d.Uniform();
+            double capRoll = d.Range(-1, 1);
+
+            double radius = ksp.RadiusM;
+            double gravity = ksp.GeeAsl * Astro.Units.G0;
+            KspAtmosphereSpec? atm = ksp.Atmosphere;
+            double pressureKPa = atm?.PressureSeaLevelKPa ?? 0;
+
+            // Relief: taller on weaker gravity, capped for tiny bodies and under the atmosphere.
+            double gravityFactor = DetMath.Clamp(DetMath.Pow(Astro.Units.G0 / Math.Max(gravity, 0.01), 0.35), 0.6, 2.2);
+            double relief = DetMath.Clamp(k.ReliefM * gravityFactor * reliefRoll, 300, 0.1 * radius);
+            bool mountains = mountainRoll < k.MountainChance;
+            double mountainAmp = mountains ? relief * k.MountainShare : 0;
+            double continentAmp = relief * (mountains ? 1 - k.MountainShare * 0.5 : 1);
+
+            // Craters: thick air erodes them.
+            double erosion = pressureKPa > 10 ? 0.3 : pressureKPa > 1 ? 0.6 : 1;
+            double craterPresence = k.CraterPresence * (0.6 + 0.8 * craterRoll) * erosion;
+            double craterDepth = k.CraterDepth * (pressureKPa > 10 ? 0.6 : 1);
+            int craterScales = 0;
+            if (craterPresence > 0.01)
+                for (double f = CraterFrequency; craterScales < 4 && TerrainField.CraterMinRadiusCells / f * radius >= MinFeatureM * 0.75; f *= 3)
+                    craterScales++;
+
+            // Band-limit: no octave finer than MinFeatureM (feature size ≈ radius / frequency).
+            double maxFrequency = radius / MinFeatureM;
+            int continentOctaves = Octaves(continentFrequency, maxFrequency, 3, 8);
+            double mountainFrequency = continentFrequency * 4;
+            int mountainOctaves = mountains ? Octaves(mountainFrequency, maxFrequency, 2, 6) : 0;
+
+            bool ocean = kind == BodyKind.Ocean;
+            double capStart = PolarCapStart(kind, body.EquilibriumTempK, atm != null) + 0.05 * capRoll;
+            if (capStart > 0.98) capStart = 1.5;
+
+            Palette pal = Colors(kind, toneRoll, hueRoll, brightRoll, body.Albedo, body.Atmosphere?.HasOxygen == true);
+            double accent = k.AccentMin + (k.AccentMax - k.AccentMin) * accentRoll;
+            if (ocean && body.Atmosphere?.HasOxygen != true) accent *= 0.4;
+
+            // Fit the relief under the atmosphere, judged on the bounds the spec will carry (sampled range plus margins).
+            var draft = Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
+                mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, 0, ocean, capStart, pal, accent,
+                0, 0, 0, 1);
+            var field = new TerrainField(draft);
+            double[] heights = SampleHeights(field);
+            Array.Sort(heights);
+            double span = (heights[heights.Length - 1] - heights[0]) * (1 + 2 * BoundMargin);
+            if (atm != null && span > MaxReliefOfAtmosphere * atm.DepthM)
+            {
+                double s = MaxReliefOfAtmosphere * atm.DepthM / span;
+                continentAmp *= s;
+                mountainAmp *= s;
+                craterDepth *= s;
+                draft = Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
+                    mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, 0, ocean, capStart, pal, accent,
+                    0, 0, 0, 1);
+                field = new TerrainField(draft);
+                heights = SampleHeights(field);
+                Array.Sort(heights);
+            }
+
+            // Sea level, bounds and height bands from the sampled heights.
+            double lo = heights[0], hi = heights[heights.Length - 1], margin = (hi - lo) * BoundMargin;
+            double offset = -Quantile(heights, ocean ? oceanFraction : 0.02);
+            double min = Math.Max(field.RawMinM, lo - margin) + offset;
+            double max = Math.Min(field.RawMaxM, hi + margin) + offset;
+            double bandLow = ocean ? 0 : Quantile(heights, 0.02) + offset;
+            double bandHigh = Quantile(heights, 0.98) + offset;
+            if (bandHigh < bandLow + 10) bandHigh = bandLow + 10;
+
+            return Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
+                mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, offset, ocean, capStart, pal, accent,
+                min, max, bandLow, bandHigh);
+        }
+
+        /// <summary>Fibonacci-sphere directions: <see cref="SampleCount"/> near-even points, the same on every runtime.</summary>
+        internal static double[] SampleHeights(TerrainField field)
+        {
+            var h = new double[SampleCount];
+            for (int i = 0; i < SampleCount; i++)
+            {
+                FibonacciDirection(i, SampleCount, out double x, out double y, out double z);
+                h[i] = field.Height(x, y, z);
+            }
+            return h;
+        }
+
+        internal static void FibonacciDirection(int i, int n, out double x, out double y, out double z)
+        {
+            const double goldenAngle = 2.39996322972865332; // π (3 − √5)
+            y = 1 - 2 * (i + 0.5) / n;
+            double r = DetMath.Sqrt(1 - y * y);
+            double phi = goldenAngle * i;
+            x = r * DetMath.Cos(phi);
+            z = r * DetMath.Sin(phi);
+        }
+
+        private static double Quantile(double[] sorted, double q)
+        {
+            int i = (int)(q * (sorted.Length - 1));
+            if (i < 0) i = 0;
+            if (i > sorted.Length - 1) i = sorted.Length - 1;
+            return sorted[i];
+        }
+
+        private static int Octaves(double baseFrequency, double maxFrequency, int min, int max)
+        {
+            int n = 1;
+            for (double f = baseFrequency * 2; f <= maxFrequency && n < max; f *= 2) n++;
+            return n < min ? min : n;
+        }
+
+        private static SurfaceSpec Build(ulong seed, BodyKind kind, double radius, double cf, int co, double cg, double ca, double mf, int mo,
+            double ma, double mt, int cs, double cp, double cd, double offset, bool ocean, double capStart, Palette p, double accent,
+            double min, double max, double bandLow, double bandHigh) =>
+            new SurfaceSpec(Version, kind, seed, radius, cf, co, cg, ca, mf, mo, ma, mt, CraterFrequency, cs, cp, cd, offset, ocean, capStart,
+                p.Low, p.Mid, p.High, p.Accent, p.Polar, p.Seabed, accent, min, max, bandLow, bandHigh);
+
+        /// <summary>|sin latitude| where ice caps start, from the equilibrium temperature; above 1 = none. Taste.</summary>
+        private static double PolarCapStart(BodyKind kind, double tempK, bool hasAtmosphere)
+        {
+            switch (kind)
+            {
+                case BodyKind.Ice:
+                case BodyKind.IcyMoon:
+                case BodyKind.Lava:
+                    return 1.5; // already icy, or far too hot
+                case BodyKind.Moon:
+                    return tempK < 150 ? 0.88 : 1.5;
+                default:
+                    if (tempK < 180) return 0.55;
+                    if (tempK < 230) return 0.75;
+                    if (tempK < 275 || (hasAtmosphere && tempK < 290)) return 0.88;
+                    return 1.5;
+            }
+        }
+
+        private struct KindRules
+        {
+            public double ReliefM, MountainChance, MountainShare, CraterPresence, CraterDepth, AccentMin, AccentMax;
+        }
+
+        /// <summary>Per-kind relief, ranges and craters (taste; stock bodies span about 6–11 km peak to trough).</summary>
+        private static KindRules Rules(BodyKind kind)
+        {
+            switch (kind)
+            {
+                case BodyKind.Lava: return new KindRules { ReliefM = 2200, MountainChance = 0.25, MountainShare = 0.4, CraterPresence = 0.25, CraterDepth = 0.6, AccentMin = 0.25, AccentMax = 0.5 };
+                case BodyKind.Ice: return new KindRules { ReliefM = 2800, MountainChance = 0.6, MountainShare = 0.35, CraterPresence = 0.45, CraterDepth = 0.8, AccentMin = 0.2, AccentMax = 0.5 };
+                case BodyKind.Ocean: return new KindRules { ReliefM = 4000, MountainChance = 0.8, MountainShare = 0.6, CraterPresence = 0.1, CraterDepth = 0.4, AccentMin = 0.5, AccentMax = 0.9 };
+                case BodyKind.Moon: return new KindRules { ReliefM = 3800, MountainChance = 0.3, MountainShare = 0.3, CraterPresence = 0.7, CraterDepth = 1.0, AccentMin = 0.3, AccentMax = 0.6 };
+                case BodyKind.IcyMoon: return new KindRules { ReliefM = 2800, MountainChance = 0.5, MountainShare = 0.3, CraterPresence = 0.55, CraterDepth = 0.8, AccentMin = 0.3, AccentMax = 0.6 };
+                default: return new KindRules { ReliefM = 4500, MountainChance = 0.7, MountainShare = 0.5, CraterPresence = 0.55, CraterDepth = 1.0, AccentMin = 0.1, AccentMax = 0.35 };
+            }
+        }
+
+        private struct Palette
+        {
+            public SurfaceColor Low, Mid, High, Accent, Polar, Seabed;
+        }
+
+        /// <summary>Base colours per kind, mixed by a tone draw, shifted in hue and scaled by albedo. Taste.</summary>
+        private static Palette Colors(BodyKind kind, double tone, double hue, double bright, double albedo, bool oxygen)
+        {
+            Palette p;
+            var polar = new SurfaceColor(0.92, 0.94, 0.97);
+            var seabed = new SurfaceColor(0.26, 0.29, 0.28);
+            switch (kind)
+            {
+                case BodyKind.Lava:
+                    p = Mix(tone, C(0.10, 0.09, 0.09), C(0.19, 0.16, 0.15), C(0.33, 0.27, 0.23),
+                                  C(0.16, 0.12, 0.11), C(0.25, 0.20, 0.17), C(0.40, 0.32, 0.26), C(0.42, 0.12, 0.05));
+                    break;
+                case BodyKind.Ice:
+                    p = Mix(tone, C(0.70, 0.76, 0.82), C(0.82, 0.86, 0.90), C(0.93, 0.95, 0.97),
+                                  C(0.74, 0.66, 0.56), C(0.84, 0.78, 0.70), C(0.93, 0.90, 0.86), C(0.42, 0.38, 0.36));
+                    break;
+                case BodyKind.Ocean:
+                    p = oxygen
+                        ? Mix(tone, C(0.42, 0.38, 0.28), C(0.50, 0.46, 0.38), C(0.60, 0.58, 0.55),
+                                    C(0.48, 0.36, 0.25), C(0.56, 0.45, 0.35), C(0.64, 0.60, 0.56), C(0.22, 0.36, 0.16))
+                        : Mix(tone, C(0.40, 0.38, 0.35), C(0.50, 0.48, 0.45), C(0.62, 0.60, 0.58),
+                                    C(0.46, 0.33, 0.24), C(0.56, 0.42, 0.32), C(0.66, 0.56, 0.48), C(0.30, 0.30, 0.28));
+                    break;
+                case BodyKind.Moon:
+                    p = Mix(tone, C(0.40, 0.40, 0.39), C(0.50, 0.49, 0.47), C(0.62, 0.61, 0.59),
+                                  C(0.44, 0.40, 0.36), C(0.54, 0.50, 0.45), C(0.66, 0.62, 0.57), C(0.26, 0.26, 0.26));
+                    break;
+                case BodyKind.IcyMoon:
+                    p = Mix(tone, C(0.62, 0.62, 0.64), C(0.78, 0.78, 0.80), C(0.89, 0.89, 0.91),
+                                  C(0.62, 0.56, 0.48), C(0.75, 0.70, 0.62), C(0.86, 0.83, 0.78), C(0.50, 0.40, 0.30));
+                    break;
+                default: // Rocky: grey basalt to rusty iron oxide
+                    p = Mix(tone, C(0.42, 0.41, 0.39), C(0.52, 0.51, 0.49), C(0.63, 0.62, 0.60),
+                                  C(0.50, 0.29, 0.19), C(0.61, 0.39, 0.26), C(0.70, 0.53, 0.41), C(0.24, 0.22, 0.21));
+                    break;
+            }
+            double b = DetMath.Clamp(0.85 + 0.6 * (albedo - 0.3), 0.7, 1.2) * (1 + 0.08 * bright);
+            p.Low = Shift(p.Low, hue, b);
+            p.Mid = Shift(p.Mid, hue, b);
+            p.High = Shift(p.High, hue, b);
+            p.Accent = Shift(p.Accent, hue, 1);
+            p.Polar = polar;
+            p.Seabed = seabed;
+            return p;
+        }
+
+        private static Palette Mix(double t, SurfaceColor lowA, SurfaceColor midA, SurfaceColor highA,
+            SurfaceColor lowB, SurfaceColor midB, SurfaceColor highB, SurfaceColor accent) =>
+            new Palette
+            {
+                Low = SurfaceColor.Lerp(lowA, lowB, t),
+                Mid = SurfaceColor.Lerp(midA, midB, t),
+                High = SurfaceColor.Lerp(highA, highB, t),
+                Accent = accent,
+            };
+
+        private static SurfaceColor Shift(SurfaceColor c, double hue, double brightness) =>
+            new SurfaceColor(c.R * (1 + 0.05 * hue), c.G, c.B * (1 - 0.05 * hue)).Scaled(brightness);
+
+        private static SurfaceColor C(double r, double g, double b) => new SurfaceColor(r, g, b);
+    }
+}

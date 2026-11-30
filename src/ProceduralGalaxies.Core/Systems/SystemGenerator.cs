@@ -410,6 +410,12 @@ namespace ProceduralGalaxies.Core.Systems
 
         private double GalactocentricHeightLy(StarRecord s) => s.Id.Sector.Z * (double)_galaxy.SectorSizeLy + s.LocalMilliLyZ / 1000.0;
 
+        /// <summary>
+        /// Hash of a body's address, the root of its per-body streams: 4 = rings and 2000 = moons (here), 5 and 6 =
+        /// surface (<see cref="Surface.SurfaceGenerator"/>). Append new streams; never reuse a number.
+        /// </summary>
+        public static ulong BodyHash(Vbid id) => Hash(id);
+
         private static ulong Hash(Vbid id)
         {
             ulong h = 0x9E3779B97F4A7C15UL;
