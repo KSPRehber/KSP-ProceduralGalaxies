@@ -507,18 +507,18 @@ level and land-class colours from about 6 Simplexes plus a ridged noise; it **mu
 | 05 §5: `ResetSphere` → `ResetLaunchsitePlacementRender` forces LandControl flags | **Confirmed**, and it also forces AerialPerspective on and restores `maxFrameTime` | `PQS.cs:1351`, `1523-1557` |
 | 05 §5: runtime mod creation needs `LOCAL_SPACE` layer | **Not needed** for non-rendering mods; quads use the PQS GameObject layer | `PQS.cs:1780` |
 | 05 §5: quad grid is `cacheSideVertCount²`, builder non-reentrant | **Confirmed** (225 by default; settings can override) | `PQS.cs:402`, `3046`, `484` |
-| 05 §4.2: `UnityEngine.Random` main-thread status | **Unknown** (native). Relevant: stock Simplex and scatter use it | `Simplex.cs:159`, `PQSLandControl.cs:650` |
+| 05 §4.2: `UnityEngine.Random` main-thread status | **Not needed** (not probed): P3 uses neither stock Simplex nor scatter | `Simplex.cs:159`, `PQSLandControl.cs:650` |
 | 05 §6: Kopernicus exporter speed "UNVERIFIED" | **Confirmed slow** by M1 numbers (≥ 16 s for 2K) | m1-results §6 |
 | 05 §10: can a pooled PQS swap its mod set without leaking? | **Partly answered**: SetupMods rebuilds the array each start; LandControl frees scatter on reset; reuse mod GameObjects. Coroutine leak covered by KSPCF | `PQS.cs:4470-4611`, `PQSLandControl.cs:1628-1646` |
 | 01 §2.4/§5: procedural `GetAtt` subclass viable | **Confirmed**, with the `Attributes[]`/`displayname`/`CompileToTexture` caveats | §6 |
 | 01 §3.3: "Whatever else Start/Awake set up" (terrain part) | **Partly answered**: Awake sets `pqsController` and biome display names; Start sets ocean AFG fields, `AltitudeUV.oceanDepth`, `pqsSurfaceObjects` | `CelestialBody.cs:715-904` |
 | 01 §3.3: quads clone the material when `useSharedMaterial == false` | **Confirmed** | `PQS.cs:1719-1738`, `4794` |
 | 01 §1: material slots collapse to `TERRAIN_SHADER_QUALITY` | **Confirmed**, plus the fallback chain and the per-PQS clone | `PQS.cs:836-987` |
-| 01 §7.6: only ocean bodies have a QuadMeshColliders `physicsMaterial` | **Unknown** (asset data). Code assigns whatever the field holds, and null means the default | `PQSMod_QuadMeshColliders.cs:56` |
-| 01 §2.2: mod orders (CBT 10, QMC 100, UVPlanetRelativePosition 999999) | **Unknown** (asset data) | — |
-| Terrain shader names and properties; ocean shader properties | **Unknown**: not in code | — |
+| 01 §7.6: only ocean bodies have a QuadMeshColliders `physicsMaterial` | **Contradicted** (§10): Laythe, Moho and Kerbin use `Ground`; Duna, Ike, Mun and Eeloo have none (null = default) | `PQSMod_QuadMeshColliders.cs:56`, §10 |
+| 01 §2.2: mod orders (CBT 10, QMC 100, UVPlanetRelativePosition 999999) | **Partly contradicted** (§10): CBT 0, QMC 100 (Laythe 103), UVPlanetRelativePosition 999999 | §10 |
+| Terrain shader names and properties; ocean shader properties | **Answered for terrain** (§10); the ocean shader was not dumped | §10 |
 
-**In-game probes for P3** (cheap; log once per template in `CaptureBaseline`):
+**In-game probes for P3.** Items 1–3 ran in P3 step 0 (§10); 5 is not needed; 4 and 6 belong to step 4.
 1. For each template PQS, and its ocean child, log every mod's type, `order`, `modEnabled` and key fields.
 2. Log `maxFrameTime`, `maxLevel`, and `PQS.cacheVertCount`.
 3. Dump `surfaceMaterial.shader.name` and every property, with `Shader.GetPropertyCount/GetPropertyName/GetPropertyType`
@@ -526,3 +526,106 @@ level and land-class colours from about 6 Simplexes plus a ridged noise; it **mu
 4. Time our mod: a Stopwatch from `OnQuadPreBuild` to `OnQuadBuilt` gives µs per quad.
 5. Check whether `UnityEngine.Random` throws off the main thread.
 6. Check the sunk-ocean trick visually.
+
+---
+
+## 10. Step 0 results (in game, 2026-11-30)
+
+Measured on the Almost-Stock install with the dev route `/probe-templates` (`src/ProceduralGalaxies/Dev/TemplateProbe.cs`),
+in the Tracking Station, terrain shader quality 3, shader level 50.
+
+**Grid and budgets.**
+- `PQS.cacheSideVertCount` 15, `cacheVertCount` 225: 225 vertices per quad, with no settings override on this install.
+- `maxFrameTime` (and `savemaxFrameTime`): 0.075 s on Duna, Laythe, Moho, Eeloo and Kerbin; 0.08 s on Ike and Mun.
+
+**`maxLevel` and max-level vertex spacing** (πR / (2·2^L·14)):
+
+| Body | `maxLevel` | Spacing |
+|---|---|---|
+| Duna | 9 | 70 m |
+| Laythe | 10 | 55 m |
+| Ike | 7 | 114 m |
+| Mun | 9 | 44 m |
+| Eeloo | 9 | 46 m |
+| Moho | 9 | 55 m |
+| Kerbin | 10 | 66 m |
+
+`minLevel` is 2 everywhere.
+
+**Mod stacks** (order, type, GameObject). Every mod listed is enabled unless marked OFF.
+
+| Duna | Laythe | LaytheOcean (child PQS) | Ike |
+|---|---|---|---|
+| 0 CelestialBodyTransform | 0 CelestialBodyTransform | 100 AerialPerspectiveMaterial | 0 CelestialBodyTransform |
+| 10 VertexHeightMap | 20 VertexSimplexHeightMap | 100 UVPlanetRelativePosition | 10 VertexSimplexHeightAbsolute |
+| 12 VertexSimplexHeightAbsolute | 21 VertexHeightNoise | 100 OceanFX | 19 VertexHeightNoise |
+| 13–15 VertexHeightNoiseVertHeightCurve2 ×3 | 30 VertexHeightNoiseVertHeight | 1000 **RemoveQuadMap** | 20 VertexSimplexHeight |
+| 100 AerialPerspectiveMaterial | 99 VertexHeightMap | | 99 VertexColorMap |
+| 100 QuadMeshColliders | 100 LandControl | | 100 UVPlanetRelativePosition |
+| 100 PQSROCControl | 100 PQSROCControl | | 100 VertexSimplexNoiseColor |
+| 100 PQSCity ×4 (Face, MSL, Randolith, Anniversary4) | 100 PQSCity ×2 (Randolith, Anniversary7) | | 100 QuadMeshColliders |
+| 8000 MapDecal (Pyramid), 8001 PQSCity (Pyramid) | 101 AerialPerspectiveMaterial | | 100 PQSROCControl |
+| 999999 UVPlanetRelativePosition | 102 MaterialSetDirection | | 100 PQSCity ×2 (Randolith, Anniversary5) |
+| 9999991 LandControl | 103 QuadMeshColliders | | 999999 LandControl (Scatter) |
+| 9999992 VertexSimplexNoiseColor | 9999 QuadEnhanceCoast | | 999999999 AltitudeAlpha |
+| 9999993 VertexColorMapBlend | 999999 UVPlanetRelativePosition | | |
+| 999999999 AltitudeAlpha (depth 11 500 m) | 999999999 AltitudeAlpha (OFF) | | |
+| | 2147483647 AltitudeUV | | |
+
+The pool slot `PGSlot01` has exactly Duna's stack.
+
+Consequences:
+- **Anomalies.** Duna's 5 anomalies (`PQSCity` and the Pyramid `MapDecal`) are on the slot, as research 16 found.
+- **New: `PQSMod_RemoveQuadMap` on Laythe's ocean.** It removes ocean quads wherever Laythe's own map has land. An ocean
+  slot must disable it, or the generated sea gets holes shaped like Laythe's continents.
+- **Mods writing `vertColor.a`.** `AltitudeAlpha` normalises by a fixed 11 500 m depth on Duna. We write alpha
+  ourselves, so it goes on the disable list with the colour mods.
+- **Map-based mods.** Duna's colours also come from a map (`VertexColorMapBlend`, `duna_coloraddition`), not only from
+  LandControl.
+- **Equal orders.** Many mods share order 100, which is the unstable-sort case in §1.3. Our mod needs a unique order;
+  50 sits between the transform (0) and the order-100 group.
+
+**Colliders.**
+- `QuadMeshColliders.maxLevelOffset` is 0 everywhere.
+- `physicsMaterial` is `Ground` on Laythe, Moho and Kerbin, and null on Duna, Ike, Mun and Eeloo.
+
+**CBT.** Duna's `deactivateAltitude` is 120 000 m. Check whether the re-skin scales it with the radius (step 4).
+
+**Terrain materials.**
+
+| Quality slot | Duna | Laythe |
+|---|---|---|
+| high (also the active `surfaceMaterial`) | `Terrain/PQS/PQS Triplanar Zoom Rotation` | same |
+| medium | `Terrain/PQS/PQS Main - Optimised With Fast Blend` | same |
+| low | `Terrain/PQS/PQS Main - Optimised` | same |
+| ultra | null | null |
+| fallback | `Terrain/PQS/Sphere Projection SURFACE QUAD (Fallback)` | same |
+
+- **Keywords:** `AERIAL_ON/OFF`, `HIGH_TEXTURING_ON/OFF`, `LOW_TEXTURING_ON/OFF` and `STEEP_TEXTURING_ON/OFF`.
+- **Duna's high-quality properties:**
+  - `_lowTex`, `_midTex` (with `_midBumpMap`) and `_highTex` (null on Duna), each with its own tiling (38 000);
+  - `_lowStart` 0, `_lowEnd` 0.3, `_highStart` 1, `_highEnd` 1;
+  - `_steepTex` and `_steepBumpMap`, with `_steepPower` 1.2, `_steepTexStart` 12 500, `_steepTexEnd` 36 500 and
+    tilings 100 and 1000;
+  - `_tintColor`, `_saturation` 1.1, `_contrast` 1, `_albedoBrightness` 1.6 and `_specularColor`;
+  - `_globalDensity`, `_fogColorRamp` (`desert_atmogradient`), `_PlanetOpacity` and `_oceanFogDistance`.
+- **Reading of the bands (not verified in the shader source):** vertex alpha picks the low, mid and high bands through
+  `_lowStart/_lowEnd/_highStart/_highEnd`, as the mods writing normalised altitude into alpha suggested (§4). The steep
+  texture follows slope, faded by the start and end values (probably camera distances).
+- The detail textures are Duna's own (`Duna Floor`, `Duna Cliff`, `Duna Boulder`), 1024×1024 DXT5.
+
+**Coordinate frame.**
+- The PQS transform and the body transform agree: the angle between them is 0 on every body.
+- **Stock lat/lon in the body's local frame:**
+  - (0°, 0°) → +x;
+  - (0°, 90°) → +z;
+  - the north pole → +y.
+
+  So lat = asin(y) and lon = atan2(z, x).
+- **PQS map coordinates** (`BuildVertexMapCoords`, `PQS.cs:5042-5109`):
+  - latitude = asin(y);
+  - longitude = atan2(x, z), from asin and π − asin;
+  - u = longitude/2π and v = 0.5 + latitude/π.
+
+  This is exactly the scaled-mesh UV layout (research 16 §10). Map-based terrain and scaled textures share one mapping,
+  and it runs opposite to stock longitude: u = (90° − lon)/360.

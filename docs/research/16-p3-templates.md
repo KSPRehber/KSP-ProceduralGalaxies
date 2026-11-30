@@ -416,10 +416,70 @@ texture (unverified). Moving the height evaluation into the Core pure-math funct
 
 ## 9. In-game checks to schedule
 
-1. AFG radius: re-skin a slot to 2× radius. The glow matches only with `UpdateAtmosphere(true)`.
-2. Ocean toggle on a Laythe clone.
-3. The gas giant pattern channel and the ramp axis (rainbow ramp).
-4. The scaled UV longitude origin against the PQS.
-5. The `_rimColorRamp` v axis.
-6. Time for `Compress()` against a worker encoder plus `LoadRawTextureData`.
-7. A Hot Jupiter emissive multiplier.
+Results of P3 step 0 are in §10.
+
+1. AFG radius: re-skin a slot to 2× radius. The glow matches only with `UpdateAtmosphere(true)`. **Confirmed** (§10).
+2. Ocean toggle on a Laythe clone. **Not needed:** the plan gives oceans their own slots (p3-plan decision 1).
+3. The gas giant pattern channel and the ramp axis (rainbow ramp). **Answered:** red channel, ramp along v (§10).
+4. The scaled UV longitude origin against the PQS. **Answered** (§10).
+5. The `_rimColorRamp` v axis. Step 5.
+6. Time for `Compress()` against a worker encoder plus `LoadRawTextureData`. Step 5.
+7. A Hot Jupiter emissive multiplier. Step 5.
+
+---
+
+## 10. Step 0 results (in game, 2026-11-30)
+
+Measured on the Almost-Stock install through the dev routes in `src/ProceduralGalaxies/Dev/TemplateProbe.cs`
+(`/probe-templates`, `/probe-afg`, `/probe-gasgiant`), in the Tracking Station, with the M1 test system shown in the
+pool (planet slot `PGSlot01`, R = 408 336 m, cloned from Duna, R = 320 000 m).
+
+**AFG after a re-skin (bug confirmed).**
+
+| | Fields (`outerRadius` / `innerRadius` / `pRadius`) | Shader values (`_fOuterRadius` / `_fInnerRadius` / `_fScale`) |
+|---|---|---|
+| Before `UpdateAtmosphere(true)` | 70.44 / 68.68 / **53.33** | **55.2 / 53.82** / 0.7246 |
+| After | 70.44 / 68.68 / 68.06 | 70.44 / 68.68 / 0.5679 |
+| Expected for R = 408 336 m | 70.44 (R·1.035/6000) / – / 68.06 (R/6000) | |
+
+- Before the call, the shader still drew Duna's shell: 320 000 × 1.035 / 6000 = 55.2. `pRadius` was also Duna's.
+- One `UpdateAtmosphere(true)` after `Start` fixes all of it.
+- Stock Duna's own values match (55.2 in both fields and shader).
+
+**Scaled-mesh UV layout (every body checked: Sun, Duna, Laythe, Jool, Mun, Ike, Kerbin, both pool slots).**
+- Mesh-local +y is the pole. v = 0.5 + asin(y)/π, with a mean error of 0.0000.
+- u = atan2(x, z)/2π, with offset 0.00° and a mean resultant length of 1.0000 (exact).
+- The scaled transform's rotation equals the body transform's (angle 0).
+- This is the same mapping PQS uses for its map coordinates (research 15 §10). Since stock longitude is atan2(z, x), the
+  texture's u runs opposite to longitude: u = (90° − lon)/360.
+- The meshes: `Duna5`, `NewMunScaledMesh`, `DesertPlanetMoon` (Ike) and `GeoSphere1000mSphereMapped` all have 16 131
+  vertices; Kerbin's has 28 846. All are readable.
+
+**Gas giant shader (`Terrain/Gas Giant`, Jool).**
+- **Only the red channel of `_CloudPatternTexture` is read.** The test pattern carried latitude stripes in R,
+  longitude stripes in G, a checker in B and a half split in A, and only the latitude stripes showed.
+- Single-channel tests agreed: stripes in R showed, while stripes in G, B or A left a uniform colour.
+- **The colour ramps are looked up along v by pattern intensity.** The probe's ramp held one rainbow in both columns
+  varying with v; the stripes came out in that rainbow, with every hue across each edge.
+- The full property list:
+  - `_CloudPatternTexture` (8192×4096 DXT1), `_CloudColorMap`, `_CloudColorMap2` and `_DetailCloudColorMap`
+    (2×4096 RGBA32);
+  - `_NormalMap` and `_DetailNormalMap` (8192×4096 BC7);
+  - `_MovementTexture` (2×4096 RGBA32, 1 mip) and `_BandMovementSpeed` 0.00022;
+  - `_SwirlRotationControlTexture` (8192×4096 RGB24), `_SwirlRotationSpeed` 0.00058, `_SwirlRotationSwirliness` 0.5 and
+    `_SwirlPanSpeed` 0.00018;
+  - `_DetailCloudPatternTexture` (8192×4096 BC4), `_DetailTiling` 10, and near/far detail at 100/450 (0.5/0);
+  - `_SurfaceColourIntoEmissiveMultiplier` 0, `_rimPower` 2.48, `_rimBlend` 0.84 and `_rimColorRamp`
+    (`JoolAtmoGradient`, 256×2).
+- **Consequence for generated bands:**
+  - A generated pattern needs one channel. A 2048×1024 DXT1 or BC4 texture is about 1.3 MiB with mips.
+  - The swirl-control map and the detail pattern stay Jool's, so swirls sit where Jool's do. Generating the swirl map
+    (8192×4096 RGB24 in stock) is the next step if that shows.
+  - How `_MovementTexture` maps to latitude was not probed; it needs time-lapse screenshots (step 5).
+- Restoring the original textures worked; the material read back identical texture names.
+
+**Scaled components.**
+- Duna and `PGSlot01`: ScaledSpaceFader, MaterialSetDirection and ScaledMovement, with an `Atmosphere` child (AFG).
+- Jool adds MaterialBasedOnGraphicsSetting and GasGiantMaterialControls.
+- The scaled materials are `DesertPlanetScaledSpace` (RimAerial, `_rimBlend` 0.3, `_MainTex` `Duna [Albedo]` 4096×2048
+  BC7, `_BumpMap` `Duna5_01`) and `GasGiantMaterial_UltraQuality`.

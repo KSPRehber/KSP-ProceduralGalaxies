@@ -39,7 +39,7 @@ namespace ProceduralGalaxies.Dev
                 case "POST /map": return SetMapView(body);
                 case "GET /home-guards": return HomeGuards();
                 case "POST /home-guards": return SetHomeGuards(body);
-                default: return null;
+                default: return TemplateProbe.Dispatch(method, path, body);
             }
         }
 

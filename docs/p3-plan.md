@@ -1,6 +1,7 @@
 # P3 plan: any generated system on a full pool
 
-> **Status (2026-11-30): plan, not started.** Research: 15 (terrain), 16 (templates and scaled looks), 17 (pool size).
+> **Status (2026-11-30): step 0 done** (results in research 15 §10 and 16 §10). Research: 15 (terrain), 16 (templates and
+> scaled looks), 17 (pool size).
 
 P3 (00-SUMMARY §8): any star the player picks materializes on the pool. Its planets and moons get terrain, scaled-space
 looks, atmospheres and biomes generated from the seed, and everything stays valid for KSP.
@@ -192,6 +193,24 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
 
 **Done when** the UNVERIFIED rows of research 15 and 16 carry the results.
 
+**Done (2026-11-30).** What it changed:
+- **One coordinate convention for everything.** The direction is in the body's local frame, with +y north.
+  - PQS map coordinates and scaled-mesh UVs both use u = atan2(x, z)/2π and v = 0.5 + asin(y)/π.
+  - Stock latitude and longitude are asin(y) and atan2(z, x).
+  - The terrain field, the scaled textures and the biome map all take this direction.
+- **Bug 2 confirmed.** After a re-skin, the AFG shader still drew Duna's shell (outer radius 55.2 instead of 70.4 scaled
+  units). One `UpdateAtmosphere(true)` fixes it.
+- **Gas giants.** The shader reads only the red channel of the band pattern, and looks the ramps up along v. Generated
+  patterns are single-channel. Jool's swirl map stays, so swirls sit where Jool's do; how band speeds map to latitude
+  is left for step 5.
+- **New for ocean slots.** Laythe's ocean has `PQSMod_RemoveQuadMap`, which would cut Laythe-shaped holes in a
+  generated sea. Disable it.
+- **Disable list.** `AltitudeAlpha` (fixed 11 500 m normalisation) and `VertexColorMapBlend` (a Duna colour map) join
+  the template mods we disable. Our mod's order is 50: unique, after the transform (0) and before the order-100 group.
+- **Terrain shader.** `PQS Triplanar Zoom Rotation`: vertex alpha picks the low, mid and high detail bands, and the
+  steep texture follows slope. Our alpha must follow those band limits (`_lowStart` 0 … `_lowEnd` 0.3 on Duna).
+- **To check in step 4:** CBT's `deactivateAltitude` is 120 km on Duna and may need scaling with the radius.
+
 ### Step 1: Core surface model
 - **`Core/Noise/`**, our own code:
   - 3D gradient noise, fBm, ridged noise, domain warp;
@@ -202,6 +221,7 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
   - `TerrainField`, from direction to height, colour, height alpha and biome index;
   - true minimum and maximum heights.
 - **Kinds:** Rocky, Lava, Ice, Ocean, Moon and IcyMoon. Giants have no surface.
+- **Coordinates:** body-local direction, +y north (step 0).
 - **Relief** scales with radius and gravity. It is band-limited above about 4× the max-level vertex spacing
   (15 §7), so the collider and `GetSurfaceHeight` agree.
 - **Tests:**
@@ -229,6 +249,7 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
 - **`PoolLayout` v2:** 40 slots, each with an archetype and a template (decision 1).
 - **Injection, per archetype:**
   - strip every `PQSCity`, `PQSCity2` and `MapDecal*` (bug 1);
+  - on ocean slots, disable the ocean's `PQSMod_RemoveQuadMap` (step 0);
   - disable the template's terrain mods and add our terrain mod's GameObject;
   - remove `MaterialBasedOnGraphicsSetting` from Jool clones;
   - map the ocean preset name `PGSlotNNOcean` too, in M1's `SlotTerrainPreset` prefix.
@@ -253,6 +274,7 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
   - It has a unique `order` and true height bounds.
   - It must never throw: the field is validated in Core, `OnSetup` falls back to a flat field, and the per-vertex code
     has no throwing paths.
+- **CBT `deactivateAltitude`** (120 km on Duna) scales with the radius if the re-skin does not already do it.
 - **`maxLevel` grows with the radius.** The preset prefix adds log2(R / R_template), so max-level vertex spacing stays
   near Duna's 70 m.
 - **Material:** per-slot copies of the quality materials, chosen after the step 0 shader dump.
