@@ -913,14 +913,19 @@ namespace ProceduralGalaxies.Pool
             cam.targets.Insert(at, mo);
         }
 
+        private static float stockMaxDistance;
+
         /// <summary>
         /// Recomputes PlanetariumCamera.maxDistance the way Kopernicus does at spawn: 3 x the largest apoapsis of the
         /// root's visible direct children, in scaled units, cast to float (07 §1.2, §6.3). Nobody else maintains it.
+        /// Never below the stock value seen on the first call: with every slot hidden the map must zoom out as far as
+        /// stock (the first M1 run showed 3 x Eeloo's apoapsis is 5.7e7, under stock's 1e8).
         /// </summary>
         public static void RecomputeMapLimits()
         {
             PlanetariumCamera cam = PlanetariumCamera.fetch;
             if (cam == null || FlightGlobals.Bodies == null || FlightGlobals.Bodies.Count == 0) return;
+            if (stockMaxDistance <= 0f) stockMaxDistance = cam.maxDistance;
             CelestialBody root = FlightGlobals.Bodies[0];
             double max = root.Radius * 100.0;
             if (root.orbitingBodies != null)
@@ -929,7 +934,7 @@ namespace ProceduralGalaxies.Pool
                         max = Math.Max(max, c.orbit.semiMajorAxis * (1.0 + c.orbit.eccentricity));
             float factor = ScaledSpace.Instance != null ? ScaledSpace.Instance.scaleFactor : ScaledSpaceFactor;
             float before = cam.maxDistance;
-            cam.maxDistance = (float)(max * 3.0 / factor);
+            cam.maxDistance = Math.Max(stockMaxDistance, (float)(max * 3.0 / factor));
             if (Math.Abs(before - cam.maxDistance) > 1e-3f * Math.Max(1f, before))
                 Log.Info("Pool: PlanetariumCamera.maxDistance " + before + " -> " + cam.maxDistance + " (max apoapsis " + F(max) + " m)");
         }
