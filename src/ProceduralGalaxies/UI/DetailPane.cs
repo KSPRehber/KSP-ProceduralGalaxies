@@ -337,7 +337,7 @@ namespace ProceduralGalaxies.UI
             if (custom != null)
             {
                 var again = UIF.Box(block, "Restore").Row(0).H(24);
-                UIF.Button(again, "Use catalogue name", () => Rename(id, null), BtnStyle.Ghost, 24).E.W(150);
+                UIF.Button(again, "Restore original name", () => Rename(id, null), BtnStyle.Ghost, 24).E.W(170);
                 UIF.Grow(again);
             }
         }

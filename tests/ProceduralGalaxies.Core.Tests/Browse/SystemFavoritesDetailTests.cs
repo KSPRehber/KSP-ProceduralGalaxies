@@ -163,7 +163,7 @@ namespace ProceduralGalaxies.Core.Tests.Browse
 
             var restored = EditActions.RestoreName(layer, id, cat);
             Assert.Equal(cat, restored.DisplayName);
-            Assert.Equal("Catalogue name restored", restored.ToastTitle);
+            Assert.Equal("Original name restored", restored.ToastTitle);
             Assert.Null(layer.Get(id));
 
             var fav = EditActions.ToggleFavorite(layer, id, cat);

@@ -779,7 +779,7 @@ function axis(name, v, ax) {
 }
 function hintText() { // GalaxyPanel.UpdateHint
   const t = jumpParse(S.qText); if (!t) return '';
-  return t.kind === 'other' ? 'That VBID belongs to another galaxy.' : t.kind === 'sector' ? `Press Enter to go to sector ${t.k}.` : `Press Enter to open ${t.vbid}.`;
+  return t.kind === 'other' ? 'That VBID belongs to another galaxy.' : t.kind === 'sector' ? `Press Enter to go to sector ${t.k}.` : `Press Enter to open ${jumpName(t.vbid)}.`;
 }
 function updateHint() { const h = $('#gHint'); if (!h) return; const t = hintText(); h.textContent = t; h.hidden = !t; }
 const countText = (n, total) => n === total ? count(total, 'star', 'stars') : `${nf(n)} of ${count(total, 'star', 'stars')}`;
@@ -867,7 +867,7 @@ function renameBlock(v, cat, current) {
     <div class="row h30"><input class="field grow" id="renameInput" maxlength="64" autocomplete="off" value="${esc(current || '')}" placeholder="${esc(cat)}" aria-label="Display name">
       <button class="btn primary" data-act="rename" data-v="${esc(v)}" style="width:76px">Rename</button></div>
     <span class="xs muted">Changes only the name you see. Saves, science and other mods keep using ${esc(cat)}.</span>
-    ${current ? `<div class="row h24"><button class="btn ghost h24" data-act="resetname" data-v="${esc(v)}" style="width:150px">Use catalogue name</button></div>` : ''}</div>`;
+    ${current ? `<div class="row h24"><button class="btn ghost h24" data-act="resetname" data-v="${esc(v)}" style="width:170px">Restore original name</button></div>` : ''}</div>`;
 }
 function vbidBlock(v) {
   return `<div class="strip col g4"><div class="row h22"><span class="xs muted up grow">VBID</span>
@@ -885,7 +885,7 @@ function starDetail(k, i) {
       <div class="row g8" style="flex-wrap:wrap;min-height:22px">${badge(classBadge(cl), SC[cl])}${cur ? badge('Current system', tok('--primary')) : ''}${e.fav ? flat('Favorite') : ''}</div>
       <div class="col g2"><span class="t-xl b" style="overflow-wrap:anywhere">${esc(e.name || cat)}</span><span class="xs muted">Catalogue name ${esc(cat)}</span></div>
       ${renameBlock(v, cat, e.name)}
-      ${sw('favSwitch', 'Favorite', 'Listed under Favorites and labelled on the map.', !!e.fav).replace('data-act="switch"', `data-act="fav" data-v="${esc(v)}"`)}
+      ${sw('favSwitch', 'Favorite', 'Listed under Favorites.', !!e.fav).replace('data-act="switch"', `data-act="fav" data-v="${esc(v)}"`)}
       <div class="divider"></div>
       <div class="field-grid">
         ${field('Distance', '', 'dist')}${field('Relative velocity', '', 'vrel')}
@@ -1220,12 +1220,15 @@ function selectStar(k, i) { // map click and the System preview's "Star details"
   setOpen(true); render();
 }
 function toggleFav(v) { const on = !isFav(v); edit(v, { fav: on }); toast(on ? 'Added to favorites' : 'Removed from favorites', S.edits.get(v)?.name || labelForVbid(v)); }
+// Mirrors GalaxyPanel.JumpName: the star's rename or catalogue name; a body by its rename, else "a body of <star>".
+function jumpName(v) { const p = parseVbid(v); if (!p) return v; const star = dispName(p.k, p.i);
+  if (!p.path) return star; return S.edits.get(v)?.name || `a body of ${star}`; }
 function labelForVbid(v) { const p = parseVbid(v); if (!p) return v; if (p.path) { const b = findBody({ k: p.k, i: p.i, path: p.path }); return b ? bodyName(b) : v; } return dispName(p.k, p.i); }
 function doRename(v, raw) { // EditActions.Rename: blank restores the generated name; no change, no toast
   const clean = cleanName(raw), before = labelForVbid(v);
   if ((S.edits.get(v)?.name || null) === clean) return;
   edit(v, { name: clean });
-  toast(clean ? 'Renamed' : 'Catalogue name restored', clean ? `${before} is now ${clean}.` : `Showing ${labelForVbid(v)} again.`);
+  toast(clean ? 'Renamed' : 'Original name restored', clean ? `${before} is now ${clean}.` : `Showing ${labelForVbid(v)} again.`);
   render();
 }
 content.addEventListener('click', e => {

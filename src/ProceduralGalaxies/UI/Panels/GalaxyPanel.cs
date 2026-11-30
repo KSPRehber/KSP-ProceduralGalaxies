@@ -481,10 +481,25 @@ namespace ProceduralGalaxies.UI
             {
                 text = t.Kind == JumpKind.OtherGalaxy ? "That VBID belongs to another galaxy."
                      : t.Kind == JumpKind.Sector ? "Press Enter to go to sector " + t.Sector + "."
-                     : "Press Enter to open " + (t.Id?.ToString() ?? "it") + ".";
+                     : "Press Enter to open " + JumpName(t) + ".";
             }
             hint.Set(text);
             hint.E.Active(text.Length > 0);
+        }
+
+        /// <summary>
+        /// Human name for a jump target: the star's rename or catalogue name ("PG 12.-3.0-17"); a planet or moon is
+        /// named through its star ("a body of PG 12.-3.0-17") because its own name needs the whole system generated.
+        /// </summary>
+        private string JumpName(JumpTarget t)
+        {
+            Vbid star = t.StarId;
+            if (star == null) return "it";
+            string catalogue = "PG " + star.Sector + "-" + star.StarIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string starName = ctx?.Edits != null ? ctx.Edits.DisplayName(star, catalogue) : catalogue;
+            if (t.Id == null || t.Id.Depth == 0) return starName;
+            string bodyName = ctx?.Edits?.CustomName(t.Id);
+            return bodyName ?? "a body of " + starName;
         }
 
         // ── Worker ──────────────────────────────────────────────────────────

@@ -125,7 +125,7 @@ namespace ProceduralGalaxies.Core.Browse
         /// <summary>"Changes only the name you see. Saves, science and other mods keep using PG 12.-3.0-17."</summary>
         public string RenameHint => "Changes only the name you see. Saves, science and other mods keep using " + CatalogName + ".";
 
-        /// <summary>Show the "Use catalogue name" button.</summary>
+        /// <summary>Show the "Restore original name" button (the generated name: proper name, else catalogue name).</summary>
         public bool ShowUseCatalogueName => IsRenamed;
 
         public bool IsFavorite { get; }
@@ -159,7 +159,7 @@ namespace ProceduralGalaxies.Core.Browse
 
         private StarDetail(StarRecord star, StarSystemData? system, string displayName, bool favorite, IReadOnlyList<DetailBadge> badges,
             IReadOnlyList<DetailSection> sections, GalacticOrbitModel model, double x, double y, double z, bool current, bool destination, string regionName)
-            : base(star.Id, displayName, star.CatalogName, favorite, badges, sections, "Listed under Favorites and labelled on the map.", null,
+            : base(star.Id, displayName, star.CatalogName, favorite, badges, sections, "Listed under Favorites.", null,
                 Array.Empty<string>(), 4)
         {
             Star = star;
@@ -396,7 +396,7 @@ namespace ProceduralGalaxies.Core.Browse
     {
         /// <summary>
         /// Renames <paramref name="id"/>. Blank (or fully sanitized-away) input restores <paramref name="generatedName"/>.
-        /// Toasts: "Renamed" / "PG 12.-3.0-42 is now Hjalmar's Star." or "Catalogue name restored" / "Showing PG 12.-3.0-42 again."
+        /// Toasts: "Renamed" / "PG 12.-3.0-42 is now Hjalmar's Star." or "Original name restored" / "Showing PG 12.-3.0-42 again."
         /// </summary>
         public static EditOutcome Rename(DeltaLayer layer, Vbid id, string? input, string generatedName)
         {
@@ -407,11 +407,11 @@ namespace ProceduralGalaxies.Core.Browse
             string? clean = NameSanitizer.Clean(input);
             if (string.Equals(clean, before, StringComparison.Ordinal)) return new EditOutcome(false, beforeName, null, null);
             layer.Rename(id, clean);
-            if (clean == null) return new EditOutcome(true, generatedName, "Catalogue name restored", "Showing " + generatedName + " again.");
+            if (clean == null) return new EditOutcome(true, generatedName, "Original name restored", "Showing " + generatedName + " again.");
             return new EditOutcome(true, clean, "Renamed", beforeName + " is now " + clean + ".");
         }
 
-        /// <summary>The "Use catalogue name" button.</summary>
+        /// <summary>The "Restore original name" button.</summary>
         public static EditOutcome RestoreName(DeltaLayer layer, Vbid id, string generatedName) => Rename(layer, id, null, generatedName);
 
         /// <summary>Sets the favourite flag. Toasts "Added to favorites" / "Removed from favorites" with the name.</summary>
