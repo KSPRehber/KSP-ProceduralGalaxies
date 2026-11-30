@@ -682,11 +682,12 @@ namespace ProceduralGalaxies.Pool
             bool started = false;
             try
             {
-                // M1-VERIFY: StartUpSphere + isBuildingMaps on a live, non-current sphere sets up mods for
-                // OnVertexBuildHeight without spawning quads, and DeactivateSphere afterwards is harmless (Kittopia does
-                // this at runtime through Kopernicus).
-                pqs.StartUpSphere();
+                // StartUpSphere (StartSphere(force: true)) sets the mods up for OnVertexBuildHeight. It also marks the sphere
+                // alive, and in flight (where the sphere has a target) builds quads and starts its update coroutine, so
+                // the finally block must reset it (see there). Flagged before the call: if StartUpSphere throws after
+                // marking the sphere alive, the reset is still needed.
                 started = true;
+                pqs.StartUpSphere();
                 pqs.isBuildingMaps = true;
                 var data = new PQS.VertexBuildData();
                 for (int i = 0; i < verts.Length; i++)
@@ -716,7 +717,17 @@ namespace ProceduralGalaxies.Pool
             finally
             {
                 pqs.isBuildingMaps = false;
-                if (started) pqs.DeactivateSphere();
+                // Not DeactivateSphere: the sphere was never active, so that is a no-op, and it would stay isAlive with
+                // quads == null (RebuildSphere just destroyed them). PQS.ActivateSphere builds quads only when !isAlive,
+                // so the next activation threw in PQS.SetVisible, no terrain appeared, and a vessel landed on the slot
+                // "crashed through terrain" (first M1 landing test, after a swap). Leave it as stock's
+                // PSystemSetup.SetPQSActive leaves every body that is not the vessel's: ResetAndWait, whose coroutine
+                // lets PQSMod_CelestialBodyTransform.OnSphereStart bring it alive once it becomes the main body.
+                if (started)
+                {
+                    if (pqs.gameObject.activeInHierarchy) pqs.ResetAndWait();
+                    else pqs.ResetSphere();
+                }
                 foreach (PQSMod m in disabled) m.modEnabled = true;
             }
             return mesh;
@@ -770,6 +781,7 @@ namespace ProceduralGalaxies.Pool
             // Colliders: hidden through GameObject state only (FarColliderGuard owns Collider.enabled).
             if (b.scaledBody != null) b.scaledBody.SetActive(false);
             b.gameObject.SetActive(false);
+            SyncPqsArray(slot, false);
             s.Hidden = true;
             Log.Info("Pool: hid " + Name(slot) + " (index " + b.flightGlobalsIndex + ")");
         }
@@ -792,6 +804,7 @@ namespace ProceduralGalaxies.Pool
             if (b.sphereOfInfluence != 0 || b.hillSphere != 0) { b.sphereOfInfluence = b.hillSphere = 0; back.Append("SOI "); }
             if (b.scaledBody != null && b.scaledBody.activeSelf) { b.scaledBody.SetActive(false); back.Append("scaled "); }
             if (b.gameObject.activeSelf) { b.gameObject.SetActive(false); back.Append("body "); }
+            if (SyncPqsArray(slot, false)) back.Append("pqsArray ");
             if (back.Length > 0)
                 Log.Warn("Pool: parked " + Name(slot) + " had come back in scene " + HighLogic.LoadedScene + ": " + back + "-> hidden again.");
         }
@@ -819,6 +832,7 @@ namespace ProceduralGalaxies.Pool
             }
 
             SyncParent(b, parent);
+            SyncPqsArray(slot, true);
 
             // M1-VERIFY: Planetarium.Orbits order does not matter on re-add (01 §5.3 open point); inserted by index.
             if (b.orbitDriver != null && !Planetarium.Orbits.Contains(b.orbitDriver))
@@ -827,6 +841,60 @@ namespace ProceduralGalaxies.Pool
             s.Hidden = false;
             Log.Info("Pool: showed " + Name(slot) + " under " + (parent != null ? parent.bodyName : "null"));
         }
+
+        private static readonly PqsArrayAccess PqsArray = new PqsArrayAccess();
+
+        /// <summary>
+        /// Puts the slot's PQS spheres into (or takes them out of) <c>PSystemSetup.pqsArray</c>. Stock fills that array
+        /// once, at startup, with FindObjectsOfType, which skips inactive objects, and the pool slots are hidden by then.
+        /// Flight, the Space Center and the editors then run <c>SetPQSActive</c> over the array on scene start (the
+        /// Tracking Station does not): ForceStart for the focus body, ResetAndWait for the rest. A shown slot left out of it never gets either, so its terrain only appeared by accident (first M1
+        /// landing test). Returns true if the array changed.
+        /// </summary>
+        internal static bool SyncPqsArray(PoolSlot slot, bool include)
+        {
+            PSystemSetup setup = PSystemSetup.Instance;
+            CelestialBody b = slot.Body;
+            if (setup == null || b == null) return false;
+            PQS[] current = PqsArray.Get(setup);
+            if (current == null) return false; // SetupSystem has not run yet; it will find the slot if it is shown then
+            var list = new List<PQS>(current);
+            bool changed = false;
+            foreach (PQS p in b.GetComponentsInChildren<PQS>(true))
+            {
+                if (include && !list.Contains(p)) { list.Add(p); changed = true; }
+                else if (!include && list.Remove(p)) changed = true;
+            }
+            if (changed) PqsArray.Set(setup, list.ToArray());
+            return changed;
+        }
+
+        /// <summary>Access to the internal <c>PSystemSetup.pqsArray</c> (1.12.5).</summary>
+        internal sealed class PqsArrayAccess
+        {
+            private readonly FieldInfo field = typeof(PSystemSetup).GetField("pqsArray", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+
+            public PQS[] Get(PSystemSetup setup)
+            {
+                if (field == null)
+                {
+                    Log.Error("Pool: PSystemSetup.pqsArray not found; pool slot terrain will not be activated by stock");
+                    return null;
+                }
+                return (PQS[])field.GetValue(setup);
+            }
+
+            public void Set(PSystemSetup setup, PQS[] value) => field?.SetValue(setup, value);
+
+            public bool Contains(PQS pqs)
+            {
+                PSystemSetup setup = PSystemSetup.Instance;
+                PQS[] a = setup != null && field != null ? (PQS[])field.GetValue(setup) : null;
+                return a != null && Array.IndexOf(a, pqs) >= 0;
+            }
+        }
+
+        internal static bool InPqsArray(PQS pqs) => pqs != null && PqsArray.Contains(pqs);
 
         private static void InsertByIndex<T>(List<T> list, T item, Func<T, int> key)
         {
