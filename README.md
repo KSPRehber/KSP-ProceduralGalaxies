@@ -13,8 +13,13 @@ A standalone (no Kopernicus) mod for Kerbal Space Program 1.12.5 that generates 
 
 ## Repository layout
 ```
-src/ProceduralGalaxies.Core/          Pure C# (net48 + net8.0), no Unity/KSP: hashing, PRNG, fixed-point math,
-                                       VBIDs, sector/star generator, delta layer. Thread-safe generation.
+src/ProceduralGalaxies.Core/          Pure C# (net48 + net8.0), no Unity/KSP. Thread-safe.
+  Determinism/                         Hashing, PRNG, fixed-point tables, DetMath (cross-platform exp/log/pow).
+  Generation/                          Galaxy disc model and sector star fields.
+  Systems/                             Star evolution, companions, planets, moons, rings, belts, names.
+  Ksp/                                 Real units -> KSP units (ScaleProfile) with validation against KSP limits.
+  Orbits/                              Kepler propagation and live orbit readouts for the UI.
+  Model/, Delta/                       VBIDs, star records, player renames and favorites.
 src/ProceduralGalaxies/               KSP plugin (net48, KSPBuildTools 1.1.1, Harmony 2): bootstrap,
                                        conflict detection, per-save GalaxyScenario.
 tools/ProceduralGalaxies.GoldenCheck/ Determinism check, runs under .NET 8, .NET Framework and Mono.
@@ -64,6 +69,11 @@ dotnet build tools/ProceduralGalaxies.GoldenCheck -c Release -f net48
 mono tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe tests/golden/sectors.txt
 ```
 After an intentional generation change: bump `GeneratorVersion.Current`, then rerun the first command with `-write`.
+
+To look at what the generator makes, dump systems as text:
+```bash
+dotnet run --project tools/ProceduralGalaxies.GoldenCheck -f net8.0 -- --system C0FFEE 420.0.0 0 10
+```
 
 ## Compatibility
 Incompatible by design: **Kopernicus** (replaces the same planetary-system prefab) and **Principia**

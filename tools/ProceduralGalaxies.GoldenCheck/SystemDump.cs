@@ -1,0 +1,57 @@
+using System;
+using System.Globalization;
+using System.Text;
+using ProceduralGalaxies.Core.Astro;
+using ProceduralGalaxies.Core.Generation;
+using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Systems;
+
+namespace ProceduralGalaxies.GoldenCheck
+{
+    /// <summary>Human-readable dump of one generated system, for eyeballing generator changes.</summary>
+    public static class SystemDump
+    {
+        public static string Render(StarSystemData sys)
+        {
+            var c = CultureInfo.InvariantCulture;
+            var sb = new StringBuilder();
+            var p = sys.Primary;
+            sb.AppendLine(string.Format(c, "{0}  [{1}]  {2} {3}  M={4:0.###} Msun  R={5:0.####} Rsun  L={6:0.####} Lsun  T={7:0} K  age={8:0.0} Gyr  [Fe/H]={9:+0.00;-0.00}",
+                sys.DisplayName, sys.Star.Id, sys.Star.SpectralClass, p.Kind, p.MassSolar, p.RadiusSolar, p.LuminositySolar, p.TemperatureK, sys.AgeGyr, sys.MetallicityFeH));
+            if (sys.Companion != null)
+                sb.AppendLine(string.Format(c, "  companion: {0} {1} M={2:0.###} at {3:0.###} AU e={4:0.00}",
+                    sys.Companion.Layout, sys.Companion.Physics.Kind, sys.Companion.Physics.MassSolar, sys.Companion.Orbit.SemiMajorAxisM / Units.AU, sys.Companion.Orbit.Eccentricity));
+            sb.AppendLine(string.Format(c, "  frost line {0:0.##} AU, habitable zone {1:0.###}-{2:0.###} AU", sys.FrostLineM / Units.AU, sys.HabitableInnerM / Units.AU, sys.HabitableOuterM / Units.AU));
+            foreach (var b in sys.Planets) Body(sb, b, "  ");
+            foreach (var belt in sys.Belts)
+                sb.AppendLine(string.Format(c, "  {0}: {1:0.##}-{2:0.##} AU", belt.Name, belt.InnerM / Units.AU, belt.OuterM / Units.AU));
+            return sb.ToString();
+        }
+
+        private static void Body(StringBuilder sb, BodyData b, string indent)
+        {
+            var c = CultureInfo.InvariantCulture;
+            bool moon = b.Id.Depth > 1;
+            string dist = moon ? string.Format(c, "a={0:0} km", b.Orbit.SemiMajorAxisM / 1000) : string.Format(c, "a={0:0.###} AU", b.Orbit.SemiMajorAxisM / Units.AU);
+            string atm = b.Atmosphere == null ? "no atm" : string.Format(c, "atm {0:0.#} kPa H={1:0.#} km{2}", b.Atmosphere.SurfacePressureKPa, b.Atmosphere.ScaleHeightM / 1000, b.Atmosphere.HasOxygen ? " O2" : "");
+            sb.AppendLine(string.Format(c, "{0}{1}{2}: {3} {4} e={5:0.000} M={6:0.####} Mearth R={7:0} km Teq={8:0} K rot={9:0.#} h{10} {11}{12}",
+                indent, b.CatalogName, b.ProperName != null ? " \"" + b.ProperName + "\"" : "", b.Kind, dist, b.Orbit.Eccentricity,
+                b.MassKg / Units.EarthMass, b.RadiusM / 1000, b.EquilibriumTempK, b.RotationPeriodS / 3600, b.TidallyLocked ? " locked" : "", atm,
+                b.Rings != null ? " rings" : ""));
+            foreach (var m in b.Moons) Body(sb, m, indent + "    ");
+        }
+
+        public static int Run(string[] args)
+        {
+            // --system <seed hex> <x.y.z> <first index> [count]
+            ulong seed = ulong.Parse(args[1], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+            if (!SectorCoord.TryParse(args[2], out SectorCoord sector)) throw new ArgumentException("bad sector " + args[2]);
+            int first = int.Parse(args[3], CultureInfo.InvariantCulture);
+            int count = args.Length > 4 ? int.Parse(args[4], CultureInfo.InvariantCulture) : 1;
+            var sectors = new SectorGenerator(seed, GalaxyParameters.Default);
+            var systems = new SystemGenerator(GalaxyParameters.Default);
+            for (int i = first; i < first + count; i++) Console.WriteLine(Render(systems.Generate(sectors.GenerateStar(sector, i))));
+            return 0;
+        }
+    }
+}

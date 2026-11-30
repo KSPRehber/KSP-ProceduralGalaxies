@@ -4,6 +4,8 @@ using System.Globalization;
 using System.Text;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Generation;
+using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Systems;
 using ProceduralGalaxies.Core.Model;
 
 namespace ProceduralGalaxies.GoldenCheck
@@ -41,6 +43,41 @@ namespace ProceduralGalaxies.GoldenCheck
             }
         }
 
+        /// <summary>Stars whose whole system (and KSP mapping) is pinned: (sector, first index, count).</summary>
+        private static readonly (SectorCoord sector, int first, int count)[] SystemCases =
+        {
+            (new SectorCoord(420, 0, 0), 0, 40),
+            (new SectorCoord(100, -50, 3), 0, 20),
+            (new SectorCoord(0, 0, 0), 1000, 10),
+        };
+
+        public static IEnumerable<string> SystemLines()
+        {
+            yield return "# seed star systemDigest kspSpecDigest planets moons issues";
+            var systems = new SystemGenerator(GalaxyParameters.Default);
+            var mapper = new KspMapper(ScaleProfile.Stock, PoolLimits.Default);
+            foreach (ulong seed in Seeds)
+            {
+                var gen = new SectorGenerator(seed, GalaxyParameters.Default);
+                foreach (var (sector, first, count) in SystemCases)
+                {
+                    for (int i = first; i < first + count; i++)
+                    {
+                        StarSystemData sys = systems.Generate(gen.GenerateStar(sector, i));
+                        MaterializeSpec spec = mapper.Map(sys);
+                        int moons = 0;
+                        foreach (var p in sys.Planets) moons += p.Moons.Count;
+                        yield return seed.ToString("X16", CultureInfo.InvariantCulture) + " " + sys.Star.Id + " " +
+                                     SystemDigest.Of(sys).ToString("X16", CultureInfo.InvariantCulture) + " " +
+                                     SystemDigest.Of(spec).ToString("X16", CultureInfo.InvariantCulture) + " " +
+                                     sys.Planets.Count.ToString(CultureInfo.InvariantCulture) + " " +
+                                     moons.ToString(CultureInfo.InvariantCulture) + " " +
+                                     spec.Issues.Count.ToString(CultureInfo.InvariantCulture);
+                    }
+                }
+            }
+        }
+
         public static ulong Digest(IReadOnlyList<StarRecord> stars)
         {
             ulong h = 0x5052_4F43_4741_4C58UL;
@@ -57,6 +94,6 @@ namespace ProceduralGalaxies.GoldenCheck
             return h;
         }
 
-        public static string Render() => string.Join("\n", Lines()) + "\n";
+        public static string Render() => string.Join("\n", Lines()) + "\n" + string.Join("\n", SystemLines()) + "\n";
     }
 }
