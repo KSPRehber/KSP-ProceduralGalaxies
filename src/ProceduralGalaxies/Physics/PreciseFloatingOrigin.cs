@@ -103,7 +103,8 @@ namespace ProceduralGalaxies.PhysicsFixes
                     if (delta <= tolerance)
                     {
                         if (delta > 1000.0)
-                            Log.Info("PreciseFloatingOrigin: flight origin corrected by " + delta.ToString("F0") + " m.");
+                            Log.Info("PreciseFloatingOrigin: flight origin corrected by " + delta.ToString("F0") + " m (focus '" +
+                                     focus.vesselName + "', " + focus.situation + ").");
                         target = precise;
                     }
                     else
@@ -116,6 +117,46 @@ namespace ProceduralGalaxies.PhysicsFixes
             catch (Exception e)
             {
                 Log.Warn("PreciseFloatingOrigin: vessel position failed, using stock value: " + e.Message);
+                target = stockPosition;
+            }
+            FloatingOrigin.SetOffset(target);
+        }
+
+        /// <summary>
+        /// Replacement for the SetOffset call in FlightGlobals.PostOrbitSet, which ends stock's in-scene teleports
+        /// (SetShipOrbit and SetVesselPosition, the Alt+F12 cheat menu's Set Orbit and Set Position). Stock passes the
+        /// active vessel's float transform.position; right before, PostOrbitSet ran orbitDriver.updateFromParameters, so
+        /// the double position from the orbit driver is current. Measured in M1: after Set Position onto a pool body
+        /// 1e13 m from Kerbol the vessel sat 267 km from the world origin, and near the ground Krakensbane does not let
+        /// the floating origin re-centre, so it stayed there: meshes snapped to a ~3 cm grid ("jagged") and wheels broke
+        /// on unpack. Signature must stay (Vector3d).
+        /// </summary>
+        internal static void SetOffsetToActiveVessel(Vector3d stockPosition)
+        {
+            Vector3d target = stockPosition;
+            try
+            {
+                Vessel v = FlightGlobals.ActiveVessel;
+                if (PhysicsSettings.PreciseFloatingOrigin && v != null && TryGetVesselWorldPosition(v, out Vector3d precise))
+                {
+                    double delta = (precise - stockPosition).magnitude;
+                    double tolerance = 1e5 + stockPosition.magnitude * 1e-4;
+                    if (delta <= tolerance)
+                    {
+                        if (delta > 1000.0)
+                            Log.Info("PreciseFloatingOrigin: orbit-set origin corrected by " + delta.ToString("F0") + " m (" + v.vesselName + ").");
+                        target = precise;
+                    }
+                    else
+                    {
+                        Log.Warn("PreciseFloatingOrigin: precise active-vessel position differs from stock by " +
+                                 delta.ToString("F0") + " m (> " + tolerance.ToString("F0") + "); using stock.");
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Warn("PreciseFloatingOrigin: active-vessel position failed, using stock value: " + e.Message);
                 target = stockPosition;
             }
             FloatingOrigin.SetOffset(target);
@@ -183,5 +224,15 @@ namespace ProceduralGalaxies.PhysicsFixes
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original) =>
             PreciseFloatingOrigin.RedirectSetOffset(instructions, original,
                 AccessTools.Method(typeof(PreciseFloatingOrigin), nameof(PreciseFloatingOrigin.SetOffsetToFocusVessel)));
+    }
+
+    /// <summary>Harmony transpiler on the protected FlightGlobals.PostOrbitSet(CelestialBody) (1.12.5).</summary>
+    [HarmonyPatch(typeof(FlightGlobals), "PostOrbitSet")]
+    internal static class PreciseFloatingOrigin_PostOrbitSet
+    {
+        [HarmonyTranspiler]
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original) =>
+            PreciseFloatingOrigin.RedirectSetOffset(instructions, original,
+                AccessTools.Method(typeof(PreciseFloatingOrigin), nameof(PreciseFloatingOrigin.SetOffsetToActiveVessel)));
     }
 }
