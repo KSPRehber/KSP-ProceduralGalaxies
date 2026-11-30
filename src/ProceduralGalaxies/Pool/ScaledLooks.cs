@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Surface;
+using ProceduralGalaxies.Core.Systems;
 using UnityEngine;
 
 namespace ProceduralGalaxies.Pool
@@ -28,20 +29,45 @@ namespace ProceduralGalaxies.Pool
             public int Width;
             public AtmosphereLook Sky;
             public SurfaceTextureData Result;
+            // Giants
+            public bool Giant, GasShader;
+            public BodyKind Kind;
+            public double TemperatureK;
+            public GiantLookData GiantResult;
+            public byte[] BakedBands; // DXT1 colour map for the low-quality material (no gas giant shader)
             public Exception Error;
             public double WorkerMs;
         }
 
-        /// <summary>The template material values a slot had before we changed it.</summary>
+        /// <summary>The template material values a slot had before we changed them, by property name.</summary>
         private sealed class Baseline
         {
-            public Texture MainTex, BumpMap, RimRamp;
-            public float RimBlend = -1;
+            public readonly Dictionary<string, Texture> Textures = new Dictionary<string, Texture>();
+            public readonly Dictionary<string, float> Floats = new Dictionary<string, float>();
         }
+
+        private static readonly string[] TextureProps =
+            { "_MainTex", "_BumpMap", "_rimColorRamp", "_CloudPatternTexture", "_CloudColorMap", "_CloudColorMap2", "_DetailCloudColorMap" };
+
+        private static readonly string[] FloatProps = { "_rimBlend" };
+
+        private static readonly string[] StarColorProps = { "_EmitColor0", "_EmitColor1", "_RimColor", "_SunspotColor" };
+
+        /// <summary>Kerbol's blackbody colour: star colours are scaled from the Sun template's by (star colour / Kerbol's).</summary>
+        private const double KerbolTemperatureK = 5772;
+
+        /// <summary>Star slots: template colours of the surface material and the coronas, kept to restore and to scale from.</summary>
+        private sealed class StarBaseline
+        {
+            public readonly Dictionary<string, Color> Surface = new Dictionary<string, Color>();
+            public readonly List<KeyValuePair<Material, Color>> Coronas = new List<KeyValuePair<Material, Color>>();
+        }
+
+        private static readonly Dictionary<int, StarBaseline> StarBaselines = new Dictionary<int, StarBaseline>();
 
         private sealed class Ours
         {
-            public Texture2D Color, Normal, Rim;
+            public readonly List<Texture2D> Textures = new List<Texture2D>();
         }
 
         private static readonly object Gate = new object();
@@ -64,14 +90,106 @@ namespace ProceduralGalaxies.Pool
             {
                 Slot = slot, Id = spec.Id, Field = field, Width = SurfaceTextures.WidthFor(spec.RadiusM), Sky = spec.Appearance?.Atmosphere,
             };
+            Run(job);
+        }
+
+        /// <summary>Starts building the bands of giant slot <paramref name="slot"/>, now showing <paramref name="spec"/>. Main thread.</summary>
+        internal static void RequestGiant(PoolSlot slot, KspBodySpec spec)
+        {
+            if (slot?.Body?.scaledBody == null || spec.BodyKind == null) return;
+            Material m = MaterialOf(slot);
+            var job = new Job
+            {
+                Slot = slot, Id = spec.Id, Giant = true, Kind = spec.BodyKind.Value, Sky = spec.Appearance?.Atmosphere,
+                TemperatureK = spec.Atmosphere?.TemperatureSeaLevelK ?? 150,
+                GasShader = m != null && m.shader != null && m.shader.name == "Terrain/Gas Giant",
+            };
+            Run(job);
+        }
+
+        private static void Run(Job job)
+        {
             Task.Run(() =>
             {
                 var sw = Stopwatch.StartNew();
-                try { job.Result = SurfaceTextures.Build(job.Field, job.Width); }
+                try
+                {
+                    if (!job.Giant) job.Result = SurfaceTextures.Build(job.Field, job.Width);
+                    else
+                    {
+                        job.GiantResult = GiantLook.Build(job.Id, job.Kind, job.TemperatureK);
+                        if (!job.GasShader) job.BakedBands = BakeBands(job.GiantResult);
+                    }
+                }
                 catch (Exception e) { job.Error = e; }
                 job.WorkerMs = sw.Elapsed.TotalMilliseconds;
                 lock (Gate) Finished.Add(job);
             });
+        }
+
+        /// <summary>The bands coloured through the first ramp, for materials that cannot read the pattern (graphics quality 0).</summary>
+        private static byte[] BakeBands(GiantLookData g)
+        {
+            var rgba = new byte[g.Width * g.Height * 4];
+            byte[] ramp = g.Ramps[0];
+            for (int k = 0; k < g.Pattern.Length; k++)
+            {
+                int y = g.Pattern[k] * (GiantLook.RampHeight - 1) / 255;
+                int p = y * 2 * 4;
+                rgba[k * 4] = ramp[p];
+                rgba[k * 4 + 1] = ramp[p + 1];
+                rgba[k * 4 + 2] = ramp[p + 2];
+                rgba[k * 4 + 3] = 40; // little gloss
+            }
+            return Core.Imaging.Dxt.EncodeWithMips(rgba, g.Width, g.Height, false);
+        }
+
+        /// <summary>
+        /// Colours a star slot (ProxyStar or companion) after its temperature: the surface material's emission, rim and
+        /// sunspot colours and the coronas' tint are the Sun template's, scaled per channel by this star's blackbody colour
+        /// over Kerbol's (research 16 §6). Coronas dim for brown dwarfs and vanish for stellar remnants. Main thread.
+        /// </summary>
+        internal static void RecolorStar(PoolSlot slot, KspBodySpec spec)
+        {
+            if (spec.Star == null || slot?.Body?.scaledBody == null) return;
+            GameObject scaled = slot.Body.scaledBody;
+            Material m = MaterialOf(slot);
+            int key = slot.Definition.Slot;
+            if (!StarBaselines.TryGetValue(key, out StarBaseline b))
+            {
+                b = new StarBaseline();
+                if (m != null)
+                    foreach (string prop in StarColorProps) if (m.HasProperty(prop)) b.Surface[prop] = m.GetColor(prop);
+                foreach (Renderer r in scaled.GetComponentsInChildren<Renderer>(true))
+                    if (r.gameObject != scaled && r.material.HasProperty("_TintColor")) b.Coronas.Add(new KeyValuePair<Material, Color>(r.material, r.material.GetColor("_TintColor")));
+                StarBaselines[key] = b;
+            }
+            var star = Core.MapData.StarColor.FromTemperature(spec.Star.TemperatureK);
+            var kerbol = Core.MapData.StarColor.FromTemperature(KerbolTemperatureK);
+            var ratio = new Color(star.R / Math.Max(kerbol.R, 0.01f), star.G / Math.Max(kerbol.G, 0.01f), star.B / Math.Max(kerbol.B, 0.01f));
+            if (m != null)
+                foreach (var kv in b.Surface) m.SetColor(kv.Key, Normalise(kv.Value * ratio, kv.Value.a));
+            float corona;
+            switch (spec.Star.Kind)
+            {
+                case StarKind.BrownDwarf: corona = 0.3f; break;
+                case StarKind.WhiteDwarf: corona = 0.5f; break;
+                case StarKind.NeutronStar:
+                case StarKind.BlackHole: corona = 0f; break;
+                default: corona = 1f; break;
+            }
+            foreach (var kv in b.Coronas)
+                if (kv.Key != null) kv.Key.SetColor("_TintColor", Normalise(kv.Value * ratio, kv.Value.a) * new Color(corona, corona, corona, 1));
+            Log.Info("Looks " + slot.Definition.InternalName + ": star coloured for " + spec.Star.TemperatureK.ToString("F0") + " K (" + spec.Star.Kind + ")");
+        }
+
+        /// <summary>Scales a colour so its brightest channel keeps the template's brightest value.</summary>
+        private static Color Normalise(Color c, float alpha)
+        {
+            float max = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
+            if (max > 1) c = new Color(c.r / max, c.g / max, c.b / max);
+            c.a = alpha;
+            return c;
         }
 
         /// <summary>Puts the template's textures back and frees ours (slot parked). Main thread.</summary>
@@ -79,12 +197,15 @@ namespace ProceduralGalaxies.Pool
         {
             int key = slot.Definition.Slot;
             Material m = MaterialOf(slot);
+            if (StarBaselines.TryGetValue(key, out StarBaseline sb))
+            {
+                if (m != null) foreach (var kv in sb.Surface) m.SetColor(kv.Key, kv.Value);
+                foreach (var kv in sb.Coronas) if (kv.Key != null) kv.Key.SetColor("_TintColor", kv.Value);
+            }
             if (m != null && Baselines.TryGetValue(key, out Baseline b))
             {
-                if (m.HasProperty("_MainTex")) m.SetTexture("_MainTex", b.MainTex);
-                if (m.HasProperty("_BumpMap")) m.SetTexture("_BumpMap", b.BumpMap);
-                if (m.HasProperty("_rimColorRamp")) m.SetTexture("_rimColorRamp", b.RimRamp);
-                if (b.RimBlend >= 0 && m.HasProperty("_rimBlend")) m.SetFloat("_rimBlend", b.RimBlend);
+                foreach (var kv in b.Textures) m.SetTexture(kv.Key, kv.Value);
+                foreach (var kv in b.Floats) m.SetFloat(kv.Key, kv.Value);
             }
             Free(key);
         }
@@ -119,47 +240,84 @@ namespace ProceduralGalaxies.Pool
             var sw = Stopwatch.StartNew();
             int key = job.Slot.Definition.Slot;
             if (!Baselines.ContainsKey(key))
-                Baselines[key] = new Baseline
-                {
-                    MainTex = m.HasProperty("_MainTex") ? m.GetTexture("_MainTex") : null,
-                    BumpMap = m.HasProperty("_BumpMap") ? m.GetTexture("_BumpMap") : null,
-                    RimRamp = m.HasProperty("_rimColorRamp") ? m.GetTexture("_rimColorRamp") : null,
-                    RimBlend = m.HasProperty("_rimBlend") ? m.GetFloat("_rimBlend") : -1,
-                };
+            {
+                var nb = new Baseline();
+                foreach (string prop in TextureProps) if (m.HasProperty(prop)) nb.Textures[prop] = m.GetTexture(prop);
+                foreach (string prop in FloatProps) if (m.HasProperty(prop)) nb.Floats[prop] = m.GetFloat(prop);
+                Baselines[key] = nb;
+            }
             Baseline baseline = Baselines[key];
             Free(key);
+            var ours = new Ours();
+            string size;
 
-            SurfaceTextureData t = job.Result;
-            var ours = new Ours
+            if (job.Giant)
             {
-                Color = Upload(t.Color, t.Width, t.Height, false, name + "_color"),
-                Normal = Upload(t.Normal, t.Width, t.Height, true, name + "_normal"),
-            };
-            if (m.HasProperty("_MainTex")) m.SetTexture("_MainTex", ours.Color);
-            if (m.HasProperty("_BumpMap")) m.SetTexture("_BumpMap", ours.Normal);
-            if (m.HasProperty("_rimBlend"))
+                GiantLookData g = job.GiantResult;
+                size = g.Width + "x" + g.Height + " bands";
+                if (job.GasShader)
+                {
+                    Texture2D pattern = Upload(g.PatternDxt1, g.Width, g.Height, TextureFormat.DXT1, true, name + "_bands");
+                    ours.Textures.Add(pattern);
+                    m.SetTexture("_CloudPatternTexture", pattern);
+                    string[] ramps = { "_CloudColorMap", "_CloudColorMap2", "_DetailCloudColorMap" };
+                    for (int i = 0; i < ramps.Length; i++)
+                    {
+                        Texture2D ramp = RampTexture(g.Ramps[i], name + ramps[i]);
+                        ours.Textures.Add(ramp);
+                        if (m.HasProperty(ramps[i])) m.SetTexture(ramps[i], ramp);
+                    }
+                }
+                else if (job.BakedBands != null && m.HasProperty("_MainTex"))
+                {
+                    Texture2D baked = Upload(job.BakedBands, g.Width, g.Height, TextureFormat.DXT1, false, name + "_bandsColor");
+                    ours.Textures.Add(baked);
+                    m.SetTexture("_MainTex", baked);
+                }
+            }
+            else
             {
-                // Airless bodies keep the rim shader with no rim, as stock does for Eeloo (research 16 §1.1).
-                if (job.Sky == null) m.SetFloat("_rimBlend", 0);
-                else if (baseline.RimBlend >= 0) m.SetFloat("_rimBlend", baseline.RimBlend);
+                SurfaceTextureData t = job.Result;
+                size = t.Width + "x" + t.Height;
+                Texture2D color = Upload(t.Color, t.Width, t.Height, TextureFormat.DXT5, false, name + "_color");
+                Texture2D normal = Upload(t.Normal, t.Width, t.Height, TextureFormat.DXT5, true, name + "_normal");
+                ours.Textures.Add(color);
+                ours.Textures.Add(normal);
+                if (m.HasProperty("_MainTex")) m.SetTexture("_MainTex", color);
+                if (m.HasProperty("_BumpMap")) m.SetTexture("_BumpMap", normal);
+                if (m.HasProperty("_rimBlend"))
+                {
+                    // Airless bodies keep the rim shader with no rim, as stock does for Eeloo (research 16 §1.1).
+                    if (job.Sky == null) m.SetFloat("_rimBlend", 0);
+                    else if (baseline.Floats.TryGetValue("_rimBlend", out float rb)) m.SetFloat("_rimBlend", rb);
+                }
             }
             if (job.Sky != null && m.HasProperty("_rimColorRamp"))
             {
-                ours.Rim = RimRamp(job.Sky.SkyColor, name);
-                m.SetTexture("_rimColorRamp", ours.Rim);
+                Texture2D rim = RimRamp(job.Sky.SkyColor, name);
+                ours.Textures.Add(rim);
+                m.SetTexture("_rimColorRamp", rim);
             }
             Applied[key] = ours;
             double ms = sw.Elapsed.TotalMilliseconds;
             UploadMs += ms;
             LastWorkerMs = job.WorkerMs;
             TexturesApplied++;
-            Log.Info("Looks " + name + " <- " + job.Id + ": " + t.Width + "x" + t.Height + " textures built in " +
-                     job.WorkerMs.ToString("F0") + " ms (worker), uploaded in " + ms.ToString("F1") + " ms (main thread)");
+            Log.Info("Looks " + name + " <- " + job.Id + ": " + size + " built in " + job.WorkerMs.ToString("F0") + " ms (worker), uploaded in " +
+                     ms.ToString("F1") + " ms (main thread)");
         }
 
-        private static Texture2D Upload(byte[] data, int w, int h, bool linear, string name)
+        private static Texture2D RampTexture(byte[] rgba, string name)
         {
-            var tex = new Texture2D(w, h, TextureFormat.DXT5, true, linear) { name = name, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp };
+            var tex = new Texture2D(2, GiantLook.RampHeight, TextureFormat.RGBA32, false) { name = name, wrapMode = TextureWrapMode.Clamp };
+            tex.LoadRawTextureData(rgba);
+            tex.Apply(false, true);
+            return tex;
+        }
+
+        private static Texture2D Upload(byte[] data, int w, int h, TextureFormat format, bool linear, string name)
+        {
+            var tex = new Texture2D(w, h, format, true, linear) { name = name, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp };
             tex.LoadRawTextureData(data);
             tex.Apply(false, true); // upload and drop the CPU copy, as stock does for DDS files
             return tex;
@@ -192,9 +350,7 @@ namespace ProceduralGalaxies.Pool
         private static void Free(int key)
         {
             if (!Applied.TryGetValue(key, out Ours ours)) return;
-            if (ours.Color != null) Destroy(ours.Color);
-            if (ours.Normal != null) Destroy(ours.Normal);
-            if (ours.Rim != null) Destroy(ours.Rim);
+            foreach (Texture2D t in ours.Textures) if (t != null) Destroy(t);
             Applied.Remove(key);
         }
     }

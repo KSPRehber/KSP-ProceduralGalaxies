@@ -289,6 +289,8 @@ namespace ProceduralGalaxies.Pool
             slot.CurrentId = spec.Id;
             // Scaled-space textures follow from the same field, built off the main thread (step 5).
             if (s.HasPending && s.PendingField != null) ScaledLooks.Request(slot, spec, s.PendingField);
+            else if (slot.Definition.Role == SlotRole.GiantPlanet && !spec.HasSolidSurface) ScaledLooks.RequestGiant(slot, spec);
+            else if (slot.Definition.IsStar && spec.Star != null) ScaledLooks.RecolorStar(slot, spec);
             else ScaledLooks.Restore(slot);
             s.HasPending = false;
             s.PendingField = null;

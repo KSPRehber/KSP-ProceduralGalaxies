@@ -412,7 +412,8 @@ namespace ProceduralGalaxies.Core.Systems
 
         /// <summary>
         /// Hash of a body's address, the root of its per-body streams: 4 = rings and 2000 = moons (here), 5 and 6 =
-        /// surface (<see cref="Surface.SurfaceGenerator"/>). Append new streams; never reuse a number.
+        /// surface (<see cref="Surface.SurfaceGenerator"/>), 7 = sky (<see cref="Surface.AtmosphereLook"/>), 8 and 9 = giant
+        /// bands (<see cref="Surface.GiantLook"/>). Append new streams; never reuse a number.
         /// </summary>
         public static ulong BodyHash(Vbid id) => Hash(id);
 
