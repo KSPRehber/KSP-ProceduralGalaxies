@@ -133,6 +133,7 @@ internal static class Program
     // ---- sampling ----
     private static readonly PoolLimits Unlimited = new PoolLimits(maxGiantPlanets: 100_000, maxSolidPlanets: 100_000, maxOceanPlanets: 100_000,
         maxMoons: 100_000, maxCompanions: 1);
+    // Counts only: surfaces and looks do not change which bodies fit, and cost 10× the mapping.
 
     private static double Laplace(Random r, double h) => (r.NextDouble() < 0.5 ? -1 : 1) * -h * Math.Log(1 - r.NextDouble());
 
@@ -141,7 +142,7 @@ internal static class Program
         var p = new GalaxyParameters(densityPerMille: density);
         var sectors = new SectorGenerator(seed, p);
         var systems = new SystemGenerator(p);
-        var mapper = new KspMapper(ScaleProfile.Stock, Unlimited);
+        var mapper = new KspMapper(ScaleProfile.Stock, Unlimited, appearance: false);
         var rng = new Random(rngSeed);
         var list = new List<Sys>(n);
         long tries = 0;

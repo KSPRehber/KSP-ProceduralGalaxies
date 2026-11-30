@@ -43,8 +43,17 @@ namespace ProceduralGalaxies.Core.Ksp
         private readonly ScaleProfile _scale;
         private readonly PoolLimits _pool;
 
-        public KspMapper(ScaleProfile scale, PoolLimits pool)
+        private readonly bool _appearance;
+
+        /// <param name="scale">Real-to-KSP scaling.</param>
+        /// <param name="pool">Free slots per archetype.</param>
+        /// <param name="appearance">
+        /// False skips surfaces and looks (and the altitude thresholds raised above the terrain): for statistics and
+        /// lists that only need which bodies fit and their orbits, at a fraction of the cost. Never materialize such a spec.
+        /// </param>
+        public KspMapper(ScaleProfile scale, PoolLimits pool, bool appearance = true)
         {
+            _appearance = appearance;
             _scale = scale ?? throw new ArgumentNullException(nameof(scale));
             _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         }
@@ -65,8 +74,9 @@ namespace ProceduralGalaxies.Core.Ksp
             bodies.Add(star);
 
             // --- Orbiting companion star ---------------------------------------------------------------
-            // Its SOI band must stay clear of the primary; planets then stay inside its inner edge.
-            double companionInnerEdge = double.MaxValue;
+            // Its SOI band must stay clear of the primary. It is placed after the planets (below), because planets win:
+            // a companion that would reach a planet's SOI becomes a background star.
+            KspBodySpec? companion = null;
             if (sys.Companion?.Layout == CompanionLayout.Orbiting && _pool.MaxCompanions < 1)
                 issues.Add(new MaterializeIssue(sys.Star.Id.Child(99), IssueSeverity.Dropped, "Body pool has no companion star slot; shown as a background star."));
             else if (sys.Companion?.Layout == CompanionLayout.Orbiting)
@@ -82,10 +92,7 @@ namespace ProceduralGalaxies.Core.Ksp
                 else if (orbit.PeriapsisM - soi < starRadius * 3)
                     issues.Add(new MaterializeIssue(cid, IssueSeverity.Dropped, "Companion's sphere of influence reaches its star; shown as a background star."));
                 else
-                {
-                    bodies.Add(StarBody(cid, sys.Star.Id, KspBodyRole.CompanionStar, sys.DisplayName + " B", cR, cGm, orbit, soi, c.Physics, c.Physics.LuminositySolar));
-                    companionInnerEdge = orbit.PeriapsisM - soi;
-                }
+                    companion = StarBody(cid, sys.Star.Id, KspBodyRole.CompanionStar, sys.DisplayName + " B", cR, cGm, orbit, soi, c.Physics, c.Physics.LuminositySolar);
             }
 
             // --- Planets -------------------------------------------------------------------------------
@@ -145,11 +152,6 @@ namespace ProceduralGalaxies.Core.Ksp
                     issues.Add(new MaterializeIssue(p.Id, IssueSeverity.Dropped, "Orbit lies outside the ProxyStar sphere of influence."));
                     continue;
                 }
-                if (spec.Orbit.ApoapsisM + spec.SphereOfInfluenceM > companionInnerEdge)
-                {
-                    issues.Add(new MaterializeIssue(p.Id, IssueSeverity.Dropped, "Orbit reaches the companion star's sphere of influence."));
-                    continue;
-                }
 
                 prevOuterEdge = spec.Orbit.ApoapsisM + spec.SphereOfInfluenceM;
                 if (p.IsGiant) giants++;
@@ -162,6 +164,14 @@ namespace ProceduralGalaxies.Core.Ksp
                 }
                 planetSpecs.Add((p, spec));
                 bodies.Add(spec);
+            }
+
+            if (companion != null)
+            {
+                if (companion.Orbit!.PeriapsisM - companion.SphereOfInfluenceM < prevOuterEdge)
+                    issues.Add(new MaterializeIssue(companion.Id, IssueSeverity.Dropped,
+                        "Companion's sphere of influence would reach a planet's; shown as a background star."));
+                else bodies.Insert(1, companion);
             }
 
             // --- Moons ---------------------------------------------------------------------------------
@@ -211,7 +221,7 @@ namespace ProceduralGalaxies.Core.Ksp
             foreach (KspBodySpec m in moonCandidates)
                 if (keep.Contains(m)) bodies.Add(m);
 
-            foreach (string problem in KspValidator.Check(bodies, _pool))
+            foreach (string problem in KspValidator.Check(bodies, _pool, _appearance))
                 issues.Add(new MaterializeIssue(sys.Star.Id, IssueSeverity.Invalid, problem));
 
             return new MaterializeSpec(sys, _scale, bodies, issues, contact);
@@ -280,6 +290,7 @@ namespace ProceduralGalaxies.Core.Ksp
             // in the rotating frame and count as landed, not in space.
             // Peaks need clearance below the space threshold, which must stay within half the SOI's room.
             double maxSpan = Math.Max(1000, (0.5 * (soi - radius) - 3 * TerrainClearanceM) / 1.1);
+            if (!_appearance) return spec;
             SurfaceSpec? surface = SurfaceGenerator.Generate(b, spec, allowOcean, maxSpan);
             AtmosphereLook? sky = AtmosphereLook.For(b, spec);
             if (surface != null)

@@ -11,8 +11,11 @@ namespace ProceduralGalaxies.Core.Ksp
     /// </summary>
     public static class KspValidator
     {
-        /// <summary>Problems in a mapped system, as readable lines; empty when it is valid.</summary>
-        public static List<string> Check(IReadOnlyList<KspBodySpec> bodies, PoolLimits pool)
+        /// <summary>
+        /// Problems in a mapped system, as readable lines; empty when it is valid. <paramref name="requireSurfaces"/> is
+        /// false for specs mapped without appearance (statistics only).
+        /// </summary>
+        public static List<string> Check(IReadOnlyList<KspBodySpec> bodies, PoolLimits pool, bool requireSurfaces = true)
         {
             var problems = new List<string>();
             var byId = new Dictionary<string, KspBodySpec>();
@@ -65,7 +68,7 @@ namespace ProceduralGalaxies.Core.Ksp
                 if (b.Atmosphere != null) CheckAtmosphere(b, Fail);
 
                 SurfaceSpec? surface = b.Appearance?.Surface;
-                if (b.HasSolidSurface && b.Role != KspBodyRole.Star && surface == null) Fail("solid body without a surface");
+                if (requireSurfaces && b.HasSolidSurface && b.Role != KspBodyRole.Star && surface == null) Fail("solid body without a surface");
                 if (surface != null)
                 {
                     if (!surface.IsValid(out string why)) Fail("surface: " + why);
