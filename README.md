@@ -19,6 +19,10 @@ src/ProceduralGalaxies.Core/          Pure C# (net48 + net8.0), no Unity/KSP. Th
   Systems/                             Star evolution, companions, planets, moons, rings, belts, names.
   Ksp/                                 Real units -> KSP units (ScaleProfile) with validation against KSP limits.
   Orbits/                              Kepler propagation and live orbit readouts for the UI.
+  Browse/                              UI data layer: star lists, search/sort/filter, live values, system,
+                                       favorites and detail view models.
+  MapData/                             Galaxy map data: star colours, photometry, cloud LOD, angular picking.
+  Travel/                              Interstellar trips: departure checks, planning, arrival aiming, state.
   Model/, Delta/                       VBIDs, star records, player renames and favorites.
 src/ProceduralGalaxies/               KSP plugin (net48, KSPBuildTools 1.1.1, Harmony 2): bootstrap,
                                        conflict detection, per-save GalaxyScenario, new-game settings page.
