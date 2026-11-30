@@ -105,7 +105,7 @@ namespace ProceduralGalaxies.Pool
             StockBodyCount = all.Count;
             if (maxIndex != all.Count - 1)
                 Log.Warn("Pool: stock prefab indices are not dense (count " + all.Count + ", max index " + maxIndex + "); pool starts at " + all.Count + ".");
-            // M1-VERIFY: stock sorts spawned bodies by PSystemBody.flightGlobalsIndex (Kopernicus comment, 01 §2.5).
+            // Verified in M1 (decompile): PSystemManager.PostSetup sorts localBodies by flightGlobalsIndex, then fills FlightGlobals.Bodies.
             Log.Info("Pool: stock prefab has " + all.Count + " bodies; root '" + Name(root) + "'.");
 
             PSystemBody home = null, jool = null, duna = null, ike = null;
@@ -252,7 +252,7 @@ namespace ProceduralGalaxies.Pool
                 cb.hillSphere = PoolLayout.ProxySphereOfInfluenceM;
                 if (pb.scaledVersion != null)
                 {
-                    // M1-VERIFY: Planetarium.fetch.Sun is the root found by tree walk, so an isStar body with an orbit never becomes it.
+                    // Verified in M1: Planetarium.fetch.Sun stays Kerbol whether the ProxyStar slot is shown or hidden.
                     // ScaledSun is a singleton set in Awake; a second one could replace Kerbol's (M2 adds star lighting).
                     foreach (ScaledSun ss in pb.scaledVersion.GetComponentsInChildren<ScaledSun>(true))
                         DestroyImmediate(ss);
@@ -279,7 +279,7 @@ namespace ProceduralGalaxies.Pool
             CelestialBody parentCb = parent.celestialBody;
             var orbit = new Orbit(0, 0, sma, 0, 0, 0, 0, parentCb);
             pb.orbitDriver.orbit = orbit;
-            // M1-VERIFY: stock SpawnBody re-points a prefab orbit's referenceBody at the live parent (Kopernicus sets the prefab parent too).
+            // Verified in M1: the live PGSlot01 orbits the live PGSlot00 (stock SpawnBody re-points the prefab orbit's referenceBody).
             pb.orbitDriver.referenceBody = parentCb;
 
             // Ground material (quirk 31): only where the template has none.

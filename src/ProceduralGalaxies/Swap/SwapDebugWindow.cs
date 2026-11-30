@@ -143,7 +143,7 @@ namespace ProceduralGalaxies.Swap
         /// <summary>
         /// Test helper for M1 step 4: circular equatorial orbit 2 radii above the planet slot's centre (clear of any
         /// atmosphere), using the same stock call as the Alt+F12 cheat menu's Set Orbit.
-        /// M1-VERIFY: SetShipOrbit behaves as in the cheat menu for a pool body (vessel unpacked safely, no Kraken).
+        /// Verified in M1: works for a pool body (orbit tests and 25+ swaps, no Kraken).
         /// </summary>
         internal static string PutInSlotOrbit(Pool.PoolSlot slot)
         {
@@ -158,7 +158,7 @@ namespace ProceduralGalaxies.Swap
         /// Test helper for M1 steps 4 and 7: puts the active vessel <paramref name="height"/> m above the terrain at
         /// <paramref name="lat"/>/<paramref name="lon"/> on the slot and eases it down, using the same stock call as the
         /// Alt+F12 cheat menu's Set Position (upright, never under water).
-        /// M1-VERIFY: SetVesselPosition with easeToSurface behaves as in the cheat menu for a re-skinned pool body.
+        /// Verified in M1, after the PostOrbitSet floating-origin fix: a rover and a lander land and stay put.
         /// </summary>
         internal static string LandOnSlot(Pool.PoolSlot slot, double lat, double lon, double height)
         {

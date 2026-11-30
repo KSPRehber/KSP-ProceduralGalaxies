@@ -32,12 +32,13 @@ namespace ProceduralGalaxies.PhysicsFixes
             position = Vector3d.zero;
             CelestialBody home = FlightGlobals.GetHomeBody();
             if (home == null || home.pqsController == null) return false;
-            // M1-VERIFY: the KSC PQSCity is a direct child of the home PQS named "KSC" (Kopernicus relies on this).
+            // Verified in M1: the KSC PQSCity is a direct child of the home PQS named "KSC".
             Transform kscTransform = home.pqsController.transform.Find("KSC");
             PQSCity ksc = kscTransform != null ? kscTransform.GetComponent<PQSCity>() : null;
             if (ksc == null) return false;
-            // M1-VERIFY: planetRelativePosition is in the body's local (unrotated) frame, in metres, and already set
-            // when PSystemSetup.Set* runs; world = body.position + body.rotation * local (as Kopernicus computes it).
+            // Verified in M1: planetRelativePosition is in the body's local (unrotated) frame, in metres, and already set
+            // when PSystemSetup.Set* runs; world = body.position + body.rotation * local. The KSC renders correctly after
+            // corrections of 260-390 km.
             position = home.position + home.rotation * PlanetRelativePosition(ksc);
             return IsFinite(position);
         }
@@ -52,9 +53,9 @@ namespace ProceduralGalaxies.PhysicsFixes
             if (vessel == null) return false;
             OrbitDriver od = vessel.orbitDriver;
             if (od == null || od.referenceBody == null || od.driverTransform == null) return false;
-            // M1-VERIFY: od.pos is current for packed, on-rails vessels at FlightDriver.Start (Kopernicus assumes so).
-            // For landed (IDLE) vessels it may be stale; we accept it like Kopernicus does, and the plausibility check
-            // in SetOffsetToFocusVessel falls back to stock if it is wildly off.
+            // Verified in M1: od.pos is current at FlightDriver.Start for orbiting and landed focus vessels; after the
+            // correction they sat 0-5 m from the world origin. The plausibility check in SetOffsetToFocusVessel still
+            // falls back to stock if it is wildly off.
             Vector3d comOffset = (QuaternionD)od.driverTransform.rotation * (Vector3d)vessel.localCoM;
             position = od.referenceBody.position + od.pos - comOffset;
             return IsFinite(position);
@@ -69,7 +70,7 @@ namespace ProceduralGalaxies.PhysicsFixes
                 if (PhysicsSettings.PreciseFloatingOrigin && TryGetKscWorldPosition(out Vector3d precise))
                 {
                     double delta = (precise - stockPosition).magnitude;
-                    // M1-VERIFY: large deltas are expected after a far origin; we always trust the double result here.
+                    // Large deltas are expected after a far origin (260-390 km in M1); the double result is always trusted here.
                     if (delta > 1000.0)
                         Log.Info("PreciseFloatingOrigin: KSC origin corrected by " + delta.ToString("F0") + " m.");
                     target = precise;
@@ -97,7 +98,9 @@ namespace ProceduralGalaxies.PhysicsFixes
                 {
                     // Stock's float error is a few ULPs of |stockPosition|; anything far beyond that means we picked the
                     // wrong vessel (e.g. a new-launch path with a stale FocusVesselAfterLoad), so keep stock.
-                    // M1-VERIFY: this tolerance (100 km + 1e-4·|pos|) vs the 50–250 km errors Kopernicus measured.
+                    // M1-VERIFY: this tolerance (100 km + 1e-4·|pos|) vs the 50–250 km errors Kopernicus measured. M1 measured
+                    // 250-570 km corrections near the ProxyStar; there |pos| ~ 1e13 m makes the tolerance ~1e9 m, so it only
+                    // catches gross mistakes.
                     double delta = (precise - stockPosition).magnitude;
                     double tolerance = 1e5 + stockPosition.magnitude * 1e-4;
                     if (delta <= tolerance)
@@ -183,7 +186,7 @@ namespace ProceduralGalaxies.PhysicsFixes
                 yield return ins;
             }
             string name = original != null ? original.DeclaringType?.Name + "." + original.Name : "?";
-            // M1-VERIFY: stock IL was not visible (stripped DLL); we expect >= 1 SetOffset call in each target.
+            // Verified in M1: each target has exactly one SetOffset call; a 0 count means the patch missed (warned below).
             if (count == 0)
                 Log.Warn("PreciseFloatingOrigin: no FloatingOrigin.SetOffset call found in " + name + "; stock behaviour kept.");
             else
@@ -218,8 +221,8 @@ namespace ProceduralGalaxies.PhysicsFixes
     [HarmonyPatch(typeof(FlightDriver), "Start")]
     internal static class PreciseFloatingOrigin_FlightDriverStart
     {
-        // M1-VERIFY: FlightDriver.Start has a single SetOffset call aimed at the focus vessel; if it also has one on
-        // the new-launch path, the plausibility check in SetOffsetToFocusVessel keeps stock behaviour there.
+        // Verified in M1 (decompile and log): FlightDriver.Start has one SetOffset call, aimed at the focus vessel; new
+        // launches set the origin in setStartupNewVessel, which is not patched.
         [HarmonyTranspiler]
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original) =>
             PreciseFloatingOrigin.RedirectSetOffset(instructions, original,

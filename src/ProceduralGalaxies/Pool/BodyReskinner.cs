@@ -127,7 +127,8 @@ namespace ProceduralGalaxies.Pool
             }
             else
             {
-                // M1-VERIFY: OrbitDriver.Renderer is assigned by stock at spawn (it is null in the prefab).
+                // M1-VERIFY: OrbitDriver.Renderer is assigned by stock at spawn (it is null in the prefab). M1: it was still null
+                // at startup for both slots ("no orbit renderer at baseline") but present in later scenes.
                 Log.Warn("Pool: " + Name(slot) + " has no orbit renderer at baseline; map orbit refresh will be skipped.");
             }
 
@@ -326,7 +327,8 @@ namespace ProceduralGalaxies.Pool
         /// </summary>
         public void EnforceParkedHidden()
         {
-            // M1-VERIFY: whether stock re-adds inactive bodies to PlanetariumCamera.targets / Planetarium.Orbits per scene (logged if so).
+            // Verified in M1: stock does not re-add inactive bodies to PlanetariumCamera.targets / Planetarium.Orbits on scene
+            // changes (the warning never fired); the check stays as a guard.
             foreach (PoolSlot slot in PoolRegistry.Slots)
             {
                 if (slot.Body == null) continue;
@@ -566,9 +568,8 @@ namespace ProceduralGalaxies.Pool
                 return 0;
             }
 
-            // M1-VERIFY: RebuildSphere on a sphere that is not the scene's active PQS (Tracking Station) only
-            // resets it and lets the next activation build quads, rather than building visible quads now
-            // (Kopernicus PQS_StartSphere patch hints at a frozen-quads case above deactivateAltitude).
+            // Verified in M1: RebuildSphere on a sphere that is not the active one only resets it. Nothing started it again
+            // until the slot was in PSystemSetup.pqsArray (SyncPqsArray); see also BuildScaledMesh's reset.
             var sw = Stopwatch.StartNew();
             try
             {
@@ -1019,8 +1020,8 @@ namespace ProceduralGalaxies.Pool
 
         private static void ResetWarpLimits(CelestialBody b)
         {
-            // M1-VERIFY (quirk 18: NRE outside flight): whether resetTimeWarpLimits rewrites timeWarpAltitudeLimits
-            // (then ours are put back) or only pushes them into TimeWarp.
+            // Verified in M1 (quirk 18: NRE outside flight): resetTimeWarpLimits rewrites timeWarpAltitudeLimits, so ours
+            // are put back (logged as "spec values restored").
             if (TimeWarp.fetch == null || b.timeWarpAltitudeLimits == null) return;
             float[] ours = (float[])b.timeWarpAltitudeLimits.Clone();
             try { b.resetTimeWarpLimits(); }

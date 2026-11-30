@@ -92,7 +92,7 @@ namespace ProceduralGalaxies.Persistence
         {
             try
             {
-                // M1-VERIFY: Kopernicus assumes data.to is the VESSEL node and already holds ORBIT when this fires.
+                // Verified in M1: data.to is the VESSEL node and holds ORBIT when this fires (the stamps appear in saves).
                 if (data.to == null) return;
                 ConfigNode orbit = data.to.GetNode("ORBIT");
                 string label = Label(data.to);
@@ -196,8 +196,8 @@ namespace ProceduralGalaxies.Persistence
                 if (resolved < 0) return;
 
                 orbit.SetValue("REF", resolved.ToString(CultureInfo.InvariantCulture), true);
-                // M1-VERIFY: whether this event fires before or after the ProtoVessel constructor has read ORBIT.
-                // Setting both the node and the snapshot covers either order.
+                // Verified in M1: the event fires at the start of the constructor, before ORBIT is read, so the node edit takes
+                // effect; the snapshot write covers callers that fire it after construction.
                 if (data.from?.orbitSnapShot != null) data.from.orbitSnapShot.ReferenceBodyIndex = resolved;
             }
             catch (Exception e)

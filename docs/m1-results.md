@@ -259,7 +259,10 @@ it comes from stock's reload, not from the swap.
 - `BodyReskinner.ApplyPqs` (RebuildSphere on a sphere that is not active only resets it): true, but nothing started it
   again until the slot was added to `pqsArray` (Bug 4).
 
-The notes in the source still say M1-VERIFY; update them once these answers are accepted.
+These are now marked "Verified in M1" in the source, with the evidence, along with a few more the later tests
+answered: the floating-origin notes, the scheduling and revert notes in `SwapTransaction`, `ProtoVessel.Save`/`Load`
+in `VesselParking` (`Load` does not add the proto to the flight state), stock not re-adding hidden bodies to map
+lists, and `resetTimeWarpLimits`. 29 notes remain open, mostly contracts, CommNet and values M2 or later phases touch.
 
 ## How to rerun
 

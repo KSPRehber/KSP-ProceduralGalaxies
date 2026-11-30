@@ -82,7 +82,8 @@ namespace ProceduralGalaxies.PhysicsFixes
 
         private void OnGameNewStart() => Mark("onGameNewStart");
 
-        // M1-VERIFY: whether this fires inside new ProtoVessel(node, game) (research Q2); the log order answers it.
+        // Verified in M1: it fires at the start of the ProtoVessel(ConfigNode, Game) constructor, before any field is read
+        // (so the name and pid are still empty), and again from ProtoVessel.Load with a null node.
         private void OnProtoVesselLoad(GameEvents.FromToAction<ProtoVessel, ConfigNode> data)
         {
             ProtoVessel pv = data.from;
@@ -110,7 +111,7 @@ namespace ProceduralGalaxies.PhysicsFixes
             PSystemManager mgr = PSystemManager.Instance;
             if (mgr == null)
             {
-                // M1-VERIFY: PSystemManager.Instance is set before PSystemSpawn addons wake (Kopernicus relies on it).
+                // Verified in M1: PSystemManager.Instance is set before PSystemSpawn addons wake.
                 EventOrderProbe.Mark("PSystemManager.Instance is null at PSystemSpawn Awake; OnPSystemReady not hooked");
                 return;
             }

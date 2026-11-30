@@ -31,8 +31,8 @@ namespace ProceduralGalaxies.Persistence
                 return null;
             }
 
-            // M1-VERIFY: ProtoVessel.Save(node) is the right serializer for an unloaded vessel (research 03 open question 5;
-            // a forum report says vessel.protoVessel.Save threw for loaded vessels, which this path never sees).
+            // Verified in M1: ProtoVessel.Save(node) serialises unloaded vessels correctly (hundreds of park/restore cycles). It
+            // is never used on a loaded vessel, for which a forum report says it threw.
             var node = new ConfigNode("VESSEL");
             pv.Save(node);
             ConfigNode orbit = node.GetNode("ORBIT");
@@ -133,8 +133,8 @@ namespace ProceduralGalaxies.Persistence
             ProtoVessel pv = new ProtoVessel(node, HighLogic.CurrentGame);
             VbidStamping.Forget(pid);
             if (pv.orbitSnapShot != null) pv.orbitSnapShot.ReferenceBodyIndex = index;
-            // M1-VERIFY: ProtoVessel.Load(FlightState) adds the proto to flightState.protoVessels and spawns the Vessel
-            // (Contract Configurator / Kopernicus pattern, research 09 §6 step 9). Checked below.
+            // Verified in M1: ProtoVessel.Load(FlightState) spawns the Vessel but does not add the proto to
+            // flightState.protoVessels; that is done below.
             pv.Load(state);
             if (!state.protoVessels.Contains(pv))
             {
