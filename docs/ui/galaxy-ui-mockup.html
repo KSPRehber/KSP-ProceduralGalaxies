@@ -214,8 +214,11 @@ button,input{font:inherit;color:inherit}
 .check .row{min-height:22px}
 .progress{height:8px;border-radius:var(--radius-sm);background:var(--muted);border:1px solid var(--border);overflow:hidden}
 .progress > i{display:block;height:100%;background:var(--primary);width:0}
-.stepper{display:flex;align-items:center;gap:var(--space-1)}
-.stepper .v{min-width:72px;text-align:right}
+.axis{flex:0 1 56px;min-width:0;text-align:center;font-size:var(--font-sm);color:var(--muted-foreground);white-space:nowrap;overflow:hidden}
+.listhost{position:relative}
+.empty-over{position:absolute;left:0;right:0;top:40px;text-align:center;font-size:var(--font-sm);color:var(--muted-foreground);pointer-events:none}
+.preview-note{font-size:var(--font-xs);color:var(--muted-foreground);flex:none}
+.nogalaxy{font-size:var(--font-sm);color:var(--muted-foreground)}
 
 /* ---------- float window (FloatWindow) ---------- */
 .float{position:absolute;z-index:5;width:380px;max-width:calc(100% - 24px);background:var(--panel-background);border:1px solid var(--border);
@@ -234,7 +237,7 @@ button,input{font:inherit;color:inherit}
 .toast .tm{color:var(--muted-foreground);font-size:var(--font-xs)}
 
 /* ---------- map HUD (also our uGUI) ---------- */
-.hud{position:absolute;bottom:96px;right:12px;z-index:2;background:var(--panel-background);border:1px solid var(--border);border-radius:var(--radius);
+.hud{position:absolute;bottom:128px;right:12px;z-index:2;background:var(--panel-background);border:1px solid var(--border);border-radius:var(--radius);
   padding:var(--space-2);display:flex;flex-direction:column;gap:var(--space-2);max-width:calc(100% - 24px)}
 .legend{display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-3);font-size:var(--font-xs);color:var(--muted-foreground)}
 .legend span{display:inline-flex;align-items:center;gap:4px}
@@ -270,6 +273,7 @@ button,input{font:inherit;color:inherit}
     <div class="mapwrap" id="mapwrap">
       <canvas id="map" aria-label="Galaxy map. Scroll to zoom, drag to pan, click a cloud to zoom into it, click a star to select it."></canvas>
       <div class="hud" id="hud">
+        <span class="preview-note">Galaxy map. Design preview: not built yet</span>
         <div class="row g4">
           <span class="xs muted ell" id="hudCrumb" style="max-width:220px">Galaxy</span>
           <span class="grow"></span>
@@ -309,6 +313,7 @@ button,input{font:inherit;color:inherit}
 
     <div class="demo" id="demo" aria-label="Game state, mockup only">
       <span class="xs muted">Game state (mockup only, stands in for KSP)</span>
+      <div class="row" id="stateRow"></div>
       <div class="row" id="warpRow"><span class="xs muted">Warp</span></div>
       <div class="row"><span class="xs muted">Maneuver nodes</span>
         <button class="btn ghost h22 w24 icon xs" id="nodeDown" aria-label="Remove a node">-</button>
@@ -332,7 +337,7 @@ button,input{font:inherit;color:inherit}
         <button class="btn ghost h22 w26" data-act="setup-close" aria-label="Close">X</button>
       </div>
       <div class="col g8">
-        <span class="xs muted">Shown once, on the first visit to the Space Center of a new save.</span>
+        <span class="xs muted">This happens once per save.</span>
         <span class="xs muted up">Seed</span>
         <input class="field" id="setupSeed" maxlength="64" placeholder="Leave blank for a random galaxy" aria-label="Galaxy seed" autocomplete="off">
         <span class="xs muted" id="setupSeedHint">Any text works. The same text always makes the same galaxy.</span>
@@ -340,7 +345,7 @@ button,input{font:inherit;color:inherit}
           <div class="f"><span>Star density</span><span class="sm num">100%</span></div></div>
         <span class="xs muted">Star density comes from the new-game settings page. Neither can be changed later.</span>
         <div class="row h28"><button class="btn primary h28 grow" data-act="setup-create">Create galaxy</button>
-          <button class="btn ghost h28 grow" data-act="setup-close">Cancel</button></div>
+          <button class="btn ghost h28 grow" data-act="setup-close">Later</button></div>
       </div>
     </div>
 
@@ -357,7 +362,10 @@ const SECTOR = 64, KDAY = 21600, KYEAR = 426 * KDAY;
 const LY = 9.4607304725808e15, C = 299792458, GM_SUN = 1.1723328e18; // Kerbol stands in for 1 Msun (KspMapper)
 const CRUISE_C = 0.15, R_EXIT = 25e9, R_ENTRY = 5e11, VESSEL_R = 31.2e9;
 const CLS = ['BD','M','K','G','F','A','B','O'];               // SpectralClass enum order
-const CLS_LONG = ['Brown dwarf','M dwarf','K','G','F','A','B','O'];
+const classBadge = c => c === 0 ? 'Brown dwarf' : CLS[c] + ' class';   // BrowseFormat.ClassBadge
+// GalaxyContext: what every panel shows without a galaxy, and where distances start without a current system.
+const NO_GALAXY = 'This save has no galaxy yet. Visit the Space Center to create it.';
+const FALLBACK_SECTOR = '420.0.0';
 const rootCss = getComputedStyle(document.documentElement);
 const tok = n => rootCss.getPropertyValue(n).trim();
 const SC = CLS.map(c => tok('--sc-' + c.toLowerCase()));
@@ -393,16 +401,19 @@ const UT0 = (13 * 426 + 202) * KDAY + 3 * 3600 + 1234;
 const S = {
   tab: 'galaxy', open: true, sel: null, mobileDetail: false,
   warp: 1000, nodes: 2, ut: UT0,
-  hz: 5, density: 1000, densityPending: null,
-  lod: { cloud: 2048, resolve: 256, labels: 32 }, favFirst: true, openWithMap: true,
-  z: 0, focus: '12.-3.0',
-  q: '', classes: new Set(), favOnly: false, sort: 'dist',
+  hz: 5, density: 1000,
+  lod: { cloud: 2048, resolve: 256, labels: 32 }, favFirst: false, // NavigatorSettings: 5 Hz, Favorites first off
+  hasGalaxy: true, noSystem: false,                                // demo toggles: new save / before the first swap
+  z: 0, focus: '12.-3.0', revealSel: false,
+  qText: '', q: '', classes: new Set(), favOnly: false, sort: 'dist',
   favKind: 'all', favSort: 'dist',
+  sels: { galaxy: null, system: null, favorites: null, travel: null, settings: null }, // each panel keeps its own selection
   sysStar: null,
   travel: { dest: null, mode: 'cruise' },
   current: { k: '12.-3.0', i: 17 }, vpos: null, cruise: null,
   edits: new Map(),
 };
+Object.defineProperty(S, 'sel', { get() { return S.sels[S.tab] || null; }, set(v) { S.sels[S.tab] = v; } });
 const scrollMemo = {};
 
 // ---------------------------------------------------------------- sectors (stands in for SectorGenerator)
@@ -421,20 +432,18 @@ function sector(k) {
   let n = Math.floor(expected(sx, sy, sz) * (0.75 + 0.5 * U(h32(sx, sy, sz, -1))) + U(h32(sx, sy, sz, -2)));
   if (OVERRIDES[k]) n = Math.max(n, 5200);
   n = Math.min(n, 200000);
-  const lx = new Float32Array(n), ly = new Float32Array(n), lz = new Float32Array(n), mass = new Float32Array(n),
-    cls = new Uint8Array(n), vx = new Float32Array(n), vy = new Float32Array(n), vz = new Float32Array(n);
+  const lx = new Float32Array(n), ly = new Float32Array(n), lz = new Float32Array(n), mass = new Float32Array(n), cls = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const a = h32(sx, sy, sz, i + 16);
     lx[i] = U(mix(a ^ 0x11)) * SECTOR; ly[i] = U(mix(a ^ 0x22)) * SECTOR; lz[i] = U(mix(a ^ 0x33)) * SECTOR;
     const m = imf(U(mix(a ^ 0x44))); mass[i] = m; cls[i] = classify(m);
-    vx[i] = gauss(mix(a ^ 0x55), mix(a ^ 0x66)) * 22; vy[i] = gauss(mix(a ^ 0x77), mix(a ^ 0x88)) * 18; vz[i] = gauss(mix(a ^ 0x99), mix(a ^ 0xaa)) * 12;
   }
   const ov = OVERRIDES[k];
   if (ov) for (const i in ov) { const [x, y, z, m] = ov[i]; lx[i] = x; ly[i] = y; lz[i] = z; mass[i] = m; cls[i] = classify(m); }
   const order = Int32Array.from({ length: n }, (_, i) => i).sort((a, b) => cls[a] - cls[b]), start = new Int32Array(9);
   for (let j = 0; j < n; j++) start[cls[order[j]] + 1] = j + 1;
   for (let c = 1; c < 9; c++) if (start[c] < start[c - 1]) start[c] = start[c - 1];
-  s = { k, sx, sy, sz, n, lx, ly, lz, mass, cls, vx, vy, vz, order, start };
+  s = { k, sx, sy, sz, n, lx, ly, lz, mass, cls, order, start };
   secCache.set(k, s);
   if (secCache.size > 48) { for (const key of secCache.keys()) { if (key !== S.focus && key !== S.current?.k) { secCache.delete(key); break; } } }
   return s;
@@ -446,23 +455,70 @@ function parseVbid(t) {
   if (!m || m[1] !== SEED_HEX) return null;
   return { k: m[2], i: +m[3], path: m[4] ? m[4].split('.').map(Number) : null };
 }
-function starPos(s, i, ut = S.ut) { // global ly, with proper motion since epoch
-  const dt = (ut - UT0) * 1000 / LY;
-  return [s.sx * SECTOR + s.lx[i] + s.vx[i] * dt, s.sy * SECTOR + s.ly[i] + s.vy[i] * dt, s.sz * SECTOR + s.lz[i] + s.vz[i] * dt];
+// GalacticOrbitModel, ported: circular orbits about +Z at v(R) = 220 km/s * (1 - exp(-R / 1500 ly)); generated positions are UT 0.
+const KM_PER_LY = LY / 1000, V_FLAT = 220, R_CORE = 1500, SEC_PER_MYR = 1e6 * 3.15576e7;
+const vCirc = r => V_FLAT * -Math.expm1(-Math.abs(r) / R_CORE);
+const omega = r => Math.abs(r) < 1e-9 ? V_FLAT / (R_CORE * KM_PER_LY) : vCirc(r) / (Math.abs(r) * KM_PER_LY);
+function galState(x, y, z, ut) { // GalacticOrbitModel.StateAt: displacement without cancellation
+  const r = Math.hypot(x, y), a = omega(r) * ut, sn = Math.sin(a), h = Math.sin(0.5 * a), cm1 = -2 * h * h;
+  const dx = x * cm1 - y * sn, dy = x * sn + y * cm1, px = x + dx, py = y + dy, v = vCirc(r);
+  return { x0: x, y0: y, z0: z, dx, dy, vx: r > 1e-9 ? -py / r * v : 0, vy: r > 1e-9 ? px / r * v : 0, r };
 }
+function motion(o, x, y, z, ut = S.ut) { // StarMotion.Compute against an origin state at the same UT
+  const s = galState(x, y, z, ut), ex = (x - o.x0) + (s.dx - o.dx), ey = (y - o.y0) + (s.dy - o.dy), ez = z - o.z0;
+  const d = Math.hypot(ex, ey, ez), vx = s.vx - o.vx, vy = s.vy - o.vy;
+  return { d, speed: Math.hypot(vx, vy), rate: d > 0 ? (ex * vx + ey * vy) / d : 0, lon: ((Math.atan2(y + s.dy, x + s.dx) * 57.29577951308232) % 360 + 360) % 360 };
+}
+const starXYZ = (s, i) => [s.sx * SECTOR + s.lx[i], s.sy * SECTOR + s.ly[i], s.sz * SECTOR + s.lz[i]];
+function starPos(s, i, ut = S.ut) { const [x, y, z] = starXYZ(s, i), g = galState(x, y, z, ut); return [x + g.dx, y + g.dy, z]; }
+const starMotion = (o, s, i) => { const [x, y, z] = starXYZ(s, i); return motion(o, x, y, z); };
 const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const isFav = v => !!S.edits.get(v)?.fav;
 const dispName = (k, i) => S.edits.get(vbidOf(k, i))?.name || catName(k, i);
-const isCurrent = (k, i) => S.current && S.current.k === k && S.current.i === i;
-function vesselVel() { // km/s, galactic frame
+// GalaxyContext origin: the current system, or (no system materialized) the centre of sector 420.0.0, co-moving.
+const curSys = () => (S.noSystem || !S.current) ? null : S.current;
+const homeSector = () => curSys() ? curSys().k : FALLBACK_SECTOR;
+const isCurrent = (k, i) => { const c = curSys(); return !!c && c.k === k && c.i === i; };
+function originState(ut = S.ut) {
+  const c = curSys(); if (c) { const [x, y, z] = starXYZ(sector(c.k), c.i); return galState(x, y, z, ut); }
+  const [sx, sy, sz] = parseK(FALLBACK_SECTOR); return galState(sx * SECTOR + 32, sy * SECTOR + 32, sz * SECTOR + 32, ut);
+}
+const originLabel = () => curSys() ? 'Distances from ' + dispName(curSys().k, curSys().i) : 'Distances from the centre of sector ' + FALLBACK_SECTOR;
+let O = null; // origin state, once per tick
+function vesselVel() { // km/s, galactic frame (Travel preview)
   if (S.cruise) { const c = S.cruise, d = dist3(c.from, c.to) || 1, v = CRUISE_C * C / 1000;
     return [(c.to[0] - c.from[0]) / d * v, (c.to[1] - c.from[1]) / d * v, (c.to[2] - c.from[2]) / d * v]; }
-  const s = sector(S.current.k), i = S.current.i; return [s.vx[i], s.vy[i], s.vz[i]];
+  const [x, y, z] = starXYZ(sector(S.current.k), S.current.i), g = galState(x, y, z, S.ut); return [g.vx, g.vy, 0];
 }
-function relVel(s, i) { const v = vesselVel(); return [s.vx[i] - v[0], s.vy[i] - v[1], s.vz[i] - v[2]]; }
-function rangeRate(s, i) { // km/s, + receding
-  const p = starPos(s, i), d = [p[0] - S.vpos[0], p[1] - S.vpos[1], p[2] - S.vpos[2]], n = Math.hypot(...d) || 1, v = relVel(s, i);
-  return (d[0] * v[0] + d[1] * v[1] + d[2] * v[2]) / n;
+
+// ---------------------------------------------------------------- JumpTarget.TryParse, ported (VBID, sector "x.y.z", catalogue "PG x.y.z-n")
+function parseSectorText(t) { // SectorCoord.TryParse: three canonical integers
+  const p = t.split('.'); if (p.length !== 3) return null;
+  for (const x of p) if (!/^-?\d+$/.test(x) || String(Number(x)) !== x) return null;
+  return p.join('.');
+}
+const canonIndex = x => /^\d+$/.test(x) && String(Number(x)) === x;
+function parseAnyVbid(t) { // Vbid.TryParse: canonical text only, any seed
+  const parts = t.split('/'); if (parts.length < 3 || parts.length > 4) return null;
+  if (parts[0].length !== 17 || parts[0][0] !== 'G' || !/^[0-9A-F]{16}$/.test(parts[0].slice(1))) return null;
+  if (parts[1].length < 2 || parts[1][0] !== 'S') return null;
+  const k = parseSectorText(parts[1].slice(1)); if (!k || !canonIndex(parts[2])) return null;
+  let path = null; if (parts.length === 4) { const q = parts[3].split('.'); if (!q.every(canonIndex)) return null; path = q.map(Number); }
+  return { seed: parts[0].slice(1), k, i: +parts[2], path };
+}
+function jumpParse(text) {
+  const t = (text || '').trim(); if (!t) return null;
+  const v = parseAnyVbid(t);
+  if (v) return { kind: v.seed !== SEED_HEX ? 'other' : v.path ? 'body' : 'star', k: v.k, i: v.i, path: v.path, vbid: t };
+  const strip = p => t.toLowerCase().startsWith(p.toLowerCase()) ? t.slice(p.length) : null;
+  const s = (strip('Sector ') ?? strip('PG ') ?? (t.length > 1 && (t[0] === 'S' || t[0] === 's') ? t.slice(1) : t)).trim();
+  const k = parseSectorText(s); if (k) return { kind: 'sector', k };
+  const dash = s.lastIndexOf('-');
+  if (dash > 0 && dash < s.length - 1 && /\d/.test(s[dash - 1])) {
+    const k2 = parseSectorText(s.slice(0, dash)), idx = s.slice(dash + 1);
+    if (k2 && canonIndex(idx)) return { kind: 'star', k: k2, i: +idx, path: null, vbid: vbidOf(k2, +idx) };
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- planetary systems (stands in for the P3 generator + KspMapper)
@@ -509,8 +565,9 @@ function orbit(b, ut = S.ut) {
   for (let it = 0; it < 8; it++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
   const nu = 2 * Math.atan2(Math.sqrt(1 + e) * Math.sin(E / 2), Math.sqrt(1 - e) * Math.cos(E / 2));
   const r = b.a * (1 - e * Math.cos(E));
+  const TAU = 6.283185307179586, Mw = ((M % TAU) + TAU) % TAU;
   return { nu: (nu * 57.29577951308232 + 360) % 360, M: (M * 57.29577951308232 + 360) % 360, r, alt: r - b.pR,
-    v: Math.sqrt(b.pGM * (2 / r - 1 / b.a)), T: 6.283185307179586 / n };
+    v: Math.sqrt(b.pGM * (2 / r - 1 / b.a)), T: TAU / n, tPe: (TAU - Mw) / n, tAp: (((Math.PI - Mw) % TAU) + TAU) % TAU / n };
 }
 
 // ---------------------------------------------------------------- formatting (Fmt additions)
@@ -529,6 +586,12 @@ function fmtDate(ut) { let s = Math.floor(ut); const y = Math.floor(s / KYEAR); 
   const h = Math.floor(s / 3600); s -= h * 3600; const mi = Math.floor(s / 60), se = s - mi * 60;
   return `Y${y + 1}, D${d + 1}, ${h}:${String(mi).padStart(2, '0')}:${String(se).padStart(2, '0')}`; }
 const fmtMass = m => (m < 0.1 ? nf(m, 3) : nf(m, 2)) + ' Msun';
+const count = (n, one, many) => nf(n) + ' ' + (n === 1 ? one : many);          // BrowseFormat.Count
+const sci = (v, d) => v.toExponential(d).replace('e+', 'e');                      // BrowseFormat.Scientific
+const fmtLum = l => (l > 0 && l < 1e-4 ? sci(l, 2) : nf(l, l < 0.01 ? 4 : 2)) + ' Lsun';
+function fmtRR(v) { const a = Math.abs(v), mag = fmtKms(a); // LiveFormat.RangeRate
+  return nf(a, a < 1000 ? 1 : 0) === '0.0' ? mag : (v > 0 ? 'receding ' : 'closing ') + mag; }
+const fmtDeg = (x, d) => nf(x, d) + '°';
 const lum = m => m < 0.43 ? 0.23 * Math.pow(m, 2.3) : Math.pow(m, 3.5);
 const temp = m => m < 0.08 ? 900 + m * 18000 : 5772 * Math.pow(m, 0.505);
 // NameSanitizer.Clean, ported.
@@ -562,9 +625,9 @@ function toast(title, msg) {
   const timer = setTimeout(kill, 7500);
   t.addEventListener('click', () => { clearTimeout(timer); kill(); });
 }
-async function copy(text, el) {
-  try { await navigator.clipboard.writeText(text); toast('Copied', text); }
-  catch { if (el) { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+async function copy(text, el, msg) {
+  try { await navigator.clipboard.writeText(text); toast('Copied', msg || text); }
+  catch { if (el && el.select) { el.focus(); el.select(); } else if (el) { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
     toast('Copy not available here', el ? 'The text is selected. Press Ctrl+C to copy it.' : text); }
 }
 
@@ -630,7 +693,7 @@ const put = (el, k, text) => { if (el._c[k] === text) return 0; el._c[k] = text;
 const panel = $('#panel'), content = $('#content');
 const TABS = [['galaxy', 'Galaxy'], ['system', 'System'], ['favorites', 'Favorites'], ['travel', 'Travel'], ['settings', 'Settings']];
 const isNarrow = () => matchMedia('(max-width: 760px)').matches;
-const wantsWide = () => !!S.sel && ['galaxy', 'system', 'favorites'].includes(S.tab) && !isNarrow();
+const wantsWide = () => !!S.sel && ['galaxy', 'system', 'favorites'].includes(S.tab) && !isNarrow() && (S.hasGalaxy || S.tab === 'system');
 function renderTabs() {
   const rows = TABS.length <= 4 ? 1 : TABS.length <= 8 ? 2 : 3, per = Math.ceil(TABS.length / rows); let html = '';
   for (let r = 0; r < rows; r++) { html += '<div class="row">';
@@ -644,6 +707,9 @@ function render() {
   renderTabs();
   panel.classList.toggle('wide', wantsWide());
   activeList = null;
+  if (!S.hasGalaxy && ['galaxy', 'favorites', 'settings'].includes(S.tab)) { // GalaxyContext.BuildNoGalaxy
+    content.innerHTML = `<span class="nogalaxy">${esc(NO_GALAXY)}</span>`; tick(true); mapDirty = true; return;
+  }
   ({ galaxy: renderGalaxy, system: renderSystem, favorites: renderFavorites, travel: renderTravel, settings: renderSettings })[S.tab]();
   content.querySelectorAll('[data-scroll]').forEach(el => { const k = el.dataset.scroll; if (scrollMemo[k] != null) el.scrollTop = scrollMemo[k];
     el.addEventListener('scroll', () => { scrollMemo[k] = el.scrollTop; }, { passive: true }); });
@@ -657,114 +723,166 @@ const sw = (id, label, hint, on) => `<button class="switch" role="switch" aria-c
   <span class="track"><span class="knob"></span></span></button>`;
 const chip = (label, on, act, val, w) => `<button class="btn h24 xs ${on ? 'sel' : 'ghost dim'}" data-act="${act}" data-v="${esc(val)}" aria-pressed="${on}"${w ? ` style="${w}"` : ''}>${esc(label)}</button>`;
 
-// ---------------------------------------------------------------- Galaxy panel
+// ---------------------------------------------------------------- Galaxy panel (GalaxyPanel.cs)
 let gView = new Int32Array(0), gDist = new Float64Array(0);
-function rebuildGalaxyView() {
-  const s = sector(S.focus), q = S.q.trim().toLowerCase(), useCls = S.classes.size > 0;
+// NaturalComparer: digit runs compare by value, case-insensitive, ordinal fallback.
+function natCmp(a, b) {
+  let i = 0, j = 0; const dig = c => c >= '0' && c <= '9';
+  while (i < a.length && j < b.length) {
+    const ca = a[i], cb = b[j];
+    if (dig(ca) && dig(cb)) { let si = i, sj = j; while (si < a.length && a[si] === '0') si++; while (sj < b.length && b[sj] === '0') sj++;
+      let ei = si, ej = sj; while (ei < a.length && dig(a[ei])) ei++; while (ej < b.length && dig(b[ej])) ej++;
+      if (ei - si !== ej - sj) return ei - si < ej - sj ? -1 : 1;
+      for (let k = 0; k < ei - si; k++) if (a[si + k] !== b[sj + k]) return a[si + k] < b[sj + k] ? -1 : 1;
+      i = ei; j = ej; continue; }
+    const ua = ca.toUpperCase(), ub = cb.toUpperCase(); if (ua !== ub) return ua < ub ? -1 : 1; i++; j++;
+  }
+  const rest = (a.length - i) - (b.length - j); return rest ? Math.sign(rest) : (a < b ? -1 : a > b ? 1 : 0);
+}
+function rebuildGalaxyView() { // StarListSnapshot.Build
+  const s = sector(S.focus), useCls = S.classes.size > 0, o = originState();
+  let q = S.q.trim(); if (jumpParse(q)) q = '';
+  const ql = q.toLowerCase(), vbidSearch = q.includes('/');
+  const exact = q[0] === '#' && /^\d+$/.test(q.slice(1)) ? parseInt(q.slice(1), 10) : -1; // "#17": that index only
   if (gDist.length < s.n) gDist = new Float64Array(s.n);
   const out = [];
   for (let i = 0; i < s.n; i++) {
     if (useCls && !S.classes.has(s.cls[i])) continue;
-    const v = vbidOf(s.k, i), e = S.edits.get(v);
+    const e = S.edits.get(vbidOf(s.k, i));
     if (S.favOnly && !e?.fav) continue;
-    if (q && !(catName(s.k, i).toLowerCase().includes(q) || (e?.name && e.name.toLowerCase().includes(q)) || String(i) === q)) continue;
-    gDist[i] = dist3(starPos(s, i), S.vpos); out.push(i);
+    if (q) { const hit = exact >= 0 ? i === exact
+        : catName(s.k, i).toLowerCase().includes(ql) || (e?.name && e.name.toLowerCase().includes(ql)) || (vbidSearch && vbidOf(s.k, i).toLowerCase().includes(ql));
+      if (!hit) continue; }
+    gDist[i] = starMotion(o, s, i).d; out.push(i);
   }
-  const key = S.sort === 'mass' ? (i => -s.mass[i]) : S.sort === 'name' ? null : (i => gDist[i]);
-  const favRank = i => (S.favFirst && isFav(vbidOf(s.k, i))) ? 0 : 1;
-  if (key) out.sort((a, b) => favRank(a) - favRank(b) || key(a) - key(b));
-  else out.sort((a, b) => favRank(a) - favRank(b) || dispName(s.k, a).localeCompare(dispName(s.k, b), 'en'));
+  const favRank = (a, b) => !S.favFirst ? 0 : isFav(vbidOf(s.k, a)) === isFav(vbidOf(s.k, b)) ? 0 : isFav(vbidOf(s.k, a)) ? -1 : 1;
+  const named = i => S.edits.get(vbidOf(s.k, i))?.name || null;
+  const cmp = S.sort === 'mass' ? (a, b) => s.mass[b] - s.mass[a]                    // heaviest first
+    : S.sort === 'name' ? (a, b) => (!named(a) && !named(b)) ? a - b : natCmp(dispName(s.k, a), dispName(s.k, b))
+    : (a, b) => gDist[a] - gDist[b];
+  out.sort((a, b) => favRank(a, b) || cmp(a, b) || a - b);
   gView = Int32Array.from(out);
 }
 function galaxyRowBuild() {
   const el = document.createElement('div'); el.className = 'vrow'; el.tabIndex = 0; el.setAttribute('role', 'button');
-  el.innerHTML = '<span class="dot"></span><span class="vtext"><span class="vname"></span><span class="vsub"></span></span>' +
-    '<span class="vnum"><span class="vd sm"></span><span class="s vv"></span></span><button class="btn ghost h24 w24 icon vstar" data-act="fav-row"></button>';
+  el.innerHTML = '<span class="dot"></span><span class="vtext"><span class="vname sm"></span><span class="vsub"></span></span>' +
+    '<span class="vnum" style="width:110px"><span class="vd sm"></span><span class="s vv"></span></span><button class="btn ghost h24 w24 icon vstar" data-act="fav-row"></button>';
   el._r = { dot: el.children[0], name: el.querySelector('.vname'), sub: el.querySelector('.vsub'), d: el.querySelector('.vd'), v: el.querySelector('.vv'), star: el.querySelector('.vstar') };
   return el;
 }
-function crumbs() {
-  const view = mapView();
-  const region = regionName(S.focus);
-  return `<button class="btn ghost dim h22 xs" data-act="zoom-galaxy">Galaxy</button><span class="xs muted">/</span>
-    <button class="btn ghost dim h22 xs" data-act="zoom-region">${esc(region)}</button><span class="xs muted">/</span>
-    <button class="btn ghost h22 xs" data-act="zoom-sector">Sector ${esc(S.focus)}</button>
-    <span class="grow"></span><span class="xs muted num">${view > S.lod.cloud ? 'clouds' : cam.s >= 3 ? 'stars resolved' : 'sector clouds'}</span>`;
+function regionRow() { // region name of the focus sector + its star count (the map's crumbs stand in for this later)
+  return `<span class="xs muted ell grow">${esc(regionName(S.focus))}</span><span class="xs muted num">${esc(count(sector(S.focus).n, 'star', 'stars'))}</span>`;
+}
+function axis(name, v, ax) {
+  return `<button class="btn ghost h24 w24 icon" data-act="step" data-ax="${ax}" data-d="-1" aria-label="${name} minus one">-</button>
+    <span class="axis num">${name} ${v}</span><button class="btn ghost h24 w24 icon" data-act="step" data-ax="${ax}" data-d="1" aria-label="${name} plus one">+</button>`;
+}
+function hintText() { // GalaxyPanel.UpdateHint
+  const t = jumpParse(S.qText); if (!t) return '';
+  return t.kind === 'other' ? 'That VBID belongs to another galaxy.' : t.kind === 'sector' ? `Press Enter to go to sector ${t.k}.` : `Press Enter to open ${t.vbid}.`;
+}
+function updateHint() { const h = $('#gHint'); if (!h) return; const t = hintText(); h.textContent = t; h.hidden = !t; }
+const countText = (n, total) => n === total ? count(total, 'star', 'stars') : `${nf(n)} of ${count(total, 'star', 'stars')}`;
+function updateCounts() {
+  const s = sector(S.focus), c = $('#gCount'), em = $('#gEmpty');
+  if (c) c.textContent = countText(gView.length, s.n);
+  if (em) em.textContent = gView.length ? '' : s.n === 0 ? 'No stars in this sector.' : 'No stars match.';
 }
 function renderGalaxy() {
   rebuildGalaxyView();
   const s = sector(S.focus), sel = S.sel, showDetail = !!sel, mob = isNarrow();
-  const clsChips = [`<button class="btn h24 xs ${S.classes.size ? 'ghost dim' : 'sel'}" data-act="cls-all" style="flex:1 1 0">All</button>`]
+  const clsChips = [`<button class="btn h24 xs ${S.classes.size ? 'ghost dim' : 'sel'}" data-act="cls-all" style="flex:1 1 0;padding:0">All</button>`]
     .concat(CLS.map((c, ci) => `<button class="btn h24 xs ${S.classes.has(ci) ? 'sel' : 'ghost dim'}" data-act="cls" data-v="${ci}" aria-pressed="${S.classes.has(ci)}" style="flex:1 1 0;padding:0">${c}</button>`)).join('');
   content.innerHTML = `<div class="split ${wantsWide() ? 'is-wide' : ''}">
     <div class="col listcol" ${showDetail && mob ? 'hidden' : ''}>
       <div class="row h26"><span class="t-base b ell grow" id="gTitle">Sector ${esc(s.k)}</span>
-        <button class="btn ghost h24" data-act="go-current" style="width:116px">Current system</button></div>
-      <div class="row h22 g4" id="gCrumbs">${crumbs()}</div>
-      <div class="row h28"><input class="field h28 grow" id="gSearch" type="search" autocomplete="off" spellcheck="false"
-          placeholder="Search name or number, or paste a VBID" value="${esc(S.q)}" aria-label="Search stars">
+        <button class="btn ghost h24" data-act="go-current" style="width:116px">${curSys() ? 'Current system' : 'Origin sector'}</button></div>
+      <div class="row h18" id="gRegion">${regionRow()}</div>
+      <div class="row h24 g4">${axis('X', s.sx, 0)}<span class="grow"></span>${axis('Y', s.sy, 1)}<span class="grow"></span>${axis('Z', s.sz, 2)}</div>
+      <div class="row h28"><input class="field h28 grow" id="gSearch" type="text" autocomplete="off" spellcheck="false"
+          placeholder="Search name or number, or paste a VBID" value="${esc(S.qText)}" aria-label="Search stars">
         <button class="btn h28 w28 icon ${S.favOnly ? 'primary' : 'ghost'}" data-act="fav-only" aria-pressed="${S.favOnly}" aria-label="Favorites only">${STAR_SVG(S.favOnly)}</button></div>
+      <span class="xs muted" id="gHint" hidden></span>
       <div class="row h24 g4">${clsChips}</div>
-      <div class="row h24 g4"><span class="xs muted" style="width:28px">Sort</span>
+      <div class="row h24 g4"><span class="xs muted" style="width:28px;flex:none">Sort</span>
         ${chip('Distance', S.sort === 'dist', 'sort', 'dist', 'width:72px')}${chip('Mass', S.sort === 'mass', 'sort', 'mass', 'width:56px')}${chip('Name', S.sort === 'name', 'sort', 'name', 'width:56px')}
-        <span class="grow"></span><span class="xs muted num" id="gCount"></span></div>
+        <span class="grow"></span><span class="xs muted num ell" id="gCount" style="flex:0 1 auto"></span></div>
       <div class="listhost grow"><div class="colhead"><span>Star</span><span class="r" style="margin-right:32px">Distance / v rel</span></div>
-        <div class="vlist" id="gList" tabindex="-1"></div></div>
+        <div class="vlist" id="gList" tabindex="-1"></div><div class="empty-over" id="gEmpty"></div></div>
       <div class="row h18 xs muted"><span class="ell grow" id="gFoot"></span></div>
+      <span class="xs muted ell" style="height:16px;flex:none">${esc(originLabel())}</span>
     </div>
     ${showDetail ? detailHTML() : ''}
   </div>`;
-  $('#gCount').textContent = gView.length === s.n ? `${nf(s.n)} stars` : `${nf(gView.length)} of ${nf(s.n)}`;
+  updateHint(); updateCounts();
   const host = $('#gList');
   activeList = vlist(host, { rowH: 40, key: 'galaxy:' + s.k, build: galaxyRowBuild,
-    bind(el, row) { const i = gView[row], v = vbidOf(s.k, i), fav = isFav(v), cur = isCurrent(s.k, i);
+    bind(el, row) { const i = gView[row], v = vbidOf(s.k, i), fav = isFav(v), cur = isCurrent(s.k, i), g = S.sels.galaxy;
       el.dataset.i = i; el._r.dot.style.setProperty('--c', SC[s.cls[i]]);
-      el.classList.toggle('is-sel', !!(S.sel && S.sel.kind === 'star' && S.sel.k === s.k && S.sel.i === i));
+      el.classList.toggle('is-sel', !!(g && g.k === s.k && g.i === i));
       el._r.name.textContent = dispName(s.k, i);
-      el._r.sub.innerHTML = (cur ? '<span class="here">Current system</span> · ' : '') + `${CLS[s.cls[i]]} · ${fmtMass(s.mass[i])} · #${i}`;
+      el._r.sub.textContent = (cur ? 'Current system · ' : '') + `${CLS[s.cls[i]]} · ${fmtMass(s.mass[i])} · #${i}`;
+      el._r.sub.classList.toggle('here', cur);
       el._r.star.innerHTML = STAR_SVG(fav); el._r.star.setAttribute('aria-label', fav ? 'Remove from favorites' : 'Add to favorites'); },
-    update(el, row) { const i = gView[row]; let w = 0;
-      w += put(el, 'd', fmtLy(dist3(starPos(s, i), S.vpos)));
-      const rv = relVel(s, i); w += put(el, 'v', fmtKms(Math.hypot(...rv)));
-      return w; } });
+    update(el, row) { const m = starMotion(O || originState(), s, gView[row]);
+      return put(el, 'd', fmtLy(m.d)) + put(el, 'v', fmtKms(m.speed)); } });
   activeList.set(gView.length);
-  if (sel && sel.kind === 'star' && sel.k === s.k) { const r = gView.indexOf(sel.i); if (r >= 0 && scrollMemo['galaxy:' + s.k] == null) activeList.reveal(r); }
+  if (sel && sel.k === s.k) { const r = gView.indexOf(sel.i); if (r >= 0 && (S.revealSel || scrollMemo['galaxy:' + s.k] == null)) activeList.reveal(r); }
+  S.revealSel = false;
 }
 function refreshGalaxyList(resetScroll) { // the list rebuilds itself, not the panel (BodyPicker.RefreshList pattern)
-  if (S.tab !== 'galaxy' || !activeList) return;
-  rebuildGalaxyView(); const s = sector(S.focus);
-  $('#gCount').textContent = gView.length === s.n ? `${nf(s.n)} stars` : `${nf(gView.length)} of ${nf(s.n)}`;
+  if (S.tab !== 'galaxy' || !activeList || !S.hasGalaxy) return;
+  rebuildGalaxyView(); updateCounts();
   activeList.set(gView.length, !resetScroll);
 }
+function focusSector(k) { // GalaxyPanel.Focus: heading, region and stepper change; the selection stays
+  if (S.focus === k) return; S.focus = k; S.z = parseK(k)[2];
+  const [sx, sy] = parseK(k); centerOn([sx * SECTOR + 32, sy * SECTOR + 32], Math.max(cam.s, (mapW() * 0.6) / 100));
+}
+function goHome() { // "Current system" / "Origin sector"
+  focusSector(homeSector()); const c = curSys();
+  if (c) { S.sels.galaxy = { kind: 'star', k: c.k, i: c.i }; S.revealSel = true; centerOn(starPos(sector(c.k), c.i), (mapW() * 0.6) / 110); }
+  render();
+}
+function submitSearch(text) { // GalaxyPanel.OnSearchSubmit
+  const t = jumpParse(text); if (!t) return;
+  if (t.kind === 'other') { toast('Not in this galaxy', 'That VBID belongs to another galaxy seed.'); return; }
+  S.qText = ''; S.q = '';
+  if (t.kind !== 'sector' && t.i >= sector(t.k).n) { toast('No such star', `${vbidOf(t.k, t.i)} does not exist at this save's star density.`); focusSector(t.k); render(); return; }
+  focusSector(t.k);
+  if (t.kind !== 'sector') { // a body opens its own detail; the list highlights its star
+    S.sels.galaxy = t.path ? { kind: 'body', k: t.k, i: t.i, path: t.path } : { kind: 'star', k: t.k, i: t.i }; S.revealSel = true;
+    centerOn(starPos(sector(t.k), t.i), Math.max(cam.s, mapW() / 40)); }
+  render();
+}
 
-// ---------------------------------------------------------------- detail pane (star or body)
+// ---------------------------------------------------------------- detail pane (DetailPane.cs: star or body, shared by Galaxy and Favorites)
 function detailHTML() {
   const sel = S.sel; if (!sel) return '';
-  return sel.kind === 'star' ? starDetail(sel.k, sel.i) : bodyDetail(sel);
+  if (sel.kind === 'body' && findBody(sel)) return bodyDetail(sel);
+  return starDetail(sel.k, sel.i); // not a body of this system: show its star instead of an empty pane
 }
 function renameBlock(v, cat, current) {
   return `<div class="col g4"><span class="xs muted up">Display name</span>
     <div class="row h30"><input class="field grow" id="renameInput" maxlength="64" autocomplete="off" value="${esc(current || '')}" placeholder="${esc(cat)}" aria-label="Display name">
       <button class="btn primary" data-act="rename" data-v="${esc(v)}" style="width:76px">Rename</button></div>
     <span class="xs muted">Changes only the name you see. Saves, science and other mods keep using ${esc(cat)}.</span>
-    ${current ? `<div><button class="btn ghost h24" data-act="resetname" data-v="${esc(v)}">Use catalogue name</button></div>` : ''}</div>`;
+    ${current ? `<div class="row h24"><button class="btn ghost h24" data-act="resetname" data-v="${esc(v)}" style="width:150px">Use catalogue name</button></div>` : ''}</div>`;
 }
 function vbidBlock(v) {
   return `<div class="strip col g4"><div class="row h22"><span class="xs muted up grow">VBID</span>
     <button class="btn ghost h22 xs" data-act="copy" data-v="${esc(v)}" style="width:48px">Copy</button></div>
-    <code class="vbid" id="vbidText" tabindex="0">${esc(v)}</code></div>`;
+    <input class="field vbid" id="vbidText" readonly value="${esc(v)}" aria-label="VBID" style="height:24px"></div>`;
 }
 const field = (label, value, live) => `<div class="f"><span>${esc(label)}</span><span class="sm num"${live ? ` data-live="${live}"` : ''}>${value}</span></div>`;
+const detailHead = ctxLine => `<div class="row h26"><button class="btn ghost h24" data-act="back" style="width:62px">&lt; Back</button><span class="grow"></span>${ctxLine ? `<span class="xs muted ell">${esc(ctxLine)}</span>` : ''}</div>`;
 function starDetail(k, i) {
   const s = sector(k), v = vbidOf(k, i), e = S.edits.get(v) || {}, cat = catName(k, i), m = s.mass[i], cl = s.cls[i], cur = isCurrent(k, i);
-  const sys = system(k, i), p = starPos(s, i), R = Math.hypot(p[0], p[1]), vc = 220 * (1 - Math.exp(-R / 1500));
-  const period = 2 * Math.PI * R * LY / (vc * 1000) / (3.15576e7 * 1e6);
-  const isDest = S.travel.dest && S.travel.dest.k === k && S.travel.dest.i === i;
+  const sys = system(k, i), [x, y, z] = starXYZ(s, i), R = Math.hypot(x, y), w = omega(R), region = regionName(k), L = lum(m);
   return `<div class="col detail">
-    <div class="row h26"><button class="btn ghost h24" data-act="back" style="width:62px">&lt; Back</button><span class="grow"></span>
-      <button class="btn ghost h24" data-act="map-to" data-k="${k}" data-i="${i}" style="width:92px">Show on map</button></div>
+    ${detailHead(null)}
     <div class="scroll grow" data-scroll="detail:${esc(v)}"><div class="card pad16 col g12">
-      <div class="row h22 g8" style="flex-wrap:wrap;height:auto">${badge(CLS_LONG[cl] + (cl ? ' class' : ''), SC[cl])}${cur ? badge('Current system', tok('--primary')) : ''}${isDest ? badge('Destination', tok('--status-info')) : ''}${e.fav ? flat('Favorite') : ''}</div>
+      <div class="row g8" style="flex-wrap:wrap;min-height:22px">${badge(classBadge(cl), SC[cl])}${cur ? badge('Current system', tok('--primary')) : ''}${e.fav ? flat('Favorite') : ''}</div>
       <div class="col g2"><span class="t-xl b" style="overflow-wrap:anywhere">${esc(e.name || cat)}</span><span class="xs muted">Catalogue name ${esc(cat)}</span></div>
       ${renameBlock(v, cat, e.name)}
       ${sw('favSwitch', 'Favorite', 'Listed under Favorites and labelled on the map.', !!e.fav).replace('data-act="switch"', `data-act="fav" data-v="${esc(v)}"`)}
@@ -772,33 +890,29 @@ function starDetail(k, i) {
       <div class="field-grid">
         ${field('Distance', '', 'dist')}${field('Relative velocity', '', 'vrel')}
         ${field('Range rate', '', 'rr')}${field('Mass', fmtMass(m))}
-        ${field('Luminosity', nf(lum(m), lum(m) < 0.01 ? 4 : 2) + ' Lsun')}${field('Surface temperature', nf(Math.round(temp(m) / 10) * 10) + ' K')}
-        ${field('System', `${sys.planets} planets, ${sys.moons} moons`)}${field('Position in sector', `${nf(s.lx[i], 3)}, ${nf(s.ly[i], 3)}, ${nf(s.lz[i], 3)} ly`)}
+        ${field('Luminosity', fmtLum(L))}${field('Surface temperature', nf(Math.round(temp(m) / 10) * 10) + ' K')}
+        ${field('System', `${count(sys.planets, 'planet', 'planets')}, ${count(sys.moons, 'moon', 'moons')}`)}${field('Position in sector', `${nf(s.lx[i], 3)}, ${nf(s.ly[i], 3)}, ${nf(s.lz[i], 3)} ly`)}
       </div>
       <div class="divider"></div>
       <span class="xs muted up">Galactic orbit</span>
       <div class="field-grid">
-        ${field('Distance from core', nf(R, 1) + ' ly')}${field('Height above plane', (p[2] >= 0 ? '+' : '') + nf(p[2], 2) + ' ly')}
-        ${field('Orbital speed', nf(vc, 1) + ' km/s')}${field('Galactic year', nf(period, 2) + ' Myr')}
+        ${field('Distance from core', nf(R, 1) + ' ly')}${field('Height above plane', (z >= 0 ? '+' : '') + nf(z, 2) + ' ly')}
+        ${field('Orbital speed', fmtKms(vCirc(R)))}${field('Galactic year', nf(2 * Math.PI / w / SEC_PER_MYR, 2) + ' Myr')}
         ${field('Galactic longitude', '', 'glon')}${field('Sector', esc(k))}
+        ${region ? field('Region', esc(region)) : ''}
       </div>
       ${vbidBlock(v)}
-      <div class="col g8">
-        ${cur ? '' : `<button class="btn primary h28" data-act="set-dest" data-k="${k}" data-i="${i}">${isDest ? 'Open travel plan' : 'Set as travel destination'}</button>`}
-        <button class="btn h28" data-act="view-system" data-k="${k}" data-i="${i}">View system</button>
-      </div>
     </div></div></div>`;
 }
-function findBody(sel) { return system(sel.k, sel.i).bodies.find(b => b.path.join('.') === sel.path.join('.')); }
+function findBody(sel) { return sel.path ? system(sel.k, sel.i).bodies.find(b => b.path.join('.') === sel.path.join('.')) : null; }
 function bodyDetail(sel) {
   const b = findBody(sel); if (!b) return '';
   const v = bodyVbid(b), e = S.edits.get(v) || {}, starName = dispName(b.k, b.i), parentName = b.depth ? bodyName(findBody({ k: b.k, i: b.i, path: b.parentPath })) : starName;
   const ap = b.a * (1 + b.e) - b.pR, pe = b.a * (1 - b.e) - b.pR;
   return `<div class="col detail">
-    <div class="row h26"><button class="btn ghost h24" data-act="back" style="width:62px">&lt; Back</button><span class="grow"></span>
-      <span class="xs muted ell">${esc(b.depth ? 'Moon of ' + parentName : 'Orbits ' + starName)}</span></div>
+    ${detailHead(b.depth ? 'Moon of ' + parentName : 'Orbits ' + starName)}
     <div class="scroll grow" data-scroll="detail:${esc(v)}"><div class="card pad16 col g12">
-      <div class="row h22 g8">${badge(b.type, BODY_COL[b.type])}${b.atm ? flat('Atmosphere') : flat('No atmosphere')}${e.fav ? flat('Favorite') : ''}</div>
+      <div class="row g8" style="flex-wrap:wrap;min-height:22px">${badge(b.type, BODY_COL[b.type])}${b.atm ? flat('Atmosphere') : flat('No atmosphere')}${e.fav ? flat('Favorite') : ''}</div>
       <div class="col g2"><span class="t-xl b" style="overflow-wrap:anywhere">${esc(e.name || b.cat)}</span><span class="xs muted">Catalogue name ${esc(b.cat)}</span></div>
       ${renameBlock(v, b.cat, e.name)}
       ${sw('favSwitch', 'Favorite', 'Listed under Favorites.', !!e.fav).replace('data-act="switch"', `data-act="fav" data-v="${esc(v)}"`)}
@@ -807,30 +921,31 @@ function bodyDetail(sel) {
       <div class="field-grid">
         ${field('Altitude', '', 'alt')}${field('Orbital speed', '', 'ospd')}
         ${field('True anomaly', '', 'nu')}${field('Mean anomaly', '', 'ma')}
+        ${field('Time to periapsis', '', 'tpe')}${field('Time to apoapsis', '', 'tap')}
         ${field('Period', fmtDur(orbit(b).T))}${field('Eccentricity', nf(b.e, 4))}
-        ${field('Semi-major axis', fmtM(b.a))}${field('Inclination', nf(b.inc, 2) + '°')}
+        ${field('Semi-major axis', fmtM(b.a))}${field('Inclination', fmtDeg(b.inc, 2))}
         ${field('Apoapsis', fmtM(ap))}${field('Periapsis', fmtM(pe))}
       </div>
       <div class="divider"></div>
       <span class="xs muted up">Physical</span>
       <div class="field-grid">
-        ${field('Radius', fmtM(b.R))}${field('Surface gravity', `${nf(b.g, 2)} m/s² (${nf(b.g / 9.81, 2)} g)`)}
+        ${field('Radius', fmtM(b.R))}${field('Surface gravity', `${nf(b.g, 2)} m/s² (${nf(b.g / 9.80665, 2)} g)`)}
         ${field('Atmosphere', b.atm ? `${nf(b.atm.p, 2)} atm, ${nf(b.atm.h / 1e3, 1)} km` : 'None')}${field('Sphere of influence', fmtM(b.soi))}
-        ${field('Rotation period', fmtDur(b.rot))}${field('Gravitational parameter', b.GM.toExponential(3).replace('e+', 'e') + ' m³/s²')}
+        ${field('Rotation period', fmtDur(b.rot))}${field('Gravitational parameter', sci(b.GM, 3) + ' m³/s²')}
       </div>
       ${vbidBlock(v)}
     </div></div></div>`;
 }
-function updateDetailLive() {
-  const sel = S.sel; if (!sel) return;
-  const L = {}; content.querySelectorAll('[data-live]').forEach(el => { L[el.dataset.live] = el; });
-  const set = (k, t) => { const el = L[k]; if (el && el._t !== t) { el._t = t; el.textContent = t; } };
-  if (sel.kind === 'star') { const s = sector(sel.k), p = starPos(s, sel.i);
-    set('dist', fmtLy(dist3(p, S.vpos))); set('vrel', fmtKms(Math.hypot(...relVel(s, sel.i))));
-    const rr = rangeRate(s, sel.i); set('rr', (rr >= 0 ? 'receding ' : 'closing ') + fmtKms(Math.abs(rr)));
-    set('glon', nf(((Math.atan2(p[1], p[0]) * 57.29577951308232) + 360) % 360, 6) + '°');
-  } else { const b = findBody(sel); if (!b) return; const o = orbit(b);
-    set('alt', fmtM(o.alt)); set('ospd', fmtMs(o.v)); set('nu', nf(o.nu, 4) + '°'); set('ma', nf(o.M, 4) + '°'); }
+function updateDetailLive() { // DetailPane.Tick: one FillLive, change-only writes; returns [rewritten, cells]
+  const sel = S.sel; if (!sel || !['galaxy', 'favorites', 'system'].includes(S.tab)) return [0, 0];
+  const L = {}; let w = 0, cells = 0; content.querySelectorAll('[data-live]').forEach(el => { L[el.dataset.live] = el; });
+  const set = (k, t) => { const el = L[k]; if (!el) return; cells++; if (el._t !== t) { el._t = t; el.textContent = t; w++; } };
+  const b = sel.kind === 'body' ? findBody(sel) : null;
+  if (!b) { const m = starMotion(O || originState(), sector(sel.k), sel.i);
+    set('dist', fmtLy(m.d)); set('vrel', fmtKms(m.speed)); set('rr', fmtRR(m.rate)); set('glon', fmtDeg(m.lon, 6));
+  } else { const o = orbit(b);
+    set('alt', fmtM(o.alt)); set('ospd', fmtMs(o.v)); set('nu', fmtDeg(o.nu, 4)); set('ma', fmtDeg(o.M, 4)); set('tpe', fmtDur(o.tPe)); set('tap', fmtDur(o.tAp)); }
+  return [w, cells];
 }
 
 // ---------------------------------------------------------------- System panel
@@ -845,14 +960,14 @@ function renderSystem() {
   const target = S.sysStar || S.current, mob = isNarrow(), showDetail = !!S.sel && S.sel.kind === 'body';
   if (!target) {
     const c = S.cruise, dn = dispName(c.dest.k, c.dest.i);
-    content.innerHTML = `<div class="col g8"><div class="row h26"><span class="t-base b">System</span></div>
+    content.innerHTML = `<div class="col g8"><span class="preview-note">Design preview: not built yet</span><div class="row h26"><span class="t-base b">System</span></div>
       <div class="notice"><span class="t sm">You are between systems.</span><span class="xs muted">Cruising to ${esc(dn)}. Bodies appear when you arrive. You can still preview any star's system from its detail page.</span></div></div>`;
     return;
   }
   if (S.sel && S.sel.kind === 'star') S.sel = null;
   if (S.sel && S.sel.kind === 'body' && !(S.sel.k === target.k && S.sel.i === target.i)) { S.sysStar = isCurrent(S.sel.k, S.sel.i) ? null : { k: S.sel.k, i: S.sel.i }; return renderSystem(); }
   const sys = system(target.k, target.i), s = sector(target.k), name = dispName(target.k, target.i), cur = isCurrent(target.k, target.i);
-  content.innerHTML = `<div class="split ${wantsWide() ? 'is-wide' : ''}">
+  content.innerHTML = `<span class="preview-note">Design preview: not built yet</span><div class="split ${wantsWide() ? 'is-wide' : ''}" style="margin-top:var(--space-2)">
     <div class="col listcol" ${showDetail && mob ? 'hidden' : ''}>
       <div class="row h26"><span class="t-base b ell grow">${esc(name)}</span>
         <button class="btn ghost h24" data-act="sys-star" style="width:84px">Star details</button></div>
@@ -864,7 +979,7 @@ function renderSystem() {
       <div class="row h22"><span class="xs muted">${sys.planets} planets, ${sys.moons} moons</span><span class="grow"></span><span class="xs muted num" id="sUt"></span></div>
       <div class="listhost grow"><div class="colhead"><span>Body</span><span class="r" style="margin-right:32px">Altitude / true anomaly</span></div>
         <div class="vlist" id="sList" tabindex="-1"></div></div>
-      <div class="row h18 xs muted"><span class="ell grow" id="gFoot"></span></div>
+      <div class="row h18 xs muted"><span class="ell grow" id="sFoot"></span></div>
     </div>
     ${showDetail ? detailHTML() : ''}
   </div>`;
@@ -881,31 +996,32 @@ function renderSystem() {
   activeList.set(rows.length);
 }
 
-// ---------------------------------------------------------------- Favorites panel
+// ---------------------------------------------------------------- Favorites panel (FavoritesPanel.cs + FavoritesView)
 function favEntries() {
   const out = [];
-  for (const [v, e] of S.edits) { if (!e.fav) continue; const p = parseVbid(v); if (!p) continue;
+  for (const [v, e] of S.edits) { if (!e.fav) continue; const p = parseVbid(v); if (!p) { out.push({ v, hidden: true }); continue; }
     const s = sector(p.k); if (p.i >= s.n) { out.push({ v, p, hidden: true }); continue; }
-    if (p.path) { const b = findBody({ k: p.k, i: p.i, path: p.path }); if (!b) continue;
-      out.push({ v, p, kind: 'body', name: bodyName(b), sub: `${b.type} · ${dispName(p.k, p.i)}`, color: BODY_COL[b.type] }); }
-    else out.push({ v, p, kind: 'star', name: dispName(p.k, p.i), sub: `Star · ${CLS[s.cls[p.i]]} · ${fmtMass(s.mass[p.i])}`, color: SC[s.cls[p.i]] });
+    const [x, y, z] = starXYZ(s, p.i);
+    if (p.path) { const b = findBody({ k: p.k, i: p.i, path: p.path }); if (!b) { out.push({ v, p, hidden: true }); continue; }
+      out.push({ v, p, xyz: [x, y, z], kind: 'body', name: bodyName(b), sub: `${b.type} · ${dispName(p.k, p.i)}`, color: BODY_COL[b.type] }); }
+    else out.push({ v, p, xyz: [x, y, z], kind: 'star', name: dispName(p.k, p.i), sub: `Star · ${CLS[s.cls[p.i]]} · ${fmtMass(s.mass[p.i])}`, color: SC[s.cls[p.i]] });
   }
   return out;
 }
 function renderFavorites() {
-  const all = favEntries(), mob = isNarrow(), showDetail = !!S.sel;
+  const all = favEntries(), mob = isNarrow(), showDetail = !!S.sel, o = originState();
   const list = all.filter(f => !f.hidden && (S.favKind === 'all' || f.kind === S.favKind));
-  const dOf = f => dist3(starPos(sector(f.p.k), f.p.i), S.vpos);
-  list.sort((a, b) => S.favSort === 'name' ? a.name.localeCompare(b.name, 'en') : dOf(a) - dOf(b));
+  for (const f of list) f.d = motion(o, ...f.xyz).d;
+  list.sort((a, b) => (S.favSort === 'name' ? natCmp(a.name, b.name) : a.d - b.d) || (a.v < b.v ? -1 : a.v > b.v ? 1 : 0));
   const groups = new Map(); for (const f of list) { if (!groups.has(f.p.k)) groups.set(f.p.k, []); groups.get(f.p.k).push(f); }
   let rows = '';
   for (const [k, items] of groups) {
-    rows += `<div class="grouphead"><span>SECTOR ${esc(k)}</span><span class="grow"></span><span style="font-weight:400">${items.length}</span></div><div class="card col">`;
+    rows += `<div class="grouphead"><span>SECTOR ${esc(k)}</span><span class="grow"></span><span style="font-weight:400">${nf(items.length)}</span></div><div class="card col">`;
     items.forEach((f, n) => {
-      const selOn = S.sel && vbidOf(S.sel.k, S.sel.i, S.sel.path) === f.v;
+      const fs = S.sels.favorites, selOn = fs && vbidOf(fs.k, fs.i, fs.path) === f.v;
       rows += `${n ? '<div class="divider"></div>' : ''}<div class="vrow${selOn ? ' is-sel' : ''}" style="position:relative;height:44px;border-radius:0" tabindex="0" role="button" data-act="open-fav" data-v="${esc(f.v)}">
-        <span class="dot" style="--c:${f.color}"></span><span class="vtext"><span class="vname">${esc(f.name)}</span><span class="vsub">${esc(f.sub)}</span></span>
-        <span class="vnum"><span class="sm" data-livefav="${esc(f.v)}"></span><span class="s">${esc(f.p.k)}</span></span>
+        <span class="dot" style="--c:${f.color}"></span><span class="vtext"><span class="vname sm">${esc(f.name)}</span><span class="vsub">${esc(f.sub)}</span></span>
+        <span class="vnum" style="width:110px"><span class="sm" data-livefav="${esc(f.v)}"></span><span class="s">${esc(f.p.k)}</span></span>
         <button class="btn ghost h24 w24 icon" data-act="unfav" data-v="${esc(f.v)}" aria-label="Remove from favorites">${STAR_SVG(true)}</button></div>`;
     });
     rows += '</div>';
@@ -913,12 +1029,12 @@ function renderFavorites() {
   const hidden = all.filter(f => f.hidden).length;
   content.innerHTML = `<div class="split ${wantsWide() ? 'is-wide' : ''}">
     <div class="col listcol" ${showDetail && mob ? 'hidden' : ''}>
-      <div class="row h26"><span class="t-base b grow">Favorites</span><span class="xs muted">${all.length - hidden} saved</span></div>
+      <div class="row h26"><span class="t-base b">Favorites</span><span class="grow"></span><span class="xs muted">${nf(all.length)} saved</span></div>
       <div class="row h24 g4">${chip('All', S.favKind === 'all', 'favkind', 'all', 'width:56px')}${chip('Stars', S.favKind === 'star', 'favkind', 'star', 'width:56px')}${chip('Bodies', S.favKind === 'body', 'favkind', 'body', 'width:64px')}
         <span class="grow"></span>${chip('Distance', S.favSort === 'dist', 'favsort', 'dist', 'width:72px')}${chip('Name', S.favSort === 'name', 'favsort', 'name', 'width:56px')}</div>
-      <div class="scroll grow col g8" data-scroll="favorites">${list.length ? rows : `<div class="notice"><span class="t sm">No favorites here yet.</span><span class="xs muted">Use the star on any row, or the Favorite switch on a detail page.</span></div>`}
-        ${hidden ? `<span class="xs muted">${hidden} favorite${hidden > 1 ? 's are' : ' is'} hidden because the star no longer exists at the current density.</span>` : ''}</div>
-      <div class="row h18 xs muted"><span class="ell grow" id="gFoot"></span></div>
+      <div class="scroll grow col g8" data-scroll="favorites">${list.length ? '' : `<div class="notice"><span class="t sm">No favorites here yet.</span><span class="xs muted">Use the star on any row, or the Favorite switch on a detail page.</span></div>`}${rows}
+        ${hidden ? `<span class="xs muted">${hidden === 1 ? '1 favorite is' : nf(hidden) + ' favorites are'} hidden because the star no longer exists at the current density.</span>` : ''}</div>
+      <span class="xs muted ell" style="height:16px;flex:none">${esc(originLabel())}</span>
     </div>
     ${showDetail ? detailHTML() : ''}
   </div>`;
@@ -949,7 +1065,7 @@ function renderTravel() {
   const d = S.travel.dest, c = S.cruise;
   if (c) {
     const dn = dispName(c.dest.k, c.dest.i);
-    content.innerHTML = `<div class="col g8 grow" style="min-height:0"><div class="row h26"><span class="t-base b">Travel</span></div>
+    content.innerHTML = `<div class="col g8 grow" style="min-height:0"><span class="preview-note">Design preview: not built yet</span><div class="row h26"><span class="t-base b">Travel</span></div>
       <div class="selection"><span class="xs muted">En route to</span><span class="v sm ell grow">${esc(dn)}</span></div>
       <div class="card pad12 col g8"><div class="progress" role="progressbar" aria-label="Trip progress" aria-valuemin="0" aria-valuemax="100"><i id="tProg"></i></div>
         <div class="field-grid">${field('Remaining', '', 'trem')}${field('Speed', nf(CRUISE_C, 2) + ' c')}${field('Elapsed', '', 'tela')}${field('Arrival', fmtDate(c.ut0 + c.utSpan))}</div></div>
@@ -962,7 +1078,7 @@ function renderTravel() {
     for (const f of favEntries()) if (!f.hidden && f.kind === 'star' && !isCurrent(f.p.k, f.p.i)) cands.push([f.p.k, f.p.i, true]);
     const near = []; for (let i = 0; i < s.n; i++) if (!isCurrent(s.k, i)) near.push([dist3(starPos(s, i), here), i]);
     near.sort((a, b) => a[0] - b[0]); for (const [, i] of near.slice(0, 12)) if (!cands.some(c => c[0] === s.k && c[1] === i)) cands.push([s.k, i, false]);
-    picker = `<div class="notice"><span class="t sm">No destination yet.</span><span class="xs muted">Pick one below, or use Set as travel destination on any star.</span></div>
+    picker = `<div class="notice"><span class="t sm">No destination yet.</span><span class="xs muted">Pick one below.</span></div>
       <span class="xs muted up">Favorites and nearest stars</span>
       <div class="listhost" style="height:180px"><div class="scroll col g1" style="flex:1" data-scroll="travel-pick">${cands.map(([k, i, f]) => {
         const ss = sector(k); return `<div class="vrow" style="position:relative;height:28px" tabindex="0" role="button" data-act="pick-dest" data-k="${k}" data-i="${i}">
@@ -970,7 +1086,7 @@ function renderTravel() {
           <span class="xs muted num">${fmtLy(dist3(starPos(ss, i), here))}</span></div>`; }).join('')}</div></div>`;
   }
   const t = trip(), ch = checks(), ok = ch.every(x => x.ok);
-  content.innerHTML = `<div class="col g8 grow" style="min-height:0"><div class="row h26"><span class="t-base b">Travel</span></div>
+  content.innerHTML = `<div class="col g8 grow" style="min-height:0"><span class="preview-note">Design preview: not built yet</span><div class="row h26"><span class="t-base b">Travel</span></div>
     <div class="scroll grow col g8" data-scroll="travel">
     ${d ? `<div class="selection"><span class="xs muted">Destination</span><span class="v sm ell grow">${esc(dispName(d.k, d.i))}</span>
       <button class="btn ghost h22" data-act="clear-dest" style="width:54px">Clear</button></div>` : picker}
@@ -1021,52 +1137,40 @@ function engage() {
   const d = S.travel.dest, to = starPos(t.s, d.i);
   toast('Game saved', `Saved as persistent before leaving ${curName()}.`);
   S.cruise = { dest: d, from: S.vpos.slice(), to, t0: performance.now(), dur: t.cruise ? 30000 : 4000, ut0: S.ut, utSpan: t.secs };
-  S.current = null; S.sysStar = null; S.warp = 1; renderWarp();
+  S.current = null; S.sysStar = null; S.warp = 1; renderWarp(); renderState();
   toast(t.cruise ? 'Cruise engaged' : 'Jumping', `To ${dispName(d.k, d.i)}. Arrival ${fmtDate(S.ut + t.secs)}.`);
   render();
 }
 function arrive() {
   const c = S.cruise; S.cruise = null; S.ut = c.ut0 + c.utSpan;
-  S.current = { k: c.dest.k, i: c.dest.i }; S.vpos = starPos(sector(c.dest.k), c.dest.i); S.travel.dest = null; S.sel = null; renderWarp();
+  S.current = { k: c.dest.k, i: c.dest.i }; S.vpos = starPos(sector(c.dest.k), c.dest.i); S.travel.dest = null; renderWarp(); renderState();
   toast('Arrived', `Long Haul I is approaching ${dispName(c.dest.k, c.dest.i)}.`);
   if (S.tab === 'galaxy') refreshGalaxyList(false);
   render();
 }
 
-// ---------------------------------------------------------------- Settings panel
-const STEPS = { cloud: [512, 1024, 2048, 3072], resolve: [64, 128, 256, 512], labels: [8, 16, 32, 64] };
-function stepper(key, label, hint) {
-  const v = S.lod[key], arr = STEPS[key], i = arr.indexOf(v);
-  return `<div class="row" style="padding:var(--space-2)"><span class="col g2 grow"><span class="sm">${esc(label)}</span><span class="xs muted">${esc(hint)}</span></span>
-    <span class="stepper"><button class="btn ghost h24 w24 icon" data-act="step" data-k="${key}" data-d="-1" ${i <= 0 ? 'disabled' : ''} aria-label="Less">-</button>
-    <span class="sm num v">${nf(v)} ly</span><button class="btn ghost h24 w24 icon" data-act="step" data-k="${key}" data-d="1" ${i >= arr.length - 1 ? 'disabled' : ''} aria-label="More">+</button></span></div>`;
-}
+// ---------------------------------------------------------------- Settings panel (SettingsPanel.cs; no Map detail card, no map switch)
 function renderSettings() {
+  const home = homeSector(), dens = S.density % 10 === 0 ? nf(S.density / 10) : nf(S.density / 10, 1);
   content.innerHTML = `<div class="col g8 grow" style="min-height:0"><div class="row h26"><span class="t-base b">Settings</span></div>
   <div class="scroll grow col g8" data-scroll="settings">
     <div class="card pad12 col g8"><span class="sm b">Galaxy</span>
       <span class="xs muted up">Seed</span>
       <div class="row h30"><input class="field grow" id="seedField" value="${SEED_HEX}" disabled aria-label="Galaxy seed">
-        <button class="btn ghost" data-act="copy" data-v="${SEED_HEX}" style="width:64px">Copy</button></div>
-      <div class="row g8">${badge('Locked', tok('--status-warning'))}<span class="xs muted">This save already has a galaxy. Start a new save to use another seed.</span></div>
+        <button class="btn ghost" data-act="copy-seed" style="width:64px">Copy</button></div>
+      <div class="row g8" style="align-items:flex-start">${badge('Locked', tok('--status-warning'))}<span class="xs muted grow">This save already has a galaxy. Start a new save to use another seed.</span></div>
       <button class="btn ghost h28" data-act="setup-open">Preview new-save setup</button>
       <span class="xs muted up">Star density</span>
-      <div class="row h30"><input class="field grow" id="densityField" value="${S.density / 10}%" disabled aria-label="Star density"></div>
-      <span class="xs muted">Set when this save was created, together with the seed. ${nf(sector(S.current ? S.current.k : S.focus).n)} stars in this sector.</span>
+      <div class="row h30"><input class="field grow" id="densityField" value="${dens}%" disabled aria-label="Star density"></div>
+      <span class="xs muted">Set when this save was created, together with the seed. ${esc(count(sector(home).n, 'star', 'stars'))} in sector ${esc(home)}.</span>
     </div>
-    <div class="card pad12 col g4"><span class="sm b">Map detail</span>
-      ${stepper('cloud', 'Draw as clouds beyond', 'Farther regions are drawn as nebula clouds.')}
-      ${stepper('resolve', 'Resolve stars within', 'Sectors this close to the map centre show individual stars.')}
-      ${stepper('labels', 'Show names within', 'Named and favorite stars get a label.')}
-    </div>
-    <div class="card pad12 col g4"><span class="sm b">Lists</span>
+    <div class="card pad12 col g8"><span class="sm b">Lists</span>
       <div class="col g4" style="padding:var(--space-2)"><span class="sm">Live update rate</span><span class="xs muted">How often visible rows refresh their numbers. Lower is cheaper.</span>
         <div class="row h24 g4">${[4, 5, 8, 10].map(v => chip(v + ' Hz', S.hz === v, 'hz', v, 'flex:1 1 0')).join('')}</div></div>
       ${sw('favFirst', 'Favorites first', 'Favorites sort above everything else in the star list.', S.favFirst)}
-      ${sw('openWithMap', 'Open the galaxy map with this window', 'Off keeps the normal game view behind the window.', S.openWithMap)}
     </div>
-    <div class="card col pad12">
-      <div class="row h20"><span class="xs muted grow">MOD VERSION</span><span class="sm">0.1.0-dev</span></div>
+    <div class="card col g4 pad12">
+      <div class="row h20"><span class="xs muted grow">MOD VERSION</span><span class="sm">0.0.1.0</span></div>
       <div class="row h20"><span class="xs muted grow">GENERATOR VERSION</span><span class="sm">1</span></div>
       <div class="row h20"><span class="xs muted grow">POOL LAYOUT</span><span class="sm">1</span></div>
     </div>
@@ -1082,17 +1186,17 @@ function tick(immediate) {
       S.vpos = [c.from[0] + (c.to[0] - c.from[0]) * f, c.from[1] + (c.to[1] - c.from[1]) * f, c.from[2] + (c.to[2] - c.from[2]) * f];
       S.ut = c.ut0 + c.utSpan * f; mapDirty = true;
       if (f >= 1) { arrive(); return; }
-      if (S.tab === 'galaxy' && S.sort === 'dist' && now - lastResort > 1000) { lastResort = now; refreshGalaxyList(false); }
     } else { S.ut += dt * S.warp; S.vpos = starPos(sector(S.current.k), S.current.i); }
   }
+  O = originState(); // one origin state per tick, then change-only writes per bound row and detail field
   let w = 0, cells = 0;
   if (activeList) [w, cells] = activeList.tick();
-  updateDetailLive();
-  const foot = $('#gFoot');
-  if (foot) foot.textContent = `Live ${S.hz} Hz · ${w} of ${cells} visible values rewritten last tick`;
+  const [dw, dc] = updateDetailLive(); w += dw; cells += dc;
+  const foot = $('#gFoot') || $('#sFoot');
+  if (foot) { const t = `Live ${S.hz} Hz · ${w} of ${cells} visible values rewritten last tick`; if (foot._t !== t) { foot._t = t; foot.textContent = t; } }
   const sut = $('#sUt'); if (sut) sut.textContent = fmtDate(S.ut);
   $('#utVal').textContent = fmtDate(S.ut);
-  content.querySelectorAll('[data-livefav]').forEach(el => { const p = parseVbid(el.dataset.livefav); const t = fmtLy(dist3(starPos(sector(p.k), p.i), S.vpos)); if (el._t !== t) { el._t = t; el.textContent = t; } });
+  content.querySelectorAll('[data-livefav]').forEach(el => { const p = parseVbid(el.dataset.livefav); const t = fmtLy(starMotion(O, sector(p.k), p.i).d); if (el._t !== t) { el._t = t; el.textContent = t; } });
   if (S.tab === 'travel') {
     if (S.cruise) { const c = S.cruise, f = clamp((now - c.t0) / c.dur), pr = $('#tProg');
       if (pr) { pr.style.width = (f * 100).toFixed(1) + '%'; pr.parentElement.setAttribute('aria-valuenow', Math.round(f * 100)); }
@@ -1110,16 +1214,16 @@ function tick(immediate) {
 function startTick() { clearInterval(tickTimer); tickTimer = setInterval(() => tick(false), 1000 / S.hz); }
 
 // ---------------------------------------------------------------- interactions (one delegated handler, like a panel's Rebuild)
-function selectStar(k, i, opts = {}) {
-  S.sel = { kind: 'star', k, i }; S.tab = opts.tab || 'galaxy';
-  if (S.tab === 'galaxy' && S.focus !== k) { S.focus = k; delete scrollMemo['galaxy:' + k]; }
+function selectStar(k, i) { // map click and the System preview's "Star details": open it in the Galaxy tab
+  S.tab = 'galaxy'; S.sels.galaxy = { kind: 'star', k, i }; S.revealSel = true;
+  if (S.focus !== k) { S.focus = k; S.z = parseK(k)[2]; }
   setOpen(true); render();
 }
 function toggleFav(v) { const on = !isFav(v); edit(v, { fav: on }); toast(on ? 'Added to favorites' : 'Removed from favorites', S.edits.get(v)?.name || labelForVbid(v)); }
 function labelForVbid(v) { const p = parseVbid(v); if (!p) return v; if (p.path) { const b = findBody({ k: p.k, i: p.i, path: p.path }); return b ? bodyName(b) : v; } return dispName(p.k, p.i); }
-function doRename(v) {
-  const inp = $('#renameInput'); const raw = inp ? inp.value : '';
-  const clean = cleanName(raw); const before = labelForVbid(v);
+function doRename(v, raw) { // EditActions.Rename: blank restores the generated name; no change, no toast
+  const clean = cleanName(raw), before = labelForVbid(v);
+  if ((S.edits.get(v)?.name || null) === clean) return;
   edit(v, { name: clean });
   toast(clean ? 'Renamed' : 'Catalogue name restored', clean ? `${before} is now ${clean}.` : `Showing ${labelForVbid(v)} again.`);
   render();
@@ -1128,14 +1232,14 @@ content.addEventListener('click', e => {
   const t = e.target.closest('[data-act], .vrow'); if (!t) return;
   const act = t.dataset.act, v = t.dataset.v;
   if (!act && t.classList.contains('vrow')) {
-    if (S.tab === 'galaxy') { const i = +t.dataset.i; S.sel = { kind: 'star', k: S.focus, i }; render(); centerOn(starPos(sector(S.focus), i), null); }
+    if (S.tab === 'galaxy') { const i = +t.dataset.i; S.sel = { kind: 'star', k: S.focus, i }; S.revealSel = false; render(); centerOn(starPos(sector(S.focus), i), null); }
     else if (S.tab === 'system') { const tg = S.sysStar || S.current; S.sel = { kind: 'body', k: tg.k, i: tg.i, path: t.dataset.path.split('.').map(Number) }; render(); }
     return;
   }
   switch (act) {
     case 'fav-row': { const row = t.closest('.vrow'); let vb;
       if (S.tab === 'galaxy') vb = vbidOf(S.focus, +row.dataset.i); else { const tg = S.sysStar || S.current; vb = vbidOf(tg.k, tg.i, row.dataset.path.split('.').map(Number)); }
-      toggleFav(vb); if (S.tab === 'galaxy' && S.favOnly) refreshGalaxyList(false); else activeList && activeList.refresh();
+      toggleFav(vb); if (S.tab === 'galaxy') refreshGalaxyList(false); else activeList && activeList.refresh();
       if (S.sel) render(); mapDirty = true; break; }
     case 'fav': toggleFav(v); render(); mapDirty = true; break;
     case 'unfav': e.stopPropagation(); toggleFav(v); if (S.sel && vbidOf(S.sel.k, S.sel.i, S.sel.path) === v) S.sel = null; render(); break;
@@ -1143,21 +1247,17 @@ content.addEventListener('click', e => {
     case 'fav-only': S.favOnly = !S.favOnly; render(); break;
     case 'cls-all': S.classes.clear(); render(); break;
     case 'cls': { const c = +v; S.classes.has(c) ? S.classes.delete(c) : S.classes.add(c); delete scrollMemo['galaxy:' + S.focus]; render(); break; }
+    case 'step': { const ax = +t.dataset.ax, c = parseK(S.focus); c[ax] += +t.dataset.d; focusSector(c.join('.')); render(); break; }
     case 'sort': S.sort = v; delete scrollMemo['galaxy:' + S.focus]; render(); break;
     case 'favkind': S.favKind = v; render(); break;
     case 'favsort': S.favSort = v; render(); break;
     case 'back': S.sel = null; render(); break;
-    case 'rename': doRename(v); break;
-    case 'resetname': edit(v, { name: null }); toast('Catalogue name restored', labelForVbid(v)); render(); break;
+    case 'rename': doRename(v, $('#renameInput')?.value || ''); break;
+    case 'resetname': doRename(v, null); break;
     case 'copy': copy(v, t.closest('.strip')?.querySelector('.vbid')); break;
-    case 'go-current': if (S.current) { goSector(S.current.k); centerOn(starPos(sector(S.current.k), S.current.i), 600 / 110); } else if (S.cruise) centerOn(S.vpos, 600 / 110); break;
-    case 'zoom-galaxy': zoomToView(Math.max(S.lod.cloud * 1.2, 110000)); break;
-    case 'zoom-region': zoomToView(1200); break;
-    case 'zoom-sector': { const [sx, sy] = parseK(S.focus); centerOn([sx * SECTOR + 32, sy * SECTOR + 32], (mapW() * 0.6) / 100); break; }
-    case 'map-to': centerOn(starPos(sector(t.dataset.k), +t.dataset.i), Math.max(cam.s, mapW() / 40)); break;
-    case 'set-dest': case 'pick-dest': S.travel.dest = { k: t.dataset.k, i: +t.dataset.i }; S.tab = 'travel'; S.sel = null;
-      if (act === 'set-dest') toast('Destination set', dispName(t.dataset.k, +t.dataset.i)); render(); break;
-    case 'view-system': S.sysStar = isCurrent(t.dataset.k, +t.dataset.i) ? null : { k: t.dataset.k, i: +t.dataset.i }; S.tab = 'system'; S.sel = null; render(); break;
+    case 'copy-seed': copy(SEED_HEX, $('#seedField'), 'Seed ' + SEED_HEX); break;
+    case 'go-current': goHome(); break;
+    case 'pick-dest': S.travel.dest = { k: t.dataset.k, i: +t.dataset.i }; render(); break;
     case 'sys-clear': S.sysStar = null; S.sel = null; render(); break;
     case 'sys-star': { const tg = S.sysStar || S.current; selectStar(tg.k, tg.i); break; }
     case 'clear-dest': S.travel.dest = null; render(); break;
@@ -1166,34 +1266,30 @@ content.addEventListener('click', e => {
     case 'clearnodes': S.nodes = 0; $('#nodeVal').textContent = '0'; toast('Maneuver nodes deleted', '2 nodes removed from Long Haul I.'); render(); break;
     case 'review': openConfirm(); break;
     case 'setup-open': openSetup(); break;
-    case 'setup-close': $('#setupWin').hidden = true; break;
-    case 'setup-create': { const v = seedFromText($('#setupSeed').value); $('#setupWin').hidden = true;
-      toast('Galaxy created', v == null ? 'Random seed. This is a preview: the mockup keeps its own galaxy.' : `Seed ${seedHex(v)}. This is a preview: the mockup keeps its own galaxy.`); break; }
-    case 'density': S.densityPending = +v === S.density ? null : +v; render(); break;
-    case 'density-cancel': S.densityPending = null; render(); break;
-    case 'density-apply': S.density = S.densityPending; S.densityPending = null; secCache.clear(); sysCache.clear(); S.sel = null; S.sysStar = null;
-      if (S.travel.dest && S.travel.dest.i >= sector(S.travel.dest.k).n) S.travel.dest = null;
-      toast('Star density changed', `Now ${S.density / 10}%. ${nf(sector(S.focus).n)} stars in sector ${S.focus}.`); render(); break;
-    case 'step': { const arr = STEPS[t.dataset.k], i = arr.indexOf(S.lod[t.dataset.k]) + +t.dataset.d; S.lod[t.dataset.k] = arr[clamp(i, 0, arr.length - 1)]; render(); break; }
     case 'hz': S.hz = +v; startTick(); render(); break;
-    case 'switch': { const on = t.getAttribute('aria-checked') !== 'true';
-      if (t.id === 'favFirst') { S.favFirst = on; } if (t.id === 'openWithMap') { S.openWithMap = on; } render(); break; }
+    case 'switch': { const on = t.getAttribute('aria-checked') !== 'true'; if (t.id === 'favFirst') S.favFirst = on; render(); break; }
   }
 });
 content.addEventListener('keydown', e => {
-  if (e.target.id === 'renameInput' && e.key === 'Enter') { const b = content.querySelector('[data-act="rename"]'); if (b) doRename(b.dataset.v); return; }
-  if (e.target.id === 'gSearch' && e.key === 'Enter') {
-    const q = e.target.value.trim(), p = parseVbid(q);
-    if (p) { S.q = ''; if (p.path) { S.sel = { kind: 'body', k: p.k, i: p.i, path: p.path }; S.sysStar = isCurrent(p.k, p.i) ? null : { k: p.k, i: p.i }; S.tab = 'system'; render(); }
-      else { goSector(p.k); selectStar(p.k, p.i); centerOn(starPos(sector(p.k), p.i), mapW() / 40); } return; }
-    if (/^-?\d+\.-?\d+\.-?\d+$/.test(q)) { S.q = ''; goSector(q); render(); return; }
-  }
+  if (e.target.id === 'renameInput' && e.key === 'Enter') { const b = content.querySelector('[data-act="rename"]'); if (b) doRename(b.dataset.v, e.target.value); return; }
+  if (e.target.id === 'gSearch' && e.key === 'Enter') { submitSearch(e.target.value); return; }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('vrow')) { e.preventDefault(); e.target.click(); }
 });
 content.addEventListener('input', e => {
-  if (e.target.id === 'gSearch') { S.q = e.target.value; refreshGalaxyList(true); }
+  if (e.target.id === 'gSearch') { // a VBID or sector navigates on Enter; while one is typed the list keeps its previous filter
+    S.qText = e.target.value; updateHint(); if (jumpParse(S.qText)) return; S.q = S.qText; refreshGalaxyList(true); }
 });
-$('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; S.tab = b.dataset.tab; if (S.tab !== 'galaxy' && S.sel && S.sel.kind === 'star' && S.tab !== 'favorites') S.sel = null; if (S.tab === 'system' && S.sel && S.sel.kind !== 'body') S.sel = null; render(); });
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; S.tab = b.dataset.tab; render(); });
+$('#setupWin').addEventListener('click', e => { const a = e.target.closest('[data-act]')?.dataset.act;
+  if (a === 'setup-close') $('#setupWin').hidden = true; if (a === 'setup-create') createGalaxy(); });
+$('#setupSeed').addEventListener('keydown', e => { if (e.key === 'Enter') createGalaxy(); });
+function createGalaxy() { // GalaxySetupPanel.Create
+  let v = seedFromText($('#setupSeed').value); $('#setupWin').hidden = true;
+  if (v == null) { const r = new Uint32Array(2); crypto.getRandomValues(r); v = (BigInt(r[0]) << 32n) | BigInt(r[1]); } // GalaxySeed.Random
+  const msg = `Seed ${seedHex(v)}, star density ${S.density / 10}%.`;
+  if (S.hasGalaxy) { toast('Galaxy created', msg + ' Preview only: this save keeps its galaxy.'); return; }
+  S.hasGalaxy = true; renderState(); toast('Galaxy created', msg); render();
+}
 $('#travelWin').addEventListener('click', e => { const a = e.target.closest('[data-act]')?.dataset.act; if (a === 'win-close') $('#travelWin').hidden = true; if (a === 'engage') engage(); });
 
 // open / close / drag / recenter (SidebarController + WindowDrag)
@@ -1228,6 +1324,18 @@ document.addEventListener('keydown', e => { // Escape: topmost first (window, th
 });
 
 // demo game-state controls
+function renderState() {
+  const c2 = (lbl, on, act) => `<button class="btn h22 xs ${on ? 'sel' : 'ghost dim'}" data-st="${act}" style="padding:0 6px">${lbl}</button>`;
+  $('#stateRow').innerHTML = `<span class="xs muted">Galaxy</span>${c2('Created', S.hasGalaxy, 'g1')}${c2('None (new save)', !S.hasGalaxy, 'g0')}
+    ${S.hasGalaxy ? '' : `<button class="btn ghost h22 xs" data-st="ksc" style="padding:0 6px">Visit the Space Center</button>`}
+    <span class="xs muted">Current system</span>${c2(esc(S.current ? dispName(S.current.k, S.current.i) : 'en route'), !!curSys(), 's1')}${c2('None', !curSys(), 's0')}`;
+}
+$('#stateRow').addEventListener('click', e => { const b = e.target.closest('[data-st]'); if (!b) return;
+  const a = b.dataset.st;
+  if (a === 'ksc') { openSetup(); return; }
+  if (a === 'g1' || a === 'g0') S.hasGalaxy = a === 'g1';
+  if (a === 's1' || a === 's0') S.noSystem = a === 's0'; // the origin changes; the list keeps its sector (Origin sector goes there)
+  renderState(); render(); });
 const WARPS = [1, 10, 100, 1000, 10000, 100000];
 function renderWarp() { $('#warpRow').innerHTML = '<span class="xs muted">Warp</span>' + WARPS.map(w => `<button class="btn h22 xs ${S.warp === w ? 'sel' : 'ghost dim'}" data-w="${w}" style="padding:0 6px" ${S.cruise ? 'disabled' : ''}>${nf(w)}×</button>`).join(''); }
 $('#warpRow').addEventListener('click', e => { const b = e.target.closest('[data-w]'); if (!b) return; S.warp = +b.dataset.w; renderWarp(); });
@@ -1303,11 +1411,11 @@ function draw() {
   ctx.globalCompositeOperation = 'source-over';
   const big = cam.s > 14;
   for (const [k, rf] of drawnSectors) { const s = sector(k);
-    const bx = s.sx * SECTOR, by = s.sy * SECTOR, dt = (S.ut - UT0) * 1000 / LY;
+    const bx = s.sx * SECTOR, by = s.sy * SECTOR; // galactic rotation moves a star well under a pixel here
     for (let cl = 0; cl < 8; cl++) { ctx.fillStyle = SC[cl]; ctx.globalAlpha = rf * (cl <= 1 ? 0.75 : 1); ctx.beginPath();
       const sz = (cl >= 5 ? 2.4 : cl >= 3 ? 1.8 : cl === 2 ? 1.4 : 1) * (big ? 1.6 : 1);
       for (let j = s.start[cl]; j < s.start[cl + 1]; j++) { const i = s.order[j];
-        const px = c[0] + (bx + s.lx[i] + s.vx[i] * dt - cam.x) * cam.s, py = c[1] - (by + s.ly[i] + s.vy[i] * dt - cam.y) * cam.s;
+        const px = c[0] + (bx + s.lx[i] - cam.x) * cam.s, py = c[1] - (by + s.ly[i] - cam.y) * cam.s;
         if (px < -3 || px > W + 3 || py < -3 || py > H + 3) continue; ctx.rect(px - sz / 2, py - sz / 2, sz, sz); }
       ctx.fill(); }
   }
@@ -1323,7 +1431,7 @@ function draw() {
   if (S.current) { const [x, y] = ring(starPos(sector(S.current.k), S.current.i), 7, tok('--primary'));
     if (cam.s < 4) { ctx.fillStyle = tok('--primary'); ctx.fillText('You are here', x + 11, y); } }
   else { const [x, y] = toScreen(S.vpos[0], S.vpos[1], c); ctx.fillStyle = tok('--primary'); ctx.beginPath(); ctx.moveTo(x, y - 6); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 5, y); ctx.fill(); ctx.fillText('Long Haul I', x + 9, y); }
-  if (S.sel && S.sel.kind === 'star') ring(starPos(sector(S.sel.k), S.sel.i), 11, tok('--foreground'));
+  if (S.sels.galaxy) ring(starPos(sector(S.sels.galaxy.k), S.sels.galaxy.i), 11, tok('--foreground'));
   // HUD text
   $('#hudScale').textContent = `${view >= 1000 ? nf(view) : view >= 10 ? nf(view, 0) : nf(view, 1)} ly across`;
   $('#hudCrumb').textContent = view > S.lod.cloud ? 'Galaxy' : cam.s >= 3 ? `${regionName(S.focus)} / ${S.focus}` : regionName(S.focus);
@@ -1344,11 +1452,11 @@ let focusTimer = null;
 function updateFocus() {
   if (cam.s < 3) return;
   const k = `${Math.floor(cam.x / SECTOR)}.${Math.floor(cam.y / SECTOR)}.${S.z}`;
-  if (k === S.focus) { const gc = $('#gCrumbs'); if (gc && !anim) { const h = crumbs(); if (gc._h !== h) { gc._h = h; gc.innerHTML = h; } } return; }
+  if (k === S.focus) return;
   S.focus = k; clearTimeout(focusTimer);
   focusTimer = setTimeout(() => { if (S.tab !== 'galaxy') return;
-    if (document.activeElement && document.activeElement.id === 'gSearch') { const t = $('#gTitle'); if (t) t.textContent = 'Sector ' + k; refreshGalaxyList(true); }
-    else { if (S.sel && S.sel.kind === 'star' && S.sel.k !== k) S.sel = null; render(); } }, 250);
+    if (document.activeElement && document.activeElement.id === 'gSearch') { const t = $('#gTitle'); if (t) t.textContent = 'Sector ' + k; const r = $('#gRegion'); if (r) r.innerHTML = regionRow(); refreshGalaxyList(true); }
+    else render(); }, 250);
 }
 // pointer: drag to pan, wheel to zoom, click to pick
 let ptr = null;
@@ -1387,8 +1495,7 @@ addEventListener('resize', () => { const n = isNarrow(); if (n !== wasNarrow) { 
 // ---------------------------------------------------------------- boot: a realistic working state
 const lp = starPos(sector('12.-3.0'), 17);
 cam.x = lp[0]; cam.y = lp[1]; cam.s = Math.max((mapW() * 0.6) / 110, 5.5);
-renderWarp(); setOpen(true); render(); startTick();
+renderState(); renderWarp(); setOpen(true); render(); startTick();
 requestAnimationFrame(frame);
-setTimeout(() => toast('Galaxy ready', 'Seed 9E3779B97F4A7C15. Sector 12.-3.0 has ' + nf(sector('12.-3.0').n) + ' stars.'), 400);
 })();
 </script>
