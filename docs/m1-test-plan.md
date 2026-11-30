@@ -90,3 +90,17 @@ without the mod load safely; event-order and cost numbers recorded.
 - `RebuildSphere` leaks, or takes more than a few seconds per slot → archetype slots with parameter tweaks only.
 - The skin does not survive scene changes → re-apply on every scene start.
 - The skin cannot be applied before ProtoVessels are created → `Game(ConfigNode)` postfix.
+
+## 8. Navigator panels (Galaxy, Favorites, Settings)
+These are built on the Boundless Missions framework but have never run. Layout guesses are marked:
+`grep -rn "UI-VERIFY" src/ProceduralGalaxies/UI`.
+- [ ] The toolbar button opens the navigator in the Space Center, Tracking Station and flight; no duplicate buttons
+      after 10 scene changes; no input lock left after closing it, F2, or a scene change.
+- [ ] Galaxy tab: a sector near the core (~20 000 stars) scrolls smoothly; the thin scrollbar drags; search by name,
+      `#17`, a pasted VBID and a pasted sector `x.y.z` all work; class chips, favorites-only and sort change the list.
+- [ ] Distances and speeds tick without the frame rate dropping (the list only rewrites changed values).
+- [ ] Detail pane: rename shows immediately in the list and survives a save/reload; the original catalogue name is
+      shown; the VBID can be selected and copied.
+- [ ] Favorites tab groups by sector; a favorite on a star removed by a lower density shows as missing, not as an error.
+- [ ] Settings tab: seed and density are read-only and match the save; the update-rate setting is kept across sessions
+      (`GameData/ProceduralGalaxies/PluginData/Settings.cfg`).
