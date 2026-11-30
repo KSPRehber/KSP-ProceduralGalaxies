@@ -718,6 +718,8 @@ namespace ProceduralGalaxies.Pool
             finally
             {
                 pqs.isBuildingMaps = false;
+                // Nested mods back on first: the reset below runs Mod_OnSphereStart at once (ResetAndWait's first step).
+                foreach (PQSMod m in disabled) m.modEnabled = true;
                 // Not DeactivateSphere: the sphere was never active, so that is a no-op, and it would stay isAlive with
                 // quads == null (RebuildSphere just destroyed them). PQS.ActivateSphere builds quads only when !isAlive,
                 // so the next activation threw in PQS.SetVisible, no terrain appeared, and a vessel landed on the slot
@@ -729,7 +731,6 @@ namespace ProceduralGalaxies.Pool
                     if (pqs.gameObject.activeInHierarchy) pqs.ResetAndWait();
                     else pqs.ResetSphere();
                 }
-                foreach (PQSMod m in disabled) m.modEnabled = true;
             }
             return mesh;
         }
