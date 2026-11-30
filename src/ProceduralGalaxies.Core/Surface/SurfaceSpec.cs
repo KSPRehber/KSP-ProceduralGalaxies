@@ -133,6 +133,32 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>Height mapped to vertex alpha 1 (the shader's high band); about the 98th percentile.</summary>
         public double BandHighM { get; }
 
+        /// <summary>
+        /// Whether a <see cref="TerrainField"/> can be built from this spec without throwing and with finite heights.
+        /// Specs come back from save files, so the plugin checks this before handing one to PQS (a mod that throws
+        /// makes PQS rebuild the sphere every frame, research 15 §3.3).
+        /// </summary>
+        public bool IsValid(out string reason)
+        {
+            reason = "";
+            if (Version != SurfaceGenerator.Version) reason = "terrain version " + Version + ", this build makes " + SurfaceGenerator.Version;
+            else if (!Positive(RadiusM)) reason = "radius";
+            else if (!Positive(ContinentFrequency) || ContinentOctaves < 1 || ContinentOctaves > 12 || !InRange(ContinentGain, 0, 1)) reason = "continents";
+            else if (!Finite(ContinentAmplitudeM) || ContinentAmplitudeM < 0) reason = "continent amplitude";
+            else if (!Positive(MountainFrequency) || MountainOctaves < 0 || MountainOctaves > 12 || !Finite(MountainAmplitudeM) ||
+                     MountainAmplitudeM < 0 || !Finite(MountainThreshold)) reason = "mountains";
+            else if (!Positive(CraterFrequency) || CraterScales < 0 || CraterScales > 6 || !InRange(CraterPresence, 0, 1) ||
+                     !Finite(CraterDepthScale) || CraterDepthScale < 0) reason = "craters";
+            else if (!Finite(SeaLevelOffsetM) || !Finite(PolarCapStart) || !InRange(AccentAmount, 0, 1)) reason = "offsets";
+            else if (!Finite(MinHeightM) || !Finite(MaxHeightM) || MinHeightM >= MaxHeightM) reason = "height bounds";
+            else if (!Finite(BandLowM) || !Finite(BandHighM) || BandLowM >= BandHighM) reason = "height bands";
+            return reason.Length == 0;
+        }
+
+        private static bool Finite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
+        private static bool Positive(double v) => Finite(v) && v > 0;
+        private static bool InRange(double v, double min, double max) => Finite(v) && v >= min && v <= max;
+
         public bool HasMountains => MountainAmplitudeM > 0 && MountainOctaves > 0;
         public bool HasCraters => CraterScales > 0 && CraterPresence > 0 && CraterDepthScale > 0;
         public bool HasPolarCaps => PolarCapStart < 1;

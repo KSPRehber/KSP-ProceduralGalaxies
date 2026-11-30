@@ -130,8 +130,9 @@ components) and all its content is overwritten.
 4. **Terrain output is versioned like generated output.**
    - Landed vessels are saved by latitude, longitude and altitude, so ground that moves under them puts them inside the
      terrain or in the air.
-   - Any change to field output bumps `GeneratorVersion`, and the golden check gains terrain samples, under .NET and
-     Mono.
+   - Any change to field output bumps `SurfaceGenerator.Version`, which is stored in every `SurfaceSpec`. The golden
+     check gains terrain samples, under .NET and Mono. `GeneratorVersion` is not bumped: it feeds every sector hash, so
+     bumping it would regenerate the whole galaxy.
    - The noise uses only `+ − ×`, `floor` and integer hashing (`docs/determinism.md`).
    - Scaled textures are cosmetic and stay out of the golden check.
    - After a public release, changing terrain needs a migration that re-seats landed vessels (a P7 rule).
@@ -228,7 +229,21 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
   - height bounds hold over 10⁶ random directions;
   - golden terrain samples are added to GoldenCheck and match under .NET and Mono;
   - height plus colour costs ≤ 2 µs per vertex under Mono (net48 benchmark).
-- Bump `GeneratorVersion` and regenerate the golden file.
+- Regenerate the golden file. `GeneratorVersion` stays 1 (decision 4).
+
+**Done (2026-11-30).**
+- **Code:** `Core/Noise/` (`GradientNoise3`, `CraterField`) and `Core/Surface/` (`SurfaceSpec`, `SurfaceGenerator`,
+  `TerrainField`). `SurfaceSpec.IsValid` lets the plugin reject a damaged spec from a save.
+- **Cost:** `Height` 1.18 µs and `Sample` 1.29 µs per point under Mono 6.12, over 970 golden bodies (0.57 / 0.66 µs
+  under .NET). Run `--bench-terrain` in GoldenCheck.
+  - Craters search 2 × 2 × 2 cells, because a crater reaches at most half a cell.
+  - Gradients come from tables, not a switch.
+- **Bounds:** the sampled range plus 25 % on each side, with the field clamped to it. Under 0.5 % of points touch a
+  bound.
+- **Golden file:** 281 new lines; no existing line changed. Mono reproduces them bit for bit.
+- **Tests:** 24 new (noise, craters, bounds, consistency, oceans, atmosphere fit, validity).
+- **Taste values to review in pictures:** relief per kind, palettes, crater density, accents. They are tables in
+  `SurfaceGenerator`.
 
 ### Step 2: Core mapper and generator
 - Per-archetype `PoolLimits`, the smallest-moon drop policy and the atmosphere clamp (decision 8).

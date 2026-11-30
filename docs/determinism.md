@@ -25,14 +25,27 @@ Research background: `docs/research/05-threading-generation.md` and `10-astro-ge
 5. **Streams are append-only.** Never renumber or reuse a `HashStream` value.
 6. **Version every change.** Any change that alters generated output (tables, streams, formulas, default
    `GalaxyParameters`) bumps `GeneratorVersion.Current` and regenerates `tests/golden/sectors.txt`.
-   Saves record the version they were made with.
+   Saves record the version they were made with. `GeneratorVersion.Current` is mixed into every sector hash, so
+   bumping it regenerates the whole galaxy.
+   - **Exception: surfaces.** Changes to terrain, surface colours or biomes (`Core/Surface`, `Core/Noise`) bump
+     `SurfaceGenerator.Version` instead, and regenerate the golden file. Each materialized body stores its
+     `SurfaceSpec`, version included.
 7. **Store what physics uses.** Once a system is materialized into KSP bodies, its physical values are
    written to the save (bit-exact via `DoubleCodec.ToBits`) and read back from there, so physics never
    depends on regenerating identical doubles.
 
+## Surfaces
+- Each solid body's surface comes from its own hash (`SystemGenerator.BodyHash`): stream 5 for the `SurfaceSpec` draws,
+  stream 6 for noise seeds. Streams 4 (rings) and 2000+ (moons) are the generator's.
+- `TerrainField` heights use only `+ − ×`, `Math.Floor` and `Math.Sqrt`, so they are bit-exact across runtimes.
+  That matters because landed vessels are saved by latitude, longitude and altitude, and biome names go into
+  science subject IDs.
+- Scaled textures built from the field are cosmetic and stay out of the golden check.
+
 ## Verification
 - `tests/golden/sectors.txt` holds digests of generated star fields for fixed seeds and sectors, and of 280
-  complete systems (every planet, moon, atmosphere and ring) plus their KSP mapping.
+  complete systems (every planet, moon, atmosphere and ring) plus their KSP mapping and the surface of every solid
+  body (spec plus 16 sampled points each).
 - CI checks it under .NET 8 (Linux and Windows), .NET Framework 4.8 (Windows) and Mono (Linux).
 - `DeterminismTests` pins SplitMix64 and PCG32 to their published reference outputs.
 

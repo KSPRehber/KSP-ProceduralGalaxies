@@ -130,7 +130,7 @@ namespace ProceduralGalaxies.Core.Surface
                 min, max, bandLow, bandHigh);
         }
 
-        /// <summary>Fibonacci-sphere directions: <see cref="SampleCount"/> near-even points, the same on every runtime.</summary>
+        /// <summary>Heights at <see cref="SampleCount"/> Fibonacci-sphere directions.</summary>
         internal static double[] SampleHeights(TerrainField field)
         {
             var h = new double[SampleCount];
@@ -142,7 +142,8 @@ namespace ProceduralGalaxies.Core.Surface
             return h;
         }
 
-        internal static void FibonacciDirection(int i, int n, out double x, out double y, out double z)
+        /// <summary>Direction <paramref name="i"/> of <paramref name="n"/> near-even points on the unit sphere (Fibonacci lattice), the same on every runtime.</summary>
+        public static void FibonacciDirection(int i, int n, out double x, out double y, out double z)
         {
             const double goldenAngle = 2.39996322972865332; // π (3 − √5)
             y = 1 - 2 * (i + 0.5) / n;

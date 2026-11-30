@@ -5,6 +5,7 @@ using System.Text;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Generation;
 using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Surface;
 using ProceduralGalaxies.Core.Systems;
 using ProceduralGalaxies.Core.Model;
 
@@ -83,6 +84,41 @@ namespace ProceduralGalaxies.GoldenCheck
             }
         }
 
+        /// <summary>The pinned systems (as in <see cref="SystemLines"/>) with their KSP mapping.</summary>
+        public static IEnumerable<(StarSystemData System, MaterializeSpec Spec)> SystemsForSurfaces()
+        {
+            var systems = new SystemGenerator(GalaxyParameters.Default);
+            var mapper = new KspMapper(ScaleProfile.Stock, PoolLimits.Default);
+            foreach (ulong seed in Seeds)
+            {
+                var gen = new SectorGenerator(seed, GalaxyParameters.Default);
+                foreach (var (sector, first, count) in SystemCases)
+                    for (int i = first; i < first + count; i++)
+                    {
+                        StarSystemData sys = systems.Generate(gen.GenerateStar(sector, i));
+                        yield return (sys, mapper.Map(sys));
+                    }
+            }
+        }
+
+        /// <summary>Surfaces of every solid body in the pinned systems: one digest per system (terrain rules version in the header).</summary>
+        public static IEnumerable<string> SurfaceLines()
+        {
+            yield return "# surfaceVersion " + SurfaceGenerator.Version.ToString(CultureInfo.InvariantCulture) +
+                         ": star surfaceDigest solidBodies";
+            foreach (var (sys, spec) in SystemsForSurfaces())
+            {
+                ulong h = 0x5355_5246_5359_5301UL;
+                int n = 0;
+                foreach (var (_, _, surface) in SurfaceDigest.Surfaces(sys, spec))
+                {
+                    h = AddressHash.Combine(h, SurfaceDigest.Of(surface));
+                    n++;
+                }
+                yield return sys.Star.Id + " " + h.ToString("X16", CultureInfo.InvariantCulture) + " " + n.ToString(CultureInfo.InvariantCulture);
+            }
+        }
+
         public static ulong Digest(IReadOnlyList<StarRecord> stars)
         {
             ulong h = 0x5052_4F43_4741_4C58UL;
@@ -118,6 +154,7 @@ namespace ProceduralGalaxies.GoldenCheck
         }
 
         public static string Render() =>
-            string.Join("\n", Lines()) + "\n" + string.Join("\n", SystemLines()) + "\n" + string.Join("\n", RegionLines()) + "\n";
+            string.Join("\n", Lines()) + "\n" + string.Join("\n", SystemLines()) + "\n" + string.Join("\n", RegionLines()) + "\n" +
+            string.Join("\n", SurfaceLines()) + "\n";
     }
 }
