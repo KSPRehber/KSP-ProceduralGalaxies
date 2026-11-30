@@ -210,7 +210,12 @@ namespace ProceduralGalaxies.Pool
                 pb.pqsVersion = Instantiate(template.pqsVersion, prefabHolder, true);
                 string templateName = template.celestialBody.bodyName;
                 foreach (PQS p in pb.pqsVersion.GetComponentsInChildren<PQS>(true))
-                    p.name = p.name.Replace("(Clone)", "").Replace(templateName, name);
+                {
+                    // Stock finds terrain-detail presets by this name; SlotTerrainPreset maps the new name back.
+                    string original = p.name.Replace("(Clone)", "");
+                    p.name = original.Replace(templateName, name);
+                    if (p.name != original) StockFixes.SlotTerrainPreset.TemplateByPqsName[p.name] = original;
+                }
                 pb.pqsVersion.name = name;
                 pb.pqsVersion.gameObject.name = name;
             }
