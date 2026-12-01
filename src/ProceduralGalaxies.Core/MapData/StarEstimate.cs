@@ -44,7 +44,7 @@ namespace ProceduralGalaxies.Core.MapData
         /// <inheritdoc cref="MainSequence(StarRecord)"/>
         public static StarEstimate MainSequence(double massSolar)
         {
-            if (massSolar < 0.08) return FromPhysics(StellarModel.Evolve(massSolar, 1.0, 1, 1));
+            if (massSolar < 0.08) return FromEvolution(massSolar, 1.0, 1, 1);
             double l = StellarModel.MainSequenceLuminosity(massSolar);
             double r = StellarModel.MainSequenceRadius(massSolar);
             return new StarEstimate(StarKind.MainSequence, l, StellarModel.Temperature(l, r));
@@ -59,14 +59,29 @@ namespace ProceduralGalaxies.Core.MapData
         {
             if (star == null) throw new ArgumentNullException(nameof(star));
             if (galaxy == null) throw new ArgumentNullException(nameof(galaxy));
+            return EvolvedFrom(star.MassSolar, star.SystemSeed, star.Id.Sector.Z, star.LocalMilliLyZ, galaxy);
+        }
+
+        /// <summary>
+        /// <see cref="Evolved(StarRecord, GalaxyParameters)"/> from the star's fields, without allocating: the same draws and
+        /// arithmetic, for code that estimates every star of a sector (<see cref="SectorPhotometry"/>).
+        /// </summary>
+        internal static StarEstimate EvolvedFrom(double massSolar, ulong systemSeed, long sectorZ, int localMilliLyZ, GalaxyParameters galaxy)
+        {
             // Mirrors the first draws of SystemGenerator.Generate (StarStream = 1): age, [Fe/H], giant radius, giant luminosity.
-            var d = new Draw(AddressHash.Combine(star.SystemSeed, 1UL));
-            double heightLy = Math.Abs(star.Id.Sector.Z * (double)galaxy.SectorSizeLy + star.LocalMilliLyZ / 1000.0);
+            var d = new Draw(AddressHash.Combine(systemSeed, 1UL));
+            double heightLy = Math.Abs(sectorZ * (double)galaxy.SectorSizeLy + localMilliLyZ / 1000.0);
             double ageGyr = heightLy > 2000 ? d.Range(8, 12) : d.Range(0.1, 10);
             d.Normal(0, 0.2);
             double giantRadius = d.Range(5, 50);
             double giantLum = d.Range(10, 200);
-            return FromPhysics(StellarModel.Evolve(star.MassSolar, ageGyr, giantRadius, giantLum));
+            return FromEvolution(massSolar, ageGyr, giantRadius, giantLum);
+        }
+
+        private static StarEstimate FromEvolution(double massSolar, double ageGyr, double giantRadiusFactor, double giantLuminosityFactor)
+        {
+            StarKind kind = StellarModel.EvolveValues(massSolar, ageGyr, giantRadiusFactor, giantLuminosityFactor, out _, out _, out double l, out double t);
+            return new StarEstimate(kind, l, t);
         }
 
         /// <summary>From a generated system's star (exact values once the system exists).</summary>

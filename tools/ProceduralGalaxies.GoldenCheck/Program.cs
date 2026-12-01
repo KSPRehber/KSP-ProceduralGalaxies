@@ -15,9 +15,10 @@ namespace ProceduralGalaxies.GoldenCheck
                 return MapValidation.Run(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 100_000);
             if (args.Length >= 1 && args[0] == "--bench-terrain")
                 return SurfaceDigest.Bench(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 2000);
+            if (args.Length >= 1 && args[0] == "--bench-sky") return SkyBench.Run(args);
             if (args.Length < 1)
             {
-                Console.Error.WriteLine("usage: GoldenCheck <golden file> [-write] | --system <seed hex> <x.y.z> <index> [count] | --regions <seed text> | --bench-terrain [directions] | --validate [systems] | --constellations <seed hex> <x.y.z> [radius] | --deepsky <seed hex> <x.y.z> [radius]");
+                Console.Error.WriteLine("usage: GoldenCheck <golden file> [-write] | --system <seed hex> <x.y.z> <index> [count] | --regions <seed text> | --bench-terrain [directions] | --bench-sky [half-width ly ...] | --validate [systems] | --constellations <seed hex> <x.y.z> [radius] | --deepsky <seed hex> <x.y.z> [radius]");
                 return 2;
             }
 
@@ -51,7 +52,7 @@ namespace ProceduralGalaxies.GoldenCheck
             return 1;
         }
 
-        private static string RuntimeName() =>
+        internal static string RuntimeName() =>
             Type.GetType("Mono.Runtime") != null ? "Mono " + Environment.Version : ".NET " + Environment.Version;
     }
 }
