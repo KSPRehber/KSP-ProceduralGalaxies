@@ -192,7 +192,7 @@ namespace ProceduralGalaxies.Core.Ksp
         public override string ToString() => Severity + " " + Id + ": " + Message;
     }
 
-    /// <summary>A system ready to apply to the pool: star first, then planets, then moons (pool slot order).</summary>
+    /// <summary>A system ready to apply to the pool: star first, then planets, then an orbiting companion star, then moons.</summary>
     public sealed class MaterializeSpec
     {
         public MaterializeSpec(StarSystemData source, ScaleProfile profile, IReadOnlyList<KspBodySpec> bodies, IReadOnlyList<MaterializeIssue> issues, bool companionIsVisualOnly)
@@ -208,7 +208,7 @@ namespace ProceduralGalaxies.Core.Ksp
         public ScaleProfile Profile { get; }
         public IReadOnlyList<KspBodySpec> Bodies { get; }
         public IReadOnlyList<MaterializeIssue> Issues { get; }
-        /// <summary>True for a contact binary: one physical star, the companion is drawn but not a body.</summary>
+        /// <summary>True when the companion is drawn but is not a body: a contact binary, or an orbiting companion whose SOI would not fit.</summary>
         public bool CompanionIsVisualOnly { get; }
     }
 }

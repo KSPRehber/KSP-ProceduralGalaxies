@@ -53,21 +53,6 @@ namespace ProceduralGalaxies.Core.Ksp
                 _pool.ProxySphereOfInfluenceM, sys.Primary, starLumSolar);
             bodies.Add(star);
 
-            // --- Orbiting companion star ---------------------------------------------------------------
-            if (sys.Companion?.Layout == CompanionLayout.Orbiting)
-            {
-                var c = sys.Companion;
-                var cid = sys.Star.Id.Child(99);
-                double cGm = Units.G * c.Physics.MassSolar * Units.SolarMass / _scale.StarGmDivisor;
-                double cR = ClampRadius(cid, c.Physics.RadiusSolar * Units.SolarRadius * _scale.StarRadiusScale, MinRadiusM, double.MaxValue, issues);
-                var orbit = ScaleOrbit(c.Orbit, c.Orbit.SemiMajorAxisM * _scale.OrbitScale, starGm + cGm);
-                double soi = Laplace(orbit.SemiMajorAxisM, cGm, starGm);
-                if (orbit.ApoapsisM + soi > 0.9 * _pool.ProxySphereOfInfluenceM)
-                    issues.Add(new MaterializeIssue(cid, IssueSeverity.Dropped, "Companion orbit does not fit inside the ProxyStar SOI; shown as a background star."));
-                else
-                    bodies.Add(StarBody(cid, sys.Star.Id, KspBodyRole.CompanionStar, sys.DisplayName + " B", cR, cGm, orbit, soi, c.Physics, c.Physics.LuminositySolar));
-            }
-
             // --- Planets -------------------------------------------------------------------------------
             var planetSpecs = new List<(BodyData data, KspBodySpec spec)>();
             double prevOuterEdge = starRadius * 3;
@@ -123,6 +108,31 @@ namespace ProceduralGalaxies.Core.Ksp
                 bodies.Add(spec);
             }
 
+            // --- Orbiting companion star ---------------------------------------------------------------
+            // Placed after the planets: in patched conics its sphere of influence must stay clear of the primary
+            // star and of every planet's. With comparable masses the Laplace SOI (a·q^0.4) reaches the primary,
+            // and the pair cannot be a parent and child; the companion is then drawn as a background star.
+            bool companionVisualOnly = contact;
+            if (sys.Companion?.Layout == CompanionLayout.Orbiting)
+            {
+                companionVisualOnly = true;
+                var c = sys.Companion;
+                var cid = sys.Star.Id.Child(99);
+                double cGm = Units.G * c.Physics.MassSolar * Units.SolarMass / _scale.StarGmDivisor;
+                double cR = ClampRadius(cid, c.Physics.RadiusSolar * Units.SolarRadius * _scale.StarRadiusScale, MinRadiusM, double.MaxValue, issues);
+                var orbit = ScaleOrbit(c.Orbit, c.Orbit.SemiMajorAxisM * _scale.OrbitScale, starGm + cGm);
+                double soi = Laplace(orbit.SemiMajorAxisM, cGm, starGm);
+                if (orbit.ApoapsisM + soi > 0.9 * _pool.ProxySphereOfInfluenceM)
+                    issues.Add(new MaterializeIssue(cid, IssueSeverity.Dropped, "Companion orbit does not fit inside the ProxyStar SOI; shown as a background star."));
+                else if (orbit.PeriapsisM - soi < Math.Max(prevOuterEdge, starRadius + SpecValidator.PeriapsisClearanceM))
+                    issues.Add(new MaterializeIssue(cid, IssueSeverity.Dropped, "Companion sphere of influence would reach the primary star or a planet; shown as a background star."));
+                else
+                {
+                    bodies.Add(StarBody(cid, sys.Star.Id, KspBodyRole.CompanionStar, sys.DisplayName + " B", cR, cGm, orbit, soi, c.Physics, c.Physics.LuminositySolar));
+                    companionVisualOnly = false;
+                }
+            }
+
             // --- Moons ---------------------------------------------------------------------------------
             int moonTotal = 0;
             foreach (var (pData, pSpec) in planetSpecs)
@@ -160,7 +170,7 @@ namespace ProceduralGalaxies.Core.Ksp
                 }
             }
 
-            return new MaterializeSpec(sys, _scale, bodies, issues, contact);
+            return new MaterializeSpec(sys, _scale, bodies, issues, companionVisualOnly);
         }
 
         // ---------------------------------------------------------------------------------------------
@@ -219,7 +229,8 @@ namespace ProceduralGalaxies.Core.Ksp
             double min = giant ? 100_000 : 20_000;
             double max = giant ? 400_000 : 120_000;
             double clamped = DetMath.Clamp(depth, min, max);
-            clamped = Math.Min(clamped, 0.5 * (soi - radius));
+            // Below the space high/low boundary, which is capped at half the SOI.
+            clamped = Math.Min(clamped, 0.4 * (soi - radius));
             if (Math.Abs(clamped - depth) > 1)
                 issues.Add(Adjusted(b.Id, "Atmosphere depth {0:0} m clamped to {1:0} m.", depth, clamped));
             depth = Math.Round(clamped);

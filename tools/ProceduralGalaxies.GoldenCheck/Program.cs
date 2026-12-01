@@ -8,10 +8,11 @@ namespace ProceduralGalaxies.GoldenCheck
         public static int Main(string[] args)
         {
             if (args.Length >= 4 && args[0] == "--system") return SystemDump.Run(args);
+            if (args.Length >= 1 && args[0] == "--validate") return Validate.Command(args);
             if (args.Length >= 2 && args[0] == "--regions") return SystemDump.Regions(args[1]);
             if (args.Length < 1)
             {
-                Console.Error.WriteLine("usage: GoldenCheck <golden file> [-write] | --system <seed hex> <x.y.z> <index> [count] | --regions <seed text>");
+                Console.Error.WriteLine("usage: GoldenCheck <golden file> [-write] | --system <seed hex> <x.y.z> <index> [count] | --regions <seed text> | --validate [systems] [seed hex]");
                 return 2;
             }
 
