@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-01): plan, not started.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-01): step 0 groups A–D and step 1 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -114,7 +114,8 @@ It also takes the planet visuals P3 deferred: ground detail per kind, rings, sca
      - light integrated along each line of sight beyond the resolve radius, from the population averages, with disc dust
        and dark nebulae;
      - hash-placed faint stars past the radius;
-     - 2048² BC1 faces through `Imaging/Dxt`: 16.8 MB, against stock's 134 MB.
+     - 2048² BC1 faces through `Imaging/Dxt`: 16.8 MB. Stock's 134 MB of cube textures stay loaded: the main-menu sky
+       shares them (step 0).
      - Bakes are cosmetic. They are cached per bake cell (about 512 ly), because the band hardly changes between nearby
        systems.
    - **Nebulae and clusters** become sky sprites from `DeepSkyGenerator`: angular size, surface brightness, colour, and
@@ -250,6 +251,55 @@ The research reports list each probe with what it decides (18 §8, 19 §8, 20 §
 
 **Done when** the UNVERIFIED rows of research 18–20 carry results, and the test bundle renders in game.
 
+**Groups A–D done (2026-12-01)** with `tools/ingame/p5step0.py` and the dev routes in `Dev/P5Probe.cs`. Groups E and F
+run at the start of steps 7–9 and once Unity is installed.
+- **Cameras (A1, B1).** Every scene has the galaxy camera (depth −4, layer 18 only, near 0.1, far 20, FOV 60, HDR off,
+  MSAA on) and `Camera ScaledSpace` (−3). Flight adds `Camera 00` (0) and `markerCam` (1). Map view adds two MapFX
+  cameras (88, 89). The UI cameras are at 90 and 91. Only the six cube faces draw on layer 18 (queue 2000). There was no
+  `Camera 01` on this install.
+- **Sky frame (A2).**
+  - The cube maps an inertial vector `c` to `Planetarium.Zup.WorldToLocal(c).xzy` exactly (0.00°), in every scene.
+  - Directions stored once in the cube's local space stayed on 17 distant bodies through 1 000× warp, on the ground and
+    in orbit: drift below 0.00001°. A star mesh under the cube needs no per-frame code.
+- **Fade (A3).** The faces' colour is white in map view, the Tracking Station and orbit. It is black by day at the Space
+  Center (day fade 464 against the scene's limit of 500). DOE was not installed.
+- **Face swap (A4, A5).**
+  - Swapping the face materials works, and planets still cover the sky.
+  - Texture memory cannot be measured in a release build (`Profiler` reports 0).
+  - The stock cube textures stay loaded, because the main-menu sky shares them. Our far tier therefore adds about
+    17 MB rather than saving 117 MB.
+- **Mono cost (C).**
+  - `VisibleStarQuery` from home, on one worker in game:
+
+    | Half-width | Stars | Cold | Warm | Collections (gen 0/1/2) |
+    |---|---|---|---|---|
+    | 256 ly | 2 799 | 3.1 s | 6 ms | 10/10/10 |
+    | 512 ly | 5 846 | 17.6 s | 24 ms | 59/59/59 |
+
+    That is about four times slower than .NET. Step 2 must spread the sector work over workers and cache it.
+    Default: 256 ly, with baked points beyond.
+  - Colour space Gamma. Direct3D 11 (DXVK, feature level 11.1, shader model 5.0).
+  - A 2048² BC1 face with mips uploads in 0.7 ms; a copy into a cubemap face takes 4.8 ms.
+  - `Cubemap.SetPixelData` exists.
+- **Star quads (C6).** 20 k and 200 k additive 2 px quads under the cube left the frame time at 6.94 ms. The game is
+  capped at 144 Hz, so this is an upper bound, not a measurement.
+- **Map host (B2–B4).**
+  - In the Tracking Station, the Space Center and flight, our camera at depth 89 with the world cameras behind it
+    suspended worked.
+  - Stock never re-enabled a camera, and 20 open/close cycles changed nothing.
+  - In flight the mode leaves map view and returns to it.
+  - In the Tracking Station, the stock map icons and the tracked-objects list still draw on top (UI camera). The map
+    must hide them.
+  - Escape was not tested (it needs a key press).
+- **Terrain materials (D).**
+  - All 28 Duna-clone slots shared Duna's own quality materials.
+  - Donor copies (Mun, Vall) replaced them per slot and restored cleanly.
+  - Detail textures multiply the vertex colour: grey fills darken it, white fills lighten it. `_tintColor.a` showed no
+    effect. So donors are chosen to be neutral.
+  - Aerial perspective on or off made no visible difference on an airless moon at 10 km.
+  - Duna's dune ripples on an airless moon are confirmed in screenshots.
+  - Render queues: terrain 2000, scaled 2000.
+
 ### Step 1: ground detail and fog on stock shaders
 No bundle needed. It fixes what P3 left on the templates.
 - `AERIAL_ON` only with an atmosphere, and a fog ramp generated from the sky colour.
@@ -259,6 +309,36 @@ No bundle needed. It fixes what P3 left on the templates.
   - screenshots per kind at 50 m, 1 km and 10 km, before and after;
   - a terrain-quality round trip (3 → 0 → 3) with no leaked materials;
   - the P3 landed round trip still passes.
+
+**Done (2026-12-01).** `Pool/SlotTerrainMaterials.cs`, called from the re-skin before `RebuildSphere`, and from Park.
+- **Donors by kind:**
+
+  | Kind | Airless | With air |
+  |---|---|---|
+  | Moon | Mun, Tylo, Ike | Dres, Duna |
+  | Icy moon, ice | Vall, Minmus | Vall, Minmus |
+  | Lava | Moho | Moho |
+  | Rocky | Dres, Mun | Duna, Dres |
+  | Ocean | Laythe | Laythe |
+
+  The surface seed picks one. Eeloo was dropped: its materials set no texturing keywords and its low quality is a
+  five-band shader, so the ground showed only our vertex colour.
+- **On every copy:**
+  - the low band is 0–0.25 of our alpha; the high band is 0.8–0.95 when the donor has a high texture;
+  - `AERIAL_ON` only with air, at the template's fog density;
+  - a fog ramp from the sky colour, shaped like Duna's stock ramp.
+- **Park** restores the template's materials and destroys ours.
+- **Giant slots** keep the stock switcher's materials and swap them on a graphics-quality change in the Settings scene
+  (stock's rule), then rebuild their bands.
+- **In game** (`tools/ingame/p5step1.py`):
+  - every shown solid slot has its own donor set, and none share Duna's any more;
+  - over 14 system swaps, 78 materials and 4 fog ramps of ours throughout: no leak;
+  - daylight screenshots: Tylo regolith on an airless moon, Vall ice with blue horizon fog on an ice world with air, and
+    Minmus ice on an icy moon.
+- **Not tested:**
+  - the ocean world's look (the test spot stays on its night side);
+  - the Settings-scene round trip (the bridge cannot open that scene);
+  - the landed round trips were not rerun. Materials do not touch colliders, and every test landing held.
 
 ### Step 2: Core sky data
 - `SkyFrame`: `R_sys` and the swizzle, shared with `TripPlanner` and `ArrivalAiming`. Travel-consistency and

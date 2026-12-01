@@ -546,6 +546,7 @@ namespace ProceduralGalaxies.Pool
             if (def.Role == SlotRole.GiantPlanet && b.scaledBody != null)
                 foreach (MaterialBasedOnGraphicsSetting m in b.scaledBody.GetComponentsInChildren<MaterialBasedOnGraphicsSetting>(true))
                 {
+                    ScaledLooks.RegisterGiantMaterials(def.Slot, m);
                     Destroy(m);
                     Log.Info("Pool: " + n + " removed MaterialBasedOnGraphicsSetting after spawn.");
                 }

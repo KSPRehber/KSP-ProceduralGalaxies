@@ -80,7 +80,61 @@ namespace ProceduralGalaxies.Pool
         public static double UploadMs { get; private set; }
         public static double LastWorkerMs { get; private set; }
 
-        private void Awake() => DontDestroyOnLoad(gameObject);
+        /// <summary>Giant slots: the stock switcher's materials per graphics quality, kept when P3 removes it.</summary>
+        private static readonly Dictionary<int, MaterialBasedOnGraphicsSetting.MaterialSwapInformation> GiantQualityMaterials =
+            new Dictionary<int, MaterialBasedOnGraphicsSetting.MaterialSwapInformation>();
+
+        private void Awake()
+        {
+            DontDestroyOnLoad(gameObject);
+            GameEvents.OnGameSettingsApplied.Add(OnGameSettingsApplied);
+        }
+
+        private void OnDestroy() => GameEvents.OnGameSettingsApplied.Remove(OnGameSettingsApplied);
+
+        /// <summary>
+        /// Keeps the materials of a giant slot's <c>MaterialBasedOnGraphicsSetting</c> before it is removed (P3: it would
+        /// drop our textures), so a graphics-quality change can still swap the material. Main thread.
+        /// </summary>
+        internal static void RegisterGiantMaterials(int slot, MaterialBasedOnGraphicsSetting switcher)
+        {
+            if (switcher != null && switcher.materialSwaps != null && switcher.materialSwaps.Count > 0)
+                GiantQualityMaterials[slot] = switcher.materialSwaps[0];
+        }
+
+        /// <summary>
+        /// Stock's rule (<c>MaterialBasedOnGraphicsSetting.ApplyMaterials</c>, SETTINGS scene only): the best material the
+        /// terrain-quality setting allows. On a change, the giant gets the new material and its bands are built again.
+        /// </summary>
+        private void OnGameSettingsApplied()
+        {
+            if (HighLogic.LoadedScene != GameScenes.SETTINGS) return;
+            foreach (var kv in GiantQualityMaterials)
+            {
+                PoolSlot slot = PoolRegistry.Get(kv.Key);
+                Renderer r = slot?.Body?.scaledBody != null ? slot.Body.scaledBody.GetComponent<Renderer>() : null;
+                Material want = ForQuality(kv.Value);
+                if (r == null || want == null || (r.sharedMaterial != null && r.sharedMaterial.shader == want.shader)) continue;
+                Restore(slot);
+                Baselines.Remove(kv.Key);
+                r.sharedMaterial = want;
+                Log.Info("Looks " + slot.Definition.InternalName + ": material " + want.name + " for terrain quality " + GameSettings.TERRAIN_SHADER_QUALITY);
+                KspBodySpec spec = null;
+                if (GalaxyScenario.Instance?.Materialized != null)
+                    foreach (var a in GalaxyScenario.Instance.Materialized.Bodies)
+                        if (a.Slot == kv.Key) spec = a.Spec;
+                if (spec != null && slot.CurrentId != null) RequestGiant(slot, spec);
+            }
+        }
+
+        private static Material ForQuality(MaterialBasedOnGraphicsSetting.MaterialSwapInformation m)
+        {
+            int q = GameSettings.TERRAIN_SHADER_QUALITY;
+            if (q >= 3 && m.ultraQualityMaterial != null) return m.ultraQualityMaterial;
+            if (q >= 2 && m.highQualityMaterial != null) return m.highQualityMaterial;
+            if (q >= 1 && m.mediumQualityMaterial != null) return m.mediumQualityMaterial;
+            return m.lowQualityMaterial;
+        }
 
         /// <summary>Starts building the looks of <paramref name="slot"/>, now showing <paramref name="spec"/>. Main thread.</summary>
         internal static void Request(PoolSlot slot, KspBodySpec spec, TerrainField field)

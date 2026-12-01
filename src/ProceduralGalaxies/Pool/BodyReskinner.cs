@@ -607,6 +607,10 @@ namespace ProceduralGalaxies.Pool
             SetBiomeMap(slot, s, field != null ? PGBiomeMap.Create(field, Name(slot)) : null);
             // Buoyancy, splashes and contracts read this flag; the ocean sphere only draws the water (research 15 §5).
             b.ocean = s.TemplateOcean && (field == null || field.Spec.HasOcean);
+            // Close-up ground detail from a donor stock body by kind (P5 step 1); before RebuildSphere hands it to the quads.
+            if (field != null)
+                SlotTerrainMaterials.Apply(pqs, s.TerrainMaterials, SlotTerrainMaterials.DonorFor(field.Spec, spec.Atmosphere != null), spec, Name(slot));
+            else SlotTerrainMaterials.Restore(pqs, s.TerrainMaterials);
 
             if (!pqs.gameObject.activeInHierarchy)
             {
@@ -832,6 +836,7 @@ namespace ProceduralGalaxies.Pool
 
             ScaledLooks.Restore(slot);
             SetBiomeMap(slot, s, null);
+            if (b.pqsController != null) SlotTerrainMaterials.Restore(b.pqsController, s.TerrainMaterials);
             // Give back the generated scaled mesh (about 2 MB each, research 17 §5): the template's shared mesh returns.
             if (s.GeneratedMesh != null && b.scaledBody != null)
             {
@@ -1138,6 +1143,7 @@ namespace ProceduralGalaxies.Pool
             public Vector3[] PendingScaledVertices;
             public bool HasPending;
             public CBAttributeMapSO TemplateBiomeMap;
+            public readonly SlotTerrainMaterials.State TerrainMaterials = new SlotTerrainMaterials.State();
             public OrbitRendererBase Renderer;
             public OrbitRendererBase.DrawMode DrawMode;
             public OrbitRendererBase.DrawIcons DrawIcons;
