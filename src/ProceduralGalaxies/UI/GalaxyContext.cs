@@ -29,11 +29,10 @@ namespace ProceduralGalaxies.UI
         public const string NoGalaxyText = "This save has no galaxy yet. Visit the Space Center to create it.";
 
         /// <summary>
-        /// Where distances are measured from when no system is materialized. There is no mapping from the stock
-        /// home system to a generated star yet, so the centre of this sector (about 27 000 ly out in the disc,
-        /// the same area TestSystems scans) stands in for "home" and is labelled as such in the UI.
+        /// Where distances are measured from when no system is materialized: Kerbol's place in the galaxy, the centre
+        /// of this sector (about 27 000 ly out in the disc; <see cref="Core.Sky.HomeSystem"/>).
         /// </summary>
-        public static readonly SectorCoord FallbackSector = new SectorCoord(420, 0, 0);
+        public static readonly SectorCoord FallbackSector = Core.Sky.HomeSystem.Sector;
 
         private const int SectorCacheSize = 6;
 

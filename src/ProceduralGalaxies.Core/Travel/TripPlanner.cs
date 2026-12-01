@@ -124,9 +124,9 @@ namespace ProceduralGalaxies.Core.Travel
 
     /// <summary>
     /// Distance, duration, arrival UT and the pre-aimed arrival hyperbola for a trip (research 09 §6 step 3).
-    /// <para>Frame convention (<b>TBD by owner</b>): each system's orbit frame is taken parallel to the galactic
-    /// sector axes (+z = galactic north = system reference north), so the incoming asymptote is the galactic
-    /// travel direction unchanged.</para>
+    /// <para>Frame convention (P5, <see cref="Sky.SkyFrame"/>): each system's orbit frame is turned from the galactic axes
+    /// by its own <c>R_sys</c>, the same rotation the sky uses. The incoming asymptote is the galactic travel direction in
+    /// the destination's frame, so a traveller arrives from where its origin star appears in the destination's sky.</para>
     /// </summary>
     public sealed class TripPlanner
     {
@@ -216,7 +216,8 @@ namespace ProceduralGalaxies.Core.Travel
             ArrivalPlan? arrival = null;
             if (distanceLy > 0 && !double.IsNaN(arrivalUt) && !double.IsInfinity(arrivalUt) && entryR > q)
             {
-                arrival = ArrivalAiming.Aim(destination.GravParameter, excess, delta / distanceLy, q, entryR, arrivalUt);
+                Double3 incoming = Sky.SkyFrame.GalacticToSystem(delta / distanceLy, Sky.SkyFrame.ForSystem(destination.Id));
+                arrival = ArrivalAiming.Aim(destination.GravParameter, excess, incoming, q, entryR, arrivalUt);
                 if (arrival.PeriapsisUt > s.MaxUniversalTimeS)
                     warnings.Add("Periapsis is after the game's time limit; you would coast for " + TravelFormat.Duration(arrival.TimeToPeriapsisS) + ".");
             }

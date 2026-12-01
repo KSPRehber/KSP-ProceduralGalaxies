@@ -70,7 +70,8 @@ namespace ProceduralGalaxies.Core.Tests.Travel
         {
             // 60 ly along +x crosses into the next sector; plus some y and z.
             TripPlan p = Planner().Plan(TravelMode.Jump, OriginId, Origin, Dest(60, -20, 5), 0);
-            Double3 dir = new Double3(60, -20, 5).Normalized();
+            // The galactic travel direction, in the destination system's own frame (P5 sky frame).
+            Double3 dir = Core.Sky.SkyFrame.GalacticToSystem(new Double3(60, -20, 5).Normalized(), Core.Sky.SkyFrame.ForSystem(DestId));
             ArrivalPlan a = p.Arrival!;
             Assert.True(Double3.Distance(a.IncomingDirection, dir) < 1e-12);
             // The entry is on the far side: it comes from −dir, so the position points roughly against the travel direction.
