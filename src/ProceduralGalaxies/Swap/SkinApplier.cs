@@ -88,6 +88,18 @@ namespace ProceduralGalaxies.Swap
             FrameSafety.ClearStaleInverseRotation();
 
             var total = Stopwatch.StartNew();
+            bool ok;
+            using (ScaledLooks.Hold()) // textures start building once every slot is applied
+            using (FarColliderGuard.Batch()) // one collider rebuild for the whole system, before this call returns
+                ok = ApplyAll(scenario, system, why, reskinner, total);
+            if (ok)
+                Log.Info("Skin [" + why + "] system " + system.SystemId + " applied to " + system.Bodies.Count + " slots in " +
+                         total.ElapsedMilliseconds + " ms");
+            return ok;
+        }
+
+        private static bool ApplyAll(GalaxyScenario scenario, MaterializedSystem system, string why, IBodyReskinner reskinner, Stopwatch total)
+        {
             // Terrain fields and scaled meshes for every solid body first (worker threads), then the slots.
             if (reskinner is BodyReskinner prep)
             {
@@ -132,8 +144,6 @@ namespace ProceduralGalaxies.Swap
                 return false;
             }
             scenario.SetMaterialized(system);
-            Log.Info("Skin [" + why + "] system " + system.SystemId + " applied to " + system.Bodies.Count + " slots in " +
-                     total.ElapsedMilliseconds + " ms");
             return true;
         }
 

@@ -163,10 +163,12 @@ namespace ProceduralGalaxies.Swap
         /// atmosphere), using the same stock call as the Alt+F12 cheat menu's Set Orbit.
         /// Verified in M1: works for a pool body (orbit tests and 25+ swaps, no Kraken).
         /// </summary>
-        internal static string PutInSlotOrbit(Pool.PoolSlot slot)
+        internal static string PutInSlotOrbit(Pool.PoolSlot slot, double altitude = -1)
         {
             CelestialBody body = slot.Body;
-            double sma = Math.Max(body.Radius * 2, body.Radius + body.atmosphereDepth + 20_000);
+            // Default: 2 radii from the centre, clear of any atmosphere. With an altitude, a circular orbit there (inside
+            // the air if asked: drag then slows the vessel, which is the point of an atmosphere check).
+            double sma = altitude >= 0 ? body.Radius + altitude : Math.Max(body.Radius * 2, body.Radius + body.atmosphereDepth + 20_000);
             if (sma >= body.sphereOfInfluence) return "Planet slot SOI is too small for a test orbit.";
             FlightGlobals.fetch.SetShipOrbit(body.flightGlobalsIndex, 0, sma, 0, 0, 0, 0, 0);
             return "Set orbit: " + (sma - body.Radius) / 1000 + " km above " + body.bodyName;

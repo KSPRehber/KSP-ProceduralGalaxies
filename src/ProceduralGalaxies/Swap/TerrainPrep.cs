@@ -29,7 +29,6 @@ namespace ProceduralGalaxies.Swap
             public KspBodySpec Spec;
             public TerrainField Field;
             public Vector3[] Vertices;
-            public byte[] BiomeGrid;
         }
 
         // One regenerated system at a time is enough: repairs happen when an old save's system is applied.
@@ -62,17 +61,13 @@ namespace ProceduralGalaxies.Swap
             var meshJobs = jobs.FindAll(j => j.Field != null && dirs != null);
             try
             {
-                Parallel.ForEach(meshJobs, j =>
-                {
-                    j.Vertices = ScaledVertices(j.Field, j.Spec.RadiusM, dirs);
-                    j.BiomeGrid = PGBiomeMap.ComputeGrid(j.Field);
-                });
+                Parallel.ForEach(meshJobs, j => j.Vertices = ScaledVertices(j.Field, j.Spec.RadiusM, dirs));
             }
             catch (AggregateException e)
             {
                 Log.Error("Terrain: scaled mesh jobs failed (" + e.InnerException?.Message + "); those bodies get smooth scaled meshes.");
             }
-            foreach (Job j in jobs) reskinner.PrepareTerrain(j.Slot, j.Field, j.Vertices, j.BiomeGrid);
+            foreach (Job j in jobs) reskinner.PrepareTerrain(j.Slot, j.Field, j.Vertices);
             Log.Info("Terrain: prepared " + meshJobs.Count + " surfaces for " + system.SystemId + " in " +
                      sw.Elapsed.TotalMilliseconds.ToString("F0") + " ms (fields " + setupMs.ToString("F0") + " ms, scaled meshes on workers)");
         }

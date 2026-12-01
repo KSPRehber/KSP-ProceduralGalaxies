@@ -1,6 +1,7 @@
 # P3 plan: any generated system on a full pool
 
-> **Status (2026-12-01): steps 0–6 done.** Research: 15 (terrain), 16 (templates and scaled looks), 17 (pool size).
+> **Status (2026-12-01): done, steps 0–7.** Results: `docs/p3-results.md`. Research: 15 (terrain), 16 (templates and
+> scaled looks), 17 (pool size).
 
 P3 (00-SUMMARY §8): any star the player picks materializes on the pool. Its planets and moons get terrain, scaled-space
 looks, atmospheres and biomes generated from the seed, and everything stays valid for KSP.
@@ -503,6 +504,22 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
     - textures take about 5.3 MiB per solid body at 2k.
   - **Terrain:** `PGTerrainMod` ≤ 2 µs per vertex, about 0.45 ms per quad.
 - Results go in `docs/p3-results.md`.
+
+**Done (2026-12-01).** Full results in `docs/p3-results.md`; test scripts in `tools/ingame/`.
+- **Any star:** `/materialize {star}` and the debug window take any star.
+- **Soak:** 100 of 100 systems clean (1 043 slots, 760 solid bodies).
+- **Re-skin budget:** missed at first (p99 2.1 s for F/G/K systems), then met at p99 525 ms after five changes:
+  - biome pixels are written on a worker;
+  - the biome grid no longer blocks the apply;
+  - one collider-guard rebuild per system;
+  - texture jobs start after the apply (their allocations set off Mono collections mid-apply);
+  - the reference mesh arrays are read once.
+- **Memory:** no growth over 20 swaps of two 31-slot systems.
+- **Landed round trips:** a stock behaviour dropped reloaded landed vessels through generated terrain. Max-level quads
+  stored under `LocalSpace` do not turn with the body while the frame is inertial after a load. It was step 4's
+  unexplained loss. Fixed by `StockFixes/StoredQuadResync` (pool bodies only), checked A/B in one session.
+- **Flight:** pressure within 0.02 % of the stored curve from 70 km down to 3.6 km; a giant orbit; map view.
+- **Open:** whether stock landers drift the same way (the fix leaves stock bodies alone).
 
 ## Owner input
 I chose defaults so work can start. Each one is a constant or a table, easy to change later:

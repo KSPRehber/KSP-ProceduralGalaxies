@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using ProceduralGalaxies.Pool;
 using UnityEngine;
@@ -74,12 +75,45 @@ namespace ProceduralGalaxies.PhysicsFixes
         /// </summary>
         public static void Rebuild()
         {
+            if (batchDepth > 0)
+            {
+                batchDirty = true;
+                return;
+            }
             if (instance == null)
             {
                 Log.Warn("FarColliderGuard.Rebuild called before the guard exists; ignored.");
                 return;
             }
             instance.RebuildInternal();
+        }
+
+        private static int batchDepth;
+        private static bool batchDirty;
+
+        /// <summary>
+        /// Defers <see cref="Rebuild"/> until the returned scope is disposed, then rebuilds once: a whole system re-skins
+        /// 40 slots and each slot asked for its own rebuild. The scope must close in the same synchronous main-thread call,
+        /// so no physics step sees the bodies before the rebuild.
+        /// </summary>
+        public static IDisposable Batch()
+        {
+            batchDepth++;
+            return new BatchScope();
+        }
+
+        private sealed class BatchScope : IDisposable
+        {
+            private bool disposed;
+
+            public void Dispose()
+            {
+                if (disposed) return;
+                disposed = true;
+                if (--batchDepth > 0 || !batchDirty) return;
+                batchDirty = false;
+                Rebuild();
+            }
         }
 
         /// <summary>

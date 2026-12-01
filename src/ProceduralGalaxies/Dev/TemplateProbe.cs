@@ -32,6 +32,8 @@ namespace ProceduralGalaxies.Dev
                 case "POST /probe-gasgiant": return GasGiant(body);
                 case "POST /probe-focus": return Focus(body);
                 case "POST /terrain-at": return TerrainAt(body);
+                case "GET /verify-applied": return VerifyApplied();
+                case "GET /atmo-check": return AtmoCheck();
                 default: return null;
             }
         }
@@ -463,6 +465,97 @@ namespace ProceduralGalaxies.Dev
                 { "points", points },
             };
         }
+
+        // ------------------------------------------------------------------ /verify-applied
+
+        /// <summary>
+        /// P3 step 7: every slot of the scenario's materialized system against its stored spec (radius, GM, SOI,
+        /// atmosphere, ocean, parent, orbit, terrain field, biome map, generated textures), and every other slot parked.
+        /// </summary>
+        private static object VerifyApplied()
+        {
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            var problems = new List<object>();
+            if (sc?.Materialized == null) return Refuse("No materialized system.");
+            var shown = new HashSet<int>();
+            int textured = 0, solids = 0, biomePixels = 0;
+            foreach (var a in sc.Materialized.Bodies)
+            {
+                shown.Add(a.Slot);
+                Pool.PoolSlot slot = Pool.PoolRegistry.Get(a.Slot);
+                CelestialBody b = slot?.Body;
+                Core.Ksp.KspBodySpec spec = a.Spec;
+                string n = slot != null ? slot.Definition.InternalName : "slot " + a.Slot;
+                void Bad(string what) => problems.Add(n + " (" + spec.Id + "): " + what);
+                if (b == null) { Bad("no live body"); continue; }
+                if (slot.IsParked || !spec.Id.Equals(slot.CurrentId)) Bad("slot shows " + (slot.CurrentId?.ToString() ?? "nothing"));
+                if (!Near(b.Radius, spec.RadiusM, 1e-9)) Bad("radius " + b.Radius + " vs " + spec.RadiusM);
+                if (!Near(b.gravParameter, spec.GravParameter, 1e-9)) Bad("GM " + b.gravParameter + " vs " + spec.GravParameter);
+                if (!Near(b.sphereOfInfluence, spec.SphereOfInfluenceM, 1e-6)) Bad("SOI " + b.sphereOfInfluence + " vs " + spec.SphereOfInfluenceM);
+                if (b.atmosphere != (spec.Atmosphere != null)) Bad("atmosphere " + b.atmosphere);
+                else if (spec.Atmosphere != null && !Near(b.atmosphereDepth, spec.Atmosphere.DepthM, 1e-9)) Bad("atmosphere depth " + b.atmosphereDepth);
+                if (spec.Atmosphere == null && b.afg != null) Bad("AFG set without air");
+                Core.Surface.SurfaceSpec surface = spec.Appearance?.Surface;
+                if (b.ocean != (surface != null && surface.HasOcean && slot.Definition.Role == Pool.SlotRole.OceanPlanet)) Bad("ocean flag " + b.ocean);
+                if (spec.Orbit != null && b.orbit != null)
+                {
+                    if (!Near(b.orbit.semiMajorAxis, spec.Orbit.SemiMajorAxisM, 1e-9)) Bad("sma " + b.orbit.semiMajorAxis + " vs " + spec.Orbit.SemiMajorAxisM);
+                    if (Math.Abs(b.orbit.eccentricity - spec.Orbit.Eccentricity) > 1e-9) Bad("ecc " + b.orbit.eccentricity);
+                    if (Math.Abs(b.orbit.inclination - spec.Orbit.InclinationDeg) > 1e-6) Bad("inc " + b.orbit.inclination);
+                    Pool.PoolSlot parent = spec.Parent != null ? Pool.PoolRegistry.FindShowing(spec.Parent) : null;
+                    if (spec.Role != Core.Ksp.KspBodyRole.Star && (parent == null || b.referenceBody != parent.Body))
+                        Bad("orbits " + (b.referenceBody != null ? b.referenceBody.bodyName : "null") + ", spec parent " + spec.Parent);
+                }
+                if (spec.HasSolidSurface && !spec.IsStar)
+                {
+                    solids++;
+                    Pool.PGTerrainMod mod = b.pqsController != null ? b.pqsController.GetComponentInChildren<Pool.PGTerrainMod>(true) : null;
+                    if (mod?.Field == null) Bad("no terrain field");
+                    if (!(b.BiomeMap is Pool.PGBiomeMap bm)) Bad("biome map is " + (b.BiomeMap != null ? b.BiomeMap.GetType().Name : "null"));
+                    else if (bm.PixelsReady) biomePixels++;
+                    Renderer r = b.scaledBody != null ? b.scaledBody.GetComponent<Renderer>() : null;
+                    Texture main = r != null && r.sharedMaterial != null && r.sharedMaterial.HasProperty("_MainTex") ? r.sharedMaterial.GetTexture("_MainTex") : null;
+                    if (main != null && main.name == n + "_color") textured++;
+                }
+            }
+            foreach (Pool.PoolSlot slot in Pool.PoolRegistry.Slots)
+                if (!shown.Contains(slot.Definition.Slot) && !slot.IsParked) problems.Add(slot.Definition.InternalName + ": shown but not in the system");
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "system", sc.Materialized.SystemId.ToString() }, { "bodies", sc.Materialized.Bodies.Count },
+                { "solids", solids }, { "textured", textured }, { "biomePixels", biomePixels }, { "problems", problems },
+            };
+        }
+
+        /// <summary>
+        /// The air the active vessel feels against the stored spec's curves at its altitude: pressure (the spec's key list
+        /// through a fresh FloatCurve) and base temperature, plus stock's full temperature with the generated offsets.
+        /// </summary>
+        private static object AtmoCheck()
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (v == null || sc?.Materialized == null) return Refuse("Needs an active vessel and a materialized system.");
+            Pool.PoolSlot slot = Pool.PoolRegistry.Find(v.mainBody);
+            Core.Ksp.KspBodySpec spec = null;
+            foreach (var a in sc.Materialized.Bodies) if (slot != null && a.Slot == slot.Definition.Slot) spec = a.Spec;
+            if (spec?.Atmosphere == null) return Refuse("The vessel's body has no generated atmosphere.");
+            var pressure = new FloatCurve();
+            foreach (var k in spec.Atmosphere.PressureCurve) pressure.Add((float)k.Time, (float)k.Value, (float)k.InTangent, (float)k.OutTangent);
+            var temperature = new FloatCurve();
+            foreach (var k in spec.Atmosphere.TemperatureCurve) temperature.Add((float)k.Time, (float)k.Value, (float)k.InTangent, (float)k.OutTangent);
+            double alt = v.altitude;
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "body", v.mainBody.bodyName }, { "altitude", alt }, { "atmosphereDepth", spec.Atmosphere.DepthM },
+                { "vesselPressureKPa", v.staticPressurekPa }, { "specPressureKPa", (double)pressure.Evaluate((float)alt) },
+                { "vesselAirTemperatureK", v.atmosphericTemperature }, { "specBaseTemperatureK", (double)temperature.Evaluate((float)alt) },
+                { "bodyBaseTemperatureK", v.mainBody.GetTemperature(alt) },
+                { "offsetsGenerated", spec.Atmosphere.TemperatureOffsets != null }, { "speed", v.srfSpeed }, { "situation", v.situation.ToString() },
+            };
+        }
+
+        private static bool Near(double a, double b, double rel) => Math.Abs(a - b) <= rel * Math.Max(Math.Abs(a), Math.Abs(b)) + 1e-12;
 
         // ------------------------------------------------------------------ helpers
 

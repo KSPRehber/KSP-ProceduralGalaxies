@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using ProceduralGalaxies.Core.Surface;
 using UnityEngine;
 
@@ -34,12 +35,18 @@ namespace ProceduralGalaxies.Pool
             { "Highlands", new Color(0.80f, 0.60f, 0.40f) },
         };
 
+        /// <summary>Maps whose pixels are being computed on a worker; <see cref="Pump"/> installs them on the main thread.</summary>
+        private static readonly List<PGBiomeMap> Pending = new List<PGBiomeMap>();
+
+        private Task<byte[]> pixels;
+
         /// <summary>
-        /// Biome indices of the texture's pixels (row 0 at the bottom), from <paramref name="field"/>. Pure: runs on a worker.
+        /// The map's pixels in stock's layout (row 0 at the bottom, 3 bytes per pixel), each the colour of the field's
+        /// biome there. Pure: runs on a worker.
         /// </summary>
-        public static byte[] ComputeGrid(TerrainField field)
+        public static byte[] ComputePixels(TerrainField field, Color32[] palette)
         {
-            var grid = new byte[TextureWidth * TextureHeight];
+            var data = new byte[TextureWidth * TextureHeight * 3];
             for (int j = 0; j < TextureHeight; j++)
             {
                 double lat = ((j + 0.5) / TextureHeight - 0.5) * Math.PI;
@@ -47,19 +54,28 @@ namespace ProceduralGalaxies.Pool
                 for (int i = 0; i < TextureWidth; i++)
                 {
                     double theta = (i + 0.5) / TextureWidth * 2 * Math.PI; // u·2π = atan2(x, z)
-                    grid[j * TextureWidth + i] = (byte)field.Sample(cl * Math.Sin(theta), sl, cl * Math.Cos(theta)).Biome;
+                    int b = field.Sample(cl * Math.Sin(theta), sl, cl * Math.Cos(theta)).Biome;
+                    Color32 c = palette[Math.Min(b, palette.Length - 1)];
+                    int k = (j * TextureWidth + i) * 3;
+                    data[k] = c.r;
+                    data[k + 1] = c.g;
+                    data[k + 2] = c.b;
                 }
             }
-            return grid;
+            return data;
         }
 
-        /// <summary>Builds the map for <paramref name="field"/> from a grid made by <see cref="ComputeGrid"/>. Main thread.</summary>
-        public static PGBiomeMap Create(TerrainField field, byte[] grid, string bodyName)
+        /// <summary>
+        /// The map for <paramref name="field"/>. <see cref="GetAtt"/> and <c>Attributes</c> work at once; the pixels start
+        /// blank and are computed on a worker, installed by <see cref="Pump"/> a moment later. Main thread.
+        /// </summary>
+        public static PGBiomeMap Create(TerrainField field, string bodyName)
         {
             var map = CreateInstance<PGBiomeMap>();
             map.name = bodyName + " biomes";
             map.Field = field;
             var attributes = new MapAttribute[field.Biomes.Count];
+            var palette = new Color32[attributes.Length];
             for (int i = 0; i < attributes.Length; i++)
             {
                 string biome = field.Biomes[i];
@@ -68,23 +84,34 @@ namespace ProceduralGalaxies.Pool
                     name = biome, localizationTag = biome, displayname = biome, value = 1f,
                     mapColor = Colors.TryGetValue(biome, out Color c) ? c : Color.HSVToRGB(i / (float)attributes.Length, 0.6f, 0.8f),
                 };
+                palette[i] = attributes[i].mapColor;
             }
             map.Attributes = attributes;
             map.exactSearch = false;
             map.nonExactThreshold = 0.05f;
-
-            if (grid != null && grid.Length == TextureWidth * TextureHeight)
-            {
-                var tex = new Texture2D(TextureWidth, TextureHeight, TextureFormat.RGB24, false) { name = map.name };
-                var px = new Color32[grid.Length];
-                for (int k = 0; k < grid.Length; k++) px[k] = attributes[Math.Min(grid[k], attributes.Length - 1)].mapColor;
-                tex.SetPixels32(px);
-                tex.Apply(false, false);
-                map.CreateMap(MapDepth.RGB, tex); // copies the pixels into the map's own data
-                Destroy(tex);
-            }
+            map.CreateMap(MapDepth.RGB, map.name, TextureWidth, TextureHeight); // blank until the worker is done
+            map.pixels = Task.Run(() => ComputePixels(field, palette));
+            Pending.Add(map);
             return map;
         }
+
+        /// <summary>Installs the pixels of maps whose worker has finished. Main thread, every frame.</summary>
+        internal static void Pump()
+        {
+            for (int i = Pending.Count - 1; i >= 0; i--)
+            {
+                PGBiomeMap map = Pending[i];
+                if (map == null) { Pending.RemoveAt(i); continue; } // destroyed meanwhile
+                if (!map.pixels.IsCompleted) continue;
+                Pending.RemoveAt(i);
+                if (map.pixels.Status == TaskStatus.RanToCompletion) map._data = map.pixels.Result;
+                else Log.Error("Biomes " + map.name + ": pixels could not be computed: " + map.pixels.Exception?.InnerException?.Message);
+                map.pixels = null;
+            }
+        }
+
+        /// <summary>True once the pixels are in place (dev checks).</summary>
+        public bool PixelsReady => pixels == null && _data != null;
 
         /// <summary>Stock passes radians, in its latitude/longitude convention (x = cos lat cos lon, y = sin lat, z = cos lat sin lon).</summary>
         public override MapAttribute GetAtt(double lat, double lon)

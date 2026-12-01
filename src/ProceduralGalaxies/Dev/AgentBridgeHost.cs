@@ -27,6 +27,7 @@ namespace ProceduralGalaxies.Dev
             switch (method + " " + path)
             {
                 case "GET /status": return Status();
+                case "GET /ground-check": return GroundCheck();
                 case "POST /galaxy": return CreateGalaxy(body);
                 case "POST /materialize": return Materialize(body);
                 case "POST /park": return InTrackStation(() => "Parked " + VesselParking.ParkPoolVessels(GalaxyScenario.Instance));
@@ -37,6 +38,10 @@ namespace ProceduralGalaxies.Dev
                 case "POST /gc": return CollectGarbage();
                 case "POST /star-physics": return SetStarPhysics(body);
                 case "POST /map": return SetMapView(body);
+                case "POST /remove-vessels": return RemoveVessels(body);
+                case "POST /quad-resync":
+                    StockFixes.StoredQuadResync.Enabled = Str(body, "on") == "true";
+                    return new Dictionary<string, object> { { "ok", true }, { "enabled", StockFixes.StoredQuadResync.Enabled } };
                 case "GET /home-guards": return HomeGuards();
                 case "POST /home-guards": return SetHomeGuards(body);
                 default: return TemplateProbe.Dispatch(method, path, body) ?? CodecProbe.Dispatch(method, path, body);
@@ -196,6 +201,31 @@ namespace ProceduralGalaxies.Dev
             else if (on == "false") Stars.HomeSystemGuards.Enabled = false;
             else return Refuse("enabled must be true or false.");
             return HomeGuards();
+        }
+
+        /// <summary>
+        /// Removes every vessel whose shown name starts with <c>prefix</c> (test vessels left at the same spots by earlier
+        /// runs), as the Tracking Station's Terminate does, then saves. Space Center only, where no scene list holds them.
+        /// Only vessels of the shown system are in the game; parked ones of other systems stay parked.
+        /// </summary>
+        private static object RemoveVessels(IDictionary<string, object> body)
+        {
+            if (HighLogic.LoadedScene != GameScenes.SPACECENTER) return Refuse("Only at the Space Center.");
+            string prefix = Str(body, "prefix");
+            if (string.IsNullOrEmpty(prefix) || prefix.Length < 3) return Refuse("prefix (3 characters or more) is required.");
+            var removed = new List<object>();
+            foreach (Vessel v in FlightGlobals.Vessels.ToArray())
+            {
+                if (v == null) continue;
+                string shown = KSP.Localization.Localizer.Format(v.vesselName);
+                if (!shown.StartsWith(prefix, StringComparison.Ordinal) && !v.vesselName.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                GameEvents.onVesselTerminated.Fire(v.protoVessel);
+                foreach (ProtoCrewMember c in v.GetVesselCrew()) c.StartRespawnPeriod();
+                removed.Add(shown + " (" + (v.mainBody != null ? v.mainBody.bodyName : "?") + ")");
+                UnityEngine.Object.DestroyImmediate(v.gameObject);
+            }
+            GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
+            return new Dictionary<string, object> { { "ok", true }, { "removed", removed.Count }, { "vessels", removed } };
         }
 
         private static object SetMapView(IDictionary<string, object> body)
@@ -361,7 +391,114 @@ namespace ProceduralGalaxies.Dev
                 // from it, float precision makes meshes jitter or look jagged.
                 { "worldDistance", (double)v.transform.position.magnitude },
                 { "packed", v.packed },
+                // Landed vessels (P3 step 7): stock refuses to save above 0.3 m/s; the ray finds the terrain collider below.
+                { "srfSpeed", v.srf_velocity.magnitude },
+                { "holdPhysics", v.HoldPhysics },
+                { "frameRotating", FlightGlobals.RefFrameIsRotating },
+                { "groundRay", GroundRay(v) },
             };
+        }
+
+        /// <summary>Distance from the vessel's centre of mass down to the terrain collider (layer 15), or null.</summary>
+        private static object GroundRay(Vessel v)
+        {
+            if (v.mainBody == null) return null;
+            Vector3d down = -(v.CoMD - v.mainBody.position).normalized;
+            return Physics.Raycast(v.CoMD, down, out RaycastHit hit, 500f, 1 << 15, QueryTriggerInteraction.Ignore) ? (object)hit.distance : null;
+        }
+
+        /// <summary>
+        /// GET /ground-check: the ground under the active vessel as physics sees it, for the landed-reload bug of P3 step 7
+        /// (StockFixes.StoredQuadResync): the frame and the body's rotation, what the ray down hits, the body's max-level
+        /// quads and how far they sit from their place, and any enabled collider beyond PhysX's 1e7 m range. Scans the scene:
+        /// call it only when needed.
+        /// </summary>
+        private static object GroundCheck()
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (v == null || v.mainBody == null) return Refuse("Needs an active vessel.");
+            CelestialBody b = v.mainBody;
+            PQS pqs = b.pqsController;
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "body", b.bodyName }, { "situation", v.situation.ToString() }, { "packed", v.packed },
+                { "holdPhysics", v.HoldPhysics }, { "frameRotating", FlightGlobals.RefFrameIsRotating },
+                { "srfSpeed", v.srf_velocity.magnitude }, { "altitude", v.altitude },
+                { "terrainAlt", pqs != null ? pqs.GetSurfaceHeight(b.GetRelSurfaceNVector(v.latitude, v.longitude)) - b.Radius : (double?)null },
+                { "groundRotSpeed", b.getRFrmVel(v.CoMD).magnitude }, { "rotationPeriod", b.rotationPeriod },
+                { "groundRay", GroundRay(v) }, { "rayHit", RayHit(v) }, { "maxQuads", MaxQuads(v) }, { "farColliders", FarColliders() },
+            };
+        }
+
+        /// <summary>What a ray straight down from the vessel hits first (any layer stock's ground check uses).</summary>
+        private static Dictionary<string, object> RayHit(Vessel v)
+        {
+            Vector3d down = -(v.CoMD - v.mainBody.position).normalized;
+            if (!Physics.Raycast(v.CoMD, down, out RaycastHit hit, 2000f, 1 << 15, QueryTriggerInteraction.Ignore)) return null;
+            Collider c = hit.collider;
+            PQ q = c.GetComponent<PQ>();
+            return new Dictionary<string, object>
+            {
+                { "distance", hit.distance }, { "name", c.name }, { "type", c.GetType().Name }, { "layer", c.gameObject.layer },
+                { "root", c.transform.root.name }, { "quadLevel", q != null ? (object)q.subdivision : null },
+                { "part", c.GetComponentInParent<Part>() != null }, { "enabled", c.enabled },
+                { "parent", c.transform.parent != null ? c.transform.parent.name : null },
+                { "quadSphere", q != null && q.sphereRoot != null ? q.sphereRoot.name : null },
+            };
+        }
+
+        /// <summary>
+        /// The body's max-level quads wherever stock parents them (PQStorage): how many, how many with a collider, the
+        /// nearest one, and whether its own collider is hit by a ray straight down (PhysX bypassed by Collider.Raycast).
+        /// </summary>
+        private static Dictionary<string, object> MaxQuads(Vessel v)
+        {
+            PQS pqs = v.mainBody?.pqsController;
+            if (pqs == null) return null;
+            int n = 0, withCollider = 0, within2km = 0;
+            PQ best = null;
+            double bestD = double.MaxValue;
+            foreach (PQ q in UnityEngine.Object.FindObjectsOfType<PQ>())
+            {
+                if (q.sphereRoot != pqs || q.subdivision < pqs.maxLevel) continue;
+                n++;
+                if (q.meshCollider != null && q.meshCollider.enabled) withCollider++;
+                double d = ((Vector3d)q.transform.position - v.CoMD).magnitude;
+                if (d < 2000) within2km++;
+                if (d < bestD) { bestD = d; best = q; }
+            }
+            var r = new Dictionary<string, object>
+            {
+                { "count", n }, { "withCollider", withCollider }, { "within2km", within2km },
+                { "storedOffsetM", StockFixes.StoredQuadResync.MaxError(pqs) }, { "resyncs", StockFixes.StoredQuadResync.Count },
+                { "resyncEnabled", StockFixes.StoredQuadResync.Enabled },
+            };
+            if (best != null)
+            {
+                r["nearest"] = bestD;
+                r["nearestName"] = best.name;
+                r["nearestVisible"] = best.isVisible;
+                r["nearestCollider"] = best.meshCollider == null ? "none" : best.meshCollider.enabled ? "enabled" : "disabled";
+                Vector3d down = -(v.CoMD - v.mainBody.position).normalized;
+                if (best.meshCollider != null && best.meshCollider.enabled)
+                    r["colliderRay"] = best.meshCollider.Raycast(new Ray(v.CoMD, down), out RaycastHit h, 2000f) ? (object)h.distance : null;
+            }
+            return r;
+        }
+
+        /// <summary>Enabled colliders more than 1e7 m from the world origin (PhysX raycasts fail with any of them).</summary>
+        private static Dictionary<string, object> FarColliders()
+        {
+            int n = 0;
+            var names = new List<string>();
+            foreach (Collider c in UnityEngine.Object.FindObjectsOfType<Collider>())
+            {
+                if (!c.enabled || !c.gameObject.activeInHierarchy) continue;
+                if (c.bounds.center.magnitude < 1e7f) continue;
+                n++;
+                if (names.Count < 6) names.Add(c.name + " (" + c.transform.root.name + ", layer " + c.gameObject.layer + ", " + c.bounds.center.magnitude.ToString("E2") + " m)");
+            }
+            return new Dictionary<string, object> { { "count", n }, { "examples", names } };
         }
 
         private static Dictionary<string, object> Memory()
@@ -456,7 +593,8 @@ namespace ProceduralGalaxies.Dev
             PoolSlot planet = TargetSlot(body);
             if (planet?.Body == null || planet.IsParked) return Refuse("The planet slot is parked (materialize a system first).");
             if (FlightGlobals.ActiveVessel == null) return Refuse("No active vessel.");
-            return Run(() => SwapDebugWindow.PutInSlotOrbit(planet));
+            double altitude = Num(body, "altitude", -1, out double a) ? a : -1;
+            return Run(() => SwapDebugWindow.PutInSlotOrbit(planet, altitude));
         }
 
         private static object LandOnPlanetSlot(IDictionary<string, object> body)

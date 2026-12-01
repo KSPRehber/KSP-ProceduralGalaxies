@@ -55,7 +55,7 @@ The repo is private, so git asks you to sign in. GitHub Desktop or the GitHub CL
 | Parked crew | Fixed locally: away crew stay Assigned (`Persistence/AwayCrew.cs`), verified in game (`docs/m1-results.md`) | — |
 | UI | Boundless Missions framework, toolbar, navigator, Galaxy/Favorites/Settings panels, seed setup | Check 9 `UI-VERIFY` notes in game |
 | Star lighting (M2) | Done locally: active star for light, flux, heat and panels; home guards; ProxyStar distance 1e13 m chosen from a sweep (`docs/m2-results.md`) | Taste values for star brightness and colour |
-| Generated systems (P3) | Steps 0–5 done on branch `p3-plan` (`docs/p3-plan.md`): 40-slot pool, generated terrain, scaled textures, gas-giant bands, star colours | Biomes (step 6) and the exit tests (step 7) |
+| Generated systems (P3) | Done on branch `p3-plan`, draft PR #3 (`docs/p3-plan.md`, `docs/p3-results.md`): any star on a 40-slot pool with generated terrain, scaled textures, gas-giant bands, star colours, atmospheres and biomes; 100/100 systems validated in game; landed vessels survive reloads | Taste review of the looks; merge PR #3 |
 | Celestial objects | In Core on `p3-plan`: asteroids, comets, constellations, nebulae, remnants, clusters (`docs/celestial-objects.md`) | Spawning asteroids and comets as KSP vessels; drawing constellations and nebulae |
 | Not started | — | System and Travel tabs, map renderer, travel flow |
 
@@ -69,12 +69,14 @@ grep -rn "UI-VERIFY" src/ProceduralGalaxies/UI
 
 ## 4. What to do next, in order
 
-1. **P3** (`docs/p3-plan.md`): any star materializes on a 40-slot pool, with terrain, scaled looks, atmospheres and
-   biomes generated from the seed. Start with its step 0 probes.
-2. **Owner decisions** that do not block P3:
+1. **Review and merge P3** (draft PR #3; results in `docs/p3-results.md`). In-game tests: `tools/ingame/`.
+2. **Owner decisions:**
+   - P3 taste values: palettes, relief, crater density, sky and water colours, band contrast, star colour strength;
+   - thick atmospheres (some ocean worlds get 1 100–3 400 kPa);
    - the travel numbers in `src/ProceduralGalaxies.Core/Travel/TravelSettings.cs` (all marked "TBD by owner");
    - star-light taste values (`docs/m2-results.md`, "Open");
    - contracts in foreign systems, and progress and crew XP keyed by slot name (P4).
+3. **P4:** travel between systems, with parked vessels and save keys per system (`docs/research/00-SUMMARY.md` §8).
 
 ## 5. Decisions already made
 
@@ -93,7 +95,7 @@ grep -rn "UI-VERIFY" src/ProceduralGalaxies/UI
 - `docs/ui/ui-design.md`, `docs/ui/galaxy-ui-mockup.html`: UI spec and interactive mockup.
 - `src/ProceduralGalaxies.Core/`: pure C#, fully tested (generation, mapping, orbits, UI data, map data, travel).
 - `src/ProceduralGalaxies/`: the KSP plugin (Pool, Persistence, Swap, Physics, UI).
-- `tools/`: table generators and the GoldenCheck / system-dump tool.
+- `tools/`: table generators and the GoldenCheck / system-dump tool; `tools/ingame/`: in-game test scripts (P3 step 7).
 
 ## 7. Continuing with Claude Code locally
 

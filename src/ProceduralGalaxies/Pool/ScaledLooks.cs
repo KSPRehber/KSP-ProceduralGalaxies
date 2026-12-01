@@ -107,8 +107,41 @@ namespace ProceduralGalaxies.Pool
             Run(job);
         }
 
+        private static int holdDepth;
+        private static readonly List<Job> Held = new List<Job>();
+
+        /// <summary>
+        /// Queues texture jobs until the returned scope is disposed, then starts them all: while a system is applied the
+        /// workers' large allocations would set off garbage collections that stall the main thread mid-apply. Main thread.
+        /// </summary>
+        internal static IDisposable Hold()
+        {
+            holdDepth++;
+            return new HoldScope();
+        }
+
+        private sealed class HoldScope : IDisposable
+        {
+            private bool disposed;
+
+            public void Dispose()
+            {
+                if (disposed) return;
+                disposed = true;
+                if (--holdDepth > 0) return;
+                Job[] jobs = Held.ToArray();
+                Held.Clear();
+                foreach (Job job in jobs) Run(job);
+            }
+        }
+
         private static void Run(Job job)
         {
+            if (holdDepth > 0)
+            {
+                Held.Add(job);
+                return;
+            }
             Task.Run(() =>
             {
                 var sw = Stopwatch.StartNew();
@@ -212,6 +245,7 @@ namespace ProceduralGalaxies.Pool
 
         private void Update()
         {
+            PGBiomeMap.Pump();
             Job[] ready;
             lock (Gate)
             {
