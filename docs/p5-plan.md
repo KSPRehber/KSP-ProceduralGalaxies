@@ -1,0 +1,431 @@
+# P5 plan: the generated sky, the galaxy map and our own shaders
+
+> **Status (2026-12-01): plan, not started.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
+> final shaders.
+
+P5 (00-SUMMARY §8, "Rendering LOD and galaxy map"):
+- the generated galaxy becomes the sky, seen from the system you are in;
+- a separate galaxy-map mode to browse the galaxy and pick a star;
+- our own shaders, shipped as one bundle per platform.
+
+It also takes the planet visuals P3 deferred: ground detail per kind, rings, scatter and lava glow.
+
+**Exit:**
+- The sky in flight, map view, the Tracking Station and the Space Center is the generated galaxy seen from the current
+  system:
+  - diffuse galaxy light;
+  - resolved stars;
+  - nebulae.
+  It turns with the planet, and stars can be picked.
+- The galaxy map opens in the Tracking Station, in flight and at the Space Center:
+  - it zooms from the whole galaxy down to single stars;
+  - a picked star shows its system and can be set as the destination (stored for P4).
+- The shader bundle loads on Direct3D 11 and OpenGL and falls back to stock looks when it cannot. The macOS bundle is
+  built, and is tested on the owner's Mac when it is ready.
+- Generated bodies get ground detail per kind, fog in their own sky colour, rings, scatter and lava glow.
+- The budgets in step 10 hold.
+
+## Where P5 starts
+- **The stock sky.**
+  - It is one camera (`GalaxyCamera`, depth −4, layer 18 only) and one cube (`GalaxyCube`).
+  - Both live for the whole session, in the PSystem scene.
+  - The cube is six 4096² BC7 textures: 134 MB of video memory (18 §0).
+- **Core has the near-sky data path.** All of it is unit-tested:
+  - `VisibleStarQuery` (brightest stars from a viewpoint);
+  - `SpriteMapping`, `AngularPicker`, `Photometry`, `StarColor` and `Constellations`;
+  - `CloudGrid` and `CloudAggregator` (sector aggregates without generating stars);
+  - `LodSelector`;
+  - `DeepSkyGenerator` (nebulae, remnants, clusters);
+  - `Imaging/Dxt` (the BC1/BC3 encoder from P3).
+- **Core has nothing for:**
+  - the far sky (no line-of-sight brightness, no cubemap faces);
+  - a sky frame;
+  - Kerbol's place in the galaxy. The UI measures from the centre of sector (420, 0, 0) and labels it "home"
+    (`UI/GalaxyContext.cs`).
+- **The plugin has no renderer, no map camera and no map host.**
+  - The navigator, its panels and `VirtualList` exist.
+  - Each panel keeps its own selection.
+  - "Show on map", "Set as travel destination" and "View system" are listed as not built (`UI/DetailPane.cs`).
+- **Planets run on stock shaders** (P3). Terrain detail textures, the fog ramp and the `AERIAL` keyword are still the
+  template's (Duna's on most slots). Rings exist in Core but the mapper drops them. LandControl scatter is disabled.
+- **No Unity project, no bundles.**
+- **Two travel assumptions marked "TBD by owner":**
+  - `TripPlanner` takes each system's frame as parallel to the galactic axes;
+  - there is no home star.
+  The sky must use the same frame as travel (decision 2).
+
+## What the research found
+- **Sky (18).**
+  - The galaxy camera already serves flight, map view, the Tracking Station and the Space Center.
+  - Anything parented to `GalaxyCube` is fixed in KSP's inertial frame and turns with the planet. Stock sets the cube's
+    rotation every frame. Cube-local space is the inertial frame with y and z swapped, so orientation needs no code of
+    our own.
+  - Stock fades the cube through a `_Color` property block. DOE writes `maxGalaxyColor` every frame. TUFX now adds HDR
+    and a post-process layer to the galaxy camera. Scatterer hangs a component on it and renders layer 18 into
+    reflections.
+  - Naked-eye stars come from farther out than any fixed radius. To magnitude 6.5 there are 1 284, 2 679 and 5 804
+    stars within 128, 256 and 512 ly. A cold query takes 0.4, 0.8 and 4.6 s on one .NET thread.
+- **Galaxy map (19).**
+  - Stock map view is a camera swap, a `"MapView"` lock and an `OnMapEntered` event. The Tracking Station is map view
+    in "constant mode". Stock cameras obey input locks, so no Harmony patch is needed to quiet them.
+  - Escape differs per scene. At the Space Center it opens the pause menu unless `KSC_UI` is locked. The navigator only
+    locks `PAUSE`, which is an existing small bug.
+  - Drawing inside stock map view or the Tracking Station view is rejected. Scaled space is float, `maxDistance` is
+    capped, targets must be MapObjects, and stock icons and orbit lines draw over it.
+  - The galaxy holds about 8.7e10 stars. A fixed 256 ly resolve radius holds 2.6e5 stars at home but 4.8e6 at the core,
+    so resolving must be budgeted by star count (about 250 k).
+  - `AngularPicker` suits the sky (one fixed viewpoint), not a moving map camera. The map picks in screen space instead.
+- **Planet visuals and toolchain (20).**
+  - No stock planet shader can emit light. Lava glow needs our own shader.
+  - Every non-Kerbin stock body uses the same terrain shader. A slot can therefore borrow any stock body's three
+    quality materials (Vall's ice, Mun's regolith, Moho's dark rock) at no texture memory cost.
+  - P3 probably leaves Duna's `AERIAL_ON` and red fog ramp on every Duna clone, airless moons included (UNVERIFIED).
+  - Stock scatter is driven by its own latitude, longitude, altitude and noise, not by our biomes. It also resets vertex
+    colours after every rebuild and can change heights. Its rock meshes and materials are reusable.
+  - A first ring can use stock `Legacy Shaders/Transparent/Diffuse`. The planet's shadow on the ring and back-lit glow
+    need our own shader.
+  - The Linux editor offers Windows and Mac build modules for 2019.4.18f1. game-ci publishes Docker images of that exact
+    version. KSPBuildTools' bundle action builds Windows only.
+
+## Decisions
+1. **The sky keeps the stock camera and cube.**
+   - The six cube faces get our far-tier material. Stock still rotates and fades the cube for us.
+   - Our renderers (stars, nebulae) hang under the cube on layer 18 as `PGSky`. We add no camera, and never change the
+     galaxy camera's depth, mask or enabled state.
+   - Each frame we copy the stock fade colour from a face's property block. We never write `maxGalaxyColor` or
+     `glareFadeLimit`.
+   - Stars and nebulae are additive, ZWrite off, ZTest always, `ColorMask RGB`. Star size comes from the projection in
+     pixels. We draw with MeshRenderers, so Scatterer's reflection pass sees them.
+   - The main menu and editor are untouched: our objects share the cube's inactive state there.
+2. **One sky frame in Core**, used by the sky, the map and `TripPlanner`/`ArrivalAiming`.
+   - A direction `g` in galactic axes maps to `local = swizzle(R_sys · g)`.
+   - `R_sys` is a rotation per system. The default comes from a new hash stream on the star's VBID (owner input).
+   - A new stream changes no existing output, so `GeneratorVersion` stays.
+   - Tests:
+     - a traveller arriving at B comes from where its origin star appears in B's sky;
+     - the galaxy turns the same way in the sky and on the map.
+3. **Home.** Kerbol stays at a fixed point: the centre of sector (420, 0, 0), as the UI already assumes. It gets a
+   synthetic home VBID, and the home sky is built from that point (owner input).
+4. **Sky data per system, on workers.**
+   - **Near tier:** `VisibleStarQuery` within 256–512 ly to magnitude 6.5–8. Probe A9 sets the numbers. That is 3 k–19 k
+     stars, built once per system: stars do not move measurably within one.
+   - **Far tier:**
+     - light integrated along each line of sight beyond the resolve radius, from the population averages, with disc dust
+       and dark nebulae;
+     - hash-placed faint stars past the radius;
+     - 2048² BC1 faces through `Imaging/Dxt`: 16.8 MB, against stock's 134 MB.
+     - Bakes are cosmetic. They are cached per bake cell (about 512 ly), because the band hardly changes between nearby
+       systems.
+   - **Nebulae and clusters** become sky sprites from `DeepSkyGenerator`: angular size, surface brightness, colour, and
+     dark nebulae dimming the stars behind them.
+   - **One exposure model** for quads and the far tier, so a star looks equally bright baked or drawn. KSP renders in
+     gamma space: blend in linear, encode sRGB.
+   - The main thread only uploads, at most about 2 ms per frame, one face per frame.
+5. **Sky picking:** a ray from the galaxy camera, turned into galactic axes, then `AngularPicker`. Labels at 10 Hz.
+6. **The galaxy map is our own overlay mode** (19 option D).
+   - It has a uniquely named camera just below KSP's UI camera, clearing to near black.
+   - Its own lock `"PG_GalaxyMap"` (plus `KSC_UI` at the Space Center) quiets the stock cameras.
+   - The world cameras behind it are suspended and restored.
+   - In flight it leaves stock map view first and returns to it on exit.
+   - Forced cleanup runs on every scene change, so the lock never stays behind.
+   - It is built in the Tracking Station first, then flight, then the Space Center.
+7. **Map rendering.**
+   - The camera position is a `GalaxyPosition` (sector plus double offset). Every batch gets a float translation
+     computed in double each frame. One render unit is 1 ly.
+   - Everything is drawn with one command buffer on the map camera, so no layer is needed.
+   - Four tiers:
+     1. a baked top-down galaxy image with the bulge and globular clusters;
+     2. cloud cells from `CloudAggregator`;
+     3. static per-chunk star meshes, whose size and alpha come from apparent magnitude in the shader;
+     4. labels and markers in uGUI.
+   - Stars are resolved around the focus nearest-first until about 250 k are expected, with the radius clamped to
+     32–256 ly.
+   - Picking projects sector bounds to the screen, then tests stars brute force. It takes the brightest within 8 px,
+     with ties going to the nearer star.
+   - A 3D orbit camera starts top-down (owner input):
+     - right-drag orbits;
+     - left-drag pans;
+     - the wheel zooms about the cursor;
+     - a double-click flies to a star.
+8. **A navigation service** in the plugin holds the selection, focus and destination, with events. The panels, the
+   sky and the map share it. The destination (a star VBID) is stored in `GalaxyScenario`. P4 plans the trip from it.
+9. **Our own shaders**, in a Unity 2019.4.18f1 project at `unity/PGShaders/`.
+   - It builds three bundles in batchmode:
+     | Bundle | Graphics APIs |
+     |---|---|
+     | `-windows` | Direct3D 11, OpenGLCore |
+     | `-linux` | OpenGLCore, Vulkan |
+     | `-macosx` | Metal, OpenGLCore |
+   - The build is deterministic and LZ4-compressed. The bundles go into `GameData/ProceduralGalaxies/Shaders/`.
+   - The built bundles are committed. CI builds wait for a decision on Unity licence secrets (owner input).
+   - The loader picks a bundle by `Application.platform` and checks `shader.isSupported`. A missing bundle or an
+     unsupported shader keeps the stock look and logs once.
+   - Keywords toggled at runtime use `multi_compile_local`, since no material ships in the bundle. Lit shaders are
+     surface shaders, so Scatterer's pass splitting and the Deferred mod keep working.
+   - `Library/`, `Temp/` and the like stay out of git. `*.meta` files stay in. The solution never references the Unity
+     project.
+10. **Planet visuals: stock first, overlays where light must be added.** We never replace the stock terrain or scaled
+    shaders: quality switching, fades, aerial perspective and other mods depend on them.
+    - **Ground detail:** each slot borrows a donor body's three quality materials by kind:
+      | Kind | Donor |
+      |---|---|
+      | Ice | Vall or Eeloo |
+      | Moon | Mun or Tylo |
+      | Lava | Moho |
+      | Ocean | Laythe |
+      | Rocky with air | Eve or Duna |
+      - The band limits are set from our field's alpha.
+      - `AERIAL_ON` is set only with an atmosphere.
+      - A fog ramp is generated from the sky colour.
+      - No generated detail textures.
+    - **Rings:**
+      - Core's `RingData` flows through the mapper as a `RingLook` (codec, validator rules, `KspMapper.Version` bump).
+      - Phase 1 is an annulus `PGSlotNNRing` in scaled space on the stock transparent shader, with the AFG drawn after
+        it.
+      - Phase 2 is our ring shader: planet shadow, forward scattering, fade near the camera.
+    - **Scatter:** our own `PGScatterMod` places stock rock meshes with tinted material copies.
+      - It is driven by `TerrainField` biome and slope, built lazily per max-level quad, and pooled.
+      - It follows the stock scatter settings.
+      - It has no colliders, so the landed round trips stay safe.
+      - LandControl stays disabled.
+    - **Lava glow:** our own additive overlays.
+      - In scaled space, a child renderer that copies the parent's fade and weights the glow to the night side.
+      - Close up, an extra material per terrain quad (EVE's city-lights pattern). It reads a glow mask that
+        `PGTerrainMod` writes to UV4.
+      - Glow reads well without HDR (≤ 1). Under TUFX HDR it blooms.
+11. **Versioning.**
+    - The sky frame and rings add new streams or new mapped data. Rings bump `KspMapper.Version` and must pass
+      `GoldenCheck --validate`.
+    - The glow mask adds a new field output without changing heights or colours, so `SurfaceGenerator.Version` stays
+      unless an existing output changes.
+    - Sky bakes, map images and ring profiles are cosmetic and stay out of the golden check.
+
+## Steps
+Each step ends with a commit and its own checks. In-game work uses the Almost-Stock instance and the KSP Agent Bridge.
+Step 3 onwards needs Unity, which the owner installs.
+
+### Step 0: probes and the toolchain
+The research reports list each probe with what it decides (18 §8, 19 §8, 20 §7). Grouped:
+- **A. Sky.**
+  1. Camera census per scene, including every layer-18 renderer.
+  2. The frame check: a marker on Duna stays put through time warp and frame switches.
+  3. Fade readback against stock, with and without DOE.
+  4. Swapping the face materials frees the 128 MiB, and the main-menu sky stays stock.
+  5. Composition: planets, atmosphere limb and flare over the stars.
+  6. Glare toward a foreign star.
+- **B. Map host.**
+  1. UI canvas census.
+  2. Suspend and restore the cameras 20 times, with frame time.
+  3. What the lock blocks, including stock map view's own lock.
+  4. Leaving and re-entering map view.
+  5. Command-buffer drawing and free layers.
+  6. Escape and scene changes with the map open.
+  7. Jitter at a 0.01 ly view.
+- **C. Cost under Mono, in game.**
+  1. `VisibleStarQuery` at 256 and 512 ly, cold and warm, with GC counts.
+  2. A far-tier prototype bake.
+  3. Star generation speed.
+  4. The colour space.
+  5. Cubemap upload: copy support, `LoadRawTextureData` timing.
+  6. 20 k and 200 k test quads in the sky, 250 k on the map: frame time.
+- **D. Terrain materials.**
+  1. G1 donor materials on an ice moon.
+  2. G2 colour combine.
+  3. G3 the aerial and fog ramp on Duna clones.
+  4. G4 fade directions and render queues.
+  5. G9 a settings round trip.
+- **E. Glow, rings, scatter.**
+  1. G5 and G6 interim lava glow (only to settle the P3 hot-Jupiter question).
+  2. G7 the stock-shader ring.
+  3. G8 the scatter cost baseline.
+- **F. Toolchain.**
+  1. E1 the editor on CachyOS.
+  2. E2 three targets from one editor.
+  3. E3 the Docker fallback.
+  4. E4 deterministic output.
+  5. E5 runtime keywords.
+  6. G10 graphics device per API.
+  7. G11 a one-shader test bundle on D3D11 (Proton) and OpenGL, checking `isSupported`.
+
+**Done when** the UNVERIFIED rows of research 18–20 carry results, and the test bundle renders in game.
+
+### Step 1: ground detail and fog on stock shaders
+No bundle needed. It fixes what P3 left on the templates.
+- `AERIAL_ON` only with an atmosphere, and a fog ramp generated from the sky colour.
+- Donor quality materials per kind, with band limits matched to our field. Restored and destroyed on Park.
+- The giant material picked by graphics quality on `OnGameSettingsApplied`.
+- **In game:**
+  - screenshots per kind at 50 m, 1 km and 10 km, before and after;
+  - a terrain-quality round trip (3 → 0 → 3) with no leaked materials;
+  - the P3 landed round trip still passes.
+
+### Step 2: Core sky data
+- `SkyFrame`: `R_sys` and the swizzle, shared with `TripPlanner` and `ArrivalAiming`. Travel-consistency and
+  handedness tests.
+- The home position and its VBID.
+- The far-tier integrator: an emissivity grid per seed with trilinear lookups, dust, and baked faint stars.
+- The face rasteriser, sRGB encoding and BC1 through `Dxt`. A bake-cell cache.
+- One exposure model.
+- Nebula and cluster sky sprites. A field-only `DeepSkyGenerator` call.
+- The star packer: star list to vertex arrays.
+- Public per-sector photometry, and a cache bounded by bytes.
+- **Tests and benchmarks** under .NET and Mono:
+  - the bake matches a brute-force line integral;
+  - a baked star matches a drawn one in brightness;
+  - timings feed the budgets.
+
+### Step 3: shader bundles and loader
+- `unity/PGShaders/` with `BuildBundles` (three targets, pinned graphics APIs, deterministic) and its `.gitignore`.
+- The first shaders:
+  - sky stars (vertex-expanded quads, pixel size from the projection);
+  - the far-tier face shader (honours `_Color`);
+  - map star chunks (apparent magnitude in the shader);
+  - map clouds.
+- The plugin `ShaderLibrary`: load at startup, check `isSupported`, fall back.
+- **In game:**
+  - every shader renders on D3D11 under Proton and on OpenGL (`-force-glcore`, or the native Linux KSP);
+  - a missing bundle falls back cleanly.
+- The macOS bundle is built, and tested in step 10 or whenever the Mac is ready.
+
+### Step 4: the sky in game
+- `PGSky` under the cube.
+- The face material swap.
+- The near tier, nebulae and the far tier, built per system on workers when a system materializes, and for home at
+  load.
+- Uploads sliced over frames.
+- The fade copy.
+- Sky picking with a hover label. A click selects the star through the navigation service.
+- A constellation toggle.
+- A setting to keep the stock background, for skybox-pack users.
+- **In game:**
+  - re-run probes A1–A6;
+  - screenshots in each scene and at day, dusk and night on the ground;
+  - frame cost and memory against the budgets;
+  - the sky changes when another system is materialized;
+  - the home sky after a reload;
+  - TUFX, Scatterer and DOE if a test install with them can be set up (otherwise listed as not checked).
+
+### Step 5: the galaxy map host
+- The overlay mode in the Tracking Station:
+  - camera, lock, suspend and restore, every exit path (button, Escape, scene change, F9, swap);
+  - a fix for the navigator's Escape at the Space Center.
+- The tiers:
+  - the galaxy image baked once per save on a worker;
+  - cloud cells;
+  - budgeted star chunks;
+  - deep-sky billboards;
+  - constellation lines;
+  - labels.
+- The `GalaxyPosition` camera, controls and screen-space picking.
+- Then flight (leaving and returning to stock map view) and the Space Center.
+- **In game:**
+  - frame time while zooming from 120 000 ly to 0.01 ly;
+  - no jitter;
+  - 100 picks match a brute-force check;
+  - the lock never survives a scene change;
+  - memory is freed on close.
+
+### Step 6: the navigation service and the P4 hand-off
+- Shared selection, focus and destination with events.
+- "Show on map" and "Set as travel destination" in the detail pane, and the map's own buttons.
+- The destination is stored in `GalaxyScenario` (codec) and survives save and load.
+- "View system" uses the System panel. It depends on whether the unmerged `feature/system-tab` branch is taken
+  (owner input). Otherwise a minimal system list is built here.
+- **In game:** pick in the sky, pick on the map, set a destination, then reload.
+
+### Step 7: rings
+- Core: `RingLook` from `RingData`, the codec, validator rules (inner edge above the atmosphere, outer edge below
+  every moon's periapsis minus its SOI), and a `KspMapper.Version` bump. `GoldenCheck --validate` must report 0
+  problems.
+- Phase 1, the stock-shader annulus:
+  - a generated radial profile;
+  - queue 3010, with the AFG after it;
+  - built at re-skin, hidden with the slot.
+- Phase 2, our ring shader: planet shadow, forward scattering, fade near the camera.
+- **In game:**
+  - both faces;
+  - against the giant and its atmosphere;
+  - the camera in the ring plane;
+  - an orbit inside the ring;
+  - map view.
+
+### Step 8: scatter
+- `PGScatterMod`:
+  - stock rock meshes and tinted material copies per kind;
+  - placement by biome and slope from `TerrainField`, with a hash per quad (no global `Random`);
+  - lazy, pooled, max-level quads only;
+  - follows `PLANET_SCATTER`, its factor and the shadow setting;
+  - freed on sphere reset and re-skin.
+- **In game:**
+  - draw calls and frame time at 300 m against probe E3's baseline;
+  - the landed round trips still pass;
+  - the setting toggles live.
+
+### Step 9: lava glow
+- `PGTerrainMod` writes a glow mask to UV4 from the field. Heights and colours stay the same.
+- A scaled-space overlay child with the glow texture, its fade copied from the parent, weighted to the night side.
+- A per-quad PQS overlay material, kept in `materialsForUpdates`, fading with `_PlanetOpacity`.
+- **In game:**
+  - a lava world from orbit (day and night side) and on the ground at night;
+  - the cross-fade between scaled and local;
+  - frame cost.
+
+### Step 10: exit tests
+- **The sky:**
+  - in every scene;
+  - across 50 materialized systems (build time, upload time, memory after GC every 10);
+  - the home sky after a reload;
+  - selection in the sky.
+- **The map:**
+  - in three scenes;
+  - zoom and pick stress;
+  - every exit path;
+  - 20 open and close cycles with no memory growth.
+- **The bundles:** on D3D11 and OpenGL. On Metal, on the owner's Mac when ready; until then listed as not tested.
+- **Visuals:** screenshots of every kind, rings, scatter and glow for the owner's taste review. The taste values are
+  then tuned after P5.
+- **Budgets:**
+  - **Sky:**
+    - ≤ 1 ms GPU and ≤ 0.3 ms main-thread CPU per frame;
+    - far tier ≤ 17 MB;
+    - near tier ≤ 5 MB;
+    - a new system's sky in place within a few seconds of the system appearing, with no main-thread frame over 2 ms of
+      upload.
+  - **Map:**
+    - ≤ 4 ms GPU at 250 k resolved stars;
+    - ≤ 2 ms main thread per frame;
+    - ≤ 64 MB while open, freed on close.
+  - **Planets:**
+    - ground detail and rings add no texture memory beyond their generated profiles;
+    - scatter stays within the stock scatter cost at the same density.
+- Results go in `docs/p5-results.md`.
+
+## Owner input
+I chose defaults so work can start. Each is a constant or a setting.
+- **Sky frame `R_sys`:** per system from its seed (default). The alternatives are none (the galaxy band always runs
+  along every planet's equator) or one tilt for the whole save.
+- **Home:** the fixed point at the centre of sector (420, 0, 0) (default), or a chosen generated star.
+- **Resolve radius and magnitude limit:** set by probe C1, within 256–512 ly and magnitude 6.5–8.
+- **Stock background:** replaced by ours by default, with a setting to keep it.
+- **Map camera:** 3D orbit starting top-down (default), or the UI spec's flat view with a layer stepper.
+- **Map in flight:**
+  - the game keeps running, as in stock map view (default);
+  - the stock flight UI (time warp, staging) stays visible over the map.
+- **Map settings players see:** star budget, cloud detail, labels.
+- **Ring plane:** the equator (default; KSP bodies have no axial tilt, so a tilted ring would not match the moons).
+- **Rings on hot Jupiters:** dropped by the mapper (default) or kept.
+- **Bundles:** built locally and committed (default), or built in CI with Unity licence secrets.
+- **Scatter colliders:** none (default).
+- **Lava glow:** no stock-shader stopgap. It waits for our overlay shader in step 9 (default).
+- **`feature/system-tab`:** merge it for "View system", or build a minimal list in step 6.
+- **Mac testing:** when the Mac is ready. Until then the macOS bundle ships untested.
+
+## Not in P5
+- Travel between systems and using the destination (P4).
+- Taste tuning of palettes, colours, band contrast and star colour (after P5).
+- Generated detail textures, texture-array terrain, and replacing the stock terrain or scaled shaders.
+- Clouds and city lights (EVE's domain).
+- An in-map view of a system at AU scale. The System panel covers it.
+- CI builds of the bundles, until the licence decision.
+- Bundles for KSP Retooled (Unity 6).
