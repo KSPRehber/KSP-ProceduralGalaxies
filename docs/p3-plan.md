@@ -1,6 +1,6 @@
 # P3 plan: any generated system on a full pool
 
-> **Status (2026-11-30): steps 0–5 done.** Research: 15 (terrain), 16 (templates and scaled looks), 17 (pool size).
+> **Status (2026-12-01): steps 0–6 done.** Research: 15 (terrain), 16 (templates and scaled looks), 17 (pool size).
 
 P3 (00-SUMMARY §8): any star the player picks materializes on the pool. Its planets and moons get terrain, scaled-space
 looks, atmospheres and biomes generated from the seed, and everything stays valid for KSP.
@@ -460,6 +460,17 @@ A dev route, `/probe-templates`, logs for the Sun, Duna, Laythe and Jool prefabs
   - `Attributes[]` has `displayname` filled;
   - `CompileToTexture` returns a small generated texture.
 - **In game:** a science experiment in two biomes reports both, and the biome map cheat shows the map.
+
+**Done (2026-12-01).** `Pool/PGBiomeMap.cs`, a `CBAttributeMapSO` subclass per slot, built from the same field:
+- `GetAtt` answers exactly from the field.
+- `Attributes` lists the biomes that occur on the body (biome mask, step 2), with display names set by hand.
+- A 512×256 biome texture in stock's layout backs the pixel paths (`CompileToTexture`, the debug overlay). Its grid is
+  computed on the workers with the scaled mesh.
+- Park restores the template's map and destroys ours.
+- **In game:** science's own lookup (`ScienceUtil.GetExperimentBiome`) gives the field's biome at all 9 000 grid
+  points on five bodies (0 mismatches), and each map lists exactly its body's biomes.
+- **Owner decision, unchanged:** science stays keyed by slot name, so biomes of the same name in different systems
+  share science (P4).
 
 ### Step 7: any star; exit tests
 - **Materialize any star.**

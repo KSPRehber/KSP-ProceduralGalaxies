@@ -116,6 +116,7 @@ namespace ProceduralGalaxies.Pool
                 s.Terrain = pqs.GetComponentInChildren<PGTerrainMod>(true);
                 if (s.Terrain == null) Log.Error("Pool: " + Name(slot) + " has no terrain mod; its surface stays a smooth sphere.");
                 s.TemplateOcean = b.ocean;
+                s.TemplateBiomeMap = b.BiomeMap;
             }
 
             OrbitRendererBase r = b.orbitDriver != null ? b.orbitDriver.Renderer : null;
@@ -295,6 +296,7 @@ namespace ProceduralGalaxies.Pool
             s.HasPending = false;
             s.PendingField = null;
             s.PendingScaledVertices = null;
+            s.PendingBiomeGrid = null;
             phase.Mark("final");
 
             Log.Info("Pool: Apply " + Name(slot) + " <- " + spec.Id + " '" + spec.DisplayName + "' R=" + F(radius) + " GM=" + F(spec.GravParameter) +
@@ -602,6 +604,8 @@ namespace ProceduralGalaxies.Pool
             if (!s.HasPending && spec.HasSolidSurface)
                 Log.Warn("Pool: " + Name(slot) + " applied without prepared terrain; its surface is a smooth sphere.");
             if (s.Terrain != null) s.Terrain.Field = field;
+            // Biomes from the same field (step 6); without a field the template's map stays.
+            SetBiomeMap(slot, s, field != null ? PGBiomeMap.Create(field, s.PendingBiomeGrid, Name(slot)) : null);
             // Buoyancy, splashes and contracts read this flag; the ocean sphere only draws the water (research 15 §5).
             b.ocean = s.TemplateOcean && (field == null || field.Spec.HasOcean);
 
@@ -721,12 +725,21 @@ namespace ProceduralGalaxies.Pool
         /// Hands the next <see cref="Apply"/> of <paramref name="slot"/> its terrain field and its scaled-mesh vertices
         /// (both may be null: a smooth sphere). Main thread.
         /// </summary>
-        internal void PrepareTerrain(PoolSlot slot, TerrainField field, Vector3[] scaledVertices)
+        internal void PrepareTerrain(PoolSlot slot, TerrainField field, Vector3[] scaledVertices, byte[] biomeGrid)
         {
             SlotState s = State(slot);
             s.PendingField = field;
             s.PendingScaledVertices = scaledVertices;
+            s.PendingBiomeGrid = biomeGrid;
             s.HasPending = true;
+        }
+
+        /// <summary>Installs <paramref name="map"/> (null: the template's) and destroys the generated map it replaces.</summary>
+        private static void SetBiomeMap(PoolSlot slot, SlotState s, PGBiomeMap map)
+        {
+            CelestialBody b = slot.Body;
+            if (b.BiomeMap is PGBiomeMap old && old != map) UnityEngine.Object.Destroy(old);
+            b.BiomeMap = map != null ? map : s.TemplateBiomeMap;
         }
 
         /// <summary>Unit directions of the reference geosphere's vertices, read once on the main thread for worker jobs.</summary>
@@ -805,6 +818,7 @@ namespace ProceduralGalaxies.Pool
             b.hillSphere = 0;
 
             ScaledLooks.Restore(slot);
+            SetBiomeMap(slot, s, null);
             // Give back the generated scaled mesh (about 2 MB each, research 17 §5): the template's shared mesh returns.
             if (s.GeneratedMesh != null && b.scaledBody != null)
             {
@@ -1109,7 +1123,9 @@ namespace ProceduralGalaxies.Pool
             /// <summary>Set by <see cref="PrepareTerrain"/> for the next Apply; consumed (cleared) by it.</summary>
             public TerrainField PendingField;
             public Vector3[] PendingScaledVertices;
+            public byte[] PendingBiomeGrid;
             public bool HasPending;
+            public CBAttributeMapSO TemplateBiomeMap;
             public OrbitRendererBase Renderer;
             public OrbitRendererBase.DrawMode DrawMode;
             public OrbitRendererBase.DrawIcons DrawIcons;

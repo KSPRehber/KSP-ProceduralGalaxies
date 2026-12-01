@@ -439,6 +439,7 @@ namespace ProceduralGalaxies.Dev
             else if (Num(body, "lat", out double la) && Num(body, "lon", out double lo)) latLon.Add(new[] { la, lo });
             else return Refuse("lat and lon, or grid, required.");
             double worst = 0;
+            int biomeMismatches = 0;
             foreach (double[] p in latLon)
             {
                 double lat = p[0] * Math.PI / 180, lon = p[1] * Math.PI / 180;
@@ -446,13 +447,21 @@ namespace ProceduralGalaxies.Dev
                 Core.Surface.SurfaceSample s = mod.Field.Sample(x, y, z);
                 double stock = cb.TerrainAltitude(p[0], p[1], true);
                 worst = Math.Max(worst, Math.Abs(stock - s.Height));
+                string stockBiome = ScienceUtil.GetExperimentBiome(cb, p[0], p[1]); // science's path: degrees in, the biome map's GetAtt
+                if (stockBiome != mod.Field.Biomes[s.Biome]) biomeMismatches++;
                 points.Add(new Dictionary<string, object>
                 {
                     { "lat", p[0] }, { "lon", p[1] }, { "stockAltitude", stock }, { "fieldHeight", s.Height },
-                    { "biome", mod.Field.Biomes[s.Biome] },
+                    { "biome", mod.Field.Biomes[s.Biome] }, { "stockBiome", stockBiome },
                 });
             }
-            return new Dictionary<string, object> { { "ok", true }, { "body", cb.bodyName }, { "worstDifference", worst }, { "points", points } };
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "body", cb.bodyName }, { "worstDifference", worst }, { "biomeMismatches", biomeMismatches },
+                { "biomeMap", cb.BiomeMap != null ? cb.BiomeMap.GetType().Name + " " + cb.BiomeMap.Width + "x" + cb.BiomeMap.Height : null },
+                { "attributes", cb.BiomeMap?.Attributes != null ? string.Join(",", Array.ConvertAll(cb.BiomeMap.Attributes, a => a.displayname)) : null },
+                { "points", points },
+            };
         }
 
         // ------------------------------------------------------------------ helpers
