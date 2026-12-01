@@ -55,8 +55,8 @@ The repo is private, so git asks you to sign in. GitHub Desktop or the GitHub CL
 | Parked crew | Fixed locally: away crew stay Assigned (`Persistence/AwayCrew.cs`), verified in game (`docs/m1-results.md`) | — |
 | UI | Boundless Missions framework, toolbar, navigator, Galaxy/Favorites/Settings panels, seed setup | Check 9 `UI-VERIFY` notes in game |
 | Star lighting (M2) | Done locally: active star for light, flux, heat and panels; home guards; ProxyStar distance 1e13 m chosen from a sweep (`docs/m2-results.md`) | Taste values for star brightness and colour |
-| Generated systems (P3) | Planned (`docs/p3-plan.md`): 40-slot pool, terrain, looks, atmospheres, biomes from the seed | — |
-| Celestial objects | Branch `feature/celestial-on-p3`: asteroids, comets, constellations, nebulae, remnants, clusters in Core (`docs/celestial-objects.md`) | Spawning asteroids and comets as KSP vessels; drawing constellations and nebulae |
+| Generated systems (P3) | Steps 0–5 done on branch `p3-plan` (`docs/p3-plan.md`): 40-slot pool, generated terrain, scaled textures, gas-giant bands, star colours | Biomes (step 6) and the exit tests (step 7) |
+| Celestial objects | In Core on `p3-plan`: asteroids, comets, constellations, nebulae, remnants, clusters (`docs/celestial-objects.md`) | Spawning asteroids and comets as KSP vessels; drawing constellations and nebulae |
 | Not started | — | System and Travel tabs, map renderer, travel flow |
 
 Every guess about stock KSP behaviour is marked in the code. To list them:
