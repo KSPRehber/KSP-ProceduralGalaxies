@@ -124,6 +124,8 @@ namespace ProceduralGalaxies.Core.DeepSky
         /// <summary>Every globular cluster in the galaxy.</summary>
         public IReadOnlyList<DeepSkyObject> GlobularClusters => _globulars;
 
+        public GalaxyParameters Parameters => _p;
+
         /// <summary>
         /// Objects centred in a sector: host-linked ones (in star order), then field nebulae and clusters, then
         /// globulars. Same seed and sector, same list. Generates the sector's stars, so run it on a worker thread.
@@ -134,6 +136,20 @@ namespace ProceduralGalaxies.Core.DeepSky
             AddHostLinked(sector, list);
             AddField(sector, list);
             if (_globularsBySector.TryGetValue(sector, out var globulars)) list.AddRange(globulars);
+            return list;
+        }
+
+        /// <summary>
+        /// Field objects centred in a sector: emission, reflection and dark nebulae and open clusters. Exactly the
+        /// objects <see cref="Generate"/> lists between its host-linked objects and its globulars, in the same order,
+        /// but without generating the sector's stars: microseconds per sector instead of milliseconds, so it suits
+        /// wide queries (the sky's nebula sprites, the map's cloud tier). Planetary nebulae and supernova remnants
+        /// need the stars (<see cref="Generate"/>); globulars are <see cref="GlobularClusters"/>.
+        /// </summary>
+        public IReadOnlyList<DeepSkyObject> GenerateField(SectorCoord sector)
+        {
+            var list = new List<DeepSkyObject>();
+            AddField(sector, list);
             return list;
         }
 
