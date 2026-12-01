@@ -1,6 +1,7 @@
 using System;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.SmallBodies;
 using ProceduralGalaxies.Core.Systems;
 
 namespace ProceduralGalaxies.GoldenCheck
@@ -29,6 +30,49 @@ namespace ProceduralGalaxies.GoldenCheck
                 h = D(h, b.OuterM);
             }
             return h;
+        }
+
+        public static ulong Of(SmallBodyCatalog c)
+        {
+            ulong h = 0x534D_414C_4C00_0001UL;
+            foreach (var a in c.Asteroids)
+            {
+                h = Str(h, a.Address);
+                h = Str(h, a.Name);
+                h = AddressHash.Combine(h, (ulong)a.Group);
+                h = AddressHash.Combine(h, (ulong)a.Composition);
+                h = AddressHash.Combine(h, a.IsDwarfPlanet ? 1UL : 0UL);
+                h = D(h, a.DiameterM);
+                h = D(h, a.MassKg);
+                h = D(h, a.Albedo);
+                h = D(h, a.RotationPeriodS);
+                h = Orbit(h, a.Orbit);
+            }
+            foreach (var k in c.Comets)
+            {
+                h = Str(h, k.Address);
+                h = Str(h, k.Name);
+                h = AddressHash.Combine(h, (ulong)k.Family);
+                h = D(h, k.NucleusDiameterM);
+                h = D(h, k.MassKg);
+                h = D(h, k.RotationPeriodS);
+                h = D(h, k.ActivityRadiusM);
+                h = Orbit(h, k.Orbit);
+            }
+            return h;
+        }
+
+        public static ulong Of(SpaceObjectData? o)
+        {
+            if (o == null) return 0;
+            ulong h = 0x534D_414C_4C00_0002UL;
+            h = Str(h, o.Address);
+            h = AddressHash.Combine(h, o.IsComet ? 1UL : 0UL);
+            h = AddressHash.Combine(h, (ulong)o.Group);
+            h = AddressHash.Combine(h, (ulong)o.Family);
+            h = AddressHash.Combine(h, (ulong)o.Composition);
+            h = AddressHash.Combine(h, (ulong)o.SizeClass);
+            return Orbit(h, o.Orbit);
         }
 
         public static ulong Of(MaterializeSpec m)

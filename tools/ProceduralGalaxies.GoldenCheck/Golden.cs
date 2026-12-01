@@ -7,6 +7,7 @@ using ProceduralGalaxies.Core.Generation;
 using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.Systems;
 using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.SmallBodies;
 
 namespace ProceduralGalaxies.GoldenCheck
 {
@@ -83,6 +84,37 @@ namespace ProceduralGalaxies.GoldenCheck
             }
         }
 
+        /// <summary>Named asteroids and comets of the golden systems, plus the first spawnable objects of each.</summary>
+        public static IEnumerable<string> SmallBodyLines()
+        {
+            yield return "# seed star catalogDigest asteroids comets spawnDigest";
+            var systems = new SystemGenerator(GalaxyParameters.Default);
+            var small = new SmallBodyGenerator();
+            foreach (ulong seed in Seeds)
+            {
+                var gen = new SectorGenerator(seed, GalaxyParameters.Default);
+                foreach (var (sector, first, count) in SystemCases)
+                {
+                    for (int i = first; i < first + count; i++)
+                    {
+                        StarSystemData sys = systems.Generate(gen.GenerateStar(sector, i));
+                        SmallBodyCatalog cat = small.Catalog(sys);
+                        ulong spawn = 0x5350_4157_4E00_0000UL;
+                        for (int k = 0; k < 8; k++)
+                        {
+                            spawn = AddressHash.Combine(spawn, SystemDigest.Of(small.SpaceObject(sys, k, comet: false)));
+                            spawn = AddressHash.Combine(spawn, SystemDigest.Of(small.SpaceObject(sys, k, comet: true)));
+                        }
+                        yield return seed.ToString("X16", CultureInfo.InvariantCulture) + " " + sys.Star.Id + " " +
+                                     SystemDigest.Of(cat).ToString("X16", CultureInfo.InvariantCulture) + " " +
+                                     cat.Asteroids.Count.ToString(CultureInfo.InvariantCulture) + " " +
+                                     cat.Comets.Count.ToString(CultureInfo.InvariantCulture) + " " +
+                                     spawn.ToString("X16", CultureInfo.InvariantCulture);
+                    }
+                }
+            }
+        }
+
         public static ulong Digest(IReadOnlyList<StarRecord> stars)
         {
             ulong h = 0x5052_4F43_4741_4C58UL;
@@ -118,6 +150,7 @@ namespace ProceduralGalaxies.GoldenCheck
         }
 
         public static string Render() =>
-            string.Join("\n", Lines()) + "\n" + string.Join("\n", SystemLines()) + "\n" + string.Join("\n", RegionLines()) + "\n";
+            string.Join("\n", Lines()) + "\n" + string.Join("\n", SystemLines()) + "\n" + string.Join("\n", RegionLines()) + "\n" +
+            string.Join("\n", SmallBodyLines()) + "\n";
     }
 }
