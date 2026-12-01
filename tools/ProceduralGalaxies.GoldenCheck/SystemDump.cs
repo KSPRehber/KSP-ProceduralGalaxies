@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Text;
 using ProceduralGalaxies.Core.Astro;
+using ProceduralGalaxies.Core.DeepSky;
 using ProceduralGalaxies.Core.Generation;
 using ProceduralGalaxies.Core.MapData;
 using ProceduralGalaxies.Core.Model;
@@ -93,6 +94,33 @@ namespace ProceduralGalaxies.GoldenCheck
                 Console.WriteLine(string.Format(c, "{0}: {1} stars, {2} lines", k.DisplayName, k.Stars.Count, k.Lines.Count));
                 foreach (var s in k.Stars) Console.WriteLine(string.Format(c, "    {0,-22} mag {1:0.0}  {2}", s.Designation, s.ApparentMagnitude, s.Id));
             }
+            return 0;
+        }
+
+        /// <summary>--deepsky &lt;seed hex&gt; &lt;x.y.z&gt; [radius]: nebulae, remnants and clusters in a cube of sectors.</summary>
+        public static int DeepSky(string[] args)
+        {
+            var c = CultureInfo.InvariantCulture;
+            ulong seed = ulong.Parse(args[1], NumberStyles.AllowHexSpecifier, c);
+            if (!SectorCoord.TryParse(args[2], out SectorCoord home)) throw new ArgumentException("bad sector " + args[2]);
+            int r = args.Length > 3 ? int.Parse(args[3], c) : 4;
+            var gen = new DeepSkyGenerator(seed, GalaxyParameters.Default);
+            var counts = new System.Collections.Generic.SortedDictionary<string, int>(StringComparer.Ordinal);
+            for (int x = -r; x <= r; x++)
+                for (int y = -r; y <= r; y++)
+                    for (int z = -r; z <= r; z++)
+                        foreach (var o in gen.Generate(new SectorCoord(home.X + x, home.Y + y, home.Z + z)))
+                        {
+                            counts[o.Kind.ToString()] = counts.TryGetValue(o.Kind.ToString(), out int n) ? n + 1 : 1;
+                            Console.WriteLine(string.Format(c, "{0,-17} {1,-28} R={2,6:0.0} ly L={3,9:0.#} Lsun age={4,10:0.###E0} yr{5}{6}{7}  {8}",
+                                o.Kind, o.Name, o.RadiusLy, o.LuminositySolar, o.AgeYears,
+                                o.MemberCount > 0 ? " stars=" + o.MemberCount.ToString(c) : "",
+                                o.Opacity > 0 ? string.Format(c, " opacity={0:0.00}", o.Opacity) : "",
+                                o.HasPulsar ? string.Format(c, " pulsar {0:0.000} s", o.PulsarPeriodS) : "", o.Address));
+                        }
+            int side = 2 * r + 1;
+            Console.WriteLine(string.Format(c, "{0}^3 sectors around {1}; {2} globulars in the galaxy", side, home, gen.GlobularClusters.Count));
+            foreach (var kv in counts) Console.WriteLine("  " + kv.Key + ": " + kv.Value.ToString(c));
             return 0;
         }
 

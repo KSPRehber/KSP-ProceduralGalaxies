@@ -55,6 +55,7 @@ The repo is private, so git asks you to sign in. GitHub Desktop or the GitHub CL
 | Parked crew | Fixed locally: away crew stay Assigned (`Persistence/AwayCrew.cs`), verified in game (`docs/m1-results.md`) | — |
 | UI | Boundless Missions framework, toolbar, navigator, Galaxy/Favorites/Settings panels, seed setup | Check 9 `UI-VERIFY` notes in game |
 | Star lighting (M2) | Done locally: active star for light, flux, heat and panels; home guards; ProxyStar distance 1e13 m chosen from a sweep (`docs/m2-results.md`) | Taste values for star brightness and colour |
+| Celestial objects | Branch `feature/celestial-objects`: asteroids, comets, constellations, nebulae, remnants, clusters in Core (`docs/celestial-objects.md`) | Spawning asteroids and comets as KSP vessels; drawing constellations and nebulae |
 | Not started | — | System and Travel tabs, map renderer, travel flow |
 
 Every guess about stock KSP behaviour is marked in the code. To list them:

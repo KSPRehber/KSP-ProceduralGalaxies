@@ -8,11 +8,12 @@ namespace ProceduralGalaxies.GoldenCheck
         public static int Main(string[] args)
         {
             if (args.Length >= 4 && args[0] == "--system") return SystemDump.Run(args);
+            if (args.Length >= 3 && args[0] == "--deepsky") return SystemDump.DeepSky(args);
             if (args.Length >= 3 && args[0] == "--constellations") return SystemDump.Constellations(args);
             if (args.Length >= 2 && args[0] == "--regions") return SystemDump.Regions(args[1]);
             if (args.Length < 1)
             {
-                Console.Error.WriteLine("usage: GoldenCheck <golden file> [-write] | --system <seed hex> <x.y.z> <index> [count] | --regions <seed text> | --constellations <seed hex> <x.y.z> [radius]");
+                Console.Error.WriteLine("usage: GoldenCheck <golden file> [-write] | --system <seed hex> <x.y.z> <index> [count] | --regions <seed text> | --constellations <seed hex> <x.y.z> [radius] | --deepsky <seed hex> <x.y.z> [radius]");
                 return 2;
             }
 

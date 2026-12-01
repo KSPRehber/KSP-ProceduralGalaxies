@@ -1,4 +1,5 @@
 using System;
+using ProceduralGalaxies.Core.DeepSky;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.SmallBodies;
@@ -73,6 +74,33 @@ namespace ProceduralGalaxies.GoldenCheck
             h = AddressHash.Combine(h, (ulong)o.Composition);
             h = AddressHash.Combine(h, (ulong)o.SizeClass);
             return Orbit(h, o.Orbit);
+        }
+
+        public static ulong Of(System.Collections.Generic.IEnumerable<DeepSkyObject> objects)
+        {
+            ulong h = 0x4445_4550_534B_0001UL;
+            foreach (var o in objects)
+            {
+                h = Str(h, o.Address);
+                h = Str(h, o.Name);
+                h = AddressHash.Combine(h, (ulong)o.Kind);
+                h = Str(h, o.Position.Sector.ToString());
+                h = D(h, o.Position.LocalXLy);
+                h = D(h, o.Position.LocalYLy);
+                h = D(h, o.Position.LocalZLy);
+                h = D(h, o.RadiusLy);
+                h = D(h, o.LuminositySolar);
+                h = D(h, o.Color.R);
+                h = D(h, o.Color.G);
+                h = D(h, o.Color.B);
+                h = D(h, o.Opacity);
+                h = D(h, o.AgeYears);
+                h = AddressHash.Combine(h, (long)o.MemberCount);
+                h = Str(h, o.HostStar?.ToString() ?? "");
+                h = AddressHash.Combine(h, o.HostKind.HasValue ? (ulong)o.HostKind.Value + 1 : 0UL);
+                h = D(h, o.PulsarPeriodS);
+            }
+            return h;
         }
 
         public static ulong Of(MaterializeSpec m)
