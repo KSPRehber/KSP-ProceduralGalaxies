@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using ProceduralGalaxies.Core.DeepSky;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Generation;
 using ProceduralGalaxies.Core.Ksp;
@@ -144,6 +145,39 @@ namespace ProceduralGalaxies.GoldenCheck
             }
         }
 
+        /// <summary>Blocks of sectors (centre, half-width) whose nebulae, remnants and clusters are pinned.</summary>
+        private static readonly (SectorCoord centre, int half)[] DeepSkyBlocks =
+        {
+            (new SectorCoord(420, 0, 0), 3),
+            (new SectorCoord(100, -50, 3), 2),
+            (new SectorCoord(-300, 200, -10), 2),
+        };
+
+        /// <summary>Nebulae, remnants and clusters of the golden blocks, and each galaxy's globular clusters.</summary>
+        public static IEnumerable<string> DeepSkyLines()
+        {
+            yield return "# seed blockCentre halfWidth deepSkyCount digest (GC: every globular cluster)";
+            foreach (ulong seed in Seeds)
+            {
+                var gen = new DeepSkyGenerator(seed, GalaxyParameters.Default);
+                foreach (var (c, half) in DeepSkyBlocks)
+                {
+                    var objects = new List<DeepSkyObject>();
+                    for (int x = -half; x <= half; x++)
+                        for (int y = -half; y <= half; y++)
+                            for (int z = -half; z <= half; z++)
+                                objects.AddRange(gen.Generate(new SectorCoord(c.X + x, c.Y + y, c.Z + z)));
+                    yield return seed.ToString("X16", CultureInfo.InvariantCulture) + " " + c + " " +
+                                 half.ToString(CultureInfo.InvariantCulture) + " " +
+                                 objects.Count.ToString(CultureInfo.InvariantCulture) + " " +
+                                 SystemDigest.Of(objects).ToString("X16", CultureInfo.InvariantCulture);
+                }
+                yield return seed.ToString("X16", CultureInfo.InvariantCulture) + " GC " +
+                             gen.GlobularClusters.Count.ToString(CultureInfo.InvariantCulture) + " " +
+                             SystemDigest.Of(gen.GlobularClusters).ToString("X16", CultureInfo.InvariantCulture);
+            }
+        }
+
         public static ulong Digest(IReadOnlyList<StarRecord> stars)
         {
             ulong h = 0x5052_4F43_4741_4C58UL;
@@ -181,6 +215,7 @@ namespace ProceduralGalaxies.GoldenCheck
         public static string Render() =>
             string.Join("\n", Lines()) + "\n" + string.Join("\n", SystemLines()) + "\n" + string.Join("\n", RegionLines()) + "\n" +
             string.Join("\n", SurfaceLines()) + "\n" +
-            string.Join("\n", SmallBodyLines()) + "\n";
+            string.Join("\n", SmallBodyLines()) + "\n" +
+            string.Join("\n", DeepSkyLines()) + "\n";
     }
 }
