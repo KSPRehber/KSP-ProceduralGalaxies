@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using ProceduralGalaxies.Core.Astro;
 using ProceduralGalaxies.Core.Generation;
+using ProceduralGalaxies.Core.MapData;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.SmallBodies;
 using ProceduralGalaxies.Core.Systems;
@@ -68,6 +69,31 @@ namespace ProceduralGalaxies.GoldenCheck
                 if (o != null) line.Append(string.Format(c, " comet {0}/{1}/q={2:0.##}AU", o.Family, o.SizeClass, o.Orbit.PeriapsisM / Units.AU));
             }
             sb.AppendLine(line.ToString());
+        }
+
+        /// <summary>--constellations &lt;seed hex&gt; &lt;x.y.z&gt; [radius]: the sky from the centre of a sector.</summary>
+        public static int Constellations(string[] args)
+        {
+            var c = CultureInfo.InvariantCulture;
+            ulong seed = ulong.Parse(args[1], NumberStyles.AllowHexSpecifier, c);
+            if (!SectorCoord.TryParse(args[2], out SectorCoord home)) throw new ArgumentException("bad sector " + args[2]);
+            int r = args.Length > 3 ? int.Parse(args[3], c) : 3;
+            var sectors = new System.Collections.Generic.List<SectorCoord>();
+            for (int x = -r; x <= r; x++)
+                for (int y = -r; y <= r; y++)
+                    for (int z = -r; z <= r; z++)
+                        sectors.Add(new SectorCoord(home.X + x, home.Y + y, home.Z + z));
+            var origin = GalaxyPosition.CentreOf(home, GalaxyParameters.Default);
+            var sky = new VisibleStarQuery(new SectorGenerator(seed, GalaxyParameters.Default))
+                .Run(new VisibleStarRequest(origin, sectors, 6.0, 2000));
+            var map = ConstellationMap.Build(sky, seed);
+            Console.WriteLine(string.Format(c, "{0} stars to mag 6, {1} constellations", sky.Stars.Count, map.Constellations.Count));
+            foreach (var k in map.Constellations)
+            {
+                Console.WriteLine(string.Format(c, "{0}: {1} stars, {2} lines", k.DisplayName, k.Stars.Count, k.Lines.Count));
+                foreach (var s in k.Stars) Console.WriteLine(string.Format(c, "    {0,-22} mag {1:0.0}  {2}", s.Designation, s.ApparentMagnitude, s.Id));
+            }
+            return 0;
         }
 
         /// <summary>--regions &lt;seed text&gt;: the seed, generated core and arm names, and a ring of sample regions.</summary>
