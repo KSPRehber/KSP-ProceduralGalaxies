@@ -8,6 +8,8 @@ namespace ProceduralGalaxies.Pool
         ProxyStar,
         Planet,
         Moon,
+        /// <summary>A second star orbiting the ProxyStar (a Sun clone like the ProxyStar).</summary>
+        CompanionStar,
     }
 
     /// <summary>One placeholder body appended to the stock system at PSystemSpawn.</summary>
@@ -41,8 +43,15 @@ namespace ProceduralGalaxies.Pool
     /// </summary>
     public static class PoolLayout
     {
-        /// <summary>1 = M1 spike layout: one ProxyStar and one planet.</summary>
-        public const int Version = 1;
+        /// <summary>
+        /// The pool's shape comes from Core's <see cref="Core.Ksp.PoolTree.Standard"/>: version 2 is 1 ProxyStar, 1 companion
+        /// star, 12 planets and 30 moons (44 slots). Version 1 was the M1 spike (ProxyStar + one planet); its saves do not
+        /// load into version 2.
+        /// </summary>
+        public const int Version = Core.Ksp.PoolTree.StandardVersion;
+
+        /// <summary>True for the slots that are stars (cloned from the Sun).</summary>
+        public static bool IsStar(SlotRole role) => role == SlotRole.ProxyStar || role == SlotRole.CompanionStar;
 
         /// <summary>Default distance of the ProxyStar from Kerbol (research 09 §5).</summary>
         public const double DefaultProxyDistanceM = 1e13;
@@ -72,10 +81,24 @@ namespace ProceduralGalaxies.Pool
             return DefaultProxyDistanceM;
         }
 
-        public static readonly IReadOnlyList<SlotDefinition> Slots = new[]
+        public static readonly IReadOnlyList<SlotDefinition> Slots = Build(Core.Ksp.PoolTree.Standard);
+
+        private static IReadOnlyList<SlotDefinition> Build(Core.Ksp.PoolTree tree)
         {
-            new SlotDefinition(0, SlotRole.ProxyStar, -1),
-            new SlotDefinition(1, SlotRole.Planet, 0),
-        };
+            var list = new List<SlotDefinition>(tree.Count);
+            foreach (Core.Ksp.PoolSlotDef d in tree.Slots)
+            {
+                SlotRole role;
+                switch (d.Kind)
+                {
+                    case Core.Ksp.PoolSlotKind.ProxyStar: role = SlotRole.ProxyStar; break;
+                    case Core.Ksp.PoolSlotKind.CompanionStar: role = SlotRole.CompanionStar; break;
+                    case Core.Ksp.PoolSlotKind.Planet: role = SlotRole.Planet; break;
+                    default: role = SlotRole.Moon; break;
+                }
+                list.Add(new SlotDefinition(d.Index, role, d.Parent));
+            }
+            return list;
+        }
     }
 }

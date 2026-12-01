@@ -216,8 +216,12 @@ namespace ProceduralGalaxies.Core.Ksp
             double flying = atm == null ? 0 : 0.257 * atmDepth;               // Kerbin: 18 km of 70 km
             double space = DetMath.Clamp(Math.Max(3.57 * atmDepth, 0.3 * radius), 10_000, Math.Max(10_000, 0.5 * (soi - radius)));
 
+            KspSurfaceSpec? surface = solid
+                ? new KspSurfaceSpec(Terrain.TerrainModel.StyleOf(b), b.Albedo, b.Atmosphere?.SurfaceTemperatureK ?? b.EquilibriumTempK,
+                    b.Atmosphere?.HasOxygen == true, (b.Atmosphere?.SurfacePressureKPa ?? 0) >= Terrain.TerrainModel.AirPressureKPa)
+                : null;
             return new KspBodySpec(b.Id, parent, role, b.DisplayName, b.Kind, solid, radius, gm, rotation, b.TidallyLocked,
-                b.AxialTiltRad * 180 / DetMath.Pi, orbit, soi, hill, atm, warp, frameSwitch, flying, space, null);
+                b.AxialTiltRad * 180 / DetMath.Pi, orbit, soi, hill, atm, warp, frameSwitch, flying, space, null, surface);
         }
 
         private KspAtmosphereSpec MapAtmosphere(BodyData b, double radius, double gravity, double soi, List<MaterializeIssue> issues)

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Terrain;
 using ProceduralGalaxies.PhysicsFixes;
 using UnityEngine;
 
@@ -153,7 +154,7 @@ namespace ProceduralGalaxies.Pool
 
             // 1. Guard ------------------------------------------------------------------------------------
             CheckQuiet(slot, "Apply");
-            bool isProxy = slot.Definition.Role == SlotRole.ProxyStar;
+            bool isProxy = PoolLayout.IsStar(slot.Definition.Role);
             if (isProxy != spec.IsStar)
                 Log.Warn("Pool: " + Name(slot) + " role " + slot.Definition.Role + " receives spec role " + spec.Role + ".");
             phase.Mark("guard");
@@ -251,7 +252,7 @@ namespace ProceduralGalaxies.Pool
             phase.Mark("PQS");
 
             // 11. Scaled mesh ---------------------------------------------------------------------------------
-            double meshMs = ApplyScaled(slot, s, ratio);
+            double meshMs = ApplyScaled(slot, s, spec, ratio);
             phase.Mark("scaled mesh");
 
             // 12. Display name only (C3: bodyName / name / transform.name stay PGSlotNN) ----------------------
@@ -550,6 +551,10 @@ namespace ProceduralGalaxies.Pool
             if (pqs == null) return 0;
 
             pqs.radius = b.Radius;
+
+            if (ApplyTerrain(slot, s, spec)) return RebuildTimed(slot, pqs, "generated terrain " + spec.Surface.Style);
+
+            // No terrain data (a save from before terrain generation): the template's terrain, as in M1.
             // Relief stays proportional to radius.
             if (s.HeightMaps != null)
                 for (int i = 0; i < s.HeightMaps.Length; i++)
@@ -562,6 +567,11 @@ namespace ProceduralGalaxies.Pool
             else if (s.Noise != null) s.Noise.seed = seed;
             else Log.Warn("Pool: " + Name(slot) + " template PQS has no simplex/noise height mod; only radius changes.");
 
+            return RebuildTimed(slot, pqs, "template terrain, seed " + seed);
+        }
+
+        private static double RebuildTimed(PoolSlot slot, PQS pqs, string what)
+        {
             if (!pqs.gameObject.activeInHierarchy)
             {
                 Log.Warn("Pool: " + Name(slot) + " PQS GameObject inactive; RebuildSphere skipped.");
@@ -580,8 +590,73 @@ namespace ProceduralGalaxies.Pool
                 Log.Error("Pool: RebuildSphere on " + Name(slot) + " threw: " + e);
             }
             double ms = sw.Elapsed.TotalMilliseconds;
-            Log.Info("Pool: M1 cost RebuildSphere " + Name(slot) + " = " + ms.ToString("F2", CultureInfo.InvariantCulture) + " ms (seed " + seed + ", R " + F(pqs.radius) + ")");
+            Log.Info("Pool: M1 cost RebuildSphere " + Name(slot) + " = " + ms.ToString("F2", CultureInfo.InvariantCulture) + " ms (" + what + ", R " + F(pqs.radius) + ")");
             return ms;
+        }
+
+        /// <summary>
+        /// Height and colour PQSMods of the templates, switched off while our terrain runs. Matched by type name, so a
+        /// stock mod we did not list keeps running and shows in the log line below.
+        /// M1-VERIFY: the full list of height and colour mods on Duna's and Ike's PQS; everything else is kept (colliders,
+        /// UVs, fade, material direction).
+        /// </summary>
+        private static readonly string[] TemplateTerrainMods =
+        {
+            "Height", "VertexPlanet", "Crater", "Voronoi", "MapDecal", "Flatten", "VertexColor", "HeightColor", "LandControl",
+            "SimplexNoiseColor", "SmoothLatitude", "VertexNoise", "TangentTextureRanges",
+        };
+
+        /// <summary>
+        /// Shows the spec's generated terrain on the slot's PQS: our <see cref="PGTerrainMod"/> on, the template's height
+        /// and colour mods off. Returns false (and restores the template's mods) when the spec has no terrain data.
+        /// </summary>
+        private bool ApplyTerrain(PoolSlot slot, SlotState s, KspBodySpec spec)
+        {
+            PQS pqs = slot.Body.pqsController;
+            if (s.TerrainMod == null) s.TerrainMod = pqs.GetComponentInChildren<PGTerrainMod>(true);
+            if (spec.Surface == null || s.TerrainMod == null)
+            {
+                if (spec.Surface != null) Log.Warn("Pool: " + Name(slot) + " has no PGTerrain mod; showing the template's terrain.");
+                s.TerrainMod?.Clear();
+                RestoreTemplateMods(s);
+                return false;
+            }
+
+            if (s.DisabledTemplateMods == null)
+            {
+                s.DisabledTemplateMods = new List<PQSMod>();
+                var kept = new List<string>();
+                foreach (PQSMod m in pqs.GetComponentsInChildren<PQSMod>(true))
+                {
+                    if (m == s.TerrainMod || m.transform.parent != pqs.transform) continue; // only this sphere's own mods
+                    string type = m.GetType().Name;
+                    bool terrain = false;
+                    foreach (string key in TemplateTerrainMods) terrain |= type.IndexOf(key, StringComparison.Ordinal) >= 0;
+                    if (terrain && m.modEnabled) s.DisabledTemplateMods.Add(m);
+                    else kept.Add(type + (m.modEnabled ? "" : " (off)"));
+                }
+                var off = new List<string>();
+                foreach (PQSMod m in s.DisabledTemplateMods) off.Add(m.GetType().Name);
+                Log.Info("Pool: " + Name(slot) + " terrain mods switched off: " + string.Join(", ", off.ToArray()) + "; kept: " + string.Join(", ", kept.ToArray()));
+            }
+            foreach (PQSMod m in s.DisabledTemplateMods) m.modEnabled = false;
+
+            var sw = Stopwatch.StartNew();
+            TerrainModel model = TerrainModel.Create(spec.Id, spec.Surface.Style, spec.RadiusM);
+            var palette = new SurfacePalette(model, spec.Id, spec.Surface);
+            // M1-VERIFY: CelestialBody.ocean and an ocean PQS exist only on ocean templates; Duna and Ike clones have neither.
+            bool clamp = model.HasOcean && !slot.Body.ocean;
+            s.TerrainMod.Show(model, palette, clamp);
+            Log.Info("Pool: " + Name(slot) + " terrain " + model.Style + " relief " + F(model.MinHeightM) + " to " + F(model.MaxHeightM) + " m" +
+                     (model.HasOcean ? (clamp ? ", sea shown as a flat shore (no ocean on this slot)" : ", sea") : "") + " in " +
+                     sw.Elapsed.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture) + " ms");
+            return true;
+        }
+
+        private static void RestoreTemplateMods(SlotState s)
+        {
+            if (s.DisabledTemplateMods == null) return;
+            foreach (PQSMod m in s.DisabledTemplateMods) if (m != null) m.modEnabled = true;
         }
 
         private static int SeedFor(KspBodySpec spec)
@@ -592,7 +667,7 @@ namespace ProceduralGalaxies.Pool
             return (int)Core.Determinism.AddressHash.High32(h);
         }
 
-        private double ApplyScaled(PoolSlot slot, SlotState s, double ratio)
+        private double ApplyScaled(PoolSlot slot, SlotState s, KspBodySpec spec, double ratio)
         {
             CelestialBody b = slot.Body;
             GameObject scaled = b.scaledBody;
@@ -643,9 +718,68 @@ namespace ProceduralGalaxies.Pool
             if (s.Afg != null && meshRadius != ReferenceMeshRadius)
                 Log.Warn("Pool: " + Name(slot) + " uses a unit scaled mesh; its AFG shell mesh was not rescaled.");
 
+            ApplyScaledTextures(slot, s, spec);
+
             double ms = sw.Elapsed.TotalMilliseconds;
             Log.Info("Pool: M1 cost scaled mesh " + Name(slot) + " = " + ms.ToString("F2", CultureInfo.InvariantCulture) + " ms (" + mesh.vertexCount + " verts, scale " + scale + ")");
             return ms;
+        }
+
+        /// <summary>Width of the generated map-view textures (height is half). 1024 builds in about a second on four cores.</summary>
+        public const int ScaledTextureWidth = 1024;
+
+        /// <summary>
+        /// Puts generated colour and normal maps on the slot's scaled-space material, or the template's back when the spec
+        /// has no terrain data. Destroys only textures it made itself.
+        /// M1-VERIFY: the scaled shader's texture names (_MainTex, _BumpMap) and how the reference geosphere's UVs map
+        /// longitude (seam position and direction).
+        /// PERF: built on the main thread during the swap; move to a worker thread ahead of the swap if it shows in timings.
+        /// </summary>
+        private static void ApplyScaledTextures(PoolSlot slot, SlotState s, KspBodySpec spec)
+        {
+            var renderer = slot.Body.scaledBody != null ? slot.Body.scaledBody.GetComponent<MeshRenderer>() : null;
+            if (renderer == null) return;
+            Material mat = renderer.material; // per-slot instance, so the template's shared material is untouched
+            if (!s.TexturesCaptured)
+            {
+                s.TemplateMainTex = mat.HasProperty("_MainTex") ? mat.GetTexture("_MainTex") : null;
+                s.TemplateBumpMap = mat.HasProperty("_BumpMap") ? mat.GetTexture("_BumpMap") : null;
+                s.TexturesCaptured = true;
+            }
+
+            Texture main = s.TemplateMainTex, bump = s.TemplateBumpMap;
+            Texture2D newMain = null, newBump = null;
+            if (spec.Surface != null)
+            {
+                var sw = Stopwatch.StartNew();
+                TerrainModel model = TerrainModel.Create(spec.Id, spec.Surface.Style, spec.RadiusM);
+                SurfaceMaps maps = SurfaceMaps.Build(model, spec.Id, spec.Surface, ScaledTextureWidth);
+                newMain = Upload(maps.Color, maps.Width, maps.Height, false, slot.Definition.InternalName + "_color");
+                newBump = Upload(maps.Normal, maps.Width, maps.Height, true, slot.Definition.InternalName + "_normal");
+                main = newMain;
+                bump = newBump;
+                Log.Info("Pool: " + Name(slot) + " scaled textures " + maps.Width + "x" + maps.Height + " in " +
+                         sw.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture) + " ms");
+            }
+            if (main != null && mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", main);
+            if (bump != null && mat.HasProperty("_BumpMap")) mat.SetTexture("_BumpMap", bump);
+
+            if (s.GeneratedMainTex != null) UnityEngine.Object.Destroy(s.GeneratedMainTex);
+            if (s.GeneratedBumpMap != null) UnityEngine.Object.Destroy(s.GeneratedBumpMap);
+            s.GeneratedMainTex = newMain;
+            s.GeneratedBumpMap = newBump;
+        }
+
+        /// <summary>RGBA32 rows from the north pole down, flipped into Unity's bottom-up texture layout.</summary>
+        private static Texture2D Upload(byte[] rgba, int width, int height, bool linear, string name)
+        {
+            var flipped = new byte[rgba.Length];
+            int row = width * 4;
+            for (int y = 0; y < height; y++) Buffer.BlockCopy(rgba, y * row, flipped, (height - 1 - y) * row, row);
+            var tex = new Texture2D(width, height, TextureFormat.RGBA32, true, linear) { name = name, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp };
+            tex.LoadRawTextureData(flipped);
+            tex.Apply(true, true); // mipmaps, then free the CPU copy
+            return tex;
         }
 
         /// <summary>
@@ -1071,6 +1205,11 @@ namespace ProceduralGalaxies.Pool
             public double[] HeightMapDeformity;
             public PQSMod_VertexSimplexHeight Simplex;
             public PQSMod_VertexHeightNoise Noise;
+            public PGTerrainMod TerrainMod;
+            public List<PQSMod> DisabledTemplateMods;
+            public bool TexturesCaptured;
+            public Texture TemplateMainTex, TemplateBumpMap;
+            public Texture2D GeneratedMainTex, GeneratedBumpMap;
             public int TemplateSeed;
             public OrbitRendererBase Renderer;
             public OrbitRendererBase.DrawMode DrawMode;

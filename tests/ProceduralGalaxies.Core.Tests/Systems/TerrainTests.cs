@@ -13,20 +13,31 @@ namespace ProceduralGalaxies.Core.Tests.Systems
 {
     public class TerrainTests
     {
+        /// <summary>
+        /// Solid bodies from the solar-density sector, scanned in star order until every terrain style appears twice
+        /// (no hard-coded star indices, so a generator version bump does not break the sample).
+        /// </summary>
         private static readonly Lazy<List<(BodyData body, double radius)>> Solid = new Lazy<List<(BodyData, double)>>(() =>
         {
             var gen = new SectorGenerator(0, GalaxyParameters.Default);
             var systems = new SystemGenerator(GalaxyParameters.Default);
             var mapper = new KspMapper(ScaleProfile.Stock, PoolLimits.Default);
             var list = new List<(BodyData, double)>();
-            foreach (int i in new[] { 0, 1, 7, 8, 83, 123 })
+            var seen = new Dictionary<TerrainStyle, int>();
+            var sector = new SectorCoord(420, 0, 0);
+            for (int i = 0; i < gen.StarCount(sector) && seen.Count(kv => kv.Value >= 2) < 6; i++)
             {
-                var sys = systems.Generate(gen.GenerateStar(new SectorCoord(420, 0, 0), i));
+                var sys = systems.Generate(gen.GenerateStar(sector, i));
                 var spec = mapper.Map(sys);
                 foreach (var b in sys.Planets.SelectMany(p => new[] { p }.Concat(p.Moons)))
                 {
                     var s = spec.Bodies.FirstOrDefault(x => x.Id.Equals(b.Id));
-                    if (s != null && b.HasSolidSurface) list.Add((b, s.RadiusM));
+                    if (s == null || !b.HasSolidSurface) continue;
+                    var style = TerrainModel.StyleOf(b);
+                    seen.TryGetValue(style, out int n);
+                    if (n >= 3) continue; // keep the sample small: at most three of each style
+                    seen[style] = n + 1;
+                    list.Add((b, s.RadiusM));
                 }
             }
             return list;
@@ -70,7 +81,9 @@ namespace ProceduralGalaxies.Core.Tests.Systems
         public void GiantsHaveNoTerrain()
         {
             var gen = new SectorGenerator(0, GalaxyParameters.Default);
-            var giant = new SystemGenerator(GalaxyParameters.Default).Generate(gen.GenerateStar(new SectorCoord(420, 0, 0), 9)).Planets.First(p => !p.HasSolidSurface);
+            var systems = new SystemGenerator(GalaxyParameters.Default);
+            var giant = Enumerable.Range(0, 500).SelectMany(i => systems.Generate(gen.GenerateStar(new SectorCoord(420, 0, 0), i)).Planets)
+                .First(p => !p.HasSolidSurface);
             Assert.Null(TerrainModel.For(giant, 3_000_000));
         }
 
@@ -138,7 +151,8 @@ namespace ProceduralGalaxies.Core.Tests.Systems
         {
             var (b, r) = Solid.Value.First(s => TerrainModel.For(s.body, s.radius)!.HasOcean);
             var t = TerrainModel.For(b, r)!;
-            var m = SurfaceMaps.Build(t, b, 64);
+            var surface = new KspSurfaceSpec(t.Style, b.Albedo, b.EquilibriumTempK, false, true);
+            var m = SurfaceMaps.Build(t, b.Id, surface, 64);
             Assert.Equal(64, m.Width);
             Assert.Equal(32, m.Height);
             Assert.Equal(64 * 32, m.Heights.Length);
@@ -146,7 +160,10 @@ namespace ProceduralGalaxies.Core.Tests.Systems
             Assert.Equal(64 * 32 * 4, m.Normal.Length);
             Assert.Contains(m.Color.Where((v, i) => i % 4 == 3), a => a == 0);   // some sea
             Assert.Contains(m.Color.Where((v, i) => i % 4 == 3), a => a == 255); // some land
-            Assert.Throws<ArgumentOutOfRangeException>(() => SurfaceMaps.Build(t, b, 7));
+            Assert.Throws<ArgumentOutOfRangeException>(() => SurfaceMaps.Build(t, b.Id, surface, 7));
+            // Rebuilt from what a save stores, the terrain is the same.
+            var stored = TerrainModel.Create(b.Id, t.Style, r);
+            Assert.Equal(t.Height(0.6, 0.0, 0.8), stored.Height(0.6, 0.0, 0.8));
         }
     }
 }

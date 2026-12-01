@@ -39,8 +39,8 @@ namespace ProceduralGalaxies.GoldenCheck
                     var b = spec.Bodies.FirstOrDefault(x => x.Id.Equals(body.Id));
                     if (b == null || !body.HasSolidSurface) continue;
                     var sw = Stopwatch.StartNew();
-                    var terrain = TerrainModel.For(body, b.RadiusM)!;
-                    var maps = SurfaceMaps.Build(terrain, body, width);
+                    var terrain = TerrainModel.Create(b.Id, b.Surface!.Style, b.RadiusM);
+                    var maps = SurfaceMaps.Build(terrain, b.Id, b.Surface, width);
                     string name = Path.Combine(dir, body.Id.ToString().Substring(body.Id.ToString().IndexOf("/S", StringComparison.Ordinal) + 2).Replace('/', '_'));
                     Png.Write(name + "_color.png", maps.Width, maps.Height, maps.Color);
                     Png.Write(name + "_lit.png", maps.Width, maps.Height, Lit(maps));

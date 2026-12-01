@@ -154,7 +154,7 @@ namespace ProceduralGalaxies.Pool
             {
                 var one = Stopwatch.StartNew();
                 PSystemBody parent = def.ParentSlot < 0 ? root : created[def.ParentSlot];
-                PSystemBody template = def.Role == SlotRole.ProxyStar ? root : def.Role == SlotRole.Planet ? duna : ike;
+                PSystemBody template = PoolLayout.IsStar(def.Role) ? root : def.Role == SlotRole.Planet ? duna : ike;
                 PSystemBody clone = CloneTemplate(template, def);
                 ConfigureClone(clone, def, parent, ground);
                 parent.children.Add(clone); // appended last: apoapsis order is kept (01 §1.2), indices stay after stock
@@ -250,11 +250,12 @@ namespace ProceduralGalaxies.Pool
             cb.scienceValues = CopyScience(cb.scienceValues);
             cb.progressTree = new CelestialBodySubtree(cb);
 
-            if (def.Role == SlotRole.ProxyStar)
+            if (PoolLayout.IsStar(def.Role))
             {
                 cb.isStar = true;
-                cb.sphereOfInfluence = PoolLayout.ProxySphereOfInfluenceM;
-                cb.hillSphere = PoolLayout.ProxySphereOfInfluenceM;
+                // The companion's SOI is set from its spec when shown; parked, it is small and harmless.
+                cb.sphereOfInfluence = def.Role == SlotRole.ProxyStar ? PoolLayout.ProxySphereOfInfluenceM : 1e9;
+                cb.hillSphere = cb.sphereOfInfluence;
                 if (pb.scaledVersion != null)
                 {
                     // Verified in M1: Planetarium.fetch.Sun stays Kerbol whether the ProxyStar slot is shown or hidden.
@@ -295,6 +296,20 @@ namespace ProceduralGalaxies.Pool
             StripStrays(pb.gameObject, name);
             if (pb.scaledVersion != null) StripStrays(pb.scaledVersion, name);
             if (pb.pqsVersion != null) StripStrays(pb.pqsVersion.gameObject, name);
+
+            // Our terrain mod, off until a system with terrain data is shown (PGTerrainMod). Added after StripStrays,
+            // which removes every component from assemblies other than KSP's and Unity's, ours included.
+            // M1-VERIFY: a PQSMod added under the prefab PQS before spawn is picked up by the live sphere's mod list.
+            if (pb.pqsVersion != null && !PoolLayout.IsStar(def.Role))
+            {
+                var go = new GameObject("PGTerrain");
+                go.transform.SetParent(pb.pqsVersion.transform, false);
+                go.layer = pb.pqsVersion.gameObject.layer;
+                var mod = go.AddComponent<PGTerrainMod>();
+                mod.modEnabled = false;
+                mod.order = 100; // after the template's base mods, which are disabled while ours runs
+                mod.sphere = pb.pqsVersion;
+            }
         }
 
         /// <summary>KittopiaTech RemoveStrays behaviour: no facilities, cameras or other mods' components on the clone.</summary>
@@ -470,6 +485,10 @@ namespace ProceduralGalaxies.Pool
                 b.sphereOfInfluence = PoolLayout.ProxySphereOfInfluenceM;
                 b.hillSphere = PoolLayout.ProxySphereOfInfluenceM;
                 if (!b.isStar) Log.Warn("Pool: " + n + " lost isStar during spawn.");
+            }
+            else if (def.Role == SlotRole.CompanionStar && !b.isStar)
+            {
+                Log.Warn("Pool: " + n + " lost isStar during spawn.");
             }
             else if (b.orbit != null && parent != null)
             {

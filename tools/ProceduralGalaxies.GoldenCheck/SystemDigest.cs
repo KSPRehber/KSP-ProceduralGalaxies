@@ -44,6 +44,13 @@ namespace ProceduralGalaxies.GoldenCheck
                 h = D(h, b.SphereOfInfluenceM);
                 h = D(h, b.HillSphereM);
                 h = D(h, b.InverseRotThresholdAltitudeM);
+                if (b.Surface != null)
+                {
+                    h = AddressHash.Combine(h, (ulong)b.Surface.Style + 1);
+                    h = D(h, b.Surface.Albedo);
+                    h = D(h, b.Surface.TemperatureK);
+                    h = AddressHash.Combine(h, (b.Surface.HasOxygen ? 2UL : 0UL) | (b.Surface.HasAir ? 1UL : 0UL));
+                }
                 h = D(h, b.SpaceAltitudeThresholdM);
                 foreach (double w in b.TimeWarpAltitudeLimits) h = D(h, w);
                 if (b.Orbit != null)

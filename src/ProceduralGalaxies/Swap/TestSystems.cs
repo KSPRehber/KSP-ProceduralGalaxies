@@ -7,14 +7,13 @@ using ProceduralGalaxies.Core.Systems;
 namespace ProceduralGalaxies.Swap
 {
     /// <summary>
-    /// Picks generated systems that fit the M1 pool (one ProxyStar, one planet, no companion body) from the save's own
-    /// galaxy, scanning stars sector by sector near the Sun's galactocentric radius. Deterministic for a seed.
+    /// Picks generated systems for swap tests from the save's own galaxy, scanning stars sector by sector near the Sun's
+    /// galactocentric radius: the first with a solid planet, so a swap shows generated terrain. Deterministic for a seed.
     /// </summary>
     public static class TestSystems
     {
-        /// <summary>The M1 pool: one planet, no moons (00-SUMMARY §8 M1).</summary>
-        public static readonly PoolLimits M1Limits = new PoolLimits(maxPlanets: 1, maxMoons: 0, maxMoonsPerPlanet: 0,
-                                                                    proxySphereOfInfluenceM: Pool.PoolLayout.ProxySphereOfInfluenceM);
+        /// <summary>The full pool (PoolTree.Standard).</summary>
+        public static readonly PoolLimits Limits = PoolTree.Standard.Limits(Pool.PoolLayout.ProxySphereOfInfluenceM);
 
         // About 8.3 kpc from the centre in the disc plane, with 64 ly sectors.
         private const long StartSectorX = 417;
@@ -28,7 +27,7 @@ namespace ProceduralGalaxies.Swap
             var parameters = new GalaxyParameters(densityPerMille: densityPerMille);
             var sectors = new SectorGenerator(seed, parameters);
             var systems = new SystemGenerator(parameters);
-            var mapper = new KspMapper(ScaleProfile.Stock, M1Limits);
+            var mapper = new KspMapper(ScaleProfile.Stock, Limits);
 
             int tried = 0;
             for (int i = 0; i < SectorsToScan && tried < MaxSystemsTried; i++)
@@ -48,19 +47,15 @@ namespace ProceduralGalaxies.Swap
                     return spec;
                 }
             }
-            Log.Error("No system with a planet found in " + tried + " systems (" + sw.ElapsedMilliseconds + " ms)");
+            Log.Error("No system with a solid planet found in " + tried + " systems (" + sw.ElapsedMilliseconds + " ms)");
             return null;
         }
 
         private static bool Fits(MaterializeSpec spec)
         {
-            bool planet = false;
             foreach (KspBodySpec b in spec.Bodies)
-            {
-                if (b.Role == KspBodyRole.CompanionStar || b.Role == KspBodyRole.Moon) return false;
-                if (b.Role == KspBodyRole.Planet) planet = true;
-            }
-            return planet;
+                if (b.Role == KspBodyRole.Planet && b.Surface != null) return true;
+            return false;
         }
 
         /// <summary>Regenerates the spec of a system from its star VBID (diagnostics: compare with the stored values).</summary>
@@ -68,7 +63,7 @@ namespace ProceduralGalaxies.Swap
         {
             var parameters = new GalaxyParameters(densityPerMille: densityPerMille);
             StarRecord record = new SectorGenerator(star.Seed, parameters).GenerateStar(star.Sector, star.StarIndex);
-            return new KspMapper(ScaleProfile.Stock, M1Limits).Map(new SystemGenerator(parameters).Generate(record));
+            return new KspMapper(ScaleProfile.Stock, Limits).Map(new SystemGenerator(parameters).Generate(record));
         }
     }
 }

@@ -7,6 +7,6 @@ namespace ProceduralGalaxies.Core.Determinism
     /// </summary>
     public static class GeneratorVersion
     {
-        public const int Current = 1;
+        public const int Current = 2;
     }
 }

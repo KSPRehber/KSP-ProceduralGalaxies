@@ -77,6 +77,16 @@ namespace ProceduralGalaxies.Persistence
                 D(sn, "fluxAtReference", s.Star.FluxAtReferenceWm2);
                 sn.AddValue("kind", s.Star.Kind.ToString());
             }
+
+            if (s.Surface != null)
+            {
+                ConfigNode fn = n.AddNode("SURFACE");
+                fn.AddValue("style", s.Surface.Style.ToString());
+                D(fn, "albedo", s.Surface.Albedo);
+                D(fn, "temperature", s.Surface.TemperatureK);
+                fn.AddValue("hasOxygen", s.Surface.HasOxygen);
+                fn.AddValue("hasAir", s.Surface.HasAir);
+            }
             return n;
         }
 
@@ -138,10 +148,21 @@ namespace ProceduralGalaxies.Persistence
                     r.Merge(st);
                 }
 
+                // Optional: saves from before terrain generation have no SURFACE node and keep their template terrain.
+                KspSurfaceSpec surface = null;
+                ConfigNode fn = n.GetNode("SURFACE");
+                if (fn != null)
+                {
+                    var f = new Reader(fn);
+                    if (!TryEnum(fn.GetValue("style"), out ProceduralGalaxies.Core.Terrain.TerrainStyle style)) return Fail("bad surface style", out error);
+                    surface = new KspSurfaceSpec(style, f.D("albedo"), f.D("temperature"), f.Bool("hasOxygen"), f.Bool("hasAir"));
+                    r.Merge(f);
+                }
+
                 if (r.Error != null) return Fail(r.Error, out error);
 
                 return new KspBodySpec(id, parent, role, n.GetValue("displayName") ?? id.ToString(), kind, solid, radius, gm, rot,
-                    locked, tilt, orbit, soi, hill, atmo, warp, invRot, flying, space, star);
+                    locked, tilt, orbit, soi, hill, atmo, warp, invRot, flying, space, star, surface);
             }
             catch (Exception e)
             {

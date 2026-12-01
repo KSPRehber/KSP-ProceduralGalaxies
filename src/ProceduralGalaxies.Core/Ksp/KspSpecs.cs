@@ -88,14 +88,37 @@ namespace ProceduralGalaxies.Core.Ksp
     }
 
     /// <summary>Everything the main thread needs to re-skin one pool slot. All values in KSP units.</summary>
+    /// <summary>What the terrain and map-view textures of a solid body are built from (see <c>TerrainModel</c>).</summary>
+    public sealed class KspSurfaceSpec
+    {
+        public KspSurfaceSpec(Terrain.TerrainStyle style, double albedo, double temperatureK, bool hasOxygen, bool hasAir)
+        {
+            Style = style;
+            Albedo = albedo;
+            TemperatureK = temperatureK;
+            HasOxygen = hasOxygen;
+            HasAir = hasAir;
+        }
+
+        public Terrain.TerrainStyle Style { get; }
+        public double Albedo { get; }
+        /// <summary>Surface temperature (atmosphere sea level, or equilibrium when airless), kelvin. Sets ice caps and lava glow.</summary>
+        public double TemperatureK { get; }
+        public bool HasOxygen { get; }
+        /// <summary>An atmosphere thick enough to move frost to the poles (5 kPa or more).</summary>
+        public bool HasAir { get; }
+    }
+
     public sealed class KspBodySpec
     {
         /// <summary>Normally built by <see cref="KspMapper"/>; public so the plugin can rebuild stored specs from a save.</summary>
         public KspBodySpec(Vbid id, Vbid? parent, KspBodyRole role, string displayName, BodyKind? bodyKind, bool hasSolidSurface,
             double radiusM, double gravParameter, double rotationPeriodS, bool tidallyLocked, double axialTiltDeg, KspOrbitSpec? orbit,
             double sphereOfInfluenceM, double hillSphereM, KspAtmosphereSpec? atmosphere, double[] timeWarpAltitudeLimits,
-            double inverseRotThresholdAltitudeM, double flyingAltitudeThresholdM, double spaceAltitudeThresholdM, KspStarSpec? star)
+            double inverseRotThresholdAltitudeM, double flyingAltitudeThresholdM, double spaceAltitudeThresholdM, KspStarSpec? star,
+            KspSurfaceSpec? surface = null)
         {
+            Surface = surface;
             Id = id;
             Parent = parent;
             Role = role;
@@ -144,6 +167,8 @@ namespace ProceduralGalaxies.Core.Ksp
         public double FlyingAltitudeThresholdM { get; }
         public double SpaceAltitudeThresholdM { get; }
         public KspStarSpec? Star { get; }
+        /// <summary>Terrain inputs for solid planets and moons; null for stars and giants.</summary>
+        public KspSurfaceSpec? Surface { get; }
     }
 
     public sealed class KspStarSpec

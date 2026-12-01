@@ -132,17 +132,29 @@ namespace ProceduralGalaxies.Core.Terrain
         {
             if (body == null) throw new ArgumentNullException(nameof(body));
             if (!body.HasSolidSurface) return null;
+            return Create(body.Id, StyleOf(body), kspRadiusM);
+        }
+
+        /// <summary>
+        /// The same terrain from what a save stores (the body's address, style and KSP radius), without the generator.
+        /// </summary>
+        public static TerrainModel Create(Vbid id, TerrainStyle style, double kspRadiusM)
+        {
+            if (id == null) throw new ArgumentNullException(nameof(id));
             if (!(kspRadiusM > 0)) throw new ArgumentOutOfRangeException(nameof(kspRadiusM));
-            ulong seed = BodySeed(body.Id);
+            ulong seed = BodySeed(id);
             var d = new Draw(AddressHash.Combine(seed, 2));
             double seaRoll = d.Range(0.35, 0.8);
-            return new TerrainModel(seed, StyleOf(body), kspRadiusM, seaRoll);
+            return new TerrainModel(seed, style, kspRadiusM, seaRoll);
         }
+
+        /// <summary>Surface pressure from which a body counts as having air (weathering, frost caps).</summary>
+        public const double AirPressureKPa = 5;
 
         public static TerrainStyle StyleOf(BodyData body)
         {
             double pressure = body.Atmosphere?.SurfacePressureKPa ?? 0;
-            bool air = pressure >= 5;
+            bool air = pressure >= AirPressureKPa;
             return body.Kind switch
             {
                 BodyKind.Lava => TerrainStyle.Volcanic,

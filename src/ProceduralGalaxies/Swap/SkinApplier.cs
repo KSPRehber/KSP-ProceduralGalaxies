@@ -17,58 +17,29 @@ namespace ProceduralGalaxies.Swap
     public static class SkinApplier
     {
         /// <summary>
-        /// Assigns bodies to slots by role: star → ProxyStar slot, planets → planet slots under it (in order), moons → moon
-        /// slots under their planet's slot. Companion stars and anything without a free slot are dropped (logged).
+        /// Places the system on the pool with Core's <see cref="SlotAssigner"/> (planets with the most moons take the planet
+        /// slots with the most moon slots; moons fill innermost first). Bodies that do not fit are logged and dropped.
         /// </summary>
         public static MaterializedSystem Build(Vbid systemId, IReadOnlyList<KspBodySpec> bodies, string profile)
         {
-            var used = new HashSet<int>();
-            var slotOf = new Dictionary<Vbid, int>();
-            var result = new List<SlotAssignment>();
-            foreach (KspBodySpec spec in bodies)
+            if (bodies == null || bodies.Count == 0 || bodies[0].Role != KspBodyRole.Star)
             {
-                SlotRole role;
-                int parentSlot;
-                switch (spec.Role)
-                {
-                    case KspBodyRole.Star:
-                        role = SlotRole.ProxyStar;
-                        parentSlot = -1;
-                        break;
-                    case KspBodyRole.Planet:
-                    case KspBodyRole.Moon:
-                        role = spec.Role == KspBodyRole.Planet ? SlotRole.Planet : SlotRole.Moon;
-                        if (spec.Parent == null || !slotOf.TryGetValue(spec.Parent, out parentSlot))
-                        {
-                            Log.Warn("Skin " + systemId + ": " + spec.Id + " dropped, its parent has no slot");
-                            continue;
-                        }
-                        break;
-                    default:
-                        Log.Warn("Skin " + systemId + ": " + spec.Role + " " + spec.Id + " dropped, the M1 pool has no slot for it");
-                        continue;
-                }
-
-                SlotDefinition free = null;
-                foreach (SlotDefinition d in PoolLayout.Slots)
-                    if (d.Role == role && d.ParentSlot == parentSlot && !used.Contains(d.Slot))
-                    {
-                        free = d;
-                        break;
-                    }
-                if (free == null)
-                {
-                    Log.Warn("Skin " + systemId + ": no free " + role + " slot for " + spec.Id + "; dropped");
-                    continue;
-                }
-                used.Add(free.Slot);
-                slotOf[spec.Id] = free.Slot;
-                result.Add(new SlotAssignment(free.Slot, spec));
-            }
-            if (result.Count == 0 || result[0].Spec.Role != KspBodyRole.Star)
-            {
-                Log.Error("Skin " + systemId + ": no star assigned; nothing to materialize");
+                Log.Error("Skin " + systemId + ": no star to assign; nothing to materialize");
                 return null;
+            }
+            var spec = new MaterializeSpec(null, null, bodies, new MaterializeIssue[0], false);
+            SlotPlan plan = SlotAssigner.Assign(spec, PoolTree.Standard);
+            foreach (MaterializeIssue d in plan.Dropped) Log.Warn("Skin " + systemId + ": " + d.Id + " dropped: " + d.Message);
+
+            var result = new List<SlotAssignment>(plan.Placements.Count);
+            foreach (SlotPlacement p in plan.Placements)
+            {
+                if (p.Slot >= PoolLayout.Slots.Count)
+                {
+                    Log.Error("Skin " + systemId + ": slot " + p.Slot + " is outside the pool (" + PoolLayout.Slots.Count + " slots)");
+                    return null;
+                }
+                result.Add(new SlotAssignment(p.Slot, p.Body));
             }
             return new MaterializedSystem(systemId, profile, GeneratorVersion.Current, result);
         }
