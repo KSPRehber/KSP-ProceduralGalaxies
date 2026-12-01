@@ -4,6 +4,7 @@ using System.Text;
 using ProceduralGalaxies.Core.Astro;
 using ProceduralGalaxies.Core.Generation;
 using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.SmallBodies;
 using ProceduralGalaxies.Core.Systems;
 
 namespace ProceduralGalaxies.GoldenCheck
@@ -25,6 +26,7 @@ namespace ProceduralGalaxies.GoldenCheck
             foreach (var b in sys.Planets) Body(sb, b, "  ");
             foreach (var belt in sys.Belts)
                 sb.AppendLine(string.Format(c, "  {0}: {1:0.##}-{2:0.##} AU", belt.Name, belt.InnerM / Units.AU, belt.OuterM / Units.AU));
+            SmallBodies(sb, sys);
             return sb.ToString();
         }
 
@@ -39,6 +41,33 @@ namespace ProceduralGalaxies.GoldenCheck
                 b.MassKg / Units.EarthMass, b.RadiusM / 1000, b.EquilibriumTempK, b.RotationPeriodS / 3600, b.TidallyLocked ? " locked" : "", atm,
                 b.Rings != null ? " rings" : ""));
             foreach (var m in b.Moons) Body(sb, m, indent + "    ");
+        }
+
+        private static void SmallBodies(StringBuilder sb, StarSystemData sys)
+        {
+            var c = CultureInfo.InvariantCulture;
+            var gen = new SmallBodyGenerator();
+            SmallBodyCatalog cat = gen.Catalog(sys);
+            foreach (var a in cat.Asteroids)
+                sb.AppendLine(string.Format(c, "  asteroid {0}{1}: {2} {3} D={4:0} km a={5:0.###} AU e={6:0.000} i={7:0.#} deg albedo={8:0.00} rot={9:0.#} h",
+                    a.Name, a.IsDwarfPlanet ? " (dwarf planet)" : "", a.Group, a.Composition, a.DiameterM / 1000, a.Orbit.SemiMajorAxisM / Units.AU,
+                    a.Orbit.Eccentricity, a.Orbit.InclinationRad * 180 / Math.PI, a.Albedo, a.RotationPeriodS / 3600));
+            foreach (var k in cat.Comets)
+                sb.AppendLine(string.Format(c, "  comet {0}: {1} D={2:0.#} km q={3:0.###} AU Q={4:0.#} AU i={5:0} deg active inside {6:0.##} AU{7}",
+                    k.Name, k.Family, k.NucleusDiameterM / 1000, k.Orbit.PeriapsisM / Units.AU, k.Orbit.ApoapsisM / Units.AU,
+                    k.Orbit.InclinationRad * 180 / Math.PI, k.ActivityRadiusM / Units.AU, k.BecomesActive ? "" : " (never active)"));
+            var line = new StringBuilder("  spawnable:");
+            for (int i = 0; i < 4; i++)
+            {
+                SpaceObjectData? o = gen.SpaceObject(sys, i, comet: false);
+                if (o != null) line.Append(string.Format(c, " {0}/{1}/{2:0.##}AU", o.Group, o.SizeClass, o.Orbit.SemiMajorAxisM / Units.AU));
+            }
+            for (int i = 0; i < 2; i++)
+            {
+                SpaceObjectData? o = gen.SpaceObject(sys, i, comet: true);
+                if (o != null) line.Append(string.Format(c, " comet {0}/{1}/q={2:0.##}AU", o.Family, o.SizeClass, o.Orbit.PeriapsisM / Units.AU));
+            }
+            sb.AppendLine(line.ToString());
         }
 
         /// <summary>--regions &lt;seed text&gt;: the seed, generated core and arm names, and a ring of sample regions.</summary>

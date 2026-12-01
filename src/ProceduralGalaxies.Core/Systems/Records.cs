@@ -63,6 +63,9 @@ namespace ProceduralGalaxies.Core.Systems
 
     public sealed class BeltData
     {
+        public const string InnerName = "Inner belt";
+        public const string OuterName = "Outer belt";
+
         public BeltData(string name, double innerM, double outerM)
         {
             Name = name;

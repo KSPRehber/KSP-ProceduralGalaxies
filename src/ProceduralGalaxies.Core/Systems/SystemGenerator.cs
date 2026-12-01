@@ -123,13 +123,13 @@ namespace ProceduralGalaxies.Core.Systems
             {
                 double inner = planets[firstGiant - 1].Orbit.ApoapsisM * 1.3;
                 double outer = planets[firstGiant].Orbit.PeriapsisM * 0.7;
-                if (outer > inner) belts.Add(new BeltData("Inner belt", inner, outer));
+                if (outer > inner) belts.Add(new BeltData(BeltData.InnerName, inner, outer));
             }
             if (lastGiant >= 0)
             {
                 double inner = planets[lastGiant].Orbit.ApoapsisM * 1.5;
                 double outer = planets[lastGiant].Orbit.ApoapsisM * 2.2;
-                belts.Add(new BeltData("Outer belt", inner, outer));
+                belts.Add(new BeltData(BeltData.OuterName, inner, outer));
             }
 
             return new StarSystemData(star, properName, ageGyr, feh, primary, companion, planets, belts,
