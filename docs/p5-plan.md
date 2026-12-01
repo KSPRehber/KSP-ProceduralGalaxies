@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-01): step 0 groups A–D and step 1 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-01): step 0 groups A–D, steps 1 and 2 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -354,6 +354,49 @@ No bundle needed. It fixes what P3 left on the templates.
   - the bake matches a brute-force line integral;
   - a baked star matches a drawn one in brightness;
   - timings feed the budgets.
+
+**Done (2026-12-01).** In `src/ProceduralGalaxies.Core/Sky/` and `MapData/`. 339 Core tests pass, and the golden check
+passes under .NET and Mono. No generated output changed.
+- **`SkyFrame`, `HomeSystem`, `SkyExposure`.**
+  - Each system's frame is a uniform random rotation drawn from its star's VBID on a new hash stream. Home is a fixed
+    60.2° tilt.
+  - Kerbol sits at the centre of sector (420, 0, 0), with a synthetic VBID.
+  - One brightness scale: energy in full-white pixels at the reference display.
+  - The trip planner now aims arrivals in the destination's frame. A test checks that a traveller enters from where its
+    origin star shows in the destination's sky.
+- **`VisibleStarQuery`** builds sectors in parallel, with an identical result (tested against the old code).
+  - Cold from home under Mono:
+
+    | Threads | 256 ly | 512 ly |
+    |---|---|---|
+    | 1 | 1.2 s (was 2.1 s) | 5.0 s (was 12.7 s) |
+    | 4 | 0.34 s | 1.7 s |
+    | 30 | 0.16 s | 0.60 s |
+
+  - A 256 ly run allocates 24 MB instead of 607 MB under .NET.
+  - New: a cache bounded by bytes (64 MiB default), the public `SectorPhotometry`, and `GoldenCheck --bench-sky`.
+- **`SkyStarPacker`**: 4 vertices per star (cube-local direction, corner, size in px, magnitude, linear colour and
+  alpha), 32 B each, with 32-bit indices and per-star VBIDs. 20 k stars pack in 18 ms. `SkyStarSelection` maps a pick
+  back to a VBID.
+- **`SkySpriteBuilder`/`SkySpriteMesh`**: nebula and cluster billboards. Dark nebulae absorb, and the CPU dims the
+  stars behind them. Within 1 024 ly of home they build in 185 ms. `SkyConstellationLines` gives line pairs and labels.
+  `DeepSkyGenerator.GenerateField` returns exactly the field objects about 290 times faster (checked on 1 554 sectors).
+- **`FarSkyBaker`**: six BC1 cube faces with mips in Unity's `CubemapFace` order.
+  - The content:
+    - diffuse light integrated from the resolve radius outward, from the disc model and population averages;
+    - disc dust;
+    - a hook for dark nebulae;
+    - about 3.3 M hash-placed faint stars and the visible stars beyond the radius, with the same energy as drawn
+      sprites.
+  - A cache key per 512 ly bake cell. `GoldenCheck --bench-farsky` writes previews.
+  - 2048² faces bake in 1.9 s under Mono on 8 threads, 2.9 s on 4.
+  - The preview shows a brownish band with a dark dust lane, brighter toward the core.
+- **Open, for step 4:**
+  - Dark nebulae must not be dimmed twice: once baked into the far tier and again as absorbing sprites.
+  - The bake's transient memory is about 170 MB.
+  - The band gain, dust and point limit are untuned guesses (taste, after P5).
+  - The bright end of the unresolved population is lumpy.
+  - Unity's row order for cubemap uploads is assumed (`M1-VERIFY`).
 
 ### Step 3: shader bundles and loader
 - `unity/PGShaders/` with `BuildBundles` (three targets, pinned graphics APIs, deterministic) and its `.gitignore`.
