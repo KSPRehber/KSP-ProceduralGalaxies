@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Generation;
 using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.Systems;
 using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Terrain;
 
 namespace ProceduralGalaxies.GoldenCheck
 {
@@ -83,6 +85,43 @@ namespace ProceduralGalaxies.GoldenCheck
             }
         }
 
+        /// <summary>
+        /// Terrain heights of every solid body the mapper keeps in the first golden systems, at 64 fixed directions.
+        /// Physics reads these heights, so they must match bit for bit on every runtime.
+        /// </summary>
+        public static IEnumerable<string> TerrainLines()
+        {
+            yield return "# seed body style terrainDigest";
+            var systems = new SystemGenerator(GalaxyParameters.Default);
+            var mapper = new KspMapper(ScaleProfile.Stock, PoolLimits.Default);
+            foreach (ulong seed in new[] { Seeds[0], Seeds[2] })
+            {
+                var gen = new SectorGenerator(seed, GalaxyParameters.Default);
+                for (int i = 0; i < 6; i++)
+                {
+                    StarSystemData sys = systems.Generate(gen.GenerateStar(SystemCases[0].sector, i));
+                    MaterializeSpec spec = mapper.Map(sys);
+                    foreach (BodyData body in sys.Planets)
+                        foreach (BodyData b in new[] { body }.Concat(body.Moons))
+                        {
+                            KspBodySpec? k = spec.Bodies.FirstOrDefault(x => x.Id.Equals(b.Id));
+                            TerrainModel? t = k == null ? null : TerrainModel.For(b, k.RadiusM);
+                            if (t == null) continue;
+                            ulong h = 0x5445_5252_4149_4E01UL;
+                            h = AddressHash.Combine(h, BitConverter.DoubleToInt64Bits(t.MinHeightM));
+                            h = AddressHash.Combine(h, BitConverter.DoubleToInt64Bits(t.MaxHeightM));
+                            for (int p = 0; p < 64; p++)
+                            {
+                                var (x, y, z) = TerrainModel.Fibonacci(p, 64);
+                                h = AddressHash.Combine(h, BitConverter.DoubleToInt64Bits(t.Height(x, y, z)));
+                            }
+                            yield return seed.ToString("X16", CultureInfo.InvariantCulture) + " " + b.Id + " " + t.Style + " " +
+                                         h.ToString("X16", CultureInfo.InvariantCulture);
+                        }
+                }
+            }
+        }
+
         public static ulong Digest(IReadOnlyList<StarRecord> stars)
         {
             ulong h = 0x5052_4F43_4741_4C58UL;
@@ -118,6 +157,7 @@ namespace ProceduralGalaxies.GoldenCheck
         }
 
         public static string Render() =>
-            string.Join("\n", Lines()) + "\n" + string.Join("\n", SystemLines()) + "\n" + string.Join("\n", RegionLines()) + "\n";
+            string.Join("\n", Lines()) + "\n" + string.Join("\n", SystemLines()) + "\n" + string.Join("\n", RegionLines()) + "\n" +
+            string.Join("\n", TerrainLines()) + "\n";
     }
 }
