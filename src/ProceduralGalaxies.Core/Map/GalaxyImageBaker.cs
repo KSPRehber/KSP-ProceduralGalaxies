@@ -35,11 +35,11 @@ namespace ProceduralGalaxies.Core.Map
     /// breaks it into clumps strung along the arm. Like the arms, it fades in over 3 000 ly past the arms' start.</item>
     /// <item>Dust lanes: along one edge of each arm, centred <see cref="LaneOffsetSigma"/> σ from the crest, half-width
     /// <see cref="LaneHalfWidthSigma"/> σ, absorbing up to <see cref="LaneDepth"/> of the light (slightly more blue than red),
-    /// broken into streaks by noise. The offset is negative: behind the arm in the sense the disc turns
-    /// (<see cref="Browse.GalacticOrbitModel"/>: counter-clockwise seen from +Z, toward lower azimuth), where gas catches
-    /// up with the arm and is compressed; the young ridge and H II regions lie just downstream. With that rotation
-    /// <see cref="SpiralArms"/>' arms open in the turning direction (they lead), so the lanes are on the arms' outer,
-    /// convex edge. Lanes begin 4 000 ly inside the arms' start radius, so dust also spirals in toward the bulge, and fade
+    /// broken into streaks by noise. The offset is positive: behind the arm in the sense the disc turns
+    /// (<see cref="Browse.GalacticOrbitModel"/>: clockwise seen from +Z, toward lower azimuth, so behind is higher
+    /// azimuth), where gas catches up with the arm and is compressed; the young ridge and H II regions lie just downstream.
+    /// <see cref="SpiralArms"/>' arms open counter-clockwise, so they trail the rotation and the lanes sit on their inner,
+    /// concave edge, as in real spiral galaxies. Lanes begin 4 000 ly inside the arms' start radius, so dust also spirals in toward the bulge, and fade
     /// out toward the rim.</item>
     /// <item>Knots: pink H II regions (the sky's emission-nebula colour) between lane and ridge, and blue-white young
     /// clusters on the ridge. One candidate per cell of a grid, kept with a chance that rises steeply toward its place on
@@ -63,7 +63,7 @@ namespace ProceduralGalaxies.Core.Map
     public static class GalaxyImageBaker
     {
         /// <summary>Bumped whenever the look changes, so cached images are rebaked.</summary>
-        public const int Version = 1;
+        public const int Version = 2;
 
         /// <summary>Largest accepted <c>size</c> (64 MB at mip 0).</summary>
         public const int MaxSize = 4096;
@@ -87,13 +87,14 @@ namespace ProceduralGalaxies.Core.Map
         public const double YoungRidgeGain = 1.5;
 
         /// <summary>Angular offset of the young ridge's centre from the arm's crest, in arm widths σ (toward the lane).</summary>
-        public const double RidgeOffsetSigma = -0.45;
+        public const double RidgeOffsetSigma = 0.45;
 
         /// <summary>Half-width of the young ridge's support, in arm widths σ.</summary>
         public const double RidgeHalfWidthSigma = 1.1;
 
-        /// <summary>Angular offset of a dust lane's centre from its arm's crest, in arm widths σ (negative: trailing the rotation).</summary>
-        public const double LaneOffsetSigma = -1.1;
+        /// <summary>Angular offset of a dust lane's centre from its arm's crest, in arm widths σ (positive: behind the arm in the
+        /// clockwise rotation, on its inner edge).</summary>
+        public const double LaneOffsetSigma = 1.1;
 
         /// <summary>Half-width of a dust lane, in arm widths σ.</summary>
         public const double LaneHalfWidthSigma = 0.5;
@@ -295,9 +296,9 @@ namespace ProceduralGalaxies.Core.Map
             if (_hasArms)
             {
                 // H II regions: between the lane and the crest, sparse, bright and pink.
-                knots.Add(this, seed, HiiStream, 800, 0.7, -0.6, 0.35, 180, 560, 1.2, 4.5, Linear(HiiPink));
+                knots.Add(this, seed, HiiStream, 800, 0.7, 0.6, 0.35, 180, 560, 1.2, 4.5, Linear(HiiPink));
                 // Young clusters: on the young ridge, more of them, fainter, blue-white.
-                knots.Add(this, seed, ClusterStream, 420, 0.5, -0.45, 0.5, 150, 400, 0.4, 1.5, _young);
+                knots.Add(this, seed, ClusterStream, 420, 0.5, 0.45, 0.5, 150, 400, 0.4, 1.5, _young);
             }
             _kx = knots.X.ToArray();
             _ky = knots.Y.ToArray();

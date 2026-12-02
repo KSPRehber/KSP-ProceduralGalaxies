@@ -29,11 +29,11 @@ namespace ProceduralGalaxies.Core.Tests.Browse
             GalacticState s0 = M.StateAt(r, 0, 12, 0);
             GalacticState s1 = M.StateAt(r, 0, 12, quarter);
             Assert.Equal(0, s0.LongitudeDeg, 9);
-            Assert.Equal(90, s1.LongitudeDeg, 6);
+            Assert.Equal(270, s1.LongitudeDeg, 6); // clockwise from +Z: (r, 0) goes to (0, −r)
             Assert.Equal(r, Math.Sqrt(s1.X * s1.X + s1.Y * s1.Y), 6);
             Assert.Equal(12, s1.Z);
             Assert.Equal(220, s1.SpeedKms, 4);
-            Assert.True(s1.Vx < 0 && Math.Abs(s1.Vy) < 1e-6); // counter-clockwise from +Y
+            Assert.True(s1.Vx < 0 && Math.Abs(s1.Vy) < 1e-6); // moving toward −X at (0, −r)
         }
 
         [Fact]
