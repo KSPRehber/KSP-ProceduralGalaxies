@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-02): step 0 groups A–D, steps 1–3 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-02): step 0 groups A–D, steps 1–4 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -461,6 +461,75 @@ passes under .NET and Mono. No generated output changed.
   - the sky changes when another system is materialized;
   - the home sky after a reload;
   - TUFX, Scatterer and DOE if a test install with them can be set up (otherwise listed as not checked).
+
+**Done (2026-12-02).**
+- **Code.**
+  - `Rendering/SkyData` builds one system's sky on a worker from Core alone:
+    - the resolved stars within 256 ly;
+    - the nebula and cluster sprites;
+    - the constellation lines;
+    - the far tier: 2048² BC1 faces, with dark clouds within 1 000 ly baked in.
+  - `Rendering/SkyRenderer` keeps two views, home and the materialized system:
+    - one build at a time, the view the camera needs first (two at once doubled the GC pauses);
+    - the upload runs one step per frame over 10 frames: the root and far mesh, the nebulae, the constellations, the
+      stars, then six faces;
+    - the far cubemap is allocated when the wanted system changes (4–6 ms). That is the frame of the materialize or the
+      scene load, which already stalls;
+    - the stock faces are hidden unless the stock background is kept;
+    - the fade is copied from the stock faces each frame;
+    - a hover label (name, class, magnitude, distance) and click selection, which the navigation service takes over in
+      step 6.
+  - `Rendering/SkySettings` reads a `PG_SKY` node: enabled, constellations, stock background.
+  - New shaders `SkySprites` (tangent-plane billboards) and `SkyLines`. The bundles are now about 20 KB each.
+- **In game (`tools/ingame/p5step4.py`, `p5step4ground.py`).**
+  - **Scenes.** Screenshots show the generated sky in the Tracking Station (home and foreign), in orbit around a
+    foreign planet from three directions, in map view and at night on the launch pad. Planets cover it. The
+    constellations, the stock background option and the hover label all work.
+  - **Switching.** The sky changes when another system is materialized. After a save reload the home sky is ready
+    again.
+  - **Fade.** It follows stock exactly:
+    - The launch pad is black by day and 0.4 at night.
+    - There is no visible dusk. Stock's day fade limit is about 500, so the sky stays black until the sun is within
+      about 0.1° of 115° from the zenith.
+    - At the Space Center the stock fade stayed black through three game days of warp (day fade frozen at 464), so the
+      Space Center shows no stars, with or without the mod.
+  - **Cameras (A1).** The camera stack is unchanged from step 0. Layer 18 holds:
+    - the far tier, queue 1000;
+    - the nebulae, 2990;
+    - the stars, 3000;
+    - the six stock faces, disabled.
+  - **Build sizes.**
+    - Home: 2 799 stars, 284 sprites, 539 lines. A foreign system: about 2 790 stars, 286 sprites, 561 lines.
+    - The worker build takes 3.9–5.9 s. Of that, 3.7–5.2 s is the far bake and 0.07–1.2 s the star query (cold
+      sectors are slower).
+  - **Upload.**
+    - 3–10 ms of main thread per sky, at most 1.9 ms in one frame. That meets the 2 ms budget.
+    - Before splitting the object creation and moving the cubemap allocation, one frame took 13.4 ms.
+  - **Frame time.**
+    - At the Space Center, the sky on and the stock sky were identical in six alternating samples: 6.94 ms mean, the
+      144 Hz cap.
+    - In flight, 6.95 ms.
+    - One 185 ms frame in the first run came right after a warp loop and did not recur.
+  - **Memory.**
+    - The far tier is 16.8 MB per view on the GPU; its CPU copy is freed after upload.
+    - The near tier is about 0.5 MB (estimated from vertex counts).
+    - After four sky builds, Mono (1.11 GB) and Unity (2.35 GB) were where they started.
+- **Fixed on the way: orbit lines of generated bodies never drew.**
+  - Cause: the pool's orbit baseline was read from an orbit renderer that does not exist yet at startup.
+    `MapView.CreateOrbitRenderers` adds one in every map scene. So every re-skin wrote a transparent colour with a 0–0
+    zoom range into `PSystemManager.OrbitRendererDataCache`, which the next renderer read.
+  - Fix: the baseline now comes from that cache entry (filled by stock from the prefab's renderer), and the renderer is
+    looked up per call.
+  - Each body now has its own line colour: the hue of its surface palette, or a hue from its id for giants, with the
+    saturation kept between 0.35 and 0.75.
+  - Seen in the Tracking Station: the moons of a giant and the system's planets all draw, coloured.
+- **Not checked:**
+  - TUFX, Scatterer, DOE (no test install with them);
+  - the A2 drift probe with the sky meshes. They are children of the cube, which step 0 showed holds directions to
+    below 0.00001°.
+- **For the taste pass after P5:**
+  - the generated night sky is brighter than the stock skybox at the same fade;
+  - the orbit line colours.
 
 ### Step 5: the galaxy map host
 - The overlay mode in the Tracking Station:

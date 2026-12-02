@@ -34,6 +34,13 @@ namespace ProceduralGalaxies.Dev
                 case "GET /p5/material-count": return MaterialCount();
                 case "POST /p5/shader-test": return ShaderTest(body);
                 case "POST /p5/sky-pixels": return SkyPixels(body);
+                case "GET /p5/sky-status": return Rendering.SkyRenderer.Status();
+                case "POST /p5/sky-rebuild": Rendering.SkyRenderer.Rebuild(); return Rendering.SkyRenderer.Status();
+                case "POST /p5/sky-settings":
+                    if (Str(body, "enabled") != null) Rendering.SkySettings.Enabled = Str(body, "enabled") == "true";
+                    if (Str(body, "constellations") != null) Rendering.SkySettings.Constellations = Str(body, "constellations") == "true";
+                    if (Str(body, "stockBackground") != null) Rendering.SkySettings.StockBackground = Str(body, "stockBackground") == "true";
+                    return Rendering.SkyRenderer.Status();
                 case "POST /p5/planetarium-camera":
                     PlanetariumCamera pc = PlanetariumCamera.fetch;
                     if (pc == null) return Refuse("No planetarium camera here.");
