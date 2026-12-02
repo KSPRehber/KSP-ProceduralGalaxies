@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-01): step 0 groups A–D, steps 1 and 2 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-02): step 0 groups A–D, steps 1–3 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -410,6 +410,39 @@ passes under .NET and Mono. No generated output changed.
   - every shader renders on D3D11 under Proton and on OpenGL (`-force-glcore`, or the native Linux KSP);
   - a missing bundle falls back cleanly.
 - The macOS bundle is built, and tested in step 10 or whenever the Mac is ready.
+
+**Done (2026-12-02).**
+- **Toolchain.** The Unity 2019.4.18f1 Linux editor runs on CachyOS: Unity Hub from the AUR with `gconf`. The 2019
+  editor needs the legacy licence file. The Hub writes it when the editor is opened once with its window; batchmode
+  works after that.
+- **`unity/PGShaders`.**
+  - A minimal project (one package).
+  - `BuildBundles` builds all three bundles in one batchmode run (13 s), with the graphics APIs pinned (probes E1, E2).
+  - A rebuild gives identical bytes (E4).
+  - The bundles are about 16 KB each, committed under `GameData/ProceduralGalaxies/Shaders/`.
+  - Rebuild with `Unity -batchmode -nographics -quit -projectPath unity/PGShaders -executeMethod
+    PGShaders.BuildBundles.All -logFile -`.
+- **Shaders.**
+  - `SkyStars`: quads expanded in screen pixels from the packer's size, round falloff, additive, encoded to gamma at
+    the end.
+  - `SkyFar`: an inside-facing mesh under the sky cube, sampling a cubemap by its object-space direction, so no face
+    orientation has to match and no matrix lags a frame.
+  - `TestColor`.
+  - The map shaders move to step 5, with the map host.
+- **`Rendering/ShaderLibrary`.** Loads the platform's bundle at startup, logs which shaders are supported, and returns
+  null so callers keep the stock look.
+- **In game (`tools/ingame/p5step3.py`).**
+  - Direct3D 11 (DXVK) and OpenGL Core 4.5 (`-force-glcore`, launched with `tools/ingame/launch_args.py`): all three
+    shaders are supported.
+  - A cubemap whose texels hold their own direction matched the true view direction in 192 of 192 screen points across
+    all six faces, within 1/255, on both APIs.
+  - So Core's `FarSkyFaces` convention is what Unity samples after `Cubemap.SetPixelData`. That closes step 2's open
+    row-order question.
+  - The test stars render on both APIs.
+- **Not tested:**
+  - Vulkan (the Linux bundle) and native Linux KSP, which is not installed;
+  - Metal, on the owner's Mac when it is ready.
+- **Not needed:** the Docker fallback (E3). Runtime keywords (E5) wait for the first shader that has any.
 
 ### Step 4: the sky in game
 - `PGSky` under the cube.

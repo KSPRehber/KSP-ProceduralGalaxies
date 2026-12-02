@@ -32,6 +32,14 @@ namespace ProceduralGalaxies.Dev
                 case "POST /p5/sky-quads": return SkyQuads(body);
                 case "GET /p5/frametime": return FrameSampler.Report();
                 case "GET /p5/material-count": return MaterialCount();
+                case "POST /p5/shader-test": return ShaderTest(body);
+                case "POST /p5/sky-pixels": return SkyPixels(body);
+                case "POST /p5/planetarium-camera":
+                    PlanetariumCamera pc = PlanetariumCamera.fetch;
+                    if (pc == null) return Refuse("No planetarium camera here.");
+                    pc.camHdg = (float)(Num(body, "heading", pc.camHdg * 180 / Math.PI) * Math.PI / 180);
+                    pc.camPitch = Mathf.Clamp((float)(Num(body, "pitch", pc.camPitch * 180 / Math.PI) * Math.PI / 180), pc.minPitch, pc.maxPitch);
+                    return new Dictionary<string, object> { { "ok", true }, { "heading", pc.camHdg * 180 / Math.PI }, { "pitch", pc.camPitch * 180 / Math.PI } };
                 case "POST /p5/terrain-quality":
                     // As the settings screen's Apply does: set the value, then fire the event stock listens to in SETTINGS.
                     int q = (int)Num(body, "quality", GameSettings.TERRAIN_SHADER_QUALITY);
@@ -598,6 +606,138 @@ namespace ProceduralGalaxies.Dev
                            " | " + (pqs.surfaceMaterial != null ? string.Join(" ", pqs.surfaceMaterial.shaderKeywords) : ""));
             }
             return new Dictionary<string, object> { { "ok", true }, { "materials", all }, { "ourMaterials", ours }, { "textures", textures }, { "fogRamps", fog }, { "shownSlots", donors } };
+        }
+
+        // ------------------------------------------------------------------ G11: our shader bundle in game
+
+        private static GameObject shaderTest;
+        private static readonly List<Renderer> hiddenFaces = new List<Renderer>();
+
+        /// <summary>
+        /// Shows our far-sky shader on an inside cube under the stock sky cube, with a cubemap whose texels hold their own
+        /// direction as colour (Core's <c>FarSkyFaces</c> convention, uploaded with <c>Cubemap.SetPixelData</c>), plus a
+        /// ring of test stars with the star shader. The stock faces are hidden meanwhile. <c>/p5/sky-pixels</c> then says
+        /// what colour each screen point must show if the convention matches Unity's cube sampling.
+        /// </summary>
+        private static object ShaderTest(IDictionary<string, object> body)
+        {
+            var d = new Dictionary<string, object>
+            {
+                { "ok", true }, { "bundle", Rendering.ShaderLibrary.BundlePath }, { "problem", Rendering.ShaderLibrary.Problem },
+                { "device", SystemInfo.graphicsDeviceType + " " + SystemInfo.graphicsDeviceVersion },
+            };
+            var shaders = new Dictionary<string, object>();
+            foreach (string sn in Rendering.ShaderLibrary.Names) shaders[sn] = Rendering.ShaderLibrary.IsSupported(sn);
+            d["shaders"] = shaders;
+            string action = Str(body, "action");
+            if (shaderTest != null && action != null)
+            {
+                foreach (MeshFilter mf in shaderTest.GetComponentsInChildren<MeshFilter>()) UnityEngine.Object.Destroy(mf.sharedMesh);
+                foreach (MeshRenderer mr in shaderTest.GetComponentsInChildren<MeshRenderer>())
+                {
+                    if (mr.sharedMaterial != null && mr.sharedMaterial.HasProperty("_PGFarSky")) UnityEngine.Object.Destroy(mr.sharedMaterial.GetTexture("_PGFarSky"));
+                    UnityEngine.Object.Destroy(mr.sharedMaterial);
+                }
+                UnityEngine.Object.Destroy(shaderTest);
+                shaderTest = null;
+                foreach (Renderer r in hiddenFaces) if (r != null) r.enabled = true;
+                hiddenFaces.Clear();
+            }
+            if (action != "on") { d["test"] = "off"; return d; }
+
+            GalaxyCubeControl g = GalaxyCubeControl.Instance;
+            Shader far = Rendering.ShaderLibrary.Get("ProceduralGalaxies/SkyFar"), stars = Rendering.ShaderLibrary.Get("ProceduralGalaxies/SkyStars");
+            if (g == null || far == null || stars == null) return Refuse("Needs the sky cube and both sky shaders.");
+            shaderTest = new GameObject("PGShaderTest") { layer = 18 };
+            shaderTest.transform.SetParent(g.transform, false);
+            shaderTest.transform.localScale = Vector3.one / Mathf.Max(1e-3f, g.transform.lossyScale.x);
+
+            // Far: an inside cube, the direction-coloured cubemap.
+            const int n = 64;
+            var cube = new Cubemap(n, TextureFormat.RGBA32, false) { name = "PG probe direction cube", filterMode = FilterMode.Bilinear };
+            for (int f = 0; f < 6; f++)
+            {
+                var px = new byte[n * n * 4];
+                for (int j = 0; j < n; j++)
+                    for (int i = 0; i < n; i++)
+                    {
+                        Core.Orbits.Double3 dir = Core.Sky.FarSkyFaces.TexelDirection((Core.Sky.FarSkyFace)f, i, j, n);
+                        int k = (j * n + i) * 4;
+                        px[k] = (byte)Math.Round((dir.X * 0.5 + 0.5) * 255);
+                        px[k + 1] = (byte)Math.Round((dir.Y * 0.5 + 0.5) * 255);
+                        px[k + 2] = (byte)Math.Round((dir.Z * 0.5 + 0.5) * 255);
+                        px[k + 3] = 255;
+                    }
+                cube.SetPixelData(px, 0, (CubemapFace)f);
+            }
+            cube.Apply(false, true);
+            var farGo = new GameObject("Far") { layer = 18 };
+            farGo.transform.SetParent(shaderTest.transform, false);
+            var box = new Mesh { name = "PG probe sky box" };
+            box.vertices = new[]
+            {
+                new Vector3(-1, -1, -1), new Vector3(1, -1, -1), new Vector3(1, 1, -1), new Vector3(-1, 1, -1),
+                new Vector3(-1, -1, 1), new Vector3(1, -1, 1), new Vector3(1, 1, 1), new Vector3(-1, 1, 1),
+            };
+            box.triangles = new[] { 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5 };
+            box.bounds = new Bounds(Vector3.zero, Vector3.one * 20);
+            farGo.AddComponent<MeshFilter>().sharedMesh = box;
+            var farMat = new Material(far);
+            farMat.SetTexture("_PGFarSky", cube);
+            farMat.SetFloat("_PGRadius", 4f);
+            farGo.AddComponent<MeshRenderer>().sharedMaterial = farMat;
+
+            // Stars: 24 bright test stars on the cube-local equator and 8 toward +Y, in the SkyStarMesh layout.
+            var dirs = new List<Vector3>();
+            for (int k = 0; k < 24; k++) dirs.Add(new Vector3(Mathf.Cos(k * Mathf.PI / 12), 0, Mathf.Sin(k * Mathf.PI / 12)));
+            for (int k = 0; k < 8; k++) dirs.Add(Quaternion.Euler(0, k * 45, 0) * new Vector3(0.3f, 0.95f, 0).normalized);
+            var verts = new List<Vector3>(); var uv = new List<Vector4>(); var col = new List<Color32>(); var idx = new List<int>();
+            Vector2[] corners = { new Vector2(-1, -1), new Vector2(1, -1), new Vector2(1, 1), new Vector2(-1, 1) };
+            foreach (Vector3 v in dirs)
+            {
+                int b = verts.Count;
+                foreach (Vector2 c in corners) { verts.Add(v); uv.Add(new Vector4(c.x, c.y, 6f, 0f)); col.Add(new Color32(255, 230, 160, 255)); }
+                idx.AddRange(new[] { b, b + 1, b + 2, b, b + 2, b + 3 });
+            }
+            var starMesh = new Mesh { name = "PG probe test stars" };
+            starMesh.SetVertices(verts); starMesh.SetUVs(0, uv); starMesh.SetColors(col); starMesh.SetTriangles(idx, 0);
+            starMesh.bounds = new Bounds(Vector3.zero, Vector3.one * 20);
+            var starGo = new GameObject("Stars") { layer = 18 };
+            starGo.transform.SetParent(shaderTest.transform, false);
+            starGo.AddComponent<MeshFilter>().sharedMesh = starMesh;
+            var starMat = new Material(stars);
+            starMat.SetFloat("_PGRadius", 4f);
+            starGo.AddComponent<MeshRenderer>().sharedMaterial = starMat;
+
+            if (Priv(g, "cubeRenderers") is Renderer[] faces)
+                foreach (Renderer r in faces) if (r != null && r.enabled) { r.enabled = false; hiddenFaces.Add(r); }
+            d["test"] = "on";
+            d["hiddenStockFaces"] = hiddenFaces.Count;
+            return d;
+        }
+
+        /// <summary>For screen points "x,y;x,y" (Unity pixels, origin bottom left): the cube-local direction of the galaxy
+        /// camera's ray there, and the colour the direction cubemap must show.</summary>
+        private static object SkyPixels(IDictionary<string, object> body)
+        {
+            GalaxyCubeControl g = GalaxyCubeControl.Instance;
+            Camera cam = ScaledCamera.Instance != null ? ScaledCamera.Instance.galaxyCamera : null;
+            if (g == null || cam == null) return Refuse("No sky here.");
+            var points = new List<object>();
+            foreach (string p in (Str(body, "points") ?? "").Split(';'))
+            {
+                string[] xy = p.Split(',');
+                if (xy.Length != 2) continue;
+                float x = float.Parse(xy[0], CultureInfo.InvariantCulture), y = float.Parse(xy[1], CultureInfo.InvariantCulture);
+                Vector3 world = cam.ScreenPointToRay(new Vector3(x, y, 0)).direction;
+                Vector3 local = (Quaternion.Inverse(g.transform.rotation) * world).normalized;
+                points.Add(new Dictionary<string, object>
+                {
+                    { "x", x }, { "y", y }, { "dir", V(local) },
+                    { "rgb", new[] { (int)Math.Round((local.x * 0.5 + 0.5) * 255), (int)Math.Round((local.y * 0.5 + 0.5) * 255), (int)Math.Round((local.z * 0.5 + 0.5) * 255) } },
+                });
+            }
+            return new Dictionary<string, object> { { "ok", true }, { "screen", new[] { Screen.width, Screen.height } }, { "points", points } };
         }
 
         // ------------------------------------------------------------------ helpers

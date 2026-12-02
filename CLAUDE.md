@@ -14,6 +14,12 @@ dotnet build ProceduralGalaxies.sln -c Release
 The plugin needs `KSPBT_GameRoot` (see README "Building"). Without a KSP install, build against the stripped
 KSPLibs assemblies as README describes; on Linux also pass `KSPBT_ManagedPath`.
 
+Shader bundles (only after changing `unity/PGShaders`; needs Unity 2019.4.18f1, KSP's exact version; never while KSP
+runs, since the bundles are read from the linked GameData):
+```bash
+Unity -batchmode -nographics -quit -projectPath unity/PGShaders -executeMethod PGShaders.BuildBundles.All -logFile -
+```
+
 Determinism check (must pass under .NET and Mono):
 ```bash
 dotnet run --project tools/ProceduralGalaxies.GoldenCheck -f net8.0 -- tests/golden/sectors.txt

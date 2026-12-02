@@ -34,8 +34,8 @@ namespace ProceduralGalaxies.Core.Sky
     /// <see cref="Imaging.Dxt"/> and <c>LoadRawTextureData</c> treat as v = 0. As six textured quads: texture u = s =
     /// (sc + 1)/2 and v = t = (tc + 1)/2 must land on <see cref="Direction(FarSkyFace, double, double)"/>.
     /// As a Unity <c>Cubemap</c>: the data is in Direct3D order (row 0 = tc = −1), copied face by face.
-    /// M1-VERIFY: Unity's row order for <c>Cubemap</c> uploads (<c>SetPixelData</c> / <c>CopyTexture</c> from a
-    /// Texture2D) is assumed to be this Direct3D order; flip rows if a face shows upside down.</para>
+    /// Verified in game (P5 step 3, Direct3D 11 and OpenGL): data uploaded with <c>Cubemap.SetPixelData</c> in this order
+    /// is sampled by <c>texCUBE</c> exactly as listed, on all six faces.</para>
     /// </summary>
     public static class FarSkyFaces
     {
