@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-02): step 0 groups A–D, steps 1–5 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-02): step 0 groups A–D, steps 1–6 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -632,6 +632,62 @@ passes under .NET and Mono. No generated output changed.
 - Constellation lines and region labels on the map (moved from step 5).
 - **In game:** pick in the sky, pick on the map, set a destination, then reload.
 
+**Done (2026-12-02).**
+- **Navigation service (`Navigation`).**
+  - It holds one selection and one travel destination for the sky, the map and the navigator, with events.
+  - Destination rules: a star of this galaxy, not the system you are in.
+  - The destination is stored in `GalaxyScenario` as `destination` and survives save and load.
+  - "Show on map" opens the map and flies to the star.
+- **Navigator.**
+  - The star detail gets "View system", "Show on map", and "Set as travel destination" or "Clear destination". A
+    destination badge comes from Core's `StarDetail`.
+  - The Travel tab shows the destination with its distance until trip planning (P4).
+  - `feature/system-tab` was merged (owner decision): the System tab and "View system".
+  - A click on the map opens the Galaxy tab on that star.
+  - A click in the sky selects the star; its detail opens only when the navigator is already open.
+- **Map.**
+  - Selection ring; a destination ring with a dashed route from the current system.
+  - Kerbol drawn at home (no sector holds it).
+  - Region labels on the whole-galaxy view (arm names, the core).
+  - Constellation figures from home's sky as 3D lines with names, behind a HUD toggle, off by default.
+  - Labels have an outline.
+  - Distances read in km and AU at system scale.
+- **The system on the map (owner decision).**
+  - Below about 0.1 ly the map looks for the star at the focus:
+    - home within 0.3 ly;
+    - otherwise the nearest resolved star.
+  - When the view comes within 80 times the system's size, its orbits, bodies (current time) and star fade in, with
+    names once an orbit spans 24 px.
+  - The view is drawn from three sources:
+    - home: KSP's stock orbits;
+    - the system you are in: the pool bodies' KSP orbits;
+    - any other star: generated on the worker (`SystemGenerator`, `KspMapper`), with KSP's periods.
+  - A click on a generated body opens its detail; a double-click flies to it, framing its moons.
+  - The narrowest view is now 1e-8 ly (about 95 000 km).
+  - The star's own sector sprite is hidden there (its float position is a fraction of an AU off at that scale). The
+    system draws the star at its batch origin.
+- **Core (`Core/Map/`).** `MapSystemGeometry` (Keplerian positions and orbit lines in galactic axes, from a
+  `MaterializeSpec` or plain elements), `MapConstellationLines`, `MapRegionLabels` and `MapLabel`.
+- **Orbit convention, checked against KSP (`/gmap/system-check`).**
+  - The map's system frame is the orbital-elements frame of KSP's `Orbit.OrbitFrame`: z north, x the reference
+    direction. That is also the sky cube's frame.
+  - KSP returns orbit positions through `Planetarium.Zup.WorldToLocal`, which turns with `Planetarium.Rotation`
+    (130° in this save).
+  - With that undone, all 34 bodies agree with KSP: 18 pool bodies of the current system and 16 stock bodies; angle
+    0.0°, length ratio 1.0.
+  - A first run differed by up to 44° for fast moons: the mapper's period counts the moon's mass, KSP's does not.
+    Generated systems now use KSP's period, 2π√(a³/μ_parent).
+- **In game (`tools/ingame/p5step6.py`).** All pass:
+  - a pick in the sky (the navigator stays closed);
+  - a pick on the map at a star the picker finds (its detail opens);
+  - a destination set, then a save, the main menu and a reload: it is still set;
+  - the refusals for your own system;
+  - system views of home (16 bodies), the current system (18) and a generated one (2);
+  - constellations built from home's sky.
+- **Not checked:** Escape and Alt+G by hand (the bridge cannot press keys).
+- **For the taste pass:** constellations seen from far off home are a dense starburst of lines; arm labels and
+  constellation names may need thinning.
+
 ### Step 7: rings
 - Core: `RingLook` from `RingData`, the codec, validator rules (inner edge above the atmosphere, outer edge below
   every moon's periapsis minus its SOI), and a `KspMapper.Version` bump. `GoldenCheck --validate` must report 0
@@ -716,7 +772,7 @@ I chose defaults so work can start. Each is a constant or a setting.
 - **Bundles:** built locally and committed (default), or built in CI with Unity licence secrets.
 - **Scatter colliders:** none (default).
 - **Lava glow:** no stock-shader stopgap. It waits for our overlay shader in step 9 (default).
-- **`feature/system-tab`:** merge it for "View system", or build a minimal list in step 6.
+- **`feature/system-tab`:** merged in step 6 (owner decision 2026-12-02).
 - **Mac testing:** when the Mac is ready. Until then the macOS bundle ships untested.
 
 ## Not in P5

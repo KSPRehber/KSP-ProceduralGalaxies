@@ -47,7 +47,7 @@ namespace ProceduralGalaxies.GalaxyMap
 
         private readonly GalaxyParameters parameters;
         private readonly List<UnityEngine.Object> owned = new List<UnityEngine.Object>();
-        private readonly Material starMat, pointMat, spriteMat, dustMat, imageMat, lineMat;
+        private readonly Material starMat, pointMat, spriteMat, dustMat, imageMat, lineMat, bodyMat, systemStarMat;
         private readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
         private Texture2D imageTex;
         private Mesh imageQuad;
@@ -57,6 +57,11 @@ namespace ProceduralGalaxies.GalaxyMap
         private readonly Dictionary<long, Batch> clouds = new Dictionary<long, Batch>();
         private GalaxyPosition holeCentre;
         private double holeRadius;
+        private Mesh route;
+        private GalaxyPosition routeOrigin;
+        /// <summary>The destination's colour (ui-design: dashed status-info ring and line).</summary>
+        internal static readonly Color RouteColor = new Color(0.38f, 0.62f, 1f, 1f);
+        private const int RouteDashes = 96;
         private readonly Dictionary<MapLayer, List<Batch>> layers = new Dictionary<MapLayer, List<Batch>>();
         private readonly Dictionary<MapLayer, List<Batch>> incoming = new Dictionary<MapLayer, List<Batch>>();
         private readonly Queue<object> uploads = new Queue<object>();
@@ -82,6 +87,8 @@ namespace ProceduralGalaxies.GalaxyMap
             dustMat.SetFloat("_PGAbsorb", 1);
             imageMat = NewMaterial("ProceduralGalaxies/MapImage");
             lineMat = NewMaterial("ProceduralGalaxies/MapLines");
+            bodyMat = PointMaterial(6);
+            systemStarMat = PointMaterial(11);
             foreach (MapLayer l in new[] { MapLayer.DeepSky })
             {
                 layers[l] = new List<Batch>();
@@ -92,6 +99,76 @@ namespace ProceduralGalaxies.GalaxyMap
         public static bool ShadersReady() =>
             ShaderLibrary.IsSupported("ProceduralGalaxies/MapStars") && ShaderLibrary.IsSupported("ProceduralGalaxies/MapSprites") &&
             ShaderLibrary.IsSupported("ProceduralGalaxies/MapImage") && ShaderLibrary.IsSupported("ProceduralGalaxies/MapLines");
+
+        /// <summary>Fixed-size points (system bodies, a system's star): point mode at full alpha.</summary>
+        private Material PointMaterial(float px)
+        {
+            Material m = NewMaterial("ProceduralGalaxies/MapStars");
+            m.SetFloat("_PGPointMode", 1);
+            m.SetFloat("_PGPointGain", 1);
+            m.SetFloat("_PGMinPx", px);
+            m.SetFloat("_PGMaxPx", px);
+            return m;
+        }
+
+        // ------------------------------------------------------------------ home star, constellations, system view
+
+        private Mesh homeStar, constellations;
+        private GalaxyPosition homeStarAt;
+        private SectorCoord constellationOrigin;
+        /// <summary>Constellation figures (owner toggle in the HUD).</summary>
+        public bool ShowConstellations { get; set; }
+        public bool HasConstellations => constellations != null;
+        /// <summary>The system drawn at real scale when zoomed in on a star, or null.</summary>
+        public MapSystemView System { get; set; }
+        private static readonly Color ConstellationColor = new Color(0.22f, 0.32f, 0.55f, 1f);
+
+        /// <summary>
+        /// Kerbol on the map: home is not a generated star, so no sector mesh holds it. A sun-like star (M_V 4.83) at the
+        /// home position, drawn like the others.
+        /// </summary>
+        public void SetHomeStar(GalaxyPosition at, Color srgb)
+        {
+            if (homeStar != null) return;
+            homeStarAt = new GalaxyPosition(at.Sector, 0, 0, 0);
+            var (x, y, z) = homeStarAt.DeltaTo(at, parameters);
+            var p = new Vector3((float)x, (float)y, (float)z);
+            homeStar = new Mesh { name = "PG map home star" };
+            homeStar.vertices = new[] { p, p, p, p };
+            homeStar.SetUVs(0, new List<Vector4>
+            {
+                new Vector4(-1, -1, 4.83f, 0), new Vector4(1, -1, 4.83f, 0), new Vector4(1, 1, 4.83f, 0), new Vector4(-1, 1, 4.83f, 0),
+            });
+            var lin = new Color(Mathf.GammaToLinearSpace(srgb.r), Mathf.GammaToLinearSpace(srgb.g), Mathf.GammaToLinearSpace(srgb.b), 1);
+            homeStar.colors32 = new Color32[] { lin, lin, lin, lin };
+            homeStar.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+            homeStar.bounds = Huge;
+            homeStar.UploadMeshData(true);
+        }
+
+        public void SetConstellations(MapConstellationLines lines)
+        {
+            Destroy(constellations);
+            constellations = null;
+            if (lines == null || lines.SegmentCount == 0) return;
+            int n = lines.Positions.Length / 3;
+            var v = new Vector3[n];
+            var c = new Color32[n];
+            var idx = new int[n];
+            for (int i = 0; i < n; i++)
+            {
+                v[i] = new Vector3(lines.Positions[3 * i], lines.Positions[3 * i + 1], lines.Positions[3 * i + 2]);
+                c[i] = new Color32(255, 255, 255, 255);
+                idx[i] = i;
+            }
+            constellations = new Mesh { name = "PG map constellations", indexFormat = IndexFormat.UInt32 };
+            constellations.vertices = v;
+            constellations.colors32 = c;
+            constellations.SetIndices(idx, MeshTopology.Lines, 0, false);
+            constellations.bounds = Huge;
+            constellations.UploadMeshData(true);
+            constellationOrigin = lines.Origin;
+        }
 
         private Material NewMaterial(string shader)
         {
@@ -192,6 +269,36 @@ namespace ProceduralGalaxies.GalaxyMap
             return done;
         }
 
+        /// <summary>A dashed line from <paramref name="from"/> to <paramref name="to"/> (null clears it).</summary>
+        public void SetRoute(GalaxyPosition? from, GalaxyPosition? to)
+        {
+            Destroy(route);
+            route = null;
+            if (from == null || to == null) return;
+            routeOrigin = new GalaxyPosition(from.Value.Sector, 0, 0, 0);
+            var (ax, ay, az) = routeOrigin.DeltaTo(from.Value, parameters);
+            var (bx, by, bz) = routeOrigin.DeltaTo(to.Value, parameters);
+            var v = new Vector3[RouteDashes * 2];
+            var c = new Color32[RouteDashes * 2];
+            var idx = new int[RouteDashes * 2];
+            for (int i = 0; i < RouteDashes; i++)
+            {
+                // Each dash covers the first 60 % of its step.
+                double t0 = (double)i / RouteDashes, t1 = (i + 0.6) / RouteDashes;
+                v[2 * i] = new Vector3((float)(ax + (bx - ax) * t0), (float)(ay + (by - ay) * t0), (float)(az + (bz - az) * t0));
+                v[2 * i + 1] = new Vector3((float)(ax + (bx - ax) * t1), (float)(ay + (by - ay) * t1), (float)(az + (bz - az) * t1));
+                c[2 * i] = c[2 * i + 1] = new Color32(255, 255, 255, 255);
+                idx[2 * i] = 2 * i;
+                idx[2 * i + 1] = 2 * i + 1;
+            }
+            route = new Mesh { name = "PG map route" };
+            route.vertices = v;
+            route.colors32 = c;
+            route.SetIndices(idx, MeshTopology.Lines, 0, false);
+            route.bounds = Huge;
+            route.UploadMeshData(true);
+        }
+
         public HashSet<long> HeldSectors() => new HashSet<long>(stars.Keys);
         public HashSet<long> HeldClouds() => new HashSet<long>(clouds.Keys);
         public int CloudBlocks => clouds.Count;
@@ -265,6 +372,15 @@ namespace ProceduralGalaxies.GalaxyMap
                     cb.DrawMesh(imageQuad, Offset(cam, galacticOrigin, SliceHeights[i]), imageMat, 0, 0, block);
                 }
             float limit = StarLimit(cam.DistanceLy, exposure);
+            // The star whose system is drawn: its sector-mesh sprite is hidden (its float position can be a fraction of an
+            // AU off at system scale), and the system view draws it at the batch origin instead.
+            Vector4 hide = Vector4.zero;
+            float systemFade = System != null ? System.FadeFor(cam.ViewWidthLy) : 0;
+            if (systemFade > 0.001f)
+            {
+                var (hx, hy, hz) = cam.Eye.DeltaTo(System.StarPosition, parameters);
+                hide = new Vector4((float)hx, (float)hy, (float)hz, 0.01f);
+            }
             // The hole: where the real stars are, the stand-ins give way to them over the outer 15 % of the radius.
             Vector4 hole = Vector4.zero;
             if (holeRadius > 0 && f.Stars > 0.001f)
@@ -308,7 +424,30 @@ namespace ProceduralGalaxies.GalaxyMap
                 block.SetFloat("_PGLimit", limit);
                 block.SetVector("_PGHole", hole);
                 block.SetFloat("_PGHoleMode", 2);
+                block.SetVector("_PGHide", hide);
                 foreach (Batch b in stars.Values) cb.DrawMesh(b.Mesh, Offset(cam, Corner(b.Origin), 0), starMat, 0, 0, block);
+            }
+            if (homeStar != null && !(System != null && System.IsHome && systemFade > 0.001f))
+            {
+                block.Clear();
+                block.SetFloat("_PGFade", 1);
+                block.SetFloat("_PGLimit", limit);
+                cb.DrawMesh(homeStar, Offset(cam, homeStarAt, 0), starMat, 0, 0, block);
+            }
+            if (constellations != null && ShowConstellations)
+            {
+                block.Clear();
+                block.SetFloat("_PGFade", 0.9f);
+                block.SetColor("_Color", ConstellationColor);
+                cb.DrawMesh(constellations, Offset(cam, Corner(constellationOrigin), 0), lineMat, 0, 0, block);
+            }
+            if (systemFade > 0.001f) System.Record(cb, cam, systemFade, lineMat, bodyMat, systemStarMat, block);
+            if (route != null)
+            {
+                block.Clear();
+                block.SetFloat("_PGFade", 0.8f);
+                block.SetColor("_Color", RouteColor);
+                cb.DrawMesh(route, Offset(cam, routeOrigin, 0), lineMat, 0, 0, block);
             }
         }
 
@@ -331,6 +470,13 @@ namespace ProceduralGalaxies.GalaxyMap
             foreach (List<Batch> l in incoming.Values) { foreach (Batch b in l) Destroy(b.Mesh); l.Clear(); }
             Destroy(globulars.Mesh);
             globulars = default;
+            Destroy(route);
+            route = null;
+            Destroy(homeStar);
+            Destroy(constellations);
+            homeStar = constellations = null;
+            System?.Dispose();
+            System = null;
             foreach (UnityEngine.Object o in owned) Destroy(o);
             owned.Clear();
             uploads.Clear();

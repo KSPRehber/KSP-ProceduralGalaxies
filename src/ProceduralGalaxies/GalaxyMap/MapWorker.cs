@@ -5,6 +5,9 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using ProceduralGalaxies.Core.DeepSky;
+using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Sky;
+using ProceduralGalaxies.Core.Systems;
 using ProceduralGalaxies.Core.Generation;
 using ProceduralGalaxies.Core.Map;
 using ProceduralGalaxies.Core.MapData;
@@ -52,6 +55,23 @@ namespace ProceduralGalaxies.GalaxyMap
         public int[] SubmeshCounts;
         /// <summary>Stand-in level (<see cref="MapWorker.Levels"/>).</summary>
         public int Level;
+    }
+
+    /// <summary>A generated star's system for the map's system view.</summary>
+    internal sealed class SystemMessage
+    {
+        public Vbid StarId;
+        public MapSystemGeometry Geometry;
+        public MaterializeSpec Spec;
+        public double StarTemperatureK;
+        public string Failure;
+    }
+
+    /// <summary>Constellation figures, seen from home, as 3D lines.</summary>
+    internal sealed class ConstellationMessage
+    {
+        public MapConstellationLines Lines;
+        public string Failure;
     }
 
     /// <summary>The end of a request: what to keep, the sectors to pick from, and which layers were rebuilt.</summary>
@@ -155,6 +175,97 @@ namespace ProceduralGalaxies.GalaxyMap
             wake.Set();
         }
 
+        private readonly ConcurrentQueue<Action> jobs = new ConcurrentQueue<Action>();
+
+        /// <summary>Builds a generated star's system (generator, KSP mapping, map geometry) between map requests.</summary>
+        public void RequestSystem(Vbid star)
+        {
+            jobs.Enqueue(() =>
+            {
+                var m = new SystemMessage { StarId = star };
+                try
+                {
+                    StarRecord rec = generator.GenerateStar(star.Sector, star.StarIndex);
+                    StarSystemData sys = new SystemGenerator(parameters).Generate(rec);
+                    MaterializeSpec spec = new KspMapper(ScaleProfile.Stock, PoolLimits.Default).Map(sys);
+                    m.Spec = spec;
+                    m.Geometry = GeometryFor(spec, star);
+                    KspBodySpec primary = spec.Bodies.Count > 0 ? spec.Bodies[0] : null;
+                    m.StarTemperatureK = primary?.Star != null ? primary.Star.TemperatureK : 5800;
+                }
+                catch (Exception e)
+                {
+                    m.Failure = e.Message;
+                    Log.Error("Galaxy map: system of " + star + " failed: " + e);
+                }
+                Results.Enqueue(m);
+            });
+            wake.Set();
+        }
+
+        /// <summary>
+        /// A generated system's map geometry with KSP's periods. KSP's Orbit.period is 2π√(a³/μ) with the parent's μ alone,
+        /// while the mapper's period counts the body's mass too; over days a fast moon drifts tens of degrees (step 6
+        /// system check). With KSP's period the preview matches what the game shows once the system is materialized.
+        /// </summary>
+        internal static MapSystemGeometry GeometryFor(MaterializeSpec spec, Vbid star)
+        {
+            IReadOnlyList<KspBodySpec> bodies = spec.Bodies;
+            var inputs = new List<MapSystemInput>();
+            var index = new Dictionary<Vbid, int>();
+            var mu = new Dictionary<Vbid, double>();
+            KspBodySpec primary = bodies.Count > 0 ? bodies[0] : null;
+            if (primary != null) mu[primary.Id] = primary.GravParameter;
+            for (int k = 1; k < bodies.Count; k++)
+            {
+                KspBodySpec b = bodies[k];
+                mu[b.Id] = b.GravParameter;
+                if (b.Orbit == null || b.Parent == null) continue;
+                int parent;
+                if (primary != null && b.Parent.Equals(primary.Id)) parent = -1;
+                else if (!index.TryGetValue(b.Parent, out parent)) continue;
+                MapSystemInput input = MapSystemInput.FromSpec(b, parent);
+                if (mu.TryGetValue(b.Parent, out double gm) && gm > 0 && b.Orbit.SemiMajorAxisM > 0)
+                    input.PeriodS = 2 * Math.PI * Math.Sqrt(Math.Pow(b.Orbit.SemiMajorAxisM, 3) / gm);
+                index[b.Id] = inputs.Count;
+                inputs.Add(input);
+            }
+            return MapSystemGeometry.Build(inputs, star, primary?.DisplayName ?? star.ToString(), primary?.RadiusM ?? 0, SkyFrame.ForSystem(star));
+        }
+
+        /// <summary>Builds the constellation figures from home's sky (as the sky does), once.</summary>
+        public void RequestConstellations()
+        {
+            jobs.Enqueue(() =>
+            {
+                var m = new ConstellationMessage();
+                try
+                {
+                    var sw = Stopwatch.StartNew();
+                    GalaxyPosition home = HomeSystem.Position(parameters);
+                    int h = (int)Math.Ceiling(Rendering.SkySettings.ResolveRadiusLy / parameters.SectorSizeLy);
+                    var sectors = new List<SectorCoord>();
+                    for (long x = -h; x <= h; x++)
+                        for (long y = -h; y <= h; y++)
+                            for (long z = -h; z <= h; z++)
+                                sectors.Add(new SectorCoord(home.Sector.X + x, home.Sector.Y + y, home.Sector.Z + z));
+                    var query = new VisibleStarQuery(generator, new VisibleStarQueryOptions { MaxCacheBytes = 0 });
+                    VisibleStarList list = query.Run(new VisibleStarRequest(home, sectors, SpriteMapping.Default.LimitingMagnitude,
+                        Rendering.SkySettings.MaxStars), CancellationToken.None);
+                    ConstellationMap map = ConstellationMap.Build(list, seed);
+                    m.Lines = MapConstellationLines.Build(map, generator, home.Sector);
+                    Log.Info("Galaxy map: " + m.Lines.Labels.Count + " constellations, " + m.Lines.SegmentCount + " lines, in " + sw.ElapsedMilliseconds + " ms");
+                }
+                catch (Exception e)
+                {
+                    m.Failure = e.Message;
+                    Log.Error("Galaxy map: constellations failed: " + e);
+                }
+                Results.Enqueue(m);
+            });
+            wake.Set();
+        }
+
         private bool Stale(MapRequest r) => stopping || r.Id != latest;
 
         private void Run()
@@ -176,6 +287,7 @@ namespace ProceduralGalaxies.GalaxyMap
             while (!stopping)
             {
                 wake.WaitOne(500);
+                while (!stopping && jobs.TryDequeue(out Action job)) job();
                 MapRequest r;
                 lock (gate) { r = pending; pending = null; }
                 if (r == null || stopping) continue;

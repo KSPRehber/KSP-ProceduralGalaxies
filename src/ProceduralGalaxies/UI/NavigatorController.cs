@@ -489,6 +489,13 @@ namespace ProceduralGalaxies.UI
 
         public void Toggle() => SetOpen(!open);
 
+        /// <summary>Opens the navigator on the Galaxy tab with this star or body's detail (navigation service).</summary>
+        internal void ShowStar(Core.Model.Vbid id)
+        {
+            SetOpen(true);
+            ShowPanel<GalaxyPanel>()?.Reveal(id);
+        }
+
         public void SetOpen(bool value)
         {
             if (open == value) return;

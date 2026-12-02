@@ -396,6 +396,18 @@ namespace ProceduralGalaxies.UI
             revealOnSwap = false;
         }
 
+        /// <summary>Shows a star or body from elsewhere (the map, the sky): its sector in the list and its detail.</summary>
+        internal void Reveal(Vbid id)
+        {
+            if (id == null) return;
+            var now = GalaxyContext.Get();
+            if (ctx == null || !ReferenceEquals(now, ctx)) { pendingReveal = id; return; } // applied once the context is in
+            Focus(id.Sector);
+            Select(id);
+        }
+
+        private Vbid pendingReveal;
+
         private void CloseDetail()
         {
             selected = null;
@@ -651,6 +663,13 @@ namespace ProceduralGalaxies.UI
                 focus = ctx.HomeSector;
                 focusSet = true;
                 RequestList();
+                if (pendingReveal != null)
+                {
+                    Vbid id = pendingReveal;
+                    pendingReveal = null;
+                    Focus(id.Sector);
+                    Select(id);
+                }
             }
             MarkDirty();
             return true;

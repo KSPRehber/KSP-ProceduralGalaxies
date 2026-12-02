@@ -18,8 +18,52 @@ namespace ProceduralGalaxies.GalaxyMap
         private readonly GalaxyMapMode mode;
         private readonly GameObject root;
         private readonly Canvas canvas;
-        private readonly Lbl scale, status, hover, selectedLabel, currentLabel;
-        private readonly El selectedRing, currentRing, hoverBox;
+        private readonly Lbl scale, status, hover, selectedLabel, currentLabel, destinationLabel;
+        private readonly El selectedRing, currentRing, destinationRing, hoverBox;
+        private Vbid describedDestination;
+        private Btn constellationsButton;
+        private readonly El labelRoot;
+        private readonly System.Collections.Generic.List<Lbl> labels = new System.Collections.Generic.List<Lbl>();
+        private const int MaxLabels = 48;
+
+        private void SyncToggles()
+        {
+            if (constellationsButton == null) return;
+            constellationsButton.Label.Text = mode.ShowConstellations ? "Constellations on" : "Constellations off";
+        }
+
+        /// <summary>Labels at projected positions (system bodies, constellations, regions); the rest of the pool hides.</summary>
+        private void PlaceLabels(MapCameraSnapshot cam, System.Collections.Generic.List<(string text, GalaxyPosition at, Color color)> list, float k)
+        {
+            int used = 0;
+            foreach (var (text, at, color) in list)
+            {
+                if (used >= MaxLabels) break;
+                if (!cam.Project(at, out double x, out double y, out _) || x < 0 || y < 0 || x > cam.ScreenWidthPx || y > cam.ScreenHeightPx) continue;
+                if (used == labels.Count)
+                {
+                    Lbl l = UIF.Label(labelRoot, "", Theme.FontXs);
+                    l.E.IgnoreLayout();
+                    l.E.Rt.anchorMin = l.E.Rt.anchorMax = Vector2.zero;
+                    l.E.Rt.pivot = new Vector2(0, 0.5f);
+                    l.E.Rt.sizeDelta = new Vector2(260, 18);
+                    // A dark outline keeps names readable over the bright core and the arms.
+                    var tmp = l.E.Go.GetComponent<TMPro.TextMeshProUGUI>();
+                    if (tmp != null)
+                    {
+                        tmp.outlineWidth = 0.25f;
+                        tmp.outlineColor = new Color32(0, 0, 0, 220);
+                    }
+                    labels.Add(l);
+                }
+                Lbl lbl = labels[used++];
+                if (lbl.Text != text) lbl.Text = text;
+                lbl.Color(color);
+                lbl.E.Rt.anchoredPosition = new Vector2((float)(x / k) + 6, (float)(y / k));
+                if (!lbl.E.Go.activeSelf) lbl.E.Go.SetActive(true);
+            }
+            for (int i = used; i < labels.Count; i++) if (labels[i].E.Go.activeSelf) labels[i].E.Go.SetActive(false);
+        }
         private Vbid describedSelection;
         private Vbid describedHover;
 
@@ -44,6 +88,8 @@ namespace ProceduralGalaxies.GalaxyMap
             // Markers first, so the panel draws over them.
             currentRing = Marker(top, "Current", Theme.Primary);
             currentLabel = MarkerLabel(currentRing, Theme.Primary);
+            destinationRing = Marker(top, "Destination", GalaxyMapScene.RouteColor);
+            destinationLabel = MarkerLabel(destinationRing, GalaxyMapScene.RouteColor);
             selectedRing = Marker(top, "Selected", Theme.Foreground);
             selectedLabel = MarkerLabel(selectedRing, Theme.Foreground);
 
@@ -62,6 +108,14 @@ namespace ProceduralGalaxies.GalaxyMap
             UIF.Button(row, "Current", mode.FlyCurrent).E.W(74);
             UIF.Button(row, "Home", mode.FlyHome).E.W(62);
             UIF.Button(row, "Close", () => mode.Close(true), BtnStyle.Primary).E.W(64);
+            El row2 = UIF.Box(panel, "Toggles").Row(6).Fit(true, true);
+            constellationsButton = UIF.Button(row2, "Constellations off", () => { mode.ShowConstellations = !mode.ShowConstellations; SyncToggles(); },
+                BtnStyle.Ghost);
+            constellationsButton.E.W(140);
+            SyncToggles();
+            labelRoot = UIF.Node(top, "Labels").IgnoreLayout().Raycast(false);
+            labelRoot.Rt.anchorMin = labelRoot.Rt.anchorMax = labelRoot.Rt.pivot = Vector2.zero;
+            labelRoot.Rt.SetAsFirstSibling();
             scale = UIF.Label(panel, "", Theme.FontSm);
             status = UIF.Muted(panel, "");
         }
@@ -99,6 +153,7 @@ namespace ProceduralGalaxies.GalaxyMap
         {
             GalaxyMapCamera v = mode.View;
             scale.Text = Fmt(v.ViewWidthLy) + " across";
+            SyncToggles();
             FrameMessage f = mode.LastFrame;
             string s = mode.WorkerBusy ? "Loading" : "";
             if (mode.Scene.StarCount > 0) s += (s.Length > 0 ? " · " : "") + mode.Scene.StarCount.ToString("N0") + " stars";
@@ -118,6 +173,11 @@ namespace ProceduralGalaxies.GalaxyMap
             else describedHover = null;
             hoverBox.Go.SetActive(h.Found);
 
+            if (!Equals(Navigation.Destination, describedDestination))
+            {
+                describedDestination = Navigation.Destination;
+                destinationLabel.Text = describedDestination != null ? mode.Describe(describedDestination).Name + " (destination)" : "";
+            }
             if (!Equals(mode.Selected, describedSelection))
             {
                 describedSelection = mode.Selected;
@@ -126,9 +186,10 @@ namespace ProceduralGalaxies.GalaxyMap
         }
 
         /// <summary>Moves the markers and the hover label to their screen positions (after the camera moved).</summary>
-        public void Place(MapCameraSnapshot cam)
+        public void Place(MapCameraSnapshot cam, System.Collections.Generic.List<(string text, GalaxyPosition at, Color color)> labelList)
         {
             float k = canvas.scaleFactor > 0 ? canvas.scaleFactor : 1;
+            PlaceLabels(cam, labelList, k);
             if (hoverBox.Go.activeSelf)
             {
                 Vector2 m = Input.mousePosition;
@@ -143,6 +204,10 @@ namespace ProceduralGalaxies.GalaxyMap
                 Vbid id = sc?.CurrentSystem;
                 currentLabel.Text = id == null || Core.Sky.HomeSystem.IsHome(id) ? "Kerbol (current)" : mode.Describe(id).Name + " (current)";
             }
+
+            GalaxyPosition? destination = null;
+            if (Navigation.Destination != null) destination = mode.Describe(Navigation.Destination).Position;
+            PlaceRing(cam, destinationRing, destination, k);
 
             GalaxyPosition? selected = null;
             if (mode.Selected != null) selected = mode.Describe(mode.Selected).Position;
@@ -159,9 +224,12 @@ namespace ProceduralGalaxies.GalaxyMap
             ring.Rt.anchoredPosition = new Vector2((float)(px / k), (float)(py / k));
         }
 
-        /// <summary>Distances: "0.42 ly", "18.3 ly", "1 240 ly", "26 900 ly".</summary>
+        /// <summary>Distances: "84,000 km", "2.6 AU", "0.42 ly", "18.3 ly", "1,240 ly", "26,900 ly".</summary>
         internal static string Fmt(double ly)
         {
+            const double AuPerLy = 63241.077, KmPerLy = 9.4607304725808e12;
+            if (ly * AuPerLy < 0.01) return (Math.Round(ly * KmPerLy / 1000) * 1000).ToString("N0") + " km";
+            if (ly < 0.05) return (ly * AuPerLy).ToString(ly * AuPerLy < 10 ? "0.00" : "N0") + " AU";
             if (ly < 1) return ly.ToString("0.00") + " ly";
             if (ly < 100) return ly.ToString("0.0") + " ly";
             if (ly < 10000) return Math.Round(ly).ToString("N0") + " ly";

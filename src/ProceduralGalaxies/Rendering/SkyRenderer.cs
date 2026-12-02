@@ -65,8 +65,8 @@ namespace ProceduralGalaxies.Rendering
 
         internal static SkyRenderer Instance { get; private set; }
 
-        /// <summary>The star last clicked in the sky (null: none). The navigation service takes this over in step 6.</summary>
-        internal static Vbid Selected { get; private set; }
+        /// <summary>The selection (navigation service); a click in the sky sets it.</summary>
+        internal static Vbid Selected => Navigation.Selected;
 
         private readonly View home = new View("home"), foreign = new View("foreign");
         private static readonly FieldInfo CubeRenderers = typeof(GalaxyCubeControl).GetField("cubeRenderers", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -454,22 +454,46 @@ namespace ProceduralGalaxies.Rendering
             if (v == null || v.Data?.Picker == null || Time.unscaledTime < nextPick && !Input.GetMouseButtonDown(0)) return;
             nextPick = Time.unscaledTime + 0.1f;
             hoverText = null;
+            if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()) return;
+            SkyStarPick pick = PickAt(v, Input.mousePosition, out StarRecord star, out double distanceLy);
+            if (pick.Id == null) return;
+            hoverText = star.CatalogName + "  " + star.SpectralClass + "  mag " + v.Data.Stars.MagnitudeOf(pick.Star).ToString("F1") + "  " +
+                        distanceLy.ToString("F1") + " ly";
+            hoverAt = Input.mousePosition;
+            if (Input.GetMouseButtonDown(0)) Select(pick.Id, star);
+        }
+
+        private static SkyStarPick PickAt(View v, Vector2 screen, out StarRecord star, out double distanceLy)
+        {
+            star = default;
+            distanceLy = 0;
             Camera cam = ScaledCamera.Instance != null ? ScaledCamera.Instance.galaxyCamera : null;
-            if (cam == null || v.Root == null || (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())) return;
-            Vector3 dir = Quaternion.Inverse(v.Root.transform.rotation) * cam.ScreenPointToRay(Input.mousePosition).direction;
+            if (cam == null || v?.Root == null || v.Data?.Picker == null) return SkyStarPick.None;
+            Vector3 dir = Quaternion.Inverse(v.Root.transform.rotation) * cam.ScreenPointToRay(screen).direction;
             SkyStarPick pick = SkyStarSelection.Pick(v.Data.Stars, v.Data.Picker, new Double3(dir.x, dir.y, dir.z),
                 cam.fieldOfView * Math.PI / 180, cam.pixelHeight);
-            if (pick.Id == null) return;
-            StarRecord star = v.Data.Generator.GenerateStar(pick.Id.Sector, pick.Id.StarIndex);
+            if (pick.Id == null) return pick;
+            star = v.Data.Generator.GenerateStar(pick.Id.Sector, pick.Id.StarIndex);
             var (dx, dy, dz) = v.Data.Origin.DeltaTo(GalaxyPosition.Of(star), v.Data.Generator.Parameters);
-            hoverText = star.CatalogName + "  " + star.SpectralClass + "  mag " + v.Data.Stars.MagnitudeOf(pick.Star).ToString("F1") + "  " +
-                        Math.Sqrt(dx * dx + dy * dy + dz * dz).ToString("F1") + " ly";
-            hoverAt = Input.mousePosition;
-            if (Input.GetMouseButtonDown(0))
-            {
-                Selected = pick.Id;
-                Log.Info("Sky: selected " + star.CatalogName + " (" + pick.Id + ")");
-            }
+            distanceLy = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            return pick;
+        }
+
+        /// <summary>A click in the sky selects the star; the navigator shows it only when it is already open.</summary>
+        private static void Select(Vbid id, StarRecord star)
+        {
+            Navigation.Select(id, "sky", UI.NavigatorController.AnythingOpen);
+            Log.Info("Sky: selected " + star.CatalogName + " (" + id + ")");
+        }
+
+        /// <summary>Dev: a click at a screen point, as the mouse would. Returns the picked star or null.</summary>
+        internal static Vbid ClickAt(Vector2 screen)
+        {
+            View v = Instance?.shown;
+            SkyStarPick pick = PickAt(v, screen, out StarRecord star, out _);
+            if (pick.Id == null) return null;
+            Select(pick.Id, star);
+            return pick.Id;
         }
 
         private void OnGUI()

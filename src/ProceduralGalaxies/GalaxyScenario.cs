@@ -54,6 +54,8 @@ namespace ProceduralGalaxies
         public ParkedVesselStore Parked { get; } = new ParkedVesselStore();
         /// <summary>Set by a swap; blocks revert in the flight that follows it, cleared by the next rollout.</summary>
         public bool RevertBlocked { get; set; }
+        /// <summary>The travel destination (a star), set through <see cref="Navigation"/>; null when none (P5 step 6).</summary>
+        public Vbid Destination { get; set; }
         /// <summary>Swap transaction journal (<c>SWAP</c> node), or null when no swap is in progress.</summary>
         public ConfigNode SwapJournal { get; set; }
         /// <summary>
@@ -194,6 +196,10 @@ namespace ProceduralGalaxies
             bool blocked = false;
             node.TryGetValue("revertBlocked", ref blocked);
             RevertBlocked = blocked;
+            string destination = node.GetValue("destination");
+            Destination = destination != null && Vbid.TryParse(destination, out Vbid dest) ? dest : null;
+            if (destination != null && Destination == null) Log.Error("Unreadable travel destination '" + destination + "'; cleared.");
+            Navigation.DestinationLoaded();
 
             Log.Info("Pool state loaded: poolVersion " + SavePoolVersion + ", system " + (CurrentSystem?.ToString() ?? "<none>") +
                      ", " + slotMap.Count + " slots mapped, " + Parked.Count + " vessels parked" +
@@ -267,6 +273,7 @@ namespace ProceduralGalaxies
             Parked.Save(node);
             if (SwapJournal != null) node.AddNode(SwapJournal.CreateCopy());
             if (RevertBlocked) node.AddValue("revertBlocked", true);
+            if (Destination != null) node.AddValue("destination", Destination.ToString());
         }
 
         private static int ReadInt(ConfigNode node, string key, int fallback)

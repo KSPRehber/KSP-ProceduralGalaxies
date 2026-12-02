@@ -1027,6 +1027,17 @@ namespace ProceduralGalaxies.Pool
             node = s.NodeColor;
             line = s.OrbitColor;
             if (spec == null || spec.Orbit == null) return;
+            node = BodyColor(spec);
+            line = (node * 0.5f).A(1f);
+        }
+
+        /// <summary>
+        /// A generated body's map colour (orbit lines, map markers): the hue of its surface palette's mid colour, or one from
+        /// its id for bodies without a surface, saturation 0.35–0.75 at full brightness. Shared by stock map view and the
+        /// galaxy map so a body has one colour everywhere.
+        /// </summary>
+        internal static Color BodyColor(KspBodySpec spec)
+        {
             SurfaceSpec surface = spec.Appearance != null ? spec.Appearance.Surface : null;
             float h, sat, v;
             if (surface != null)
@@ -1043,8 +1054,7 @@ namespace ProceduralGalaxies.Pool
                 h = (hash % 360u) / 360f;
                 sat = 0.5f;
             }
-            node = Color.HSVToRGB(h, sat, 1f);
-            line = (node * 0.5f).A(1f);
+            return Color.HSVToRGB(h, sat, 1f);
         }
 
         private static void RefreshMap(PoolSlot slot, SlotState s, bool visible, KspBodySpec spec)

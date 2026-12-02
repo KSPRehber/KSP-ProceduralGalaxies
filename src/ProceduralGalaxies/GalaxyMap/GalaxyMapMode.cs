@@ -68,7 +68,9 @@ namespace ProceduralGalaxies.GalaxyMap
         private const double ZoomEaseRate = 16;
 
         internal MapStarPick Hovered { get; private set; } = MapStarPick.None;
-        internal Vbid Selected { get; private set; }
+        /// <summary>The navigation service's selection: the map draws a ring on it.</summary>
+        internal Vbid Selected => Navigation.Selected;
+        private Vbid routeFrom, routeTo;
         internal double Exposure { get; set; }
 
         // ------------------------------------------------------------------ lifecycle
@@ -166,6 +168,10 @@ namespace ProceduralGalaxies.GalaxyMap
 
             HideStockMapIcons(true);
             hud = new GalaxyMapHud(this);
+            scene.SetHomeStar(HomeSystem.Position(p), StarColorOf(5772));
+            regionLabels = MapRegionLabels.Build(new RegionMap(sc.Seed, p), p);
+            scene.ShowConstellations = showConstellations;
+            if (showConstellations) worker.RequestConstellations();
             open = true;
             requestedWidth = -1;
             nextRequest = 0;
@@ -194,6 +200,11 @@ namespace ProceduralGalaxies.GalaxyMap
             hud = null;
             resolved = new List<SectorPhotometry>();
             lastFrame = null;
+            routeFrom = routeTo = null;
+            systemTarget = null;
+            systemTargetIsHome = false;
+            pendingSystem = null;
+            constellationLabels = null;
             workerBusy = false;
             Hovered = MapStarPick.None;
             // The worker keeps its photometry cache only while the map is open (step 5: memory freed on close). The galaxy
@@ -268,7 +279,12 @@ namespace ProceduralGalaxies.GalaxyMap
             view.Update(Time.unscaledDeltaTime);
 
             if (!scene.ImageReady && worker.Image != null) scene.SetImage(worker.Image);
-            while (worker.Results.TryDequeue(out object m)) scene.Accept(m);
+            while (worker.Results.TryDequeue(out object m))
+            {
+                if (m is SystemMessage sm) OnSystem(sm);
+                else if (m is ConstellationMessage cm) OnConstellations(cm);
+                else scene.Accept(m);
+            }
             foreach (FrameMessage f in scene.Upload())
             {
                 if (f.Request != requestId) continue;
@@ -278,6 +294,8 @@ namespace ProceduralGalaxies.GalaxyMap
                 Log.Info("Galaxy map: frame " + f.Request + " in " + f.Ms.ToString("F0") + " ms: " + f.Timings);
             }
             MaybeRequest();
+            UpdateRoute();
+            UpdateSystemView();
             HoverPick();
             hud.Tick();
         }
@@ -299,8 +317,9 @@ namespace ProceduralGalaxies.GalaxyMap
             cam.fieldOfView = (float)(s.VerticalFovRad * 180 / Math.PI);
             cam.nearClipPlane = (float)s.NearLy;
             cam.farClipPlane = (float)s.FarLy;
+            scene.System?.Advance(Planetarium.GetUniversalTime());
             scene.Record(commands, s, GalaxyMapScene.Fades.For(view.ViewWidthLy), Exposure);
-            hud.Place(s);
+            hud.Place(s, Labels());
         }
 
         private bool HotkeyPressed() =>
@@ -398,15 +417,26 @@ namespace ProceduralGalaxies.GalaxyMap
         internal void ClickAt(Vector2 at, bool doubleClick)
         {
             MapCameraSnapshot s = view.Snapshot();
+            int body = PickBody(s, at);
+            if (body >= 0)
+            {
+                MapSystemView sys = scene.System;
+                Vbid id = sys.Geometry.Bodies[body].Id;
+                // Generated bodies open their detail; stock bodies (home) have no VBID and are only flown to.
+                if (id != null) Navigation.Select(id, "map", true);
+                if (doubleClick) { pendingZoom = 0; view.FlyTo(sys.BodyPosition(body), sys.FrameWidthLy(body)); }
+                Log.Info("Galaxy map: picked body " + sys.Geometry.Bodies[body].DisplayName + (doubleClick ? " (fly to)" : ""));
+                return;
+            }
             MapStarPick pick = Pick(s, at);
             if (pick.Found)
             {
-                Selected = pick.Id;
+                Navigation.Select(pick.Id, "map", true);
                 if (doubleClick) { pendingZoom = 0; view.FlyTo(pick.Sector.Position(pick.Index), Math.Min(view.ViewWidthLy, 30)); }
                 Log.Info("Galaxy map: selected " + pick.Id + (doubleClick ? " (fly to)" : ""));
                 return;
             }
-            if (!doubleClick) { Selected = null; return; }
+            if (!doubleClick) { Navigation.Select(null, "map", false); return; }
             if (s.IntersectHorizontalPlane(at.x, at.y, view.Focus, out GalaxyPosition hit))
             {
                 pendingZoom = 0;
@@ -437,6 +467,240 @@ namespace ProceduralGalaxies.GalaxyMap
         internal List<SectorPhotometry> Resolved => resolved;
 
         internal void ZoomStep(double notches) => view.ZoomAbout(Screen.width / 2f, Screen.height / 2f, notches);
+
+        /// <summary>Flies to a star (or a body's star) from wherever the view is: "Show on map".</summary>
+        internal void FlyToStar(Vbid id)
+        {
+            if (!open || id == null) return;
+            pendingZoom = 0;
+            GalaxyPosition p = GalaxyPosition.Of(worker.Generator.GenerateStar(id.Sector, id.StarIndex));
+            view.FlyTo(p, Math.Min(view.ViewWidthLy, 30));
+        }
+
+        /// <summary>The dashed route from the current system to the destination, rebuilt when either changes.</summary>
+        private void UpdateRoute()
+        {
+            Vbid to = Navigation.Destination;
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            Vbid from = sc?.CurrentSystem ?? (sc != null ? HomeSystem.Id(sc.Seed) : null);
+            if (Equals(to, routeTo) && Equals(from, routeFrom)) return;
+            routeTo = to;
+            routeFrom = from;
+            if (to == null || from == null) { scene.SetRoute(null, null); return; }
+            GalaxyPosition a = CurrentSystemPosition() ?? HomeSystem.Position(view.Parameters);
+            GalaxyPosition b = GalaxyPosition.Of(worker.Generator.GenerateStar(to.Sector, to.StarIndex));
+            scene.SetRoute(a, b);
+        }
+
+        // ------------------------------------------------------------------ the system view, constellations, labels
+
+        private Vbid systemTarget, pendingSystem;
+        private bool systemTargetIsHome;
+        private float nextSystemCheck;
+        private IReadOnlyList<MapLabel> regionLabels, constellationLabels;
+        private static bool showConstellations;
+        private const double SystemSearchLy = 0.3;
+
+        internal bool ShowConstellations
+        {
+            get => showConstellations;
+            set
+            {
+                showConstellations = value;
+                if (scene == null) return;
+                scene.ShowConstellations = value;
+                if (value && !scene.HasConstellations) worker.RequestConstellations();
+            }
+        }
+
+        private static Color StarColorOf(double temperatureK)
+        {
+            SrgbColor c = StarColor.FromTemperature(temperatureK);
+            return new Color(c.R, c.G, c.B, 1);
+        }
+
+        /// <summary>
+        /// At 4 Hz while the view is narrow: the star the focus is on (home, or the nearest resolved star within 0.3 ly)
+        /// gets its system drawn. A generated system is built on the worker; home's comes from KSP's own bodies.
+        /// </summary>
+        private void UpdateSystemView()
+        {
+            if (view.ViewWidthLy > MapSystemView.FadeStartLy * 3)
+            {
+                if (scene.System != null) { scene.System.Dispose(); scene.System = null; }
+                systemTarget = null;
+                systemTargetIsHome = false;
+                pendingSystem = null;
+                return;
+            }
+            if (view.ViewWidthLy > MapSystemView.FadeStartLy * 1.5 || Time.unscaledTime < nextSystemCheck) return;
+            nextSystemCheck = Time.unscaledTime + 0.25f;
+
+            GalaxyPosition home = HomeSystem.Position(view.Parameters);
+            if (view.Focus.DistanceLy(home, view.Parameters) < SystemSearchLy)
+            {
+                if (!systemTargetIsHome) ShowHomeSystem(home);
+                return;
+            }
+            Vbid nearest = NearestStar(view.Focus, SystemSearchLy);
+            if (nearest == null || nearest.Equals(systemTarget) || nearest.Equals(pendingSystem)) return;
+            // The system you are in: KSP's own orbits of the pool bodies, so the map matches the game exactly.
+            if (nearest.Equals(GalaxyScenario.Instance?.CurrentSystem) && ShowCurrentSystem(nearest)) return;
+            pendingSystem = nearest;
+            worker.RequestSystem(nearest);
+        }
+
+        private Vbid NearestStar(GalaxyPosition at, double withinLy)
+        {
+            Vbid best = null;
+            double bestD = withinLy;
+            foreach (SectorPhotometry s in resolved)
+            {
+                var (cx, cy, cz) = at.DeltaTo(new GalaxyPosition(s.Sector, 0, 0, 0), view.Parameters);
+                double size = view.Parameters.SectorSizeLy;
+                double nx = cx > 0 ? cx : cx + size < 0 ? -(cx + size) : 0, ny = cy > 0 ? cy : cy + size < 0 ? -(cy + size) : 0,
+                       nz = cz > 0 ? cz : cz + size < 0 ? -(cz + size) : 0;
+                if (nx * nx + ny * ny + nz * nz > bestD * bestD) continue;
+                for (int i = 0; i < s.Count; i++)
+                {
+                    double d = at.DistanceLy(s.Position(i), view.Parameters);
+                    if (d < bestD) { bestD = d; best = s.IdOf(i); }
+                }
+            }
+            return best;
+        }
+
+        private void OnSystem(SystemMessage m)
+        {
+            if (!m.StarId.Equals(pendingSystem)) return;
+            pendingSystem = null;
+            if (m.Geometry == null) return;
+            var colors = new Color[m.Geometry.Bodies.Count];
+            for (int i = 0; i < colors.Length; i++)
+            {
+                MapSystemBody b = m.Geometry.Bodies[i];
+                colors[i] = b.IsStar && b.Spec?.Star != null ? StarColorOf(b.Spec.Star.TemperatureK)
+                          : b.Spec != null ? Pool.BodyReskinner.BodyColor(b.Spec) : Color.grey;
+            }
+            GalaxyPosition at = GalaxyPosition.Of(worker.Generator.GenerateStar(m.StarId.Sector, m.StarId.StarIndex));
+            scene.System?.Dispose();
+            scene.System = new MapSystemView(m.Geometry, m.StarId, false, at, StarColorOf(m.StarTemperatureK), colors, view.Parameters);
+            systemTarget = m.StarId;
+            systemTargetIsHome = false;
+            Log.Info("Galaxy map: system view of " + m.StarId + " (" + m.Geometry.Bodies.Count + " bodies)");
+        }
+
+        /// <summary>Home's system from KSP's own bodies: Kerbol's children that are not pool bodies.</summary>
+        private void ShowHomeSystem(GalaxyPosition home)
+        {
+            CelestialBody sun = Planetarium.fetch != null ? Planetarium.fetch.Sun : null;
+            if (sun == null) return;
+            MapSystemGeometry geo = KspSystem(sun, SkyFrame.Home, b => Pool.PoolRegistry.Find(b) == null, null, out Color[] colors);
+            scene.System?.Dispose();
+            scene.System = new MapSystemView(geo, null, true, home, StarColorOf(5772), colors, view.Parameters);
+            systemTarget = null;
+            systemTargetIsHome = true;
+            pendingSystem = null;
+            Log.Info("Galaxy map: system view of home (" + geo.Bodies.Count + " bodies)");
+        }
+
+        /// <summary>The materialized system from the pool bodies' KSP orbits, with their VBIDs. False when its star is not found.</summary>
+        private bool ShowCurrentSystem(Vbid star)
+        {
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            CelestialBody root = null;
+            foreach (Pool.PoolSlot slot in Pool.PoolRegistry.Slots)
+                if (!slot.IsParked && slot.Body != null && star.Equals(sc.SlotVbid(slot.Definition.Slot))) { root = slot.Body; break; }
+            if (root == null) return false;
+            MapSystemGeometry geo = KspSystem(root, SkyFrame.ForSystem(star), b => Pool.PoolRegistry.Find(b) is Pool.PoolSlot s && !s.IsParked,
+                b => Pool.PoolRegistry.Find(b) is Pool.PoolSlot s ? sc.SlotVbid(s.Definition.Slot) : null, out Color[] colors);
+            var at = GalaxyPosition.Of(worker.Generator.GenerateStar(star.Sector, star.StarIndex));
+            Color starColor = root.scaledBody != null && root.scaledBody.GetComponent<Renderer>() is Renderer r && r.sharedMaterial != null &&
+                              r.sharedMaterial.HasProperty("_EmissiveColor") ? r.sharedMaterial.GetColor("_EmissiveColor") : StarColorOf(5800);
+            scene.System?.Dispose();
+            scene.System = new MapSystemView(geo, star, false, at, starColor, colors, view.Parameters);
+            systemTarget = star;
+            systemTargetIsHome = false;
+            pendingSystem = null;
+            Log.Info("Galaxy map: system view of the current system " + star + " (" + geo.Bodies.Count + " bodies, KSP orbits)");
+            return true;
+        }
+
+        /// <summary>A KSP body tree as map geometry: the root's children that pass <paramref name="keep"/>, parents first.</summary>
+        private static MapSystemGeometry KspSystem(CelestialBody root, SkyRotation frame, Func<CelestialBody, bool> keep, Func<CelestialBody, Vbid> idOf,
+            out Color[] colors)
+        {
+            var inputs = new List<MapSystemInput>();
+            var cols = new List<Color>();
+            var queue = new Queue<(CelestialBody body, int parent)>();
+            foreach (CelestialBody c in root.orbitingBodies) queue.Enqueue((c, -1));
+            while (queue.Count > 0)
+            {
+                var (b, parent) = queue.Dequeue();
+                if (b == null || b.orbit == null || !keep(b)) continue;
+                Orbit o = b.orbit;
+                inputs.Add(new MapSystemInput
+                {
+                    Id = idOf?.Invoke(b), Name = b.displayName.LocalizeRemoveGender(), ParentIndex = parent, IsStar = b.isStar, RadiusM = b.Radius,
+                    SemiMajorAxisM = o.semiMajorAxis, Eccentricity = o.eccentricity, InclinationDeg = o.inclination, AscendingNodeDeg = o.LAN,
+                    ArgPeriapsisDeg = o.argumentOfPeriapsis, MeanAnomalyAtEpochRad = o.meanAnomalyAtEpoch, EpochS = o.epoch, PeriodS = o.period,
+                });
+                cols.Add(StockColor(b));
+                int index = inputs.Count - 1;
+                foreach (CelestialBody c in b.orbitingBodies) queue.Enqueue((c, index));
+            }
+            colors = cols.ToArray();
+            return MapSystemGeometry.Build(inputs, idOf?.Invoke(root), root.displayName.LocalizeRemoveGender(), root.Radius, frame);
+        }
+
+        private static Color StockColor(CelestialBody b)
+        {
+            if (PSystemManager.OrbitRendererDataCache != null && PSystemManager.OrbitRendererDataCache.TryGetValue(b, out OrbitRendererData d) && d != null)
+            {
+                Color c = d.orbitColor;
+                float m = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
+                if (m > 1e-3f) return new Color(c.r / m, c.g / m, c.b / m, 1);
+            }
+            return Color.grey;
+        }
+
+        private void OnConstellations(ConstellationMessage m)
+        {
+            if (m.Lines == null) return;
+            scene.SetConstellations(m.Lines);
+            constellationLabels = m.Lines.Labels;
+        }
+
+        /// <summary>Labels to draw this frame: system bodies, constellation names, region names, each in its zoom range.</summary>
+        internal List<(string text, GalaxyPosition at, Color color)> Labels()
+        {
+            var list = new List<(string, GalaxyPosition, Color)>();
+            double w = view.ViewWidthLy;
+            MapSystemView sys = scene.System;
+            if (sys != null && sys.FadeFor(w) > 0.3f)
+                foreach (var l in sys.Labels(w / Math.Max(1, Screen.width), 24)) list.Add(l);
+            if (showConstellations && constellationLabels != null && w > 30 && w < 8000)
+                foreach (MapLabel l in constellationLabels) list.Add((l.Text, l.Position, new Color(0.45f, 0.58f, 0.85f, 1)));
+            if (regionLabels != null && w > 25000)
+                foreach (MapLabel l in regionLabels) list.Add((l.Text, l.Position, new Color(0.85f, 0.85f, 0.9f, 0.9f)));
+            return list;
+        }
+
+        /// <summary>The system body under the cursor (index into the system view), or −1.</summary>
+        private int PickBody(MapCameraSnapshot s, Vector2 at)
+        {
+            MapSystemView sys = scene.System;
+            if (sys == null || sys.FadeFor(view.ViewWidthLy) < 0.5f) return -1;
+            int best = -1;
+            double bestD = 10;
+            for (int i = 0; i < sys.Geometry.Bodies.Count; i++)
+            {
+                if (!s.Project(sys.BodyPosition(i), out double x, out double y, out _)) continue;
+                double d = Math.Sqrt((x - at.x) * (x - at.x) + (y - at.y) * (y - at.y));
+                if (d < bestD) { bestD = d; best = i; }
+            }
+            return best;
+        }
 
         internal void FlyHome()
         {
@@ -511,6 +775,11 @@ namespace ProceduralGalaxies.GalaxyMap
             d["locks"] = string.Join(",", new List<string>(InputLockManager.lockStack.Keys));
             d["hovered"] = m.Hovered.Found ? m.Hovered.Id.ToString() : null;
             d["selected"] = m.Selected?.ToString();
+            d["destination"] = Navigation.Destination?.ToString();
+            d["systemView"] = m.scene.System == null ? null : (m.scene.System.IsHome ? "home" : m.scene.System.StarId?.ToString());
+            d["systemBodies"] = m.scene.System?.Geometry.Bodies.Count;
+            d["constellations"] = m.scene.HasConstellations;
+            d["route"] = m.routeTo != null;
             d["leftMapView"] = m.leftMapView;
             return d;
         }

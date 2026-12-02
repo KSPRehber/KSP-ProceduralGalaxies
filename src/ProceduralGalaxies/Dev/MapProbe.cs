@@ -14,9 +14,13 @@ namespace ProceduralGalaxies.Dev
     /// <list type="bullet">
     /// <item>GET /gmap: state, tiers, timings, locks.</item>
     /// <item>POST /gmap {action: open | close | toggle}.</item>
-    /// <item>POST /gmap/view {width, headingDeg, pitchDeg, star (VBID), sector "x,y,z", home, current, fly}: move the camera.</item>
+    /// <item>POST /gmap/view {width, headingDeg, pitchDeg, star (VBID), sector "x,y,z", home, current, fly, constellations}: move the
+    /// camera (and switch the constellation figures).</item>
     /// <item>POST /gmap/click {x, y, double}: a click at a screen point, as the mouse would.</item>
     /// <item>POST /gmap/pick-check {count}: the screen picker against brute force at random points and at stars.</item>
+    /// <item>GET /nav; POST /nav {select, open, destination, clear, showOnMap}: the navigation service.</item>
+    /// <item>POST /sky-click {x, y}: a click in the sky at a screen point.</item>
+    /// <item>GET /gmap/system-check: the map's orbit geometry against KSP's own body positions (current system and home).</item>
     /// </list>
     /// </summary>
     internal static class MapProbe
@@ -30,6 +34,10 @@ namespace ProceduralGalaxies.Dev
                 case "POST /gmap/view": return View(body);
                 case "POST /gmap/click": return Click(body);
                 case "POST /gmap/pick-check": return PickCheck(body);
+                case "GET /nav": return NavState();
+                case "POST /nav": return Nav(body);
+                case "POST /sky-click": return SkyClick(body);
+                case "GET /gmap/system-check": return SystemCheck();
                 default: return null;
             }
         }
@@ -69,6 +77,7 @@ namespace ProceduralGalaxies.Dev
             }
             else if (Str(body, "home") == "true") target = Core.Sky.HomeSystem.Position(v.Parameters);
             else if (Str(body, "current") == "true") target = m.CurrentSystemPosition();
+            if (Str(body, "constellations") != null) m.ShowConstellations = Str(body, "constellations") == "true";
             if (Str(body, "headingDeg") != null) v.HeadingRad = Num(body, "headingDeg", 0) * Math.PI / 180;
             if (Str(body, "pitchDeg") != null) v.PitchRad = Num(body, "pitchDeg", 90) * Math.PI / 180;
             if (Str(body, "fly") == "true") v.FlyTo(target ?? v.Focus, width);
@@ -103,6 +112,7 @@ namespace ProceduralGalaxies.Dev
             int matches = 0, found = 0;
             double fastMs = 0, bruteMs = 0;
             var mismatches = new List<string>();
+            Dictionary<string, object> sample = null;
             var onScreen = new List<(double x, double y)>();
             foreach (SectorPhotometry p in sectors)
                 for (int i = 0; i < p.Count && onScreen.Count < 5000; i++)
@@ -128,15 +138,132 @@ namespace ProceduralGalaxies.Dev
                 bool same = a.Found == b.Found && (!a.Found || a.Id.Equals(b.Id));
                 if (same) matches++;
                 else if (mismatches.Count < 5) mismatches.Add(x.ToString("F0") + "," + y.ToString("F0") + ": " + a.Id + " vs " + b.Id);
-                if (b.Found) found++;
+                if (b.Found) { found++; if (sample == null) sample = new Dictionary<string, object> { { "x", x }, { "y", y }, { "id", b.Id.ToString() } }; }
             }
             int stars = 0;
             foreach (SectorPhotometry p in sectors) stars += p.Count;
             return new Dictionary<string, object>
             {
                 { "ok", true }, { "count", count }, { "matches", matches }, { "found", found }, { "stars", stars }, { "sectors", sectors.Count },
-                { "meanPickMs", fastMs / count }, { "meanBruteMs", bruteMs / count }, { "mismatches", mismatches },
+                { "meanPickMs", fastMs / count }, { "meanBruteMs", bruteMs / count }, { "mismatches", mismatches }, { "sample", sample },
             };
+        }
+
+        private static Dictionary<string, object> NavState() => new Dictionary<string, object>
+        {
+            { "ok", true }, { "selected", Navigation.Selected?.ToString() }, { "selectedFrom", Navigation.SelectedFrom },
+            { "destination", Navigation.Destination?.ToString() }, { "destinationRevision", Navigation.DestinationRevision },
+            { "navigatorOpen", UI.NavigatorController.AnythingOpen },
+        };
+
+        private static object Nav(IDictionary<string, object> body)
+        {
+            string why = null;
+            if (Str(body, "select") != null)
+            {
+                if (!Vbid.TryParse(Str(body, "select"), out Vbid id) || id == null) return Refuse("Bad VBID.");
+                Navigation.Select(id, "dev", Str(body, "open") == "true");
+            }
+            if (Str(body, "destination") != null)
+            {
+                if (!Vbid.TryParse(Str(body, "destination"), out Vbid id) || id == null) return Refuse("Bad VBID.");
+                why = Navigation.SetDestination(id);
+            }
+            if (Str(body, "clear") == "true") Navigation.ClearDestination();
+            if (Str(body, "showOnMap") != null)
+            {
+                if (!Vbid.TryParse(Str(body, "showOnMap"), out Vbid id) || id == null) return Refuse("Bad VBID.");
+                why = Navigation.ShowOnMap(id);
+            }
+            var d = NavState();
+            if (why != null) { d["ok"] = false; d["reason"] = why; }
+            return d;
+        }
+
+        /// <summary>
+        /// The map's system geometry against KSP: for each body of the materialized system (pool bodies) and of home (stock
+        /// bodies), the angle between the map's position relative to the parent (galactic, back into the system frame) and
+        /// KSP's, both as Zup.WorldToLocal of the world offset and as Orbit.getRelativePositionAtUT; and the length ratio.
+        /// </summary>
+        private static object SystemCheck()
+        {
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (sc == null || !sc.IsInitialized) return Refuse("No galaxy.");
+            double ut = Planetarium.GetUniversalTime();
+            var rows = new List<object>();
+            var p = new Core.Generation.GalaxyParameters(densityPerMille: sc.DensityPerMille);
+
+            // The materialized system, from the same generator and mapper the swap uses.
+            Vbid sys = sc.CurrentSystem;
+            if (sys != null && !Core.Sky.HomeSystem.IsHome(sys))
+            {
+                var gen = new Core.Generation.SectorGenerator(sc.Seed, p);
+                var spec = new Core.Ksp.KspMapper(Core.Ksp.ScaleProfile.Stock, Core.Ksp.PoolLimits.Default)
+                    .Map(new Core.Systems.SystemGenerator(p).Generate(gen.GenerateStar(sys.Sector, sys.StarIndex)));
+                Core.Sky.SkyRotation frame = Core.Sky.SkyFrame.ForSystem(sys);
+                MapSystemGeometry geo = MapWorker.GeometryFor(spec, sys);
+                foreach (Pool.PoolSlot slot in Pool.PoolRegistry.Slots)
+                {
+                    if (slot.IsParked || slot.Body == null || slot.Body.orbit == null) continue;
+                    Vbid id = sc.SlotVbid(slot.Definition.Slot);
+                    int i = -1;
+                    for (int k = 0; k < geo.Bodies.Count; k++) if (id != null && id.Equals(geo.Bodies[k].Id)) { i = k; break; }
+                    if (i < 0) continue;
+                    rows.Add(Compare(slot.Body, geo, i, frame, ut));
+                }
+            }
+            // Home, from KSP's stock bodies.
+            CelestialBody sun = Planetarium.fetch.Sun;
+            var inputs = new List<MapSystemInput>();
+            var bodies = new List<CelestialBody>();
+            var queue = new Queue<(CelestialBody b, int parent)>();
+            foreach (CelestialBody c in sun.orbitingBodies) queue.Enqueue((c, -1));
+            while (queue.Count > 0)
+            {
+                var (b, parent) = queue.Dequeue();
+                if (b == null || b.orbit == null || Pool.PoolRegistry.Find(b) != null) continue;
+                Orbit o = b.orbit;
+                inputs.Add(new MapSystemInput
+                {
+                    Name = b.bodyName, ParentIndex = parent, IsStar = b.isStar, RadiusM = b.Radius, SemiMajorAxisM = o.semiMajorAxis,
+                    Eccentricity = o.eccentricity, InclinationDeg = o.inclination, AscendingNodeDeg = o.LAN, ArgPeriapsisDeg = o.argumentOfPeriapsis,
+                    MeanAnomalyAtEpochRad = o.meanAnomalyAtEpoch, EpochS = o.epoch, PeriodS = o.period,
+                });
+                bodies.Add(b);
+                int index = inputs.Count - 1;
+                foreach (CelestialBody c in b.orbitingBodies) queue.Enqueue((c, index));
+            }
+            MapSystemGeometry home = MapSystemGeometry.Build(inputs, null, "Kerbol", sun.Radius, Core.Sky.SkyFrame.Home);
+            for (int i = 0; i < bodies.Count; i++) rows.Add(Compare(bodies[i], home, i, Core.Sky.SkyFrame.Home, ut));
+            return new Dictionary<string, object> { { "ok", true }, { "ut", ut }, { "bodies", rows } };
+        }
+
+        private static Dictionary<string, object> Compare(CelestialBody b, MapSystemGeometry geo, int i, Core.Sky.SkyRotation frame, double ut)
+        {
+            var (gx, gy, gz) = geo.RelativePositionLy(i, ut);
+            Core.Orbits.Double3 s = Core.Sky.SkyFrame.GalacticToSystem(new Core.Orbits.Double3(gx, gy, gz), frame);
+            const double Ly = 9.4607304725808e15;
+            var mine = new Vector3d(s.X * Ly, s.Y * Ly, s.Z * Ly);
+            // KSP: getRelativePositionAtUT = Zup.WorldToLocal(the orbital-elements-frame vector), and world = that.xzy. The map's
+            // system frame is the orbital-elements frame (the sky cube's too), so undo Zup on KSP's side.
+            Vector3d rel = b.orbit.getRelativePositionAtUT(ut);
+            Vector3d elements = Planetarium.Zup.LocalToWorld(rel);
+            Vector3d world = b.position - b.referenceBody.position;
+            Vector3d fromWorld = Planetarium.Zup.LocalToWorld(world.xzy);
+            return new Dictionary<string, object>
+            {
+                { "body", b.bodyName }, { "lengthRatio", mine.magnitude / Math.Max(1, elements.magnitude) },
+                { "angleDeg", Vector3d.Angle(mine, elements) }, { "angleFromWorldDeg", Vector3d.Angle(mine, fromWorld) },
+                { "zupTurnDeg", Vector3d.Angle(rel, elements) },
+            };
+        }
+
+        private static object SkyClick(IDictionary<string, object> body)
+        {
+            Vbid id = Rendering.SkyRenderer.ClickAt(new Vector2((float)Num(body, "x", Screen.width / 2.0), (float)Num(body, "y", Screen.height / 2.0)));
+            var d = NavState();
+            d["picked"] = id?.ToString();
+            return d;
         }
 
         private static string Str(IDictionary<string, object> body, string key) =>

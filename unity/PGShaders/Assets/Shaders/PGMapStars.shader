@@ -19,6 +19,7 @@ Shader "ProceduralGalaxies/MapStars"
         _PGPointGain ("Point gain", Float) = 0.25
         _PGHole ("Real-star sphere: centre (camera-relative), radius", Vector) = (0, 0, 0, 0)
         _PGHoleMode ("Hole: 0 none, 1 hide inside, 2 hide outside", Float) = 0
+        _PGHide ("Hide stars within (camera-relative centre, radius): the star whose system is drawn", Vector) = (0, 0, 0, 0)
         _PGSatMags ("Magnitudes from the fade to full size", Float) = 6.5
         _PGMinPx ("Smallest sprite (px)", Float) = 1
         _PGMaxPx ("Largest sprite (px)", Float) = 4
@@ -42,7 +43,7 @@ Shader "ProceduralGalaxies/MapStars"
             #include "UnityCG.cginc"
 
             float _PGLimit, _PGFadeMags, _PGRange, _PGSatMags, _PGMinPx, _PGMaxPx, _PGFade, _PGPointMode, _PGPointGain, _PGHoleMode;
-            float4 _PGHole;
+            float4 _PGHole, _PGHide;
 
             struct appdata
             {
@@ -83,6 +84,7 @@ Shader "ProceduralGalaxies/MapStars"
                     float edge = smoothstep(_PGHole.w * 0.85, _PGHole.w, length(world - _PGHole.xyz));
                     alpha *= _PGHoleMode < 1.5 ? edge : 1.0 - edge;
                 }
+                if (_PGHide.w > 0 && length(world - _PGHide.xyz) < _PGHide.w) alpha = 0;
                 float size = lerp(_PGMinPx, _PGMaxPx, t) + 1.0;
                 float4 clip = mul(UNITY_MATRIX_VP, float4(world, 1));
                 clip.xy += v.uv.xy * (size * 0.5) * (2.0 / _ScreenParams.xy) * clip.w;
