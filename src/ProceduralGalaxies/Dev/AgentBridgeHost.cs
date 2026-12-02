@@ -328,6 +328,16 @@ namespace ProceduralGalaxies.Dev
             PlanetariumCamera cam = PlanetariumCamera.fetch;
             d["mapTarget"] = cam != null && b.MapObject != null && cam.targets.Contains(b.MapObject);
             d["orbitDraw"] = b.orbitDriver != null && b.orbitDriver.Renderer != null ? b.orbitDriver.Renderer.drawMode.ToString() : null;
+            OrbitRendererBase orr = b.orbitDriver != null ? b.orbitDriver.Renderer : null;
+            if (orr != null)
+                d["orbitLine"] = new Dictionary<string, object>
+                {
+                    { "updateMode", b.orbitDriver.updateMode.ToString() }, { "line", orr.OrbitLine != null }, { "active", orr.OrbitLine != null && orr.OrbitLine.active },
+                    { "orbitColor", orr.orbitColor.ToString() }, { "nodeColor", orr.nodeColor.ToString() }, { "enabled", orr.enabled },
+                    { "opacity", HarmonyLib.Traverse.Create(orr).Field("lineOpacity").GetValue<float>() },
+                    { "ratio", HarmonyLib.Traverse.Create(orr).Field("CamVsSmaRatio").GetValue<float>() },
+                    { "ratioRange", orr.lowerCamVsSmaRatio + "-" + orr.upperCamVsSmaRatio },
+                };
             d["pqsEnabled"] = b.pqsController != null ? (object)b.pqsController.enabled : null;
             if (b.pqsController != null)
                 d["pqs"] = new Dictionary<string, object>

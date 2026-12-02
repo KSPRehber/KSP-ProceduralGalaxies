@@ -119,24 +119,31 @@ namespace ProceduralGalaxies.Pool
                 s.TemplateBiomeMap = b.BiomeMap;
             }
 
-            OrbitRendererBase r = b.orbitDriver != null ? b.orbitDriver.Renderer : null;
-            if (r == null && b.orbitDriver != null) r = b.orbitDriver.GetComponent<OrbitRendererBase>();
-            s.Renderer = r;
-            if (r != null)
+            // Orbit line baseline. There is no orbit renderer yet at startup: MapView.CreateOrbitRenderers adds a fresh one in
+            // every map scene, and its Start reads colour and zoom range from PSystemManager.OrbitRendererDataCache, which
+            // stock SpawnBody filled from the prefab's renderer. Take the baseline from that entry. (Before P5 step 4 it was
+            // read from the missing renderer, so every re-skin wrote a black, zero-range entry and pool orbits never drew.)
+            OrbitRendererData cached;
+            if (PSystemManager.OrbitRendererDataCache != null && PSystemManager.OrbitRendererDataCache.TryGetValue(b, out cached) &&
+                cached != null && cached.upperCamVsSmaRatio > cached.lowerCamVsSmaRatio)
             {
-                s.DrawMode = r.drawMode;
-                s.DrawIcons = r.drawIcons;
-                s.OrbitColor = r.orbitColor;
-                s.NodeColor = r.nodeColor;
-                s.LowerRatio = r.lowerCamVsSmaRatio;
-                s.UpperRatio = r.upperCamVsSmaRatio;
+                s.OrbitColor = cached.orbitColor;
+                s.NodeColor = OrbitRendererDataNodeColor != null ? (Color)OrbitRendererDataNodeColor.GetValue(cached) : cached.orbitColor;
+                s.LowerRatio = cached.lowerCamVsSmaRatio;
+                s.UpperRatio = cached.upperCamVsSmaRatio;
             }
             else
             {
-                // M1-VERIFY: OrbitDriver.Renderer is assigned by stock at spawn (it is null in the prefab). M1: it was still null
-                // at startup for both slots ("no orbit renderer at baseline") but present in later scenes.
-                Log.Warn("Pool: " + Name(slot) + " has no orbit renderer at baseline; map orbit refresh will be skipped.");
+                // OrbitRendererBase field defaults.
+                s.NodeColor = Color.grey;
+                s.OrbitColor = (Color.grey * 0.5f).A(1f);
+                s.LowerRatio = 0.03f;
+                s.UpperRatio = 25f;
+                Log.Warn("Pool: " + Name(slot) + " has no usable orbit renderer cache entry; orbit line uses stock defaults.");
             }
+            OrbitRendererBase r = RendererOf(b);
+            s.DrawMode = r != null ? r.drawMode : OrbitRendererBase.DrawMode.REDRAW_AND_RECALCULATE;
+            s.DrawIcons = r != null ? r.drawIcons : OrbitRendererBase.DrawIcons.ALL;
 
             Log.Info("Pool: baseline " + Name(slot) + " R=" + F(s.TemplateRadius) + " pqsR=" + F(s.PqsRadius) +
                      " terrainMod=" + (s.Terrain != null) +
@@ -278,7 +285,7 @@ namespace ProceduralGalaxies.Pool
             phase.Mark("names");
 
             // 13. Map caches ----------------------------------------------------------------------------------
-            RefreshMap(slot, s, true);
+            RefreshMap(slot, s, true, spec);
             RecomputeMapLimits();
             phase.Mark("map caches");
 
@@ -823,7 +830,7 @@ namespace ProceduralGalaxies.Pool
             }
 
             if (b.orbitDriver != null) Planetarium.Orbits.Remove(b.orbitDriver);
-            OrbitRendererBase r = s.Renderer;
+            OrbitRendererBase r = RendererOf(b);
             if (r != null)
             {
                 r.drawMode = OrbitRendererBase.DrawMode.OFF;
@@ -863,10 +870,11 @@ namespace ProceduralGalaxies.Pool
             if (b.orbitDriver != null && Planetarium.Orbits.Remove(b.orbitDriver)) back.Append("Planetarium.Orbits ");
             foreach (CelestialBody other in FlightGlobals.Bodies)
                 if (other.orbitingBodies != null && other.orbitingBodies.Remove(b)) back.Append("orbitingBodies(" + other.bodyName + ") ");
-            if (s.Renderer != null && s.Renderer.drawMode != OrbitRendererBase.DrawMode.OFF)
+            OrbitRendererBase live = RendererOf(b);
+            if (live != null && live.drawMode != OrbitRendererBase.DrawMode.OFF)
             {
-                s.Renderer.drawMode = OrbitRendererBase.DrawMode.OFF;
-                s.Renderer.drawIcons = OrbitRendererBase.DrawIcons.NONE;
+                live.drawMode = OrbitRendererBase.DrawMode.OFF;
+                live.drawIcons = OrbitRendererBase.DrawIcons.NONE;
                 back.Append("renderer ");
             }
             if (b.sphereOfInfluence != 0 || b.hillSphere != 0) { b.sphereOfInfluence = b.hillSphere = 0; back.Append("SOI "); }
@@ -996,14 +1004,59 @@ namespace ProceduralGalaxies.Pool
         // Map caches
         // ------------------------------------------------------------------------------------------------
 
-        private static void RefreshMap(PoolSlot slot, SlotState s, bool visible)
+        /// <summary>
+        /// The body's orbit renderer in the current scene, or null. MapView adds a new one in every map scene, so it is
+        /// looked up each time rather than kept.
+        /// </summary>
+        private static OrbitRendererBase RendererOf(CelestialBody b)
+        {
+            OrbitDriver d = b.orbitDriver;
+            if (d == null) return null;
+            if (d.Renderer != null) return d.Renderer;
+            return d.GetComponent<OrbitRendererBase>();
+        }
+
+        /// <summary>
+        /// Orbit line colours for a skin. A body with a surface takes the hue of its palette's mid colour; others (giants,
+        /// companion stars) a hue from their id. Saturation is kept between 0.35 and 0.75 at full brightness, so the
+        /// mostly grey rock palettes still give lines that tell bodies apart. The line is half the node colour, as stock
+        /// <c>OrbitRendererBase.SetColor</c> does. Stars without an orbit spec keep the template's colours.
+        /// </summary>
+        private static void OrbitColors(SlotState s, KspBodySpec spec, out Color node, out Color line)
+        {
+            node = s.NodeColor;
+            line = s.OrbitColor;
+            if (spec == null || spec.Orbit == null) return;
+            SurfaceSpec surface = spec.Appearance != null ? spec.Appearance.Surface : null;
+            float h, sat, v;
+            if (surface != null)
+            {
+                SurfaceColor c = surface.MidColor;
+                Color.RGBToHSV(new Color((float)c.R, (float)c.G, (float)c.B), out h, out sat, out v);
+                sat = Mathf.Clamp(sat * 2f, 0.35f, 0.75f);
+            }
+            else
+            {
+                // FNV-1a over the id text: stable across runs (presentation only, not generation).
+                uint hash = 2166136261;
+                foreach (char ch in spec.Id.ToString()) { hash ^= ch; hash *= 16777619; }
+                h = (hash % 360u) / 360f;
+                sat = 0.5f;
+            }
+            node = Color.HSVToRGB(h, sat, 1f);
+            line = (node * 0.5f).A(1f);
+        }
+
+        private static void RefreshMap(PoolSlot slot, SlotState s, bool visible, KspBodySpec spec)
         {
             CelestialBody b = slot.Body;
-            OrbitRendererBase r = s.Renderer;
+            Color node, line;
+            OrbitColors(s, spec, out node, out line);
+            OrbitRendererBase r = RendererOf(b);
             if (r != null)
             {
-                r.orbitColor = s.OrbitColor;
-                r.nodeColor = s.NodeColor;
+                r.orbitColor = line;
+                r.nodeColor = node;
                 r.lowerCamVsSmaRatio = s.LowerRatio;
                 r.upperCamVsSmaRatio = s.UpperRatio;
                 if (visible)
@@ -1018,11 +1071,11 @@ namespace ProceduralGalaxies.Pool
             // 07 §1.4: update the cache entry, not only the live renderer. Whether stock re-reads it is UNVERIFIED.
             var data = new OrbitRendererData(b)
             {
-                orbitColor = s.OrbitColor,
+                orbitColor = line,
                 lowerCamVsSmaRatio = s.LowerRatio,
                 upperCamVsSmaRatio = s.UpperRatio,
             };
-            if (OrbitRendererDataNodeColor != null) OrbitRendererDataNodeColor.SetValue(data, s.NodeColor);
+            if (OrbitRendererDataNodeColor != null) OrbitRendererDataNodeColor.SetValue(data, node);
             else Log.Warn("Pool: OrbitRendererData.nodeColor not found by reflection; node colour left default.");
             PSystemManager.OrbitRendererDataCache[b] = data;
 
@@ -1144,7 +1197,6 @@ namespace ProceduralGalaxies.Pool
             public bool HasPending;
             public CBAttributeMapSO TemplateBiomeMap;
             public readonly SlotTerrainMaterials.State TerrainMaterials = new SlotTerrainMaterials.State();
-            public OrbitRendererBase Renderer;
             public OrbitRendererBase.DrawMode DrawMode;
             public OrbitRendererBase.DrawIcons DrawIcons;
             public Color OrbitColor, NodeColor;

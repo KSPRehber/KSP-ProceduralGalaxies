@@ -605,7 +605,13 @@ namespace ProceduralGalaxies.Pool
             }
             if (!PSystemManager.OrbitRendererDataCache.ContainsKey(b))
             {
-                PSystemManager.OrbitRendererDataCache[b] = new OrbitRendererData(b);
+                // OrbitRendererBase field defaults; a zeroed entry draws nothing (zoom range 0-0). The re-skin sets colours.
+                PSystemManager.OrbitRendererDataCache[b] = new OrbitRendererData(b)
+                {
+                    orbitColor = (Color.grey * 0.5f).A(1f),
+                    lowerCamVsSmaRatio = 0.03f,
+                    upperCamVsSmaRatio = 25f,
+                };
                 Log.Info("Pool: " + n + " had no OrbitRendererDataCache entry; added a default one.");
             }
 
