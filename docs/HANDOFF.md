@@ -57,6 +57,7 @@ The repo is private, so git asks you to sign in. GitHub Desktop or the GitHub CL
 | Star lighting (M2) | Done locally: active star for light, flux, heat and panels; home guards; ProxyStar distance 1e13 m chosen from a sweep (`docs/m2-results.md`) | Taste values for star brightness and colour |
 | Generated systems (P3) | Done on branch `p3-plan`, draft PR #3 (`docs/p3-plan.md`, `docs/p3-results.md`): any star on a 40-slot pool with generated terrain, scaled textures, gas-giant bands, star colours, atmospheres and biomes; 100/100 systems validated in game; landed vessels survive reloads | Taste review of the looks; merge PR #3 |
 | Celestial objects | In Core on `p3-plan`: asteroids, comets, constellations, nebulae, remnants, clusters (`docs/celestial-objects.md`) | Spawning asteroids and comets as KSP vessels; drawing constellations and nebulae |
+| System tab | Merged into `p5-plan` (P5 step 6): System panel (ui-design §6.3) and "View system" on the star detail | Check its `UI-VERIFY` layout in game |
 | Not started | — | System and Travel tabs, map renderer, travel flow |
 
 Every guess about stock KSP behaviour is marked in the code. To list them:

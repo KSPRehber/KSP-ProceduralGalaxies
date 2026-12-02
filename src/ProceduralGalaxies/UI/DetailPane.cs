@@ -277,8 +277,14 @@ namespace ProceduralGalaxies.UI
 
             BuildVbidStrip(card, model.VbidText);
 
-            // Not built: "Show on map" (no galaxy map yet), "Set as travel destination" and "View system" (the
-            // Travel and System tabs are placeholders). Each is one button here once its target exists.
+            // ui-design §6.2: [View system] Secondary 28. Not built yet: "Show on map" (no galaxy map) and "Set as travel
+            // destination" (the Travel tab is a placeholder); each is one button here once its target exists.
+            if (model is StarDetail)
+            {
+                var actions = UIF.Box(card, "Actions").Row(Theme.Space2).H(28);
+                Vbid starId = model.Id;
+                UIF.Button(actions, "View system", () => owner()?.ShowPanel<SystemPanel>()?.Preview(starId), BtnStyle.Secondary, 28).E.W(110);
+            }
 
             // Fill the live cells now rather than on the next tick, so the fields are never blank.
             var c = GalaxyContext.Get();
