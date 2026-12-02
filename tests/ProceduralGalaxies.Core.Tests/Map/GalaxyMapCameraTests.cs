@@ -1,0 +1,495 @@
+using System;
+using ProceduralGalaxies.Core.Generation;
+using ProceduralGalaxies.Core.Map;
+using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Sky;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace ProceduralGalaxies.Core.Tests.Map
+{
+    public class GalaxyMapCameraTests
+    {
+        private readonly ITestOutputHelper _out;
+        private static readonly GalaxyParameters P = GalaxyParameters.Default;
+        private static readonly GalaxyPosition Home = HomeSystem.Position(P);
+        private const double Deg = Math.PI / 180;
+
+        public GalaxyMapCameraTests(ITestOutputHelper output) => _out = output;
+
+        private static void Near((double x, double y, double z) a, double x, double y, double z, double tol = 1e-12)
+        {
+            Assert.True(Math.Abs(a.x - x) <= tol && Math.Abs(a.y - y) <= tol && Math.Abs(a.z - z) <= tol,
+                $"({a.x}, {a.y}, {a.z}) != ({x}, {y}, {z})");
+        }
+
+        private static double Dot((double x, double y, double z) a, (double x, double y, double z) b) => a.x * b.x + a.y * b.y + a.z * b.z;
+
+        private static (double x, double y, double z) Cross((double x, double y, double z) a, (double x, double y, double z) b) =>
+            (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+
+        private static double Dist(GalaxyPosition a, GalaxyPosition b) => a.DistanceLy(b, P);
+
+        private static GalaxyMapCamera RandomCamera(Random rng, double minPitchDeg = -90, double maxPitchDeg = 90)
+        {
+            var focus = Home.Offset(rng.NextDouble() * 400 - 200, rng.NextDouble() * 400 - 200, rng.NextDouble() * 100 - 50, P);
+            var cam = new GalaxyMapCamera(P, focus, Math.Pow(10, rng.NextDouble() * 6 - 1.5))
+            {
+                HeadingRad = rng.NextDouble() * 2 * Math.PI,
+                PitchRad = (minPitchDeg + rng.NextDouble() * (maxPitchDeg - minPitchDeg)) * Deg,
+            };
+            if (rng.Next(3) == 0) cam.SetScreen(800 + rng.Next(3000), 600 + rng.Next(1600));
+            return cam;
+        }
+
+        [Fact]
+        public void TopDown_ShowsPlusXRight_PlusYUp_NotMirrored()
+        {
+            var cam = new GalaxyMapCamera(P, Home, 100);
+            Assert.Equal(0, cam.HeadingRad);
+            Assert.Equal(Math.PI / 2, cam.PitchRad);
+            MapCameraSnapshot s = cam.Snapshot();
+            Near(s.Forward, 0, 0, -1);
+            Near(s.Up, 0, 1, 0);
+            Near(s.Right, 1, 0, 0);
+
+            Assert.True(s.Project(Home, out double cx, out double cy, out double depth));
+            Assert.Equal(960, cx, 9);
+            Assert.Equal(540, cy, 9);
+            Assert.Equal(s.DistanceLy, depth, 9);
+            Assert.True(s.Project(Home.Offset(10, 0, 0, P), out double x, out double y, out _));
+            Assert.True(x > cx + 1 && Math.Abs(y - cy) < 1e-9);
+            Assert.True(s.Project(Home.Offset(0, 10, 0, P), out x, out y, out _));
+            Assert.True(y > cy + 1 && Math.Abs(x - cx) < 1e-9);
+
+            // The eye is straight above the focus (galactic north).
+            var (ex, ey, ez) = Home.DeltaTo(s.Eye, P);
+            Near((ex, ey, ez), 0, 0, s.DistanceLy, 1e-9);
+        }
+
+        [Fact]
+        public void Heading90_TurnsTheCameraCounterclockwise_TheMapClockwise()
+        {
+            var cam = new GalaxyMapCamera(P, Home, 100) { HeadingRad = Math.PI / 2 };
+            MapCameraSnapshot s = cam.Snapshot();
+            Near(s.Right, 0, 1, 0);
+            Near(s.Up, -1, 0, 0);
+            Near(s.Forward, 0, 0, -1);
+            s.Project(Home, out double cx, out double cy, out _);
+            s.Project(Home.Offset(0, 10, 0, P), out double x, out double y, out _);
+            Assert.True(x > cx + 1 && Math.Abs(y - cy) < 1e-9);  // +Y to the right
+            s.Project(Home.Offset(10, 0, 0, P), out x, out y, out _);
+            Assert.True(y < cy - 1 && Math.Abs(x - cx) < 1e-9);  // +X down
+        }
+
+        [Fact]
+        public void Axes_AreOrthonormal_RightIsForwardCrossUp_PitchIsTheEyeElevation()
+        {
+            var rng = new Random(11);
+            for (int k = 0; k < 200; k++)
+            {
+                GalaxyMapCamera cam = RandomCamera(rng);
+                MapCameraSnapshot s = cam.Snapshot();
+                Assert.Equal(1, Dot(s.Right, s.Right), 12);
+                Assert.Equal(1, Dot(s.Up, s.Up), 12);
+                Assert.Equal(1, Dot(s.Forward, s.Forward), 12);
+                Assert.Equal(0, Dot(s.Right, s.Up), 12);
+                Assert.Equal(0, Dot(s.Right, s.Forward), 12);
+                Assert.Equal(0, Dot(s.Up, s.Forward), 12);
+                var c = Cross(s.Forward, s.Up);
+                Near(c, s.Right.x, s.Right.y, s.Right.z, 1e-12);
+                Assert.Equal(0, s.Right.z, 15); // right is always horizontal: no roll
+                var (ex, ey, ez) = s.Focus.DeltaTo(s.Eye, P);
+                double d = Math.Sqrt(ex * ex + ey * ey + ez * ez);
+                Assert.True(Math.Abs(d - s.DistanceLy) <= 1e-9 * s.DistanceLy, $"{d} vs {s.DistanceLy}");
+                Assert.Equal(cam.PitchRad, Math.Asin(Math.Max(-1, Math.Min(1, ez / d))), 6);
+            }
+        }
+
+        [Fact]
+        public void Tilted_EyeIsBehindAndAbove_NearSideIsLow()
+        {
+            var cam = new GalaxyMapCamera(P, Home, 100) { PitchRad = 30 * Deg };
+            MapCameraSnapshot s = cam.Snapshot();
+            var (ex, ey, ez) = Home.DeltaTo(s.Eye, P);
+            Assert.True(ey < 0 && ez > 0 && Math.Abs(ex) < 1e-9);
+            Assert.Equal(Math.Tan(30 * Deg), ez / -ey, 9);
+            s.Project(Home.Offset(0, -10, 0, P), out double x, out double y, out _); // the near side
+            Assert.True(y < 540 - 1 && Math.Abs(x - 960) < 1e-9);
+        }
+
+        [Fact]
+        public void ViewWidth_SpansTheScreenAtTheFocus_AndDistanceFollowsTheFov()
+        {
+            var cam = new GalaxyMapCamera(P, Home, 300) { HeadingRad = 1, PitchRad = 0.7 };
+            cam.SetScreen(2560, 1440);
+            MapCameraSnapshot s = cam.Snapshot();
+            Assert.Equal(150 / (Math.Tan(Math.PI / 6) * 2560 / 1440), s.DistanceLy, 9);
+            Assert.Equal(cam.DistanceLy, s.DistanceLy);
+            Assert.Equal(Math.Max(1e-6, 1e-3 * s.DistanceLy), s.NearLy);
+            Assert.Equal(s.DistanceLy + 300_000, s.FarLy);
+            var (rx, ry, rz) = s.Right;
+            s.Project(Home.Offset(150 * rx, 150 * ry, 150 * rz, P), out double x, out double y, out _);
+            Assert.Equal(2560, x, 6);
+            Assert.Equal(720, y, 6);
+            var (ux, uy, uz) = s.Up;
+            double halfHeight = 150.0 * 1440 / 2560;
+            s.Project(Home.Offset(-halfHeight * ux, -halfHeight * uy, -halfHeight * uz, P), out x, out y, out _);
+            Assert.Equal(1280, x, 6);
+            Assert.Equal(0, y, 6);
+            Assert.Equal(300.0 / 2560, s.LyPerPixelAtFocus, 12);
+        }
+
+        [Fact]
+        public void Setters_WrapHeading_ClampPitchWidthFovAndScreen()
+        {
+            var cam = new GalaxyMapCamera(P, Home, 1e9);
+            Assert.Equal(GalaxyMapCamera.MaxViewWidthLy, cam.ViewWidthLy);
+            cam.ViewWidthLy = 1e-9;
+            Assert.Equal(GalaxyMapCamera.MinViewWidthLy, cam.ViewWidthLy);
+            cam.ViewWidthLy = double.NaN;
+            Assert.Equal(GalaxyMapCamera.MinViewWidthLy, cam.ViewWidthLy);
+            cam.HeadingRad = -0.25;
+            Assert.Equal(2 * Math.PI - 0.25, cam.HeadingRad, 14);
+            cam.HeadingRad = 7;
+            Assert.Equal(7 - 2 * Math.PI, cam.HeadingRad, 14);
+            cam.HeadingRad = 2 * Math.PI;
+            Assert.Equal(0, cam.HeadingRad);
+            cam.HeadingRad = double.NaN;
+            Assert.Equal(0, cam.HeadingRad);
+            cam.PitchRad = 3;
+            Assert.Equal(Math.PI / 2, cam.PitchRad);
+            cam.PitchRad = -3;
+            Assert.Equal(-Math.PI / 2, cam.PitchRad);
+            cam.SetScreen(0, -5);
+            Assert.Equal(1, cam.ScreenWidthPx);
+            Assert.Equal(1, cam.ScreenHeightPx);
+            Assert.Equal(GalaxyMapCamera.DefaultVerticalFovRad, cam.VerticalFovRad);
+            cam.VerticalFovRad = 10;
+            Assert.True(cam.VerticalFovRad < Math.PI);
+            Assert.Throws<ArgumentNullException>(() => new GalaxyMapCamera(null!, Home));
+            // The focus is renormalised into its sector.
+            cam.Focus = new GalaxyPosition(new SectorCoord(0, 0, 0), 64 * 3 + 1, -1, 5);
+            Assert.Equal(new SectorCoord(3, -1, 0), cam.Focus.Sector);
+            Assert.Equal(1, cam.Focus.LocalXLy, 12);
+            Assert.Equal(63, cam.Focus.LocalYLy, 12);
+        }
+
+        [Fact]
+        public void Orbit_RightLowersHeading_UpRaisesPitchTowardTopDown()
+        {
+            var cam = new GalaxyMapCamera(P, Home, 100) { PitchRad = 45 * Deg, HeadingRad = 1 };
+            cam.Orbit(40, 0);
+            Assert.Equal(1 - 10 * Deg, cam.HeadingRad, 12);
+            cam.Orbit(0, 20);
+            Assert.Equal(50 * Deg, cam.PitchRad, 12);
+            cam.Orbit(0, -80);
+            Assert.Equal(30 * Deg, cam.PitchRad, 12);
+            cam.Orbit(0, 10_000);
+            Assert.Equal(Math.PI / 2, cam.PitchRad);
+            cam.Orbit(-8, 0);
+            Assert.Equal(1 - 8 * Deg, cam.HeadingRad, 12);
+            Assert.Equal(Home, cam.Focus); // orbiting never moves the focus
+
+            // Tilted, the near edge follows the mouse to the right.
+            cam.PitchRad = 30 * Deg;
+            cam.HeadingRad = 0;
+            GalaxyPosition nearSide = Home.Offset(0, -20, 0, P);
+            cam.Snapshot().Project(nearSide, out double x0, out _, out _);
+            cam.Orbit(10, 0);
+            cam.Snapshot().Project(nearSide, out double x1, out _, out _);
+            Assert.True(x1 > x0 + 1, $"{x0} -> {x1}");
+        }
+
+        [Fact]
+        public void ProjectAndRayDirection_RoundTrip()
+        {
+            var rng = new Random(12);
+            for (int k = 0; k < 300; k++)
+            {
+                GalaxyMapCamera cam = RandomCamera(rng);
+                MapCameraSnapshot s = cam.Snapshot();
+                double px = rng.NextDouble() * s.ScreenWidthPx * 1.4 - 0.2 * s.ScreenWidthPx;
+                double py = rng.NextDouble() * s.ScreenHeightPx * 1.4 - 0.2 * s.ScreenHeightPx;
+                var (dx, dy, dz) = s.RayDirection(px, py);
+                Assert.Equal(1, dx * dx + dy * dy + dz * dz, 12);
+                double t = s.DistanceLy * (0.01 + rng.NextDouble() * 3);
+                GalaxyPosition point = s.Eye.Offset(t * dx, t * dy, t * dz, P);
+                Assert.True(s.Project(point, out double x, out double y, out double depth));
+                double tol = 1e-6 * s.ScreenWidthPx;
+                Assert.True(Math.Abs(x - px) < tol && Math.Abs(y - py) < tol, $"({px}, {py}) -> ({x}, {y})");
+                Assert.Equal(t * Dot((dx, dy, dz), s.Forward), depth, 6);
+                // The fast path agrees with Project.
+                var d = s.DeltaFromEye(point);
+                Assert.True(s.ProjectDelta(d.x, d.y, d.z, out double x2, out double y2, out double depth2));
+                Assert.Equal(x, x2);
+                Assert.Equal(y, y2);
+                Assert.Equal(depth, depth2);
+            }
+        }
+
+        [Fact]
+        public void Project_FalseBehindTheNearPlane()
+        {
+            var cam = new GalaxyMapCamera(P, Home, 100) { PitchRad = 20 * Deg };
+            MapCameraSnapshot s = cam.Snapshot();
+            var (fx, fy, fz) = s.Forward;
+            Assert.False(s.Project(s.Eye.Offset(-fx, -fy, -fz, P), out double x, out _, out double depth));
+            Assert.True(double.IsNaN(x));
+            Assert.True(depth < 0);
+            double inside = s.NearLy * 0.5;
+            Assert.False(s.Project(s.Eye.Offset(inside * fx, inside * fy, inside * fz, P), out _, out _, out _));
+            double beyond = s.NearLy * 2;
+            Assert.True(s.Project(s.Eye.Offset(beyond * fx, beyond * fy, beyond * fz, P), out x, out double y, out _));
+            Assert.Equal(960, x, 6);
+            Assert.Equal(540, y, 6);
+        }
+
+        [Fact]
+        public void IntersectHorizontalPlane_HitsAtTheExactHeight_UnderThePixel()
+        {
+            var rng = new Random(13);
+            int hits = 0;
+            for (int k = 0; k < 300; k++)
+            {
+                GalaxyMapCamera cam = RandomCamera(rng);
+                MapCameraSnapshot s = cam.Snapshot();
+                // The centre pixel looks at the focus.
+                if (Math.Abs(cam.PitchRad) > 1 * Deg)
+                {
+                    Assert.True(s.IntersectHorizontalPlane(s.ScreenWidthPx / 2.0, s.ScreenHeightPx / 2.0, out GalaxyPosition c));
+                    Assert.True(Dist(c, s.Focus) < 1e-9 * s.DistanceLy, Dist(c, s.Focus).ToString());
+                }
+                var through = s.Focus.Offset(0, 0, rng.NextDouble() * 40 - 20, P);
+                double px = rng.NextDouble() * s.ScreenWidthPx, py = rng.NextDouble() * s.ScreenHeightPx;
+                if (!s.IntersectHorizontalPlane(px, py, through, out GalaxyPosition hit)) continue;
+                hits++;
+                Assert.Equal(through.Sector.Z, hit.Sector.Z);
+                Assert.Equal(through.LocalZLy, hit.LocalZLy);
+                Assert.True(s.Project(hit, out double x, out double y, out _));
+                double tol = 1e-6 * s.ScreenWidthPx;
+                Assert.True(Math.Abs(x - px) < tol && Math.Abs(y - py) < tol, $"({px}, {py}) -> ({x}, {y})");
+            }
+            Assert.True(hits > 150, "hits " + hits);
+
+            // Edge-on: the centre ray is parallel to the plane through the focus; rays going up never meet a plane below.
+            var edge = new GalaxyMapCamera(P, Home, 100) { PitchRad = 0 }.Snapshot();
+            Assert.False(edge.IntersectHorizontalPlane(960, 540, out _));
+            GalaxyPosition below = Home.Offset(0, 0, -10, P);
+            Assert.False(edge.IntersectHorizontalPlane(960, 900, below, out _));
+            Assert.True(edge.IntersectHorizontalPlane(960, 100, below, out _));
+        }
+
+        [Fact]
+        public void ZoomAbout_KeepsThePointUnderTheCursorFixed()
+        {
+            var rng = new Random(14);
+            int planeCases = 0;
+            for (int k = 0; k < 300; k++)
+            {
+                GalaxyMapCamera cam = RandomCamera(rng, 15, 90);
+                double px = rng.NextDouble() * cam.ScreenWidthPx, py = rng.NextDouble() * cam.ScreenHeightPx;
+                double notches = rng.Next(1, 4) * (rng.Next(2) == 0 ? -1 : 1);
+                MapCameraSnapshot before = cam.Snapshot();
+                bool plane = before.IntersectHorizontalPlane(px, py, out GalaxyPosition anchor) &&
+                             before.Eye.DistanceLy(anchor, P) <= GalaxyMapCamera.MaxPlaneHitDistanceFactor * before.DistanceLy;
+                double width = cam.ViewWidthLy;
+                cam.ZoomAbout(px, py, notches);
+                double expected = Math.Max(GalaxyMapCamera.MinViewWidthLy, Math.Min(GalaxyMapCamera.MaxViewWidthLy, width * Math.Pow(1.25, -notches)));
+                Assert.Equal(expected, cam.ViewWidthLy, 9);
+                MapCameraSnapshot after = cam.Snapshot();
+                if (!plane) continue;
+                planeCases++;
+                Assert.Equal(before.Focus.Sector.Z, after.Focus.Sector.Z);
+                Assert.Equal(before.Focus.LocalZLy, after.Focus.LocalZLy); // the focus stays at its height
+                Assert.True(after.IntersectHorizontalPlane(px, py, out GalaxyPosition again));
+                double scale = Math.Max(width, cam.ViewWidthLy);
+                Assert.True(Dist(anchor, again) <= 1e-6 * scale, $"moved {Dist(anchor, again)} at width {scale}");
+                Assert.True(after.Project(anchor, out double x, out double y, out _));
+                Assert.True(Math.Abs(x - px) < 1e-6 * cam.ScreenWidthPx && Math.Abs(y - py) < 1e-6 * cam.ScreenWidthPx);
+            }
+            Assert.True(planeCases > 200, "plane cases " + planeCases);
+
+            // Positive notches zoom in; clamped widths leave the focus alone.
+            var c2 = new GalaxyMapCamera(P, Home, 1000);
+            c2.ZoomAbout(100, 100, 1);
+            Assert.Equal(800, c2.ViewWidthLy, 9);
+            var c3 = new GalaxyMapCamera(P, Home, GalaxyMapCamera.MaxViewWidthLy);
+            c3.ZoomAbout(100, 100, -2);
+            Assert.Equal(Home, c3.Focus);
+        }
+
+        [Fact]
+        public void ZoomAbout_EdgeOn_KeepsTheViewPlanePointFixed()
+        {
+            var cam = new GalaxyMapCamera(P, Home, 500) { PitchRad = 0, HeadingRad = 0.4 };
+            double px = 1500, py = 900; // above the horizon: no plane hit
+            MapCameraSnapshot before = cam.Snapshot();
+            Assert.False(before.IntersectHorizontalPlane(px, py, out _));
+            var (ox, oy, oz) = before.ViewPlaneOffset(px, py);
+            GalaxyPosition anchor = before.Focus.Offset(ox, oy, oz, P);
+            cam.ZoomAbout(px, py, 3);
+            Assert.True(cam.Snapshot().Project(anchor, out double x, out double y, out _));
+            Assert.Equal(px, x, 6);
+            Assert.Equal(py, y, 6);
+        }
+
+        [Fact]
+        public void Pan_KeepsTheDraggedPointUnderTheCursor()
+        {
+            var rng = new Random(15);
+            int planeCases = 0;
+            for (int k = 0; k < 300; k++)
+            {
+                GalaxyMapCamera cam = RandomCamera(rng, 10, 90);
+                double fx = rng.NextDouble() * cam.ScreenWidthPx, fy = rng.NextDouble() * cam.ScreenHeightPx;
+                double tx = fx + rng.NextDouble() * 400 - 200, ty = fy + rng.NextDouble() * 400 - 200;
+                MapCameraSnapshot before = cam.Snapshot();
+                double limit = GalaxyMapCamera.MaxPlaneHitDistanceFactor * before.DistanceLy;
+                bool plane = before.IntersectHorizontalPlane(fx, fy, out GalaxyPosition grabbed) && before.Eye.DistanceLy(grabbed, P) <= limit &&
+                             before.IntersectHorizontalPlane(tx, ty, out GalaxyPosition target) && before.Eye.DistanceLy(target, P) <= limit;
+                cam.Pan(fx, fy, tx, ty);
+                MapCameraSnapshot after = cam.Snapshot();
+                if (plane)
+                {
+                    planeCases++;
+                    Assert.Equal(before.Focus.Sector.Z, after.Focus.Sector.Z);
+                    Assert.Equal(before.Focus.LocalZLy, after.Focus.LocalZLy);
+                    Assert.True(after.Project(grabbed, out double x, out double y, out _));
+                    double tol = 1e-6 * cam.ScreenWidthPx;
+                    Assert.True(Math.Abs(x - tx) < tol && Math.Abs(y - ty) < tol, $"({tx}, {ty}) got ({x}, {y})");
+                }
+                else
+                {
+                    var (ox, oy, oz) = before.ViewPlaneOffset(fx, fy);
+                    GalaxyPosition grabbedView = before.Focus.Offset(ox, oy, oz, P);
+                    Assert.True(after.Project(grabbedView, out double x, out double y, out _));
+                    Assert.Equal(tx, x, 6);
+                    Assert.Equal(ty, y, 6);
+                }
+                Assert.Equal(before.HeadingRad, after.HeadingRad);
+                Assert.Equal(before.ViewWidthLy, after.ViewWidthLy);
+            }
+            Assert.True(planeCases > 200, "plane cases " + planeCases);
+
+            // Top-down, dragging right moves the map right: the focus moves to −X.
+            var top = new GalaxyMapCamera(P, Home, 1920);
+            top.Pan(100, 100, 200, 100);
+            var (dx, dy, dz) = Home.DeltaTo(top.Focus, P);
+            Assert.Equal(-100, dx, 9);
+            Assert.Equal(0, dy, 9);
+            Assert.Equal(0, dz);
+        }
+
+        [Fact]
+        public void FlyTo_EasesOut_AndLandsExactlyOnTheTarget()
+        {
+            var cam = new GalaxyMapCamera(P, Home, 120_000);
+            var target = new GalaxyPosition(new SectorCoord(-131, 77, -2), 12.345678901, 0.000001, 63.75);
+            cam.FlyTo(target, 1.5);
+            Assert.True(cam.IsFlying);
+            double prevDist = Dist(cam.Focus, target), prevWidth = cam.ViewWidthLy;
+            int steps = 0;
+            double firstStepFraction = double.NaN;
+            while (cam.Update(1 / 60.0))
+            {
+                steps++;
+                double d = Dist(cam.Focus, target);
+                Assert.True(d <= prevDist);
+                Assert.True(cam.ViewWidthLy <= prevWidth);
+                if (steps == 1) firstStepFraction = 1 - d / Dist(Home, target);
+                prevDist = d;
+                prevWidth = cam.ViewWidthLy;
+                Assert.True(steps < 100);
+            }
+            Assert.False(cam.IsFlying);
+            Assert.Equal(target, cam.Focus);
+            Assert.Equal(1.5, cam.ViewWidthLy);
+            Assert.InRange(steps, 39, 41); // 0.65 s at 60 fps
+            double t = 1 / 60.0 / 0.65;
+            Assert.Equal(1 - Math.Pow(1 - t, 3), firstStepFraction, 6); // ease-out
+            Assert.False(cam.Update(1));
+
+            // Any manual move stops a flight where it is.
+            cam.FlyTo(Home, 500);
+            cam.Update(0.1);
+            GalaxyPosition mid = cam.Focus;
+            cam.Orbit(1, 0);
+            Assert.False(cam.IsFlying);
+            Assert.False(cam.Update(0.1));
+            Assert.Equal(mid, cam.Focus);
+            cam.FlyTo(Home, 500);
+            cam.Pan(0, 0, 1, 1);
+            Assert.False(cam.IsFlying);
+            cam.FlyTo(Home, 500);
+            cam.ZoomAbout(10, 10, 1);
+            Assert.False(cam.IsFlying);
+            cam.FlyTo(Home, 500);
+            cam.StopFlying();
+            Assert.False(cam.IsFlying);
+
+            // A zero duration jumps.
+            cam.FlyTo(target, 7, 0);
+            Assert.False(cam.IsFlying);
+            Assert.Equal(target, cam.Focus);
+            Assert.Equal(7, cam.ViewWidthLy);
+        }
+
+        [Fact]
+        public void Snapshot_IsACopy()
+        {
+            var cam = new GalaxyMapCamera(P, Home, 100);
+            MapCameraSnapshot s = cam.Snapshot();
+            cam.Orbit(100, -100);
+            cam.Pan(0, 0, 300, 300);
+            cam.ZoomAbout(0, 0, 3);
+            Assert.Equal(Home, s.Focus);
+            Assert.Equal(100, s.ViewWidthLy);
+            Near(s.Forward, 0, 0, -1);
+        }
+
+        /// <summary>
+        /// 59 000 ly from the centre with a 0.01 ly view (5.2e-6 ly per pixel): a star's projection moves smoothly and
+        /// exactly as the focus creeps by 1e-8 ly steps, across a sector boundary too, and equals the projection of the
+        /// same scene moved by whole sectors to the origin.
+        /// </summary>
+        [Fact]
+        public void FarFromTheCentre_TinyViews_StayStable()
+        {
+            var star = new GalaxyPosition(new SectorCoord(921, 3, -1), 0.0002, 12.25, 63.9995); // ~59 000 ly, next to a sector edge
+            Assert.InRange(Math.Sqrt(Math.Pow(star.Galactocentric(P).x, 2) + Math.Pow(star.Galactocentric(P).y, 2)), 58_900, 59_100);
+            foreach (double pitch in new[] { 90 * Deg, 35 * Deg })
+            {
+                var start = star.Offset(-0.0002 - 1e-5, 0.0013, 0, P); // the focus starts 1e-5 ly inside the neighbouring sector (920)
+                Assert.Equal(920, start.Sector.X);
+                var cam = new GalaxyMapCamera(P, start, 0.01) { PitchRad = pitch, HeadingRad = 0.3 };
+                MapCameraSnapshot s0 = cam.Snapshot();
+                Assert.True(s0.Project(star, out double x0, out double y0, out _));
+                Assert.InRange(x0, 0, 1920);
+                double maxErr = 0;
+                const double step = 1e-8; // 0.002 px
+                for (int k = 1; k <= 400; k++)
+                {
+                    cam.Focus = start.Offset(k * step * 6, k * step * 3, 0, P); // crosses into sector 921 on the way
+                    MapCameraSnapshot s = cam.Snapshot();
+                    Assert.True(s.Project(star, out double x, out double y, out _));
+                    // Moving the camera by v moves the star by −v on screen: compare with the linear prediction.
+                    var (vx, vy, vz) = (k * step * 6, k * step * 3, 0.0);
+                    s0.Project(star.Offset(-vx, -vy, -vz, P), out double ex, out double ey, out _);
+                    maxErr = Math.Max(maxErr, Math.Max(Math.Abs(x - ex), Math.Abs(y - ey)));
+                }
+                Assert.Equal(921, cam.Focus.Sector.X); // the focus crossed the sector edge on the way
+                _out.WriteLine($"pitch {pitch / Deg:0}°: max deviation {maxErr:E2} px over 400 steps of {step} ly");
+                Assert.True(maxErr < 0.1, "max deviation " + maxErr);
+
+                // The same scene at the origin, moved by whole sectors.
+                var shift = new SectorCoord(921, 3, -1);
+                GalaxyPosition Move(GalaxyPosition p) =>
+                    new GalaxyPosition(new SectorCoord(p.Sector.X - shift.X, p.Sector.Y - shift.Y, p.Sector.Z - shift.Z), p.LocalXLy, p.LocalYLy, p.LocalZLy);
+                var local = new GalaxyMapCamera(P, Move(start), 0.01) { PitchRad = pitch, HeadingRad = 0.3 }.Snapshot();
+                Assert.True(local.Project(Move(star), out double lx, out double ly, out _));
+                Assert.True(Math.Abs(lx - x0) < 1e-6 && Math.Abs(ly - y0) < 1e-6, $"({x0}, {y0}) vs ({lx}, {ly})");
+            }
+        }
+    }
+}
