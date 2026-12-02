@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-02): step 0 groups A–D, steps 1–6 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-02): step 0 groups A–D, steps 1–6b done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -687,6 +687,57 @@ passes under .NET and Mono. No generated output changed.
 - **Not checked:** Escape and Alt+G by hand (the bridge cannot press keys).
 - **For the taste pass:** constellations seen from far off home are a dense starburst of lines; arm labels and
   constellation names may need thinning.
+
+### Step 6b: map focus and the hand-off with KSP's map view (owner request 2026-12-02)
+The owner zoomed into a star and saw nothing: it had no planets, the view had gone far below planet scale, and zooming
+about the cursor let the star drift away.
+- **Lock-on.** Flying to a star or a body (double-click, Show on map, Home, Current) locks the camera on it: the wheel
+  zooms toward it, right-drag orbits it, and a locked body is followed as it moves. A pan releases the lock.
+- **Into a system in one move.** A double-click on a star at a view under 40 ly flies straight to the scale of its
+  planets. Systems are built in the background when a star is selected, so the scale is known. A star without planets
+  says so instead.
+- **The system line.** The HUD names the system at the focus with its planet and moon counts, or "no planets".
+- **Show on map for a body** flies into its system and onto the body.
+- **The hand-off.** In the Tracking Station and in flight map view, scrolling out past stock's furthest zoom opens the
+  galaxy map on the current system at the same scale and viewing angle. Zooming back into the current system below
+  that scale returns to KSP's map. A setting turns this off.
+- **In game:**
+  - the hand-off both ways in the Tracking Station and in flight;
+  - the lock holds through zoom, orbit and time warp;
+  - a planetless star reports "no planets".
+
+**Done (2026-12-02).**
+- **Lock-on.** Locks are set by:
+  - a double-click on a star or body;
+  - Show on map;
+  - Home and Current (which now fly straight into Kerbol's and the current system).
+
+  While locked, the wheel zooms toward the target at the screen centre and the focus follows it, including a moving
+  body. A pan releases the lock.
+- **Into a system.** A double-click on a star under 40 ly across flies to 40 times its system's size.
+  - Selecting a star builds its system in the background, so the scale is known.
+  - A planetless star flies to 0.5 ly instead.
+  - The HUD's system line names the system with its planets, moons and companion stars, or says "no planets".
+- **Show on map for a body** flies into its system and onto the body.
+- **The hand-off.**
+  - Two wheel notches out at KSP's furthest map zoom (Tracking Station, flight map view) open the galaxy map at the same
+    width and viewing direction. It is focused on the system KSP's map is looking at: the star above its target, so a
+    vessel at Kerbin gets home even while another system is materialized.
+  - Zooming in below that width (3 % margin) while that system is shown returns to KSP's map view, facing the same way
+    at its furthest zoom.
+  - `PG_MAP { handoff = false }` turns it off.
+  - A leftover eased zoom made a fresh hand-off bounce straight back; the pending zoom is now cleared on open and close.
+- **In game (`tools/ingame/p5step6b.py`).** All pass:
+  - Into a system with planets ("1 planet, 1 companion star").
+  - Into the planetless star from the owner's screenshot ("no planets", 0.5 ly).
+  - Show on map for a planet of the current system: locked, and still centred after time warp.
+  - The hand-off out and back twice in the Tracking Station and once in flight map view at Kerbin. The view direction
+    on the two sides agrees within 0.0006° in the Tracking Station and 0.04° in flight.
+- **Note.** In a materialized system, KSP's map zooms out to about 400 AU, because the pool's star sits far from Kerbol.
+  So the hand-off happens where both maps show the system as a dot, and zooming into the current system returns to
+  KSP's map before the galaxy map would draw its planets. Current, or a double-click, still shows them in the galaxy
+  map.
+- **Not checked:** the wheel itself (the bridge cannot scroll); the dev route simulates the two notches and the zoom-in.
 
 ### Step 7: rings
 - Core: `RingLook` from `RingData`, the codec, validator rules (inner edge above the atmosphere, outer edge below

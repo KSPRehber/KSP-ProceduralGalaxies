@@ -168,6 +168,7 @@ namespace ProceduralGalaxies.GalaxyMap
 
             HideStockMapIcons(true);
             hud = new GalaxyMapHud(this);
+            pendingZoom = 0;
             scene.SetHomeStar(HomeSystem.Position(p), StarColorOf(5772));
             regionLabels = MapRegionLabels.Build(new RegionMap(sc.Seed, p), p);
             scene.ShowConstellations = showConstellations;
@@ -201,10 +202,14 @@ namespace ProceduralGalaxies.GalaxyMap
             resolved = new List<SectorPhotometry>();
             lastFrame = null;
             routeFrom = routeTo = null;
+            pendingZoom = 0;
             systemTarget = null;
             systemTargetIsHome = false;
             pendingSystem = null;
             constellationLabels = null;
+            Unlock();
+            pendingFlyInto = null;
+            enteredFromStock = false;
             workerBusy = false;
             Hovered = MapStarPick.None;
             // The worker keeps its photometry cache only while the map is open (step 5: memory freed on close). The galaxy
@@ -270,6 +275,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (!open)
             {
                 if (HotkeyPressed() && CannotOpen() == null) Open();
+                else WatchStockZoomOut();
                 return;
             }
             if (HotkeyPressed() || EscapePressed()) { Close(true); return; }
@@ -277,6 +283,8 @@ namespace ProceduralGalaxies.GalaxyMap
             view.SetScreen(Screen.width, Screen.height);
             HandleInput();
             view.Update(Time.unscaledDeltaTime);
+            FollowLock();
+            if (ReturnToStockMapIfZoomedIn()) return;
 
             if (!scene.ImageReady && worker.Image != null) scene.SetImage(worker.Image);
             while (worker.Results.TryDequeue(out object m))
@@ -370,7 +378,12 @@ namespace ProceduralGalaxies.GalaxyMap
             // The wheel sets a zoom target that the view eases toward (about 70 ms to close most of the gap), about the
             // point under the cursor where the wheel last turned.
             float wheel = Input.GetAxis("Mouse ScrollWheel");
-            if (wheel != 0 && !overUi) { pendingZoom += wheel * 10; zoomAnchor = mouse; }
+            if (wheel != 0 && !overUi)
+            {
+                pendingZoom += wheel * 10;
+                // Locked on something: zoom toward it (it sits at the focus, the screen centre), so it cannot drift away.
+                zoomAnchor = lockKind != LockKind.None ? new Vector2(Screen.width / 2f, Screen.height / 2f) : mouse;
+            }
             if (Math.Abs(pendingZoom) > 1e-4)
             {
                 double step = pendingZoom * (1 - Math.Exp(-Time.unscaledDeltaTime * ZoomEaseRate));
@@ -394,7 +407,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (middleDown)
             {
                 if (!Input.GetMouseButton(2)) middleDown = false;
-                else if (mouse != lastMouse) { view.Pan(lastMouse.x, lastMouse.y, mouse.x, mouse.y); lastMouse = mouse; }
+                else if (mouse != lastMouse) { Unlock(); view.Pan(lastMouse.x, lastMouse.y, mouse.x, mouse.y); lastMouse = mouse; }
             }
 
             // Left: a click selects, a double-click flies there, a drag past 4 px pans.
@@ -403,7 +416,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (Input.GetMouseButton(0))
             {
                 if (!panning && (mouse - pressAt).magnitude > DragThresholdPx) panning = true;
-                if (panning && mouse != lastMouse) { view.Pan(lastMouse.x, lastMouse.y, mouse.x, mouse.y); lastMouse = mouse; }
+                if (panning && mouse != lastMouse) { Unlock(); view.Pan(lastMouse.x, lastMouse.y, mouse.x, mouse.y); lastMouse = mouse; }
                 return;
             }
             leftDown = false;
@@ -424,7 +437,7 @@ namespace ProceduralGalaxies.GalaxyMap
                 Vbid id = sys.Geometry.Bodies[body].Id;
                 // Generated bodies open their detail; stock bodies (home) have no VBID and are only flown to.
                 if (id != null) Navigation.Select(id, "map", true);
-                if (doubleClick) { pendingZoom = 0; view.FlyTo(sys.BodyPosition(body), sys.FrameWidthLy(body)); }
+                if (doubleClick) FlyToBody(body);
                 Log.Info("Galaxy map: picked body " + sys.Geometry.Bodies[body].DisplayName + (doubleClick ? " (fly to)" : ""));
                 return;
             }
@@ -432,15 +445,26 @@ namespace ProceduralGalaxies.GalaxyMap
             if (pick.Found)
             {
                 Navigation.Select(pick.Id, "map", true);
-                if (doubleClick) { pendingZoom = 0; view.FlyTo(pick.Sector.Position(pick.Index), Math.Min(view.ViewWidthLy, 30)); }
+                Prefetch(pick.Id);
+                if (doubleClick)
+                {
+                    // From afar, to the star's neighbourhood; once close, straight to its planets.
+                    if (view.ViewWidthLy > IntoSystemBelowLy) { LockStar(pick.Id); Fly(pick.Sector.Position(pick.Index), 30); }
+                    else FlyIntoSystem(pick.Id);
+                }
                 Log.Info("Galaxy map: selected " + pick.Id + (doubleClick ? " (fly to)" : ""));
+                return;
+            }
+            if (HomeUnder(s, at))
+            {
+                if (doubleClick) FlyIntoHome();
                 return;
             }
             if (!doubleClick) { Navigation.Select(null, "map", false); return; }
             if (s.IntersectHorizontalPlane(at.x, at.y, view.Focus, out GalaxyPosition hit))
             {
-                pendingZoom = 0;
-                view.FlyTo(hit, view.ViewWidthLy > 3000 ? 1200 : view.ViewWidthLy / 3);
+                Unlock();
+                Fly(hit, view.ViewWidthLy > 3000 ? 1200 : view.ViewWidthLy / 3);
             }
         }
 
@@ -469,12 +493,20 @@ namespace ProceduralGalaxies.GalaxyMap
         internal void ZoomStep(double notches) => view.ZoomAbout(Screen.width / 2f, Screen.height / 2f, notches);
 
         /// <summary>Flies to a star (or a body's star) from wherever the view is: "Show on map".</summary>
+        /// <summary>"Show on map": a star flies to its neighbourhood; a body flies into its system and onto the body.</summary>
         internal void FlyToStar(Vbid id)
         {
             if (!open || id == null) return;
-            pendingZoom = 0;
-            GalaxyPosition p = GalaxyPosition.Of(worker.Generator.GenerateStar(id.Sector, id.StarIndex));
-            view.FlyTo(p, Math.Min(view.ViewWidthLy, 30));
+            var star = new Vbid(id.Seed, id.Sector, id.StarIndex);
+            if (id.Depth > 0)
+            {
+                pendingBodyFocus = id;
+                FlyIntoSystem(star);
+                return;
+            }
+            Prefetch(star);
+            LockStar(star);
+            Fly(StarPosition(star), Math.Min(view.ViewWidthLy, 30));
         }
 
         /// <summary>The dashed route from the current system to the destination, rebuilt when either changes.</summary>
@@ -546,6 +578,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (nearest == null || nearest.Equals(systemTarget) || nearest.Equals(pendingSystem)) return;
             // The system you are in: KSP's own orbits of the pool bodies, so the map matches the game exactly.
             if (nearest.Equals(GalaxyScenario.Instance?.CurrentSystem) && ShowCurrentSystem(nearest)) return;
+            if (knownSystems.TryGetValue(nearest, out SystemMessage known)) { ShowGenerated(known); return; }
             pendingSystem = nearest;
             worker.RequestSystem(nearest);
         }
@@ -572,9 +605,24 @@ namespace ProceduralGalaxies.GalaxyMap
 
         private void OnSystem(SystemMessage m)
         {
+            if (m.Geometry != null)
+            {
+                if (knownSystems.Count > 128) knownSystems.Clear();
+                knownSystems[m.StarId] = m;
+            }
+            if (m.StarId.Equals(pendingFlyInto))
+            {
+                pendingFlyInto = null;
+                if (m.Geometry != null && lockKind == LockKind.Star && m.StarId.Equals(lockStar)) Fly(StarPosition(m.StarId), SystemFrameWidth(m.Geometry));
+            }
             if (!m.StarId.Equals(pendingSystem)) return;
             pendingSystem = null;
             if (m.Geometry == null) return;
+            ShowGenerated(m);
+        }
+
+        private void ShowGenerated(SystemMessage m)
+        {
             var colors = new Color[m.Geometry.Bodies.Count];
             for (int i = 0; i < colors.Length; i++)
             {
@@ -588,6 +636,7 @@ namespace ProceduralGalaxies.GalaxyMap
             systemTarget = m.StarId;
             systemTargetIsHome = false;
             Log.Info("Galaxy map: system view of " + m.StarId + " (" + m.Geometry.Bodies.Count + " bodies)");
+            SystemShown();
         }
 
         /// <summary>Home's system from KSP's own bodies: Kerbol's children that are not pool bodies.</summary>
@@ -602,6 +651,7 @@ namespace ProceduralGalaxies.GalaxyMap
             systemTargetIsHome = true;
             pendingSystem = null;
             Log.Info("Galaxy map: system view of home (" + geo.Bodies.Count + " bodies)");
+            SystemShown();
         }
 
         /// <summary>The materialized system from the pool bodies' KSP orbits, with their VBIDs. False when its star is not found.</summary>
@@ -623,6 +673,7 @@ namespace ProceduralGalaxies.GalaxyMap
             systemTargetIsHome = false;
             pendingSystem = null;
             Log.Info("Galaxy map: system view of the current system " + star + " (" + geo.Bodies.Count + " bodies, KSP orbits)");
+            SystemShown();
             return true;
         }
 
@@ -702,16 +753,337 @@ namespace ProceduralGalaxies.GalaxyMap
             return best;
         }
 
-        internal void FlyHome()
+        // ------------------------------------------------------------------ lock-on and flying into systems (step 6b)
+
+        private enum LockKind { None, Star, Home, Body }
+        private LockKind lockKind;
+        private Vbid lockStar, lockBodyId, pendingFlyInto, pendingBodyFocus;
+        private int lockBodyIndex = -1;
+        private bool lockSystemIsHome;
+        private string lockBodyName;
+        private readonly Dictionary<Vbid, SystemMessage> knownSystems = new Dictionary<Vbid, SystemMessage>();
+        /// <summary>A double-click on a star at a view narrower than this flies straight to its planets.</summary>
+        private const double IntoSystemBelowLy = 40;
+        /// <summary>The view used while a system is still being built.</summary>
+        private const double DefaultSystemWidthLy = 4e-4;
+
+        /// <summary>Releases the lock-on (a pan does; the dev view route does when it moves the camera).</summary>
+        internal void Unlock()
         {
-            pendingZoom = 0;
-            view.FlyTo(HomeSystem.Position(view.Parameters), 200);
+            lockKind = LockKind.None;
+            lockBodyIndex = -1;
+            lockBodyId = null;
+            lockBodyName = null;
         }
 
+        private void LockStar(Vbid star)
+        {
+            Unlock();
+            lockKind = LockKind.Star;
+            lockStar = star;
+        }
+
+        private void Fly(GalaxyPosition to, double widthLy)
+        {
+            pendingZoom = 0;
+            view.FlyTo(to, widthLy);
+        }
+
+        private GalaxyPosition StarPosition(Vbid star) => GalaxyPosition.Of(worker.Generator.GenerateStar(star.Sector, star.StarIndex));
+
+        /// <summary>Builds a star's system in the background (on selection), so a later double-click knows its scale.</summary>
+        private void Prefetch(Vbid star)
+        {
+            if (star == null || star.Depth != 0 || knownSystems.ContainsKey(star) || star.Equals(GalaxyScenario.Instance?.CurrentSystem)) return;
+            worker.RequestSystem(star);
+        }
+
+        /// <summary>A view that frames a system's planets; a planetless star gets its neighbourhood instead.</summary>
+        private static double SystemFrameWidth(MapSystemGeometry geo) =>
+            geo.Bodies.Count == 0 || geo.ExtentLy <= 0 ? 0.5 : Math.Max(Math.Min(40 * geo.ExtentLy, 0.02), 1e-6);
+
+        private void FlyIntoSystem(Vbid star)
+        {
+            LockStar(star);
+            double width = DefaultSystemWidthLy;
+            if (star.Equals(GalaxyScenario.Instance?.CurrentSystem) && scene.System != null && Equals(scene.System.StarId, star))
+                width = SystemFrameWidth(scene.System.Geometry);
+            else if (knownSystems.TryGetValue(star, out SystemMessage known) && known.Geometry != null) width = SystemFrameWidth(known.Geometry);
+            else if (!star.Equals(GalaxyScenario.Instance?.CurrentSystem)) { pendingFlyInto = star; worker.RequestSystem(star); }
+            Fly(StarPosition(star), width);
+        }
+
+        private void FlyIntoHome()
+        {
+            Unlock();
+            lockKind = LockKind.Home;
+            double width = DefaultSystemWidthLy / 10;
+            if (scene.System != null && scene.System.IsHome) width = SystemFrameWidth(scene.System.Geometry);
+            Fly(HomeSystem.Position(view.Parameters), width);
+        }
+
+        private void FlyToBody(int i)
+        {
+            MapSystemView sys = scene.System;
+            if (sys == null || i < 0 || i >= sys.Geometry.Bodies.Count) return;
+            Unlock();
+            lockKind = LockKind.Body;
+            lockBodyIndex = i;
+            lockBodyId = sys.Geometry.Bodies[i].Id;
+            lockBodyName = sys.Geometry.Bodies[i].DisplayName;
+            lockStar = sys.StarId;
+            lockSystemIsHome = sys.IsHome;
+            Fly(sys.BodyPosition(i), sys.FrameWidthLy(i));
+        }
+
+        /// <summary>A system view just appeared: fly on to a body waiting for it ("Show on map" on a planet).</summary>
+        private void SystemShown()
+        {
+            if (pendingBodyFocus == null || scene.System == null) return;
+            MapSystemGeometry geo = scene.System.Geometry;
+            for (int i = 0; i < geo.Bodies.Count; i++)
+                if (pendingBodyFocus.Equals(geo.Bodies[i].Id))
+                {
+                    pendingBodyFocus = null;
+                    scene.System.Advance(Planetarium.GetUniversalTime());
+                    FlyToBody(i);
+                    return;
+                }
+        }
+
+        private bool LockedPosition(out GalaxyPosition p)
+        {
+            p = default;
+            switch (lockKind)
+            {
+                case LockKind.Star: p = StarPosition(lockStar); return true;
+                case LockKind.Home: p = HomeSystem.Position(view.Parameters); return true;
+                case LockKind.Body:
+                    MapSystemView sys = scene.System;
+                    if (sys == null || lockBodyIndex >= sys.Geometry.Bodies.Count) return false;
+                    if (sys.IsHome != lockSystemIsHome || (!sys.IsHome && !Equals(sys.StarId, lockStar))) return false;
+                    p = sys.BodyPosition(lockBodyIndex);
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>Keeps the focus on the locked star or body (bodies move) once a flight has landed.</summary>
+        private void FollowLock()
+        {
+            if (lockKind == LockKind.None || view.IsFlying) return;
+            if (LockedPosition(out GalaxyPosition p)) view.Focus = p;
+        }
+
+        /// <summary>Kerbol under the cursor (it is not a generated star, so the star picker cannot find it).</summary>
+        private bool HomeUnder(MapCameraSnapshot s, Vector2 at) =>
+            s.Project(HomeSystem.Position(view.Parameters), out double x, out double y, out _) &&
+            Math.Sqrt((x - at.x) * (x - at.x) + (y - at.y) * (y - at.y)) < PickRadiusPx &&
+            GalaxyMapScene.Fades.For(view.ViewWidthLy).Stars > 0.05f;
+
+        /// <summary>The HUD's system line: the system at the focus with its planets and moons, or "no planets".</summary>
+        internal string SystemLine()
+        {
+            MapSystemGeometry geo = null;
+            string name = null;
+            MapSystemView sys = scene?.System;
+            if (sys != null && sys.FadeFor(view.ViewWidthLy) > 0.05f)
+            {
+                geo = sys.Geometry;
+                name = sys.IsHome ? "Kerbol" : Describe(sys.StarId).Name;
+            }
+            else if (lockKind == LockKind.Star && view.ViewWidthLy < IntoSystemBelowLy && knownSystems.TryGetValue(lockStar, out SystemMessage m) && m.Geometry != null)
+            {
+                geo = m.Geometry;
+                name = Describe(lockStar).Name;
+            }
+            if (geo == null) return null;
+            int planets = 0, moons = 0, stars = 0;
+            foreach (MapSystemBody b in geo.Bodies)
+            {
+                if (b.IsStar) stars++;
+                else if (b.Depth <= 1) planets++;
+                else moons++;
+            }
+            if (planets == 0 && moons == 0) return name + ": no planets" + (stars > 0 ? ", " + Plural(stars, "companion star") : "");
+            return name + ": " + Plural(planets, "planet") + (moons > 0 ? ", " + Plural(moons, "moon") : "") + (stars > 0 ? ", " + Plural(stars, "companion star") : "");
+        }
+
+        private static string Plural(int n, string word) => n + " " + word + (n == 1 ? "" : "s");
+
+        // ------------------------------------------------------------------ the hand-off with KSP's map view (step 6b)
+
+        private bool enteredFromStock;
+        private int handoffNotches;
+        private float handoffUntil;
+
+        private static bool StockMapShowing() =>
+            HighLogic.LoadedScene == GameScenes.TRACKSTATION || (HighLogic.LoadedSceneIsFlight && MapView.MapIsEnabled);
+
+        /// <summary>The width KSP's map shows at its furthest zoom, in light-years.</summary>
+        private static double StockMaxWidthLy(PlanetariumCamera pc)
+        {
+            Camera c = PlanetariumCamera.Camera;
+            float vfov = c != null ? c.fieldOfView : 60f;
+            float aspect = c != null && c.pixelHeight > 0 ? (float)c.pixelWidth / c.pixelHeight : 16f / 9f;
+            double hfov = Camera.VerticalToHorizontalFieldOfView(vfov, aspect) * Math.PI / 180;
+            double meters = pc.maxDistance * ScaledSpace.ScaleFactor;
+            return 2 * meters * Math.Tan(hfov / 2) / 9.4607304725808e15;
+        }
+
+        /// <summary>Two notches out at KSP's furthest map zoom open the galaxy map on the current system.</summary>
+        private void WatchStockZoomOut()
+        {
+            if (!MapSettings.Handoff || !StockMapShowing() || CannotOpen() != null) return;
+            PlanetariumCamera pc = PlanetariumCamera.fetch;
+            if (pc == null || !pc.enabled) return;
+            float wheel = Input.GetAxis("Mouse ScrollWheel");
+            if (Time.unscaledTime > handoffUntil) handoffNotches = 0;
+            if (wheel >= 0 || PointerOverUi() || InputLockManager.IsLocked(ControlTypes.CAMERACONTROLS)) return;
+            if (pc.Distance < pc.maxDistance * 0.97f) { handoffNotches = 0; return; }
+            handoffNotches++;
+            handoffUntil = Time.unscaledTime + 0.8f;
+            if (handoffNotches >= 2) { handoffNotches = 0; OpenFromStockMap(pc); }
+        }
+
+        /// <summary>
+        /// The system KSP's map is looking at: the star above its target (a body, or a vessel's main body). A pool star means
+        /// the materialized system; anything else is home. (A vessel on Kerbin's pad is at home even while another system is
+        /// materialized.) Returns null for home.
+        /// </summary>
+        private static Vbid StockMapSystem()
+        {
+            PlanetariumCamera pc = PlanetariumCamera.fetch;
+            MapObject t = pc != null ? pc.target : null;
+            CelestialBody b = t != null ? (t.celestialBody != null ? t.celestialBody : t.vessel != null ? t.vessel.mainBody : null) : null;
+            if (b == null && FlightGlobals.ActiveVessel != null) b = FlightGlobals.ActiveVessel.mainBody;
+            for (int i = 0; b != null && !b.isStar && i < 8; i++) b = b.referenceBody;
+            if (b == null || Pool.PoolRegistry.Find(b) == null) return null;
+            Vbid current = GalaxyScenario.Instance?.CurrentSystem;
+            return current != null && !HomeSystem.IsHome(current) ? current : null;
+        }
+
+        /// <summary>The system frame of the system KSP's map shows (home: the home frame).</summary>
+        private static SkyRotation CurrentFrame()
+        {
+            Vbid sys = StockMapSystem();
+            return sys == null ? SkyFrame.Home : SkyFrame.ForSystem(sys);
+        }
+
+        /// <summary>A world direction (KSP) in galactic axes: undo Zup, then the system frame (step 6 convention).</summary>
+        private static Core.Orbits.Double3 WorldToGalactic(Vector3d w, SkyRotation frame)
+        {
+            Vector3d e = Planetarium.Zup.LocalToWorld(new Vector3d(w.x, w.z, w.y));
+            return SkyFrame.SystemToGalactic(new Core.Orbits.Double3(e.x, e.y, e.z), frame);
+        }
+
+        private static Vector3d GalacticToWorld(Core.Orbits.Double3 g, SkyRotation frame)
+        {
+            Core.Orbits.Double3 e = SkyFrame.GalacticToSystem(g, frame);
+            Vector3d rel = Planetarium.Zup.WorldToLocal(new Vector3d(e.X, e.Y, e.Z));
+            return new Vector3d(rel.x, rel.z, rel.y);
+        }
+
+        /// <summary>Dev: the hand-off out of KSP's map, as two wheel notches at its furthest zoom would do.</summary>
+        internal string HandoffOut()
+        {
+            if (open) return "The galaxy map is already open.";
+            if (!StockMapShowing()) return "KSP's map is not showing.";
+            PlanetariumCamera pc = PlanetariumCamera.fetch;
+            if (pc == null) return "No map camera.";
+            pc.SetDistance(pc.maxDistance);
+            OpenFromStockMap(pc);
+            return open ? null : "The galaxy map did not open.";
+        }
+
+        /// <summary>Dev: zooming back in below KSP's furthest map zoom, as the wheel would. Returns why not, or null.</summary>
+        internal string HandoffIn()
+        {
+            if (!open) return "The galaxy map is not open.";
+            PlanetariumCamera pc = PlanetariumCamera.fetch;
+            if (pc == null) return "No map camera.";
+            view.StopFlying();
+            view.ViewWidthLy = StockMaxWidthLy(pc) * 0.95;
+            pendingZoom = 0.5;
+            return ReturnToStockMapIfZoomedIn() ? null : "Not handed back (is the current system shown?).";
+        }
+
+        /// <summary>Dev: the view direction now, in KSP world axes (the galaxy map's when open, else KSP's map camera's).</summary>
+        internal static Vector3d ViewForwardWorld()
+        {
+            if (Instance != null && Instance.open)
+            {
+                MapCameraSnapshot s = Instance.view.Snapshot();
+                return GalacticToWorld(new Core.Orbits.Double3(s.Forward.x, s.Forward.y, s.Forward.z), CurrentFrame());
+            }
+            Camera c = PlanetariumCamera.Camera;
+            return c != null ? (Vector3d)c.transform.forward : Vector3d.zero;
+        }
+
+        private void OpenFromStockMap(PlanetariumCamera pc)
+        {
+            Camera c = PlanetariumCamera.Camera;
+            Vector3 fw = c != null ? c.transform.forward : Vector3.forward;
+            Vector3 up = c != null ? c.transform.up : Vector3.up;
+            double width = StockMaxWidthLy(pc);
+            if (Open() != null) return;
+            SkyRotation frame = CurrentFrame();
+            Core.Orbits.Double3 f = WorldToGalactic(new Vector3d(fw.x, fw.y, fw.z), frame);
+            Core.Orbits.Double3 u = WorldToGalactic(new Vector3d(up.x, up.y, up.z), frame);
+            // Our camera: Forward = cos p·look − sin p·Z, Up = sin p·look + cos p·Z, look = (−sin h, cos h, 0).
+            double pitch = Math.Asin(Math.Max(-1, Math.Min(1, -f.Z)));
+            double lx = f.X, ly = f.Y;
+            if (Math.Sqrt(lx * lx + ly * ly) < 1e-3) { lx = u.X; ly = u.Y; } // looking straight down: the up vector gives the heading
+            view.StopFlying();
+            view.HeadingRad = Math.Atan2(-lx, ly);
+            view.PitchRad = pitch;
+            Vbid sys = StockMapSystem();
+            if (sys == null) { Unlock(); lockKind = LockKind.Home; view.Focus = HomeSystem.Position(view.Parameters); }
+            else { LockStar(sys); view.Focus = StarPosition(sys); }
+            view.ViewWidthLy = width;
+            enteredFromStock = true;
+            Log.Info("Galaxy map: opened from KSP's map at " + GalaxyMapHud.Fmt(width) + " across");
+        }
+
+        /// <summary>
+        /// Zooming into the current system below the width of KSP's furthest map zoom returns to KSP's map view, facing the
+        /// same way, at its furthest zoom.
+        /// </summary>
+        private bool ReturnToStockMapIfZoomedIn()
+        {
+            if (!MapSettings.Handoff || pendingZoom <= 0 || view.IsFlying) return false;
+            if (HighLogic.LoadedScene != GameScenes.TRACKSTATION && !HighLogic.LoadedSceneIsFlight) return false;
+            PlanetariumCamera pc = PlanetariumCamera.fetch;
+            MapSystemView sys = scene.System;
+            if (pc == null || sys == null) return false;
+            Vbid stockSystem = StockMapSystem();
+            bool currentShown = stockSystem == null ? sys.IsHome : Equals(sys.StarId, stockSystem);
+            // Clearly below the switch width (3 %), so a map just opened at that width does not bounce straight back.
+            if (!currentShown || view.ViewWidthLy > 0.97 * StockMaxWidthLy(pc)) return false;
+            MapCameraSnapshot s = view.Snapshot();
+            Vector3d fw = GalacticToWorld(new Core.Orbits.Double3(s.Forward.x, s.Forward.y, s.Forward.z), CurrentFrame());
+            Close(true);
+            if (HighLogic.LoadedSceneIsFlight && !MapView.MapIsEnabled) MapView.EnterMapView();
+            // KSP's map camera: pivot = AngleAxis(camHdg + InverseRotAngle, up), then pitch about the camera's right axis;
+            // the camera looks along (sin h cos p, −sin p, cos h cos p). M1-VERIFY: sign conventions checked in game (step 6b).
+            double p = Math.Asin(Math.Max(-1, Math.Min(1, -fw.y)));
+            double h = Math.Atan2(fw.x, fw.z) - Planetarium.InverseRotAngle * Math.PI / 180;
+            pc.camHdg = (float)h;
+            pc.camPitch = Mathf.Clamp((float)p, pc.minPitch, pc.maxPitch);
+            pc.SetDistance(pc.maxDistance);
+            Log.Info("Galaxy map: back to KSP's map view");
+            return true;
+        }
+
+        /// <summary>The HUD's Home: into Kerbol's system.</summary>
+        internal void FlyHome() => FlyIntoHome();
+
+        /// <summary>The HUD's Current: into the system you are in.</summary>
         internal void FlyCurrent()
         {
-            GalaxyPosition? p = CurrentSystemPosition();
-            if (p != null) { pendingZoom = 0; view.FlyTo(p.Value, 200); }
+            Vbid current = GalaxyScenario.Instance?.CurrentSystem;
+            if (current == null || HomeSystem.IsHome(current)) FlyIntoHome();
+            else FlyIntoSystem(current);
         }
 
         internal GalaxyPosition? CurrentSystemPosition()
@@ -779,6 +1151,10 @@ namespace ProceduralGalaxies.GalaxyMap
             d["systemView"] = m.scene.System == null ? null : (m.scene.System.IsHome ? "home" : m.scene.System.StarId?.ToString());
             d["systemBodies"] = m.scene.System?.Geometry.Bodies.Count;
             d["constellations"] = m.scene.HasConstellations;
+            d["lock"] = m.lockKind.ToString() + (m.lockKind == LockKind.Body ? " " + m.lockBodyName : m.lockKind == LockKind.Star ? " " + m.lockStar : "");
+            d["systemLine"] = m.SystemLine();
+            d["enteredFromStock"] = m.enteredFromStock;
+            d["handoff"] = MapSettings.Handoff;
             d["route"] = m.routeTo != null;
             d["leftMapView"] = m.leftMapView;
             return d;

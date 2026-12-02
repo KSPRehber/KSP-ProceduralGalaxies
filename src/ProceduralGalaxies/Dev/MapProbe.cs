@@ -21,6 +21,8 @@ namespace ProceduralGalaxies.Dev
     /// <item>GET /nav; POST /nav {select, open, destination, clear, showOnMap}: the navigation service.</item>
     /// <item>POST /sky-click {x, y}: a click in the sky at a screen point.</item>
     /// <item>GET /gmap/system-check: the map's orbit geometry against KSP's own body positions (current system and home).</item>
+    /// <item>POST /gmap/handoff {direction: out | in, enabled}: the hand-off with KSP's map view, and the view direction on both
+    /// sides (KSP world axes) to compare.</item>
     /// </list>
     /// </summary>
     internal static class MapProbe
@@ -38,6 +40,8 @@ namespace ProceduralGalaxies.Dev
                 case "POST /nav": return Nav(body);
                 case "POST /sky-click": return SkyClick(body);
                 case "GET /gmap/system-check": return SystemCheck();
+                case "POST /gmap/handoff": return Handoff(body);
+                case "GET /gmap/forward": return ForwardNow();
                 default: return null;
             }
         }
@@ -80,6 +84,7 @@ namespace ProceduralGalaxies.Dev
             if (Str(body, "constellations") != null) m.ShowConstellations = Str(body, "constellations") == "true";
             if (Str(body, "headingDeg") != null) v.HeadingRad = Num(body, "headingDeg", 0) * Math.PI / 180;
             if (Str(body, "pitchDeg") != null) v.PitchRad = Num(body, "pitchDeg", 90) * Math.PI / 180;
+            if (target != null) m.Unlock(); // a moved camera is no longer locked on the old target
             if (Str(body, "fly") == "true") v.FlyTo(target ?? v.Focus, width);
             else
             {
@@ -257,6 +262,34 @@ namespace ProceduralGalaxies.Dev
                 { "zupTurnDeg", Vector3d.Angle(rel, elements) },
             };
         }
+
+        private static object Handoff(IDictionary<string, object> body)
+        {
+            GalaxyMapMode m = GalaxyMapMode.Instance;
+            if (m == null) return Refuse("No map addon.");
+            if (Str(body, "enabled") != null) MapSettings.Handoff = Str(body, "enabled") == "true";
+            Vector3d before = GalaxyMapMode.ViewForwardWorld();
+            string why = null;
+            string dir = Str(body, "direction");
+            if (dir == "out") why = m.HandoffOut();
+            else if (dir == "in") why = m.HandoffIn();
+            var d = GalaxyMapMode.Status();
+            d["forwardBefore"] = before.ToString();
+            PlanetariumCamera pc = PlanetariumCamera.fetch;
+            if (pc != null)
+            {
+                d["stockDistance"] = pc.Distance;
+                d["stockMaxDistance"] = pc.maxDistance;
+                d["stockHdg"] = pc.camHdg;
+                d["stockPitch"] = pc.camPitch;
+            }
+            d["mapView"] = MapView.MapIsEnabled;
+            if (why != null) { d["ok"] = false; d["reason"] = why; }
+            return d;
+        }
+
+        /// <summary>The view direction now (galaxy map if open, else KSP's map camera), in KSP world axes.</summary>
+        internal static object ForwardNow() => new Dictionary<string, object> { { "ok", true }, { "forward", GalaxyMapMode.ViewForwardWorld().ToString() } };
 
         private static object SkyClick(IDictionary<string, object> body)
         {

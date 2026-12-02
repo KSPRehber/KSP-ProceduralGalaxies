@@ -18,7 +18,7 @@ namespace ProceduralGalaxies.GalaxyMap
         private readonly GalaxyMapMode mode;
         private readonly GameObject root;
         private readonly Canvas canvas;
-        private readonly Lbl scale, status, hover, selectedLabel, currentLabel, destinationLabel;
+        private readonly Lbl scale, status, hover, selectedLabel, currentLabel, destinationLabel, systemLine;
         private readonly El selectedRing, currentRing, destinationRing, hoverBox;
         private Vbid describedDestination;
         private Btn constellationsButton;
@@ -116,6 +116,7 @@ namespace ProceduralGalaxies.GalaxyMap
             labelRoot = UIF.Node(top, "Labels").IgnoreLayout().Raycast(false);
             labelRoot.Rt.anchorMin = labelRoot.Rt.anchorMax = labelRoot.Rt.pivot = Vector2.zero;
             labelRoot.Rt.SetAsFirstSibling();
+            systemLine = UIF.Label(panel, "", Theme.FontSm);
             scale = UIF.Label(panel, "", Theme.FontSm);
             status = UIF.Muted(panel, "");
         }
@@ -153,6 +154,9 @@ namespace ProceduralGalaxies.GalaxyMap
         {
             GalaxyMapCamera v = mode.View;
             scale.Text = Fmt(v.ViewWidthLy) + " across";
+            string line = mode.SystemLine();
+            systemLine.Text = line ?? "";
+            if (systemLine.E.Go.activeSelf != (line != null)) systemLine.E.Go.SetActive(line != null);
             SyncToggles();
             FrameMessage f = mode.LastFrame;
             string s = mode.WorkerBusy ? "Loading" : "";
