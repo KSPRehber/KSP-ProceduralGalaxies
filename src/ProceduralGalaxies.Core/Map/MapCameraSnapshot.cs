@@ -34,7 +34,7 @@ namespace ProceduralGalaxies.Core.Map
         /// Smallest near plane, light-years: a floor for safety only, so <see cref="NearFraction"/> × <see cref="DistanceLy"/>
         /// holds down to <see cref="GalaxyMapCamera.MinViewWidthLy"/> at any field of view.
         /// </summary>
-        public const double MinNearLy = 1e-15;
+        public const double MinNearLy = 1e-20;
 
         /// <summary>The far plane lies this far beyond the focus, light-years (the whole galaxy fits behind any focus).</summary>
         public const double FarBeyondFocusLy = 300_000;

@@ -145,12 +145,12 @@ namespace ProceduralGalaxies.Core.Tests.Map
         {
             var cam = new GalaxyMapCamera(P, Home, 1e9);
             Assert.Equal(GalaxyMapCamera.MaxViewWidthLy, cam.ViewWidthLy);
-            cam.ViewWidthLy = 1e-9;
+            cam.ViewWidthLy = 1e-13;
             Assert.Equal(GalaxyMapCamera.MinViewWidthLy, cam.ViewWidthLy);
-            Assert.Equal(1e-8, cam.ViewWidthLy);
+            Assert.Equal(5e-11, cam.ViewWidthLy);
             cam.ViewWidthLy = 2e-7;
             Assert.Equal(2e-7, cam.ViewWidthLy);
-            cam.ViewWidthLy = 1e-9;
+            cam.ViewWidthLy = 1e-13;
             cam.ViewWidthLy = double.NaN;
             Assert.Equal(GalaxyMapCamera.MinViewWidthLy, cam.ViewWidthLy);
             cam.HeadingRad = -0.25;
@@ -498,12 +498,12 @@ namespace ProceduralGalaxies.Core.Tests.Map
 
         /// <summary>
         /// The deepest zoom (step 6, "the system on the map"): the view reaches <see cref="GalaxyMapCamera.MinViewWidthLy"/>
-        /// = 1e-8 ly (about 95 000 km: a small moon system fills the view), and the near plane stays 1e-3 of the camera distance there at any field of view.
+        /// = 5e-11 ly (about 470 km: a planet fills the view), and the near plane stays 1e-3 of the camera distance there at any field of view.
         /// </summary>
         [Fact]
         public void DeepestZoom_KeepsTheNearPlaneAFractionOfTheDistance()
         {
-            Assert.Equal(1e-8, GalaxyMapCamera.MinViewWidthLy);
+            Assert.Equal(5e-11, GalaxyMapCamera.MinViewWidthLy);
             var cam = new GalaxyMapCamera(P, Home, 1);
             for (int k = 0; k < 200; k++) cam.ZoomAbout(960, 540, 1);
             Assert.Equal(GalaxyMapCamera.MinViewWidthLy, cam.ViewWidthLy);
@@ -528,6 +528,33 @@ namespace ProceduralGalaxies.Core.Tests.Map
         /// star projects at the expected pixel, and follows 1e-12 ly nudges of the focus (0.002 px each) to within 0.1 px.
         /// Points inside the view behave the same, down to the deepest zoom.
         /// </summary>
+        /// <summary>
+        /// At the map's floor (a planet filling the view) positions are only as exact as their sector-relative doubles,
+        /// about 7e-15 ly; a point in the view still lands within a pixel of where it should, at any distance from the centre.
+        /// </summary>
+        [Fact]
+        public void AtTheFloor_PointsInTheView_LandWithinAPixel()
+        {
+            foreach (var star in new[]
+            {
+                new GalaxyPosition(new SectorCoord(420, 0, 0), 32.123456789, 31.987654321, 32.5),
+                new GalaxyPosition(new SectorCoord(921, 3, -1), 63.9997, 12.25, 0.0004),
+            })
+            foreach (double pitch in new[] { 90 * Deg, 30 * Deg })
+            {
+                double width = GalaxyMapCamera.MinViewWidthLy;
+                var cam = new GalaxyMapCamera(P, star, width) { PitchRad = pitch, HeadingRad = 1.1 };
+                MapCameraSnapshot s = cam.Snapshot();
+                var (rx, ry, rz) = s.Right;
+                var (ux, uy, uz) = s.Up;
+                double a = 0.3 * width, b = -0.2 * width;
+                GalaxyPosition p = star.Offset(a * rx + b * ux, a * ry + b * uy, a * rz + b * uz, P);
+                Assert.True(s.Project(p, out double x, out double y, out _));
+                double ex = 960 + 0.3 * 1920, ey = 540 - 0.2 * 1920;
+                Assert.True(Math.Abs(x - ex) < 1 && Math.Abs(y - ey) < 1, $"pitch {pitch / Deg:0}: ({x}, {y}) expected ({ex}, {ey})");
+            }
+        }
+
         [Fact]
         public void FarFromTheCentre_SystemScaleViews_StayStable()
         {
@@ -535,7 +562,8 @@ namespace ProceduralGalaxies.Core.Tests.Map
             var star = new GalaxyPosition(new SectorCoord(921, 3, -1), 0.0002, 12.25, 63.9995); // ~59 000 ly, near a sector edge
             var (gx, gy, _) = star.Galactocentric(P);
             Assert.InRange(Math.Sqrt(gx * gx + gy * gy), 58_900, 59_100);
-            foreach (double width in new[] { 1e-6, GalaxyMapCamera.MinViewWidthLy })
+            // 1e-8 ly: a moon system; the map's floor (5e-11 ly, a planet filling the view) is checked more loosely below.
+            foreach (double width in new[] { 1e-6, 1e-8 })
             foreach (double pitch in new[] { 90 * Deg, 35 * Deg })
             {
                 var cam = new GalaxyMapCamera(P, star, width) { PitchRad = pitch, HeadingRad = 0.3 };

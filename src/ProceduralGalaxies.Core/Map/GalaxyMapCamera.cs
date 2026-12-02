@@ -23,8 +23,11 @@ namespace ProceduralGalaxies.Core.Map
     /// </summary>
     public sealed class GalaxyMapCamera
     {
-        /// <summary>About 95 000 km (0.0006 AU): close enough to see a planet's moons in KSP-scale systems (docs/p5-plan.md step 6).</summary>
-        public const double MinViewWidthLy = 1e-8;
+        /// <summary>
+        /// About 470 km: close enough for a KSP-scale planet to fill the view (docs/p5-plan.md steps 6 and 6c). Positions are
+        /// sector-relative doubles (about 7e-15 ly, 66 m, of rounding), a third of a pixel at this width.
+        /// </summary>
+        public const double MinViewWidthLy = 5e-11;
         public const double MaxViewWidthLy = 200_000;
 
         /// <summary>60°.</summary>

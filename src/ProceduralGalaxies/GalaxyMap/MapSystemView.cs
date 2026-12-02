@@ -168,7 +168,9 @@ namespace ProceduralGalaxies.GalaxyMap
             double moons = 0;
             for (int k = 0; k < geo.Bodies.Count; k++)
                 if (geo.Bodies[k].ParentIndex == i) moons = Math.Max(moons, geo.Bodies[k].ApoapsisLy);
-            return Math.Max(moons > 0 ? 5 * moons : 60 * geo.Bodies[i].RadiusLy, GalaxyMapCamera.MinViewWidthLy);
+            // The body large in the view (about a quarter of its width), or its moons' orbits when it has any.
+            double body = 8 * geo.Bodies[i].RadiusLy;
+            return Math.Max(Math.Max(moons > 0 ? 5 * moons : body, body), GalaxyMapCamera.MinViewWidthLy);
         }
 
         /// <summary>Bodies' positions relative to the star and their places along their orbits at <paramref name="ut"/>.</summary>

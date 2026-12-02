@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-02): step 0 groups A–D, steps 1–6b done, 6c built.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-02): step 0 groups A–D, steps 1–6c done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -787,6 +787,18 @@ The system view drew planets as dots on thin lines. KSP's map shows them three w
 
   The owner was using the game during the run, so the close-ups of Kerbin and of a generated planet were overridden by
   their own view and still need a look.
+- **Follow-up (owner: "these seem to not render").**
+  - The map's deepest view was 95 000 km across, so a KSP-scale planet stayed a few pixels and never became a globe.
+    The floor is now 5e-11 ly (about 470 km). Positions are sector-relative doubles, so their rounding is about 66 m,
+    a third of a pixel there (new Core test).
+  - A body is framed at 8 times its radius, or 5 times its moons' orbits.
+  - An orbit passing the camera drew a screen-wide wedge: the end behind the camera was widened. Segments are now cut
+    at the near plane first.
+  - Seen in game:
+    - Duna with its stock texture and polar cap, and Ike on its orbit;
+    - Kerbin with the Mun and Minmus;
+    - a generated rocky planet as a lit globe beside its M-dwarf star.
+  - No "out of view frustum" errors in the whole session after the camera `eventMask` change.
 
 ### Step 7: rings
 - Core: `RingLook` from `RingData`, the codec, validator rules (inner edge above the atmosphere, outer edge below

@@ -66,9 +66,21 @@ Shader "ProceduralGalaxies/MapOrbit"
                 v2f o;
                 float4 a = UnityObjectToClipPos(float4(v.vertex.xyz, 1));
                 float4 b = UnityObjectToClipPos(float4(v.uv.xyz, 1));
-                // Screen-space direction of the segment; a point behind the camera keeps the line from flipping.
-                float2 sa = a.xy / max(a.w, 1e-6) * _ScreenParams.xy;
-                float2 sb = b.xy / max(b.w, 1e-6) * _ScreenParams.xy;
+                // A segment that runs behind the camera (an orbit passing the viewer, close to a body) is cut at the near
+                // plane first; widening an end behind the camera gave a screen-wide wedge.
+                float nw = _ProjectionParams.y * 1.001;
+                if (a.w < nw && b.w < nw)
+                {
+                    o.pos = float4(0, 0, -2, 1);
+                    o.u = 0;
+                    o.across = 0;
+                    return o;
+                }
+                if (a.w < nw) a = lerp(a, b, (nw - a.w) / (b.w - a.w));
+                if (b.w < nw) b = lerp(b, a, (nw - b.w) / (a.w - b.w));
+                // Screen-space direction of the segment (both ends are in front of the camera now).
+                float2 sa = a.xy / a.w * _ScreenParams.xy;
+                float2 sb = b.xy / b.w * _ScreenParams.xy;
                 float2 d = sb - sa;
                 float len = max(length(d), 1e-4);
                 float2 n = float2(-d.y, d.x) / len;
