@@ -218,6 +218,7 @@ namespace ProceduralGalaxies.UI
 
             EnsureEventSystem();
 
+            Current = this;
             rootGo = new GameObject("PG_Navigator", typeof(RectTransform));
             rootGo.layer = 5; // UI
             rootGo.transform.SetParent(parent, false);
@@ -407,6 +408,12 @@ namespace ProceduralGalaxies.UI
 
         private bool AnyWindowOpen => TopWindow() != null;
 
+        /// <summary>The live navigator, for the galaxy map's Escape order (window, then panel, then map).</summary>
+        internal static NavigatorController Current { get; private set; }
+        private static int escapeFrame = -1;
+        internal static bool HandledEscapeThisFrame => escapeFrame == Time.frameCount;
+        internal static bool AnythingOpen => Current != null && (Current.open || Current.AnyWindowOpen);
+
         private void RebuildTabStrip()
         {
             var shown = panels;
@@ -588,7 +595,9 @@ namespace ProceduralGalaxies.UI
             bool ours = open || AnyWindowOpen;
             if (ours != pauseLockHeld)
             {
-                if (ours) InputLockManager.SetControlLock(ControlTypes.PAUSE, PauseLockId);
+                // At the Space Center, UISpaceCenter reads Escape itself and only KSC_UI stops it opening the pause menu
+                // too (research 19 §2.5).
+                if (ours) InputLockManager.SetControlLock(HighLogic.LoadedScene == GameScenes.SPACECENTER ? ControlTypes.PAUSE | ControlTypes.KSC_UI : ControlTypes.PAUSE, PauseLockId);
                 else InputLockManager.RemoveControlLock(PauseLockId);
                 pauseLockHeld = ours;
             }
@@ -597,6 +606,7 @@ namespace ProceduralGalaxies.UI
 
             // Topmost first: the frontmost window, and the panel last — which is the
             // order they are stacked in.
+            escapeFrame = Time.frameCount;
             var top = TopWindow();
             if (top != null) top.Hide();
             else SetOpen(false);
@@ -1047,6 +1057,7 @@ namespace ProceduralGalaxies.UI
             // Before anything else: a control lock outlives the GameObject that
             // took it, and a leaked one leaves the player unable to fly.
             ReleaseLock();
+            if (Current == this) Current = null;
             toasts.Clear();
 
             // SetVisible(false) first, so a panel holding textures gets its OnHidden

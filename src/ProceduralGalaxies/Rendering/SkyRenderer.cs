@@ -450,6 +450,7 @@ namespace ProceduralGalaxies.Rendering
         private void Hover()
         {
             View v = shown;
+            if (GalaxyMap.GalaxyMapMode.IsOpen) { hoverText = null; return; }
             if (v == null || v.Data?.Picker == null || Time.unscaledTime < nextPick && !Input.GetMouseButtonDown(0)) return;
             nextPick = Time.unscaledTime + 0.1f;
             hoverText = null;

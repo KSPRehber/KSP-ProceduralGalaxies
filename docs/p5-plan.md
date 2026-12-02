@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-02): step 0 groups A–D, steps 1–4 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-02): step 0 groups A–D, steps 1–5 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -551,12 +551,85 @@ passes under .NET and Mono. No generated output changed.
   - the lock never survives a scene change;
   - memory is freed on close.
 
+**Done (2026-12-02), in the Tracking Station, flight and the Space Center.**
+- **Core (`Core/Map/`).**
+  - `GalaxyMapCamera` and `MapCameraSnapshot`: a double-precision orbit camera with projection, rays, plane hits,
+    pan and zoom about the cursor, and a 650 ms ease-out fly-to.
+  - `MapScreenPicker`: the brightest star within 8 px. It culls sectors with the pick region's planes and returns
+    exactly what brute force returns (100 random cameras over 248 k stars in the tests).
+  - `ResolveBudget`: sectors nearest first until 250 k expected stars. At home that is 189 ly, not 256: home is on a
+    denser arm. Near the core it is 45 ly.
+  - `GalaxyImageBaker`: the top-down galaxy picture.
+    - 1024² with mips, 0.35 s on one thread under CoreCLR.
+    - Brightness is the generator's column density.
+    - A cosmetic young ridge, dust lanes and H II knots make the arms read as they do in a photo.
+  - `MapStarChunk`, `MapSprites` and `MapSpriteMesh`: mesh data for stars, nebulae and clusters.
+  - `MapCloudPoints`: stand-in stars (below).
+- **Plugin (`GalaxyMap/`).**
+  - `GalaxyMapMode`: the mode.
+    - Its own camera at the UI camera's depth − 1, with its world-to-camera matrix set from the double camera.
+    - The `PG_GalaxyMap` lock, with the mask of research 19 §2.4 per scene.
+    - World cameras suspended and re-suspended if something turns them back on.
+    - Stock map icons hidden; stock map view left and re-entered in flight; IVA left.
+    - Forced closed on every scene change.
+    - Escape closes the navigator's windows and panel first, then the map. Alt+G toggles it.
+  - `MapWorker`: one thread, latest request wins.
+    - Photometry is cached up to 48 MB; cloud cells are kept across sessions.
+    - Meshes are built as interleaved vertices, so the main thread only copies them.
+  - `GalaxyMapScene`: one command buffer, every batch translated from the camera in double.
+    - One mesh per star sector; stand-ins in blocks of 4³ cells.
+    - Uploads under 2 ms a frame.
+  - `GalaxyMapHud`: zoom, Current, Home and Close; the scale readout; the hover label; rings with labels on the
+    current system and the selection.
+  - The wheel zoom eases toward its target.
+  - New shaders `MapStars`, `MapSprites`, `MapImage` and `MapLines`.
+  - Dev routes `/gmap`, `/gmap/view`, `/gmap/click` and `/gmap/pick-check`.
+- **Changed after the owner's first look.**
+  - The middle zoom drew one soft blob per 512 ly cell: a blurry grid. It now draws **stand-in stars**: points scattered
+    through each cloud cell, more where there are more stars, at two scales (512 ly and 128 ly cells).
+  - They are kept in blocks, so a zoom builds only what it lacks.
+  - They stop where the real stars start. The star shader cuts a soft hole in the stand-ins over the outer 15 % of
+    the resolved sphere and fades the real stars out over the same band. The field never ends abruptly when zoomed in,
+    and nothing pops in on a zoom threshold.
+  - Real stars fade by flux below the bright end, so a dense field adds up to a glow instead of white.
+  - The haze sprites were dropped; they stacked to white through the disc.
+- **Owner decisions (2026-12-02).**
+  - The galaxy now turns clockwise seen from galactic north (`GalacticOrbitModel`, readouts only), so the arms trail as
+    in real spiral galaxies, and the picture's dust lanes moved to the arms' inner edge (`GalaxyImageBaker.Version`
+    2). Nothing generated changed.
+  - Zooming in to see a star's planets comes into P5, in step 6.
+- **In game (`tools/ingame/p5step5.py`).**
+  - **Picking:** matches brute force 100/100 tilted and 100/100 top-down at home, 50/50 at the rim (59 000 ly) and
+    50/50 near the core. A pick costs 0.04–0.93 ms; brute force costs 0.1–5.6 ms.
+  - **Locks:** a scene change with the map open closes it and leaves no lock. The same holds when it is closed at the
+    Space Center and in flight.
+  - **Flight:** the map leaves stock map view and returns to it on close.
+  - **Frame time:**
+    - In the Tracking Station, 6.95 ms with the map open or closed: the 144 Hz cap. The fly-in averaged 7.07 ms.
+    - In flight on the pad, 8.5–11 ms with the map open, against 13–14 ms with it closed: the suspended world cameras
+      cost more than the map.
+    - Upload frames stayed at 1.5–2.5 ms. Single spikes of 72–120 ms came with the first galaxy image upload and a
+      fly-in.
+  - **Memory:** 20 open/close cycles changed Mono by +4 MB and Unity by +0.5 MB.
+  - **Worker:** a cold coarse stand-in build around home takes 3.7 s; after that a zoom costs 0–0.7 s. Stars build
+    0.4–0.5 s cold.
+- **Not done here:**
+  - Constellation lines and region labels on the map; they move to step 6, with the labels the system view needs.
+  - Escape and Alt+G were not pressed by the test (the bridge cannot send keys); the owner checks them by hand.
+  - A screen-space jitter measurement: the Core test holds a star's projection to under 1e-8 px at 59 000 ly with a
+    0.01 ly view, and the rim views showed none.
+  - The zoom sweep numbers above came while the owner was also moving the camera; the sweep is re-run in step 10.
+
 ### Step 6: the navigation service and the P4 hand-off
 - Shared selection, focus and destination with events.
 - "Show on map" and "Set as travel destination" in the detail pane, and the map's own buttons.
 - The destination is stored in `GalaxyScenario` (codec) and survives save and load.
 - "View system" uses the System panel. It depends on whether the unmerged `feature/system-tab` branch is taken
   (owner input). Otherwise a minimal system list is built here.
+- **The system on the map (owner decision 2026-12-02).** Zooming in on a star below about 0.05 ly draws its planets'
+  orbits and positions at their real scale, from the generated system. Batches get per-star origins below 0.01 ly
+  (research 19 §3.3).
+- Constellation lines and region labels on the map (moved from step 5).
 - **In game:** pick in the sky, pick on the map, set a destination, then reload.
 
 ### Step 7: rings
@@ -651,6 +724,5 @@ I chose defaults so work can start. Each is a constant or a setting.
 - Taste tuning of palettes, colours, band contrast and star colour (after P5).
 - Generated detail textures, texture-array terrain, and replacing the stock terrain or scaled shaders.
 - Clouds and city lights (EVE's domain).
-- An in-map view of a system at AU scale. The System panel covers it.
 - CI builds of the bundles, until the licence decision.
 - Bundles for KSP Retooled (Unity 6).
