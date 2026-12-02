@@ -82,6 +82,13 @@ namespace ProceduralGalaxies.Dev
             else if (Str(body, "home") == "true") target = Core.Sky.HomeSystem.Position(v.Parameters);
             else if (Str(body, "current") == "true") target = m.CurrentSystemPosition();
             if (Str(body, "constellations") != null) m.ShowConstellations = Str(body, "constellations") == "true";
+            if (Str(body, "bodyIndex") != null)
+            {
+                m.FlyToBody((int)Num(body, "bodyIndex", 0));
+                var r = GalaxyMapMode.Status();
+                r["bodies"] = m.SystemBodies();
+                return r;
+            }
             if (Str(body, "headingDeg") != null) v.HeadingRad = Num(body, "headingDeg", 0) * Math.PI / 180;
             if (Str(body, "pitchDeg") != null) v.PitchRad = Num(body, "pitchDeg", 90) * Math.PI / 180;
             if (target != null) m.Unlock(); // a moved camera is no longer locked on the old target

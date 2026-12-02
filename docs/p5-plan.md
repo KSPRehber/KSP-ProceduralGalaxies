@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-02): step 0 groups A–D, steps 1–6b done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-02): step 0 groups A–D, steps 1–6b done, 6c built.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -738,6 +738,55 @@ about the cursor let the star drift away.
   KSP's map before the galaxy map would draw its planets. Current, or a double-click, still shows them in the galaxy
   map.
 - **Not checked:** the wheel itself (the bridge cannot scroll); the dev route simulates the two notches and the zoom-in.
+
+### Step 6c: planets in KSP's map style (owner request 2026-12-02)
+The system view drew planets as dots on thin lines. KSP's map shows them three ways, and the galaxy map now follows it:
+- **Orbit lines** as wide as stock's, fading along the orbit with KSP's own gradient texture and the player's fade
+  strength and direction settings.
+- **Map icons:** KSP's own celestial-body icon, tinted with the body's colour, while a body is smaller than a few pixels.
+- **Globes** once a body spans a few pixels: lit from its star, with a thin rim where it has an atmosphere, drawn far to
+  near.
+  - Kerbol's planets use their stock scaled textures.
+  - The current system's planets use the colour maps the pool generated.
+  - Planets of systems that are not loaded get theirs built on the map worker when they are first seen, with the same
+    Core builders (owner decision: real textures, not plain colours).
+  - The star becomes a globe when it is big enough.
+- **In game:** home, the current system and a generated system at system scale and close to a planet; texture build
+  times.
+
+**Built (2026-12-02), partly checked in game.**
+- **New shaders.**
+  - `MapOrbit`: segment quads widened to 3 px in screen space, faded by KSP's own gradient at the body's place on the
+    orbit (Core `MapSystemGeometry.OrbitPhase`), with `ORBIT_FADE_STRENGTH` and `ORBIT_FADE_DIRECTION_INV`.
+  - `MapPlanet`: a lit, textured sphere with an atmosphere rim. Back faces are discarded in the shader; an emissive
+    mode serves stars.
+- **Icons.** KSP's body icon is sprite 6 of a live map node's `iconSprites`; a ring where there is none (the Space
+  Center).
+- **Textures.**
+  - Kerbol's planets: stock scaled textures.
+  - The current system: the pool's colour maps; a giant still showing its grey band pattern gets a generated one.
+  - Systems not loaded: built on the map worker at 512 px with `SurfaceTextures` or `GiantLook`. Measured: 47 ms for a
+    rocky planet, 303–317 ms for a giant. They are kept for the map session.
+- **The star:** coloured by its temperature (the pool star's scaled material is white); a globe once its disc spans a
+  few pixels.
+- **Camera precision.**
+  - At system scale the camera's near plane fell to about 1e-11 ly and Unity logged "Screen position out of view
+    frustum". The view matrix now carries a uniform scale by the camera distance: camera space is in units of that
+    distance, with near 0.001 and far 1000. The map's shaders never clip at the far plane (`PGNoFarClip`).
+  - The errors stopped at system scale.
+  - A few still came while the mouse moved over the galaxy view. Unity's own mouse-event pass raycasts from every
+    camera, so the map camera's `eventMask` is now 0, and a dev log captures the stack of the first such errors. Both
+    are compiled, not yet tested in game.
+- **Hand-off guard.** The wheel only counts while KSP has focus: under Proton a wheel turned over the unfocused window
+  still arrives, and it bounced the map between the two views once.
+- **Seen in game:**
+  - Kerbol's system with stock icons and wide orbit lines;
+  - the current system's M dwarf as a globe at its true size;
+  - an F star's white globe;
+  - a gas giant's lit globe below its moon.
+
+  The owner was using the game during the run, so the close-ups of Kerbin and of a generated planet were overridden by
+  their own view and still need a look.
 
 ### Step 7: rings
 - Core: `RingLook` from `RingData`, the codec, validator rules (inner edge above the atmosphere, outer edge below

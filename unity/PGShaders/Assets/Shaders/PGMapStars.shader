@@ -42,6 +42,18 @@ Shader "ProceduralGalaxies/MapStars"
             #pragma target 3.0
             #include "UnityCG.cginc"
 
+            // No far-plane clipping (step 6c): the map draws without depth and keeps the camera's far plane modest, so
+            // anything beyond it is pulled just inside; the near plane still clips as usual.
+            float4 PGNoFarClip(float4 p)
+            {
+            #if defined(UNITY_REVERSED_Z)
+                p.z = max(p.z, p.w * 1e-6);
+            #else
+                p.z = min(p.z, p.w * 0.999999);
+            #endif
+                return p;
+            }
+
             float _PGLimit, _PGFadeMags, _PGRange, _PGSatMags, _PGMinPx, _PGMaxPx, _PGFade, _PGPointMode, _PGPointGain, _PGHoleMode;
             float4 _PGHole, _PGHide;
 
@@ -90,6 +102,7 @@ Shader "ProceduralGalaxies/MapStars"
                 clip.xy += v.uv.xy * (size * 0.5) * (2.0 / _ScreenParams.xy) * clip.w;
                 // Invisible stars collapse to a degenerate quad, so they cost no fill.
                 if (alpha <= 0) clip = float4(0, 0, -2, 1);
+                clip = PGNoFarClip(clip);
                 o.pos = clip;
                 o.corner = v.uv.xy;
                 o.color = fixed4(v.color.rgb, alpha * _PGFade);

@@ -25,6 +25,62 @@ namespace ProceduralGalaxies.GalaxyMap
         private readonly El labelRoot;
         private readonly System.Collections.Generic.List<Lbl> labels = new System.Collections.Generic.List<Lbl>();
         private const int MaxLabels = 48;
+        private const int MaxIcons = 64;
+        private const float IconSize = 18;
+        private readonly System.Collections.Generic.List<Image> icons = new System.Collections.Generic.List<Image>();
+        private El iconRoot;
+        private static Sprite stockBodyIcon;
+        private static bool stockIconSearched;
+
+        /// <summary>
+        /// KSP's own map icon for celestial bodies (index 6 of a map node's sprites, MapNode.GetIconIndex), taken from a live
+        /// map node; null where there are none (the Space Center), and the HUD falls back to a ring.
+        /// </summary>
+        private static Sprite StockBodyIcon()
+        {
+            if (stockBodyIcon != null || stockIconSearched) return stockBodyIcon;
+            stockIconSearched = true;
+            var field = typeof(KSP.UI.Screens.Mapview.MapNode).GetField("iconSprites",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            foreach (KSP.UI.Screens.Mapview.MapNode node in Resources.FindObjectsOfTypeAll<KSP.UI.Screens.Mapview.MapNode>())
+                if (field?.GetValue(node) is Sprite[] sprites && sprites.Length > 6 && sprites[6] != null) { stockBodyIcon = sprites[6]; break; }
+            Log.Info("Galaxy map: KSP's body icon " + (stockBodyIcon != null ? "found" : "not found; rings instead"));
+            return stockBodyIcon;
+        }
+
+        private void PlaceIcons(MapCameraSnapshot cam, System.Collections.Generic.List<(GalaxyPosition at, Color color)> list, float k)
+        {
+            if (iconRoot == null)
+            {
+                iconRoot = UIF.Node(new El(root), "Icons").IgnoreLayout().Raycast(false);
+                iconRoot.Rt.anchorMin = iconRoot.Rt.anchorMax = iconRoot.Rt.pivot = Vector2.zero;
+                iconRoot.Rt.SetAsFirstSibling();
+            }
+            int used = 0;
+            foreach (var (at, color) in list)
+            {
+                if (used >= MaxIcons) break;
+                if (!cam.Project(at, out double x, out double y, out _) || x < -20 || y < -20 || x > cam.ScreenWidthPx + 20 || y > cam.ScreenHeightPx + 20) continue;
+                if (used == icons.Count)
+                {
+                    El e = UIF.Node(iconRoot, "Icon").IgnoreLayout().Raycast(false);
+                    e.Rt.anchorMin = e.Rt.anchorMax = Vector2.zero;
+                    e.Rt.pivot = new Vector2(0.5f, 0.5f);
+                    e.Rt.sizeDelta = new Vector2(IconSize, IconSize);
+                    Image img = e.Go.AddComponent<Image>();
+                    img.raycastTarget = false;
+                    Sprite s = StockBodyIcon();
+                    if (s != null) img.sprite = s;
+                    else Sprites.Bind(img, Sprites.Circle(new Color(0, 0, 0, 0), (int)IconSize, Color.white));
+                    icons.Add(img);
+                }
+                Image icon = icons[used++];
+                icon.color = color;
+                icon.rectTransform.anchoredPosition = new Vector2((float)(x / k), (float)(y / k));
+                if (!icon.gameObject.activeSelf) icon.gameObject.SetActive(true);
+            }
+            for (int i = used; i < icons.Count; i++) if (icons[i].gameObject.activeSelf) icons[i].gameObject.SetActive(false);
+        }
 
         private void SyncToggles()
         {
@@ -190,9 +246,11 @@ namespace ProceduralGalaxies.GalaxyMap
         }
 
         /// <summary>Moves the markers and the hover label to their screen positions (after the camera moved).</summary>
-        public void Place(MapCameraSnapshot cam, System.Collections.Generic.List<(string text, GalaxyPosition at, Color color)> labelList)
+        public void Place(MapCameraSnapshot cam, System.Collections.Generic.List<(string text, GalaxyPosition at, Color color)> labelList,
+            System.Collections.Generic.List<(GalaxyPosition at, Color color)> iconList)
         {
             float k = canvas.scaleFactor > 0 ? canvas.scaleFactor : 1;
+            PlaceIcons(cam, iconList, k);
             PlaceLabels(cam, labelList, k);
             if (hoverBox.Go.activeSelf)
             {

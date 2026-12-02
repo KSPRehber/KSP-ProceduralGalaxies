@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using ProceduralGalaxies.Core.Generation;
+using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.Map;
 using ProceduralGalaxies.Core.MapData;
 using ProceduralGalaxies.Core.Model;
@@ -156,6 +157,9 @@ namespace ProceduralGalaxies.GalaxyMap
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0.008f, 0.008f, 0.016f, 1);
             cam.cullingMask = 0;
+            // No mouse events from this camera: Unity's own mouse-event pass casts a ray from every camera when the mouse
+            // moves, and it logged "Screen position out of view frustum" for ours (step 6c).
+            cam.eventMask = 0;
             cam.allowHDR = false;
             cam.allowMSAA = false;
             cam.useOcclusionCulling = false;
@@ -210,6 +214,9 @@ namespace ProceduralGalaxies.GalaxyMap
             Unlock();
             pendingFlyInto = null;
             enteredFromStock = false;
+            foreach (Texture2D tex in bodyTextures.Values) if (tex != null) Destroy(tex);
+            bodyTextures.Clear();
+            requestedTextures.Clear();
             workerBusy = false;
             Hovered = MapStarPick.None;
             // The worker keeps its photometry cache only while the map is open (step 5: memory freed on close). The galaxy
@@ -290,6 +297,7 @@ namespace ProceduralGalaxies.GalaxyMap
             while (worker.Results.TryDequeue(out object m))
             {
                 if (m is SystemMessage sm) OnSystem(sm);
+                else if (m is BodyTextureMessage bt) OnBodyTexture(bt);
                 else if (m is ConstellationMessage cm) OnConstellations(cm);
                 else scene.Accept(m);
             }
@@ -304,6 +312,7 @@ namespace ProceduralGalaxies.GalaxyMap
             MaybeRequest();
             UpdateRoute();
             UpdateSystemView();
+            RequestVisibleTextures();
             HoverPick();
             hud.Tick();
         }
@@ -316,18 +325,24 @@ namespace ProceduralGalaxies.GalaxyMap
                 if (c != null && c.enabled) { c.enabled = false; Log.Warn("Galaxy map: " + c.name + " was re-enabled; suspended it again."); }
 
             MapCameraSnapshot s = view.Snapshot();
+            // World units stay light-years; the view matrix scales them by the camera distance, so camera space is in units of
+            // that distance and the near plane is a sane 0.001 even at system scale (a near plane of 1e-11 ly broke Unity's
+            // screen-to-ray maths: "Screen position out of view frustum" every frame). Projection is unchanged by the scale.
+            float k = (float)(1 / Math.Max(s.DistanceLy, 1e-15));
             var w2c = Matrix4x4.identity;
-            w2c.SetRow(0, new Vector4((float)s.Right.x, (float)s.Right.y, (float)s.Right.z, 0));
-            w2c.SetRow(1, new Vector4((float)s.Up.x, (float)s.Up.y, (float)s.Up.z, 0));
-            w2c.SetRow(2, new Vector4((float)-s.Forward.x, (float)-s.Forward.y, (float)-s.Forward.z, 0));
+            w2c.SetRow(0, new Vector4((float)s.Right.x * k, (float)s.Right.y * k, (float)s.Right.z * k, 0));
+            w2c.SetRow(1, new Vector4((float)s.Up.x * k, (float)s.Up.y * k, (float)s.Up.z * k, 0));
+            w2c.SetRow(2, new Vector4((float)-s.Forward.x * k, (float)-s.Forward.y * k, (float)-s.Forward.z * k, 0));
             w2c.SetRow(3, new Vector4(0, 0, 0, 1));
             cam.worldToCameraMatrix = w2c;
             cam.fieldOfView = (float)(s.VerticalFovRad * 180 / Math.PI);
-            cam.nearClipPlane = (float)s.NearLy;
-            cam.farClipPlane = (float)s.FarLy;
+            // A modest far plane (a million near planes): the map's shaders pin depth mid-range, so nothing is clipped at
+            // the far end, and a huge far/near ratio made Unity's screen-to-ray maths fail at system scale.
+            cam.nearClipPlane = (float)(s.NearLy * k);
+            cam.farClipPlane = cam.nearClipPlane * 1e6f;
             scene.System?.Advance(Planetarium.GetUniversalTime());
             scene.Record(commands, s, GalaxyMapScene.Fades.For(view.ViewWidthLy), Exposure);
-            hud.Place(s, Labels());
+            hud.Place(s, Labels(), Icons(s));
         }
 
         private bool HotkeyPressed() =>
@@ -377,7 +392,8 @@ namespace ProceduralGalaxies.GalaxyMap
 
             // The wheel sets a zoom target that the view eases toward (about 70 ms to close most of the gap), about the
             // point under the cursor where the wheel last turned.
-            float wheel = Input.GetAxis("Mouse ScrollWheel");
+            // Only while KSP has focus: under Proton a wheel turned over the unfocused window still arrives.
+            float wheel = Application.isFocused ? Input.GetAxis("Mouse ScrollWheel") : 0;
             if (wheel != 0 && !overUi)
             {
                 pendingZoom += wheel * 10;
@@ -466,6 +482,17 @@ namespace ProceduralGalaxies.GalaxyMap
                 Unlock();
                 Fly(hit, view.ViewWidthLy > 3000 ? 1200 : view.ViewWidthLy / 3);
             }
+        }
+
+        /// <summary>Dev: the shown system's bodies (index, name) and whether each has a colour map yet.</summary>
+        internal List<string> SystemBodies()
+        {
+            var list = new List<string>();
+            MapSystemView sys = scene?.System;
+            if (sys == null) return list;
+            for (int i = 0; i < sys.Geometry.Bodies.Count; i++)
+                list.Add(i + " " + sys.Geometry.Bodies[i].DisplayName + (sys.HasTexture(i) ? " (texture)" : ""));
+            return list;
         }
 
         internal MapStarPick Pick(MapCameraSnapshot s, Vector2 at)
@@ -633,6 +660,7 @@ namespace ProceduralGalaxies.GalaxyMap
             GalaxyPosition at = GalaxyPosition.Of(worker.Generator.GenerateStar(m.StarId.Sector, m.StarId.StarIndex));
             scene.System?.Dispose();
             scene.System = new MapSystemView(m.Geometry, m.StarId, false, at, StarColorOf(m.StarTemperatureK), colors, view.Parameters);
+            for (int i = 0; i < m.Geometry.Bodies.Count; i++) ApplyGeneratedLook(scene.System, i);
             systemTarget = m.StarId;
             systemTargetIsHome = false;
             Log.Info("Galaxy map: system view of " + m.StarId + " (" + m.Geometry.Bodies.Count + " bodies)");
@@ -644,9 +672,10 @@ namespace ProceduralGalaxies.GalaxyMap
         {
             CelestialBody sun = Planetarium.fetch != null ? Planetarium.fetch.Sun : null;
             if (sun == null) return;
-            MapSystemGeometry geo = KspSystem(sun, SkyFrame.Home, b => Pool.PoolRegistry.Find(b) == null, null, out Color[] colors);
+            MapSystemGeometry geo = KspSystem(sun, SkyFrame.Home, b => Pool.PoolRegistry.Find(b) == null, null, out Color[] colors, out List<CelestialBody> bodies);
             scene.System?.Dispose();
             scene.System = new MapSystemView(geo, null, true, home, StarColorOf(5772), colors, view.Parameters);
+            ApplyKspLooks(scene.System, bodies);
             systemTarget = null;
             systemTargetIsHome = true;
             pendingSystem = null;
@@ -663,12 +692,14 @@ namespace ProceduralGalaxies.GalaxyMap
                 if (!slot.IsParked && slot.Body != null && star.Equals(sc.SlotVbid(slot.Definition.Slot))) { root = slot.Body; break; }
             if (root == null) return false;
             MapSystemGeometry geo = KspSystem(root, SkyFrame.ForSystem(star), b => Pool.PoolRegistry.Find(b) is Pool.PoolSlot s && !s.IsParked,
-                b => Pool.PoolRegistry.Find(b) is Pool.PoolSlot s ? sc.SlotVbid(s.Definition.Slot) : null, out Color[] colors);
+                b => Pool.PoolRegistry.Find(b) is Pool.PoolSlot s ? sc.SlotVbid(s.Definition.Slot) : null, out Color[] colors, out List<CelestialBody> bodies);
             var at = GalaxyPosition.Of(worker.Generator.GenerateStar(star.Sector, star.StarIndex));
-            Color starColor = root.scaledBody != null && root.scaledBody.GetComponent<Renderer>() is Renderer r && r.sharedMaterial != null &&
-                              r.sharedMaterial.HasProperty("_EmissiveColor") ? r.sharedMaterial.GetColor("_EmissiveColor") : StarColorOf(5800);
+            // The star's colour from its temperature, as for any other star (its scaled material's emissive colour is white).
+            KspBodySpec starSpec = PoolSpec(root);
+            Color starColor = StarColorOf(starSpec?.Star != null ? starSpec.Star.TemperatureK : 5800);
             scene.System?.Dispose();
             scene.System = new MapSystemView(geo, star, false, at, starColor, colors, view.Parameters);
+            ApplyKspLooks(scene.System, bodies);
             systemTarget = star;
             systemTargetIsHome = false;
             pendingSystem = null;
@@ -677,12 +708,19 @@ namespace ProceduralGalaxies.GalaxyMap
             return true;
         }
 
-        /// <summary>A KSP body tree as map geometry: the root's children that pass <paramref name="keep"/>, parents first.</summary>
+        /// <summary>
+        /// A KSP body tree as map geometry: the root's children that pass <paramref name="keep"/>, parents first. Pool bodies
+        /// carry their materialized spec (for their generated looks); <paramref name="bodies"/> lists the KSP bodies in order.
+        /// </summary>
         private static MapSystemGeometry KspSystem(CelestialBody root, SkyRotation frame, Func<CelestialBody, bool> keep, Func<CelestialBody, Vbid> idOf,
-            out Color[] colors)
+            out Color[] colors) => KspSystem(root, frame, keep, idOf, out colors, out _);
+
+        private static MapSystemGeometry KspSystem(CelestialBody root, SkyRotation frame, Func<CelestialBody, bool> keep, Func<CelestialBody, Vbid> idOf,
+            out Color[] colors, out List<CelestialBody> bodies)
         {
             var inputs = new List<MapSystemInput>();
             var cols = new List<Color>();
+            bodies = new List<CelestialBody>();
             var queue = new Queue<(CelestialBody body, int parent)>();
             foreach (CelestialBody c in root.orbitingBodies) queue.Enqueue((c, -1));
             while (queue.Count > 0)
@@ -695,7 +733,9 @@ namespace ProceduralGalaxies.GalaxyMap
                     Id = idOf?.Invoke(b), Name = b.displayName.LocalizeRemoveGender(), ParentIndex = parent, IsStar = b.isStar, RadiusM = b.Radius,
                     SemiMajorAxisM = o.semiMajorAxis, Eccentricity = o.eccentricity, InclinationDeg = o.inclination, AscendingNodeDeg = o.LAN,
                     ArgPeriapsisDeg = o.argumentOfPeriapsis, MeanAnomalyAtEpochRad = o.meanAnomalyAtEpoch, EpochS = o.epoch, PeriodS = o.period,
+                    Spec = PoolSpec(b),
                 });
+                bodies.Add(b);
                 cols.Add(StockColor(b));
                 int index = inputs.Count - 1;
                 foreach (CelestialBody c in b.orbitingBodies) queue.Enqueue((c, index));
@@ -822,7 +862,7 @@ namespace ProceduralGalaxies.GalaxyMap
             Fly(HomeSystem.Position(view.Parameters), width);
         }
 
-        private void FlyToBody(int i)
+        internal void FlyToBody(int i)
         {
             MapSystemView sys = scene.System;
             if (sys == null || i < 0 || i >= sys.Geometry.Bodies.Count) return;
@@ -937,7 +977,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (!MapSettings.Handoff || !StockMapShowing() || CannotOpen() != null) return;
             PlanetariumCamera pc = PlanetariumCamera.fetch;
             if (pc == null || !pc.enabled) return;
-            float wheel = Input.GetAxis("Mouse ScrollWheel");
+            float wheel = Application.isFocused ? Input.GetAxis("Mouse ScrollWheel") : 0;
             if (Time.unscaledTime > handoffUntil) handoffNotches = 0;
             if (wheel >= 0 || PointerOverUi() || InputLockManager.IsLocked(ControlTypes.CAMERACONTROLS)) return;
             if (pc.Distance < pc.maxDistance * 0.97f) { handoffNotches = 0; return; }
@@ -1073,6 +1113,111 @@ namespace ProceduralGalaxies.GalaxyMap
             pc.SetDistance(pc.maxDistance);
             Log.Info("Galaxy map: back to KSP's map view");
             return true;
+        }
+
+        // ------------------------------------------------------------------ globes in KSP's style (step 6c)
+
+        /// <summary>Generated colour maps, by body, for this map session (destroyed on close).</summary>
+        private readonly Dictionary<Vbid, Texture2D> bodyTextures = new Dictionary<Vbid, Texture2D>();
+        private readonly HashSet<Vbid> requestedTextures = new HashSet<Vbid>();
+        private float nextTextureCheck;
+
+        /// <summary>A pool body's materialized spec (its generated looks), or null for stock bodies.</summary>
+        private static KspBodySpec PoolSpec(CelestialBody b)
+        {
+            Pool.PoolSlot slot = Pool.PoolRegistry.Find(b);
+            var bodies = GalaxyScenario.Instance?.Materialized?.Bodies;
+            if (slot == null || bodies == null) return null;
+            foreach (Persistence.SlotAssignment a in bodies) if (a.Slot == slot.Definition.Slot) return a.Spec;
+            return null;
+        }
+
+        /// <summary>
+        /// Looks of KSP's own bodies: their scaled-space colour map (stock's textures, or the colour map the pool generated),
+        /// and a rim where they have an atmosphere. A giant whose material shows only its grey band pattern gets a generated
+        /// colour map instead (requested when it is seen).
+        /// </summary>
+        private void ApplyKspLooks(MapSystemView sys, List<CelestialBody> bodies)
+        {
+            for (int i = 0; i < bodies.Count && i < sys.Geometry.Bodies.Count; i++)
+            {
+                CelestialBody b = bodies[i];
+                Texture tex = null;
+                Renderer r = b.scaledBody != null ? b.scaledBody.GetComponent<Renderer>() : null;
+                if (r != null && r.sharedMaterial != null && r.sharedMaterial.HasProperty("_MainTex")) tex = r.sharedMaterial.mainTexture;
+                if (tex != null && tex.name.EndsWith("_bands", StringComparison.Ordinal)) tex = null;
+                Color rim = b.atmosphere ? Rim(Color.Lerp(sys.BodyColor(i), Color.white, 0.35f)) : Color.clear;
+                sys.SetLook(i, tex, rim);
+                Vbid id = sys.Geometry.Bodies[i].Id;
+                if (tex == null && id != null && bodyTextures.TryGetValue(id, out Texture2D made)) sys.SetLook(i, made, rim);
+            }
+        }
+
+        private static Color Rim(Color c) => new Color(c.r, c.g, c.b, 0.8f);
+
+        /// <summary>A generated body's look: its colour map once built, and a rim in its sky colour.</summary>
+        private void ApplyGeneratedLook(MapSystemView sys, int i)
+        {
+            MapSystemBody b = sys.Geometry.Bodies[i];
+            KspBodySpec spec = b.Spec;
+            Color rim = Color.clear;
+            if (spec?.Atmosphere != null)
+            {
+                var sky = spec.Appearance?.Atmosphere?.SkyColor;
+                rim = sky != null ? Rim(new Color((float)sky.Value.R, (float)sky.Value.G, (float)sky.Value.B)) : Rim(Color.Lerp(sys.BodyColor(i), Color.white, 0.35f));
+            }
+            Texture tex = b.Id != null && bodyTextures.TryGetValue(b.Id, out Texture2D made) ? made : null;
+            sys.SetLook(i, tex, rim);
+        }
+
+        /// <summary>At 4 Hz: colour maps for the globes now big enough to see that have none yet, built on the worker.</summary>
+        private void RequestVisibleTextures()
+        {
+            MapSystemView sys = scene.System;
+            if (sys == null || Time.unscaledTime < nextTextureCheck || sys.FadeFor(view.ViewWidthLy) < 0.3f) return;
+            nextTextureCheck = Time.unscaledTime + 0.25f;
+            MapCameraSnapshot s = view.Snapshot();
+            for (int i = 0; i < sys.Geometry.Bodies.Count; i++)
+            {
+                MapSystemBody b = sys.Geometry.Bodies[i];
+                if (sys.HasTexture(i) || b.Id == null || b.Spec == null || b.IsStar || requestedTextures.Contains(b.Id)) continue;
+                if (sys.RadiusPx(s, i) < 2) continue;
+                requestedTextures.Add(b.Id);
+                worker.RequestBodyTexture(b.Id, b.Spec);
+            }
+        }
+
+        private void OnBodyTexture(BodyTextureMessage m)
+        {
+            if (m.Data == null) return;
+            var tex = new Texture2D(m.Width, m.Height, m.Dxt5 ? TextureFormat.DXT5 : TextureFormat.DXT1, true)
+            {
+                name = "PG map globe " + m.Id, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, anisoLevel = 2,
+            };
+            tex.LoadRawTextureData(m.Data);
+            tex.Apply(false, true);
+            if (bodyTextures.TryGetValue(m.Id, out Texture2D old) && old != null) Destroy(old);
+            bodyTextures[m.Id] = tex;
+            MapSystemView sys = scene?.System;
+            if (sys != null)
+                for (int i = 0; i < sys.Geometry.Bodies.Count; i++)
+                    if (m.Id.Equals(sys.Geometry.Bodies[i].Id))
+                    {
+                        if (sys.Geometry.Bodies[i].Spec != null) ApplyGeneratedLook(sys, i);
+                        else sys.SetLook(i, tex, Color.clear);
+                    }
+            Log.Info("Galaxy map: globe texture of " + m.Id + " built in " + m.Ms.ToString("F0") + " ms");
+        }
+
+        /// <summary>Map icons for the HUD: bodies too small to see as globes, at their positions, in their colours.</summary>
+        internal List<(GalaxyPosition at, Color color)> Icons(MapCameraSnapshot s)
+        {
+            var list = new List<(GalaxyPosition, Color)>();
+            MapSystemView sys = scene?.System;
+            if (sys == null || sys.FadeFor(view.ViewWidthLy) < 0.3f) return list;
+            for (int i = 0; i < sys.Geometry.Bodies.Count; i++)
+                if (sys.Icon(s, i)) list.Add((sys.BodyPosition(i), sys.BodyColor(i)));
+            return list;
         }
 
         /// <summary>The HUD's Home: into Kerbol's system.</summary>

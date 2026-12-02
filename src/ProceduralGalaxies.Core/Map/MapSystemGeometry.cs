@@ -309,6 +309,24 @@ namespace ProceduralGalaxies.Core.Map
         }
 
         /// <summary>
+        /// Where body <paramref name="body"/> is along its orbit line at <paramref name="ut"/>: its eccentric anomaly as a
+        /// fraction of a turn in [0, 1), from periapsis in the direction of motion. The orbit line's vertices are at equal
+        /// steps of eccentric anomaly from periapsis, so vertex k of n sits at k/n: the map fades the line by this (P5 step 6c).
+        /// NaN when the orbit is not closed.
+        /// </summary>
+        public double OrbitPhase(int body, double ut)
+        {
+            if ((uint)body >= (uint)_bodies.Length) throw new ArgumentOutOfRangeException(nameof(body));
+            MapSystemBody b = _bodies[body];
+            if (!b.IsClosed || double.IsNaN(ut) || double.IsInfinity(ut)) return double.NaN;
+            double orbits = (ut - b.EpochS) / b.PeriodS;
+            orbits -= Math.Floor(orbits);
+            double ecc = KeplerSolver.SolveElliptic(b.MeanAnomalyAtEpochRad + TwoPi * orbits, b.Eccentricity);
+            double f = ecc / TwoPi;
+            return f - Math.Floor(f);
+        }
+
+        /// <summary>
         /// Position of body <paramref name="body"/> relative to the primary star at <paramref name="ut"/>: its own position
         /// plus its parents' up the chain. Galactic axes, light-years; NaN when any orbit on the chain is not closed.
         /// </summary>

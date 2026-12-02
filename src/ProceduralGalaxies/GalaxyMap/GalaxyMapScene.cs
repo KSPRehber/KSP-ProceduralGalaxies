@@ -47,7 +47,7 @@ namespace ProceduralGalaxies.GalaxyMap
 
         private readonly GalaxyParameters parameters;
         private readonly List<UnityEngine.Object> owned = new List<UnityEngine.Object>();
-        private readonly Material starMat, pointMat, spriteMat, dustMat, imageMat, lineMat, bodyMat, systemStarMat;
+        private readonly Material starMat, pointMat, spriteMat, dustMat, imageMat, lineMat, bodyMat, systemStarMat, orbitMat, planetMat;
         private readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
         private Texture2D imageTex;
         private Mesh imageQuad;
@@ -89,6 +89,8 @@ namespace ProceduralGalaxies.GalaxyMap
             lineMat = NewMaterial("ProceduralGalaxies/MapLines");
             bodyMat = PointMaterial(6);
             systemStarMat = PointMaterial(11);
+            orbitMat = NewMaterial("ProceduralGalaxies/MapOrbit");
+            planetMat = NewMaterial("ProceduralGalaxies/MapPlanet");
             foreach (MapLayer l in new[] { MapLayer.DeepSky })
             {
                 layers[l] = new List<Batch>();
@@ -98,7 +100,8 @@ namespace ProceduralGalaxies.GalaxyMap
 
         public static bool ShadersReady() =>
             ShaderLibrary.IsSupported("ProceduralGalaxies/MapStars") && ShaderLibrary.IsSupported("ProceduralGalaxies/MapSprites") &&
-            ShaderLibrary.IsSupported("ProceduralGalaxies/MapImage") && ShaderLibrary.IsSupported("ProceduralGalaxies/MapLines");
+            ShaderLibrary.IsSupported("ProceduralGalaxies/MapImage") && ShaderLibrary.IsSupported("ProceduralGalaxies/MapLines") &&
+            ShaderLibrary.IsSupported("ProceduralGalaxies/MapOrbit") && ShaderLibrary.IsSupported("ProceduralGalaxies/MapPlanet");
 
         /// <summary>Fixed-size points (system bodies, a system's star): point mode at full alpha.</summary>
         private Material PointMaterial(float px)
@@ -441,7 +444,14 @@ namespace ProceduralGalaxies.GalaxyMap
                 block.SetColor("_Color", ConstellationColor);
                 cb.DrawMesh(constellations, Offset(cam, Corner(constellationOrigin), 0), lineMat, 0, 0, block);
             }
-            if (systemFade > 0.001f) System.Record(cb, cam, systemFade, lineMat, bodyMat, systemStarMat, block);
+            if (systemFade > 0.001f)
+            {
+                // KSP's own orbit-line gradient and the player's fade settings, so the lines fade as stock's do.
+                Material stockLines = MapView.OrbitLinesMaterial;
+                Texture gradient = stockLines != null ? stockLines.mainTexture : null;
+                float direction = GameSettings.ORBIT_FADE_DIRECTION_INV ? -1f : 1f;
+                System.Record(cb, cam, systemFade, orbitMat, planetMat, systemStarMat, block, gradient, GameSettings.ORBIT_FADE_STRENGTH, direction);
+            }
             if (route != null)
             {
                 block.Clear();

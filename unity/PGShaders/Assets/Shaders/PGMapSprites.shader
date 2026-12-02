@@ -30,6 +30,18 @@ Shader "ProceduralGalaxies/MapSprites"
             #pragma target 3.0
             #include "UnityCG.cginc"
 
+            // No far-plane clipping (step 6c): the map draws without depth and keeps the camera's far plane modest, so
+            // anything beyond it is pulled just inside; the near plane still clips as usual.
+            float4 PGNoFarClip(float4 p)
+            {
+            #if defined(UNITY_REVERSED_Z)
+                p.z = max(p.z, p.w * 1e-6);
+            #else
+                p.z = min(p.z, p.w * 0.999999);
+            #endif
+                return p;
+            }
+
             float _PGGain, _PGFade, _PGAbsorb, _PGNearFade;
 
             struct appdata
@@ -51,12 +63,14 @@ Shader "ProceduralGalaxies/MapSprites"
                 v2f o;
                 float3 centre = mul(unity_ObjectToWorld, float4(v.vertex.xyz, 1)).xyz;
                 float radius = v.uv.z;
-                float3 right = UNITY_MATRIX_V[0].xyz;
-                float3 up = UNITY_MATRIX_V[1].xyz;
+                // The map's view matrix carries a uniform scale (camera space in units of the viewing distance): normalize.
+                float3 right = normalize(UNITY_MATRIX_V[0].xyz);
+                float3 up = normalize(UNITY_MATRIX_V[1].xyz);
                 float3 world = centre + (right * v.uv.x + up * v.uv.y) * radius;
                 float d = length(centre);
                 float near = saturate((d / max(radius, 1e-6) - 1.0) / max(_PGNearFade - 1.0, 1e-3));
                 o.pos = mul(UNITY_MATRIX_VP, float4(world, 1));
+                o.pos = PGNoFarClip(o.pos);
                 o.corner = v.uv.xy;
                 o.color = fixed4(v.color.rgb, v.uv.w * near * _PGFade);
                 return o;

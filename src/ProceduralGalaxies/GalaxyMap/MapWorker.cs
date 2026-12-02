@@ -67,6 +67,17 @@ namespace ProceduralGalaxies.GalaxyMap
         public string Failure;
     }
 
+    /// <summary>A body's colour map for its globe on the map: DXT data with mips (DXT5 for rocky bodies, DXT1 for giants).</summary>
+    internal sealed class BodyTextureMessage
+    {
+        public Vbid Id;
+        public byte[] Data;
+        public int Width, Height;
+        public bool Dxt5;
+        public double Ms;
+        public string Failure;
+    }
+
     /// <summary>Constellation figures, seen from home, as 3D lines.</summary>
     internal sealed class ConstellationMessage
     {
@@ -231,6 +242,51 @@ namespace ProceduralGalaxies.GalaxyMap
                 inputs.Add(input);
             }
             return MapSystemGeometry.Build(inputs, star, primary?.DisplayName ?? star.ToString(), primary?.RadiusM ?? 0, SkyFrame.ForSystem(star));
+        }
+
+        /// <summary>The width of a globe's colour map on the map (the pool's are 1024–2048; the map shows globes small).</summary>
+        public const int BodyTextureWidth = 512;
+
+        /// <summary>
+        /// Builds a generated body's colour map with the same Core builders the pool uses (P3): the surface's terrain and
+        /// colours for a rocky body, the bands for a giant. Narrower than the pool's, so it takes a fraction of a second.
+        /// </summary>
+        public void RequestBodyTexture(Vbid id, KspBodySpec spec)
+        {
+            jobs.Enqueue(() =>
+            {
+                var m = new BodyTextureMessage { Id = id };
+                var sw = Stopwatch.StartNew();
+                try
+                {
+                    Core.Surface.SurfaceSpec surface = spec.Appearance?.Surface;
+                    if (!spec.HasSolidSurface && spec.BodyKind != null)
+                    {
+                        double temperature = spec.Atmosphere?.TemperatureSeaLevelK ?? 150;
+                        Core.Surface.GiantLookData g = Core.Surface.GiantLook.Build(id, spec.BodyKind.Value, temperature);
+                        m.Data = Pool.ScaledLooks.BakeBands(g);
+                        m.Width = g.Width;
+                        m.Height = g.Height;
+                    }
+                    else if (surface != null)
+                    {
+                        Core.Surface.SurfaceTextureData tex = Core.Surface.SurfaceTextures.Build(new Core.Surface.TerrainField(surface), BodyTextureWidth);
+                        m.Data = tex.Color;
+                        m.Width = tex.Width;
+                        m.Height = tex.Height;
+                        m.Dxt5 = true;
+                    }
+                    else m.Failure = "no look";
+                }
+                catch (Exception e)
+                {
+                    m.Failure = e.Message;
+                    Log.Error("Galaxy map: texture of " + id + " failed: " + e);
+                }
+                m.Ms = sw.Elapsed.TotalMilliseconds;
+                Results.Enqueue(m);
+            });
+            wake.Set();
         }
 
         /// <summary>Builds the constellation figures from home's sky (as the sky does), once.</summary>

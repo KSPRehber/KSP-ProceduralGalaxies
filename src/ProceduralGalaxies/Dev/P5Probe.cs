@@ -783,7 +783,21 @@ namespace ProceduralGalaxies.Dev
         private static readonly float[] Times = new float[240];
         private static int count, next;
 
-        private void Awake() => DontDestroyOnLoad(gameObject);
+        private void Awake()
+        {
+            DontDestroyOnLoad(gameObject);
+            Application.logMessageReceived += OnLog;
+        }
+
+        /// <summary>The managed stack of the first few "out of view frustum" errors, to find their caller (step 6c).</summary>
+        private static int frustumStacks;
+
+        private void OnLog(string message, string stack, LogType type)
+        {
+            if (frustumStacks >= 3 || type != LogType.Error || message == null || !message.Contains("out of view frustum")) return;
+            frustumStacks++;
+            Log.Warn("Frustum error " + frustumStacks + " stack: " + (string.IsNullOrEmpty(stack) ? "(none)" : stack.Replace("\n", " | ")));
+        }
 
         private void Update()
         {

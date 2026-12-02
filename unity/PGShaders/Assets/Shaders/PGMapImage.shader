@@ -24,6 +24,18 @@ Shader "ProceduralGalaxies/MapImage"
             #pragma fragment frag
             #include "UnityCG.cginc"
 
+            // No far-plane clipping (step 6c): the map draws without depth and keeps the camera's far plane modest, so
+            // anything beyond it is pulled just inside; the near plane still clips as usual.
+            float4 PGNoFarClip(float4 p)
+            {
+            #if defined(UNITY_REVERSED_Z)
+                p.z = max(p.z, p.w * 1e-6);
+            #else
+                p.z = min(p.z, p.w * 0.999999);
+            #endif
+                return p;
+            }
+
             sampler2D _MainTex;
             float _PGFade;
 
@@ -43,6 +55,7 @@ Shader "ProceduralGalaxies/MapImage"
             {
                 v2f o;
                 o.pos = UnityObjectToClipPos(v.vertex);
+                o.pos = PGNoFarClip(o.pos);
                 o.uv = v.uv;
                 return o;
             }

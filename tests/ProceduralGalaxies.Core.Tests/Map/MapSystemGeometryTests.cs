@@ -88,6 +88,32 @@ namespace ProceduralGalaxies.Core.Tests.Map
         }
 
         [Fact]
+        public void OrbitPhase_MatchesTheOrbitLineVertexNearestTheBody()
+        {
+            const int n = 128;
+            MapSystemGeometry g = One(Orbit(5e9, e: 0.4, incDeg: 15, lanDeg: 30, argPeDeg: 60, m0: 0.7, epoch: 50, period: 1e6), Tilted, n);
+            foreach (double ut in new[] { 0.0, 1.3e5, 4.9e5, 7.77e5 })
+            {
+                double phase = g.OrbitPhase(0, ut);
+                Assert.InRange(phase, 0, 1);
+                // The body sits on the line between the vertices around phase × n.
+                var p = g.RelativePositionLy(0, ut);
+                float[] line = g.Bodies[0].OrbitLine;
+                int best = 0;
+                double bestD = double.MaxValue;
+                for (int k = 0; k < n; k++)
+                {
+                    double dx = line[3 * k] - p.x, dy = line[3 * k + 1] - p.y, dz = line[3 * k + 2] - p.z;
+                    double d = dx * dx + dy * dy + dz * dz;
+                    if (d < bestD) { bestD = d; best = k; }
+                }
+                double steps = Math.Abs(best - phase * n);
+                Assert.True(Math.Min(steps, n - steps) <= 1.0, $"vertex {best}, phase × n {phase * n}");
+            }
+            Assert.True(double.IsNaN(One(Orbit(5e9, e: 1.2), Tilted).OrbitPhase(0, 0)));
+        }
+
+        [Fact]
         public void OnePeriodLater_IsTheSamePoint()
         {
             MapSystemGeometry g = One(Orbit(5e9, e: 0.3, incDeg: 20, lanDeg: 40, argPeDeg: 70, m0: 1.1, epoch: 123, period: 9.87e6), Tilted);

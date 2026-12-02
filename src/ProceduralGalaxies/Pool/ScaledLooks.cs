@@ -215,7 +215,7 @@ namespace ProceduralGalaxies.Pool
         }
 
         /// <summary>The bands coloured through the first ramp, for materials that cannot read the pattern (graphics quality 0).</summary>
-        private static byte[] BakeBands(GiantLookData g)
+        internal static byte[] BakeBands(GiantLookData g)
         {
             var rgba = new byte[g.Width * g.Height * 4];
             byte[] ramp = g.Ramps[0];
