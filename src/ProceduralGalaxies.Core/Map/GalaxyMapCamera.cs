@@ -23,7 +23,8 @@ namespace ProceduralGalaxies.Core.Map
     /// </summary>
     public sealed class GalaxyMapCamera
     {
-        public const double MinViewWidthLy = 0.01;
+        /// <summary>About 0.006 AU: close enough to see a giant planet's moons (docs/p5-plan.md step 6).</summary>
+        public const double MinViewWidthLy = 1e-7;
         public const double MaxViewWidthLy = 200_000;
 
         /// <summary>60°.</summary>

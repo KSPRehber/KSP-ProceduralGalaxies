@@ -126,7 +126,7 @@ namespace ProceduralGalaxies.Core.Tests.Map
             MapCameraSnapshot s = cam.Snapshot();
             Assert.Equal(150 / (Math.Tan(Math.PI / 6) * 2560 / 1440), s.DistanceLy, 9);
             Assert.Equal(cam.DistanceLy, s.DistanceLy);
-            Assert.Equal(Math.Max(1e-6, 1e-3 * s.DistanceLy), s.NearLy);
+            Assert.Equal(1e-3 * s.DistanceLy, s.NearLy);
             Assert.Equal(s.DistanceLy + 300_000, s.FarLy);
             var (rx, ry, rz) = s.Right;
             s.Project(Home.Offset(150 * rx, 150 * ry, 150 * rz, P), out double x, out double y, out _);
@@ -147,6 +147,10 @@ namespace ProceduralGalaxies.Core.Tests.Map
             Assert.Equal(GalaxyMapCamera.MaxViewWidthLy, cam.ViewWidthLy);
             cam.ViewWidthLy = 1e-9;
             Assert.Equal(GalaxyMapCamera.MinViewWidthLy, cam.ViewWidthLy);
+            Assert.Equal(1e-7, cam.ViewWidthLy);
+            cam.ViewWidthLy = 2e-7;
+            Assert.Equal(2e-7, cam.ViewWidthLy);
+            cam.ViewWidthLy = 1e-9;
             cam.ViewWidthLy = double.NaN;
             Assert.Equal(GalaxyMapCamera.MinViewWidthLy, cam.ViewWidthLy);
             cam.HeadingRad = -0.25;
@@ -489,6 +493,94 @@ namespace ProceduralGalaxies.Core.Tests.Map
                 var local = new GalaxyMapCamera(P, Move(start), 0.01) { PitchRad = pitch, HeadingRad = 0.3 }.Snapshot();
                 Assert.True(local.Project(Move(star), out double lx, out double ly, out _));
                 Assert.True(Math.Abs(lx - x0) < 1e-6 && Math.Abs(ly - y0) < 1e-6, $"({x0}, {y0}) vs ({lx}, {ly})");
+            }
+        }
+
+        /// <summary>
+        /// The deepest zoom (step 6, "the system on the map"): the view reaches <see cref="GalaxyMapCamera.MinViewWidthLy"/>
+        /// = 1e-7 ly (about 0.006 AU), and the near plane stays 1e-3 of the camera distance there at any field of view.
+        /// </summary>
+        [Fact]
+        public void DeepestZoom_KeepsTheNearPlaneAFractionOfTheDistance()
+        {
+            Assert.Equal(1e-7, GalaxyMapCamera.MinViewWidthLy);
+            var cam = new GalaxyMapCamera(P, Home, 1);
+            for (int k = 0; k < 200; k++) cam.ZoomAbout(960, 540, 1);
+            Assert.Equal(GalaxyMapCamera.MinViewWidthLy, cam.ViewWidthLy);
+            Assert.True(Dist(Home, cam.Focus) < 1e-12); // zooming about the centre leaves the focus where it was
+            foreach (double fovDeg in new[] { 0.1, 60, 170 })
+                foreach (var (w, h) in new[] { (1920, 1080), (4000, 600), (600, 4000) })
+                {
+                    cam.VerticalFovRad = fovDeg * Deg;
+                    cam.SetScreen(w, h);
+                    MapCameraSnapshot s = cam.Snapshot();
+                    Assert.True(s.NearLy > MapCameraSnapshot.MinNearLy, $"near {s.NearLy} at {fovDeg}°, {w}×{h}");
+                    Assert.Equal(MapCameraSnapshot.NearFraction * s.DistanceLy, s.NearLy);
+                    // The focus itself is in front of the near plane and projects to the centre of the screen.
+                    Assert.True(s.Project(cam.Focus, out double x, out double y, out double depth));
+                    Assert.True(Math.Abs(x - w / 2.0) < 0.01 && Math.Abs(y - h / 2.0) < 0.01, $"({x}, {y})");
+                    Assert.True(Math.Abs(depth - s.DistanceLy) < 1e-13, $"depth {depth} vs {s.DistanceLy}");
+                }
+        }
+
+        /// <summary>
+        /// 59 000 ly from the centre with a 1e-6 ly view (5.2e-10 ly, about 4 900 km, per pixel): a point 1 AU from the focused
+        /// star projects at the expected pixel, and follows 1e-12 ly nudges of the focus (0.002 px each) to within 0.1 px.
+        /// Points inside the view behave the same, down to the deepest zoom.
+        /// </summary>
+        [Fact]
+        public void FarFromTheCentre_SystemScaleViews_StayStable()
+        {
+            const double Au = Astro.Units.AU / Astro.Units.LightYear;
+            var star = new GalaxyPosition(new SectorCoord(921, 3, -1), 0.0002, 12.25, 63.9995); // ~59 000 ly, near a sector edge
+            var (gx, gy, _) = star.Galactocentric(P);
+            Assert.InRange(Math.Sqrt(gx * gx + gy * gy), 58_900, 59_100);
+            foreach (double width in new[] { 1e-6, GalaxyMapCamera.MinViewWidthLy })
+            foreach (double pitch in new[] { 90 * Deg, 35 * Deg })
+            {
+                var cam = new GalaxyMapCamera(P, star, width) { PitchRad = pitch, HeadingRad = 0.3 };
+                MapCameraSnapshot s0 = cam.Snapshot();
+                double pxPerLy = 1920 / width;
+                var (rx, ry, rz) = s0.Right;
+                var (ux, uy, uz) = s0.Up;
+                // A point 1 AU to the right of the star (off screen at these widths, but in front of the camera), and one inside
+                // the view, 0.3 widths right and 0.2 widths up.
+                var points = new (GalaxyPosition p, double x, double y)[]
+                {
+                    (star.Offset(Au * rx, Au * ry, Au * rz, P), 960 + Au * pxPerLy, 540),
+                    (star.Offset(0.3 * width * rx + 0.2 * width * ux, 0.3 * width * ry + 0.2 * width * uy, 0.3 * width * rz + 0.2 * width * uz, P),
+                        960 + 0.3 * 1920, 540 + 0.2 * 1920),
+                };
+                foreach (var (p, ex, ey) in points)
+                {
+                    Assert.True(s0.Project(p, out double x0, out double y0, out _));
+                    Assert.True(Math.Abs(x0 - ex) < 0.01 && Math.Abs(y0 - ey) < 0.01,
+                        $"width {width}, pitch {pitch / Deg:0}°: ({x0}, {y0}) expected ({ex}, {ey})");
+                    double maxErr = 0, maxLinearErr = 0;
+                    const double step = 1e-12;
+                    for (int k = 1; k <= 200; k++)
+                    {
+                        // Nudge the focus within the view plane by (a, b) along (right, up): every point at the focus depth
+                        // moves by exactly −(a, b) × pixels per ly on screen.
+                        double a = k * step * 0.6, b = -k * step * 0.8;
+                        var (vx, vy, vz) = (a * rx + b * ux, a * ry + b * uy, a * rz + b * uz);
+                        cam.Focus = star.Offset(vx, vy, vz, P);
+                        MapCameraSnapshot s = cam.Snapshot();
+                        Assert.True(s.Project(p, out double x, out double y, out _));
+                        maxErr = Math.Max(maxErr, Math.Max(Math.Abs(x - (ex - a * pxPerLy)), Math.Abs(y - (ey - b * pxPerLy))));
+                        // And the same as moving the point by −v instead.
+                        s0.Project(p.Offset(-vx, -vy, -vz, P), out double px, out double py, out _);
+                        maxLinearErr = Math.Max(maxLinearErr, Math.Max(Math.Abs(x - px), Math.Abs(y - py)));
+                    }
+                    cam.Focus = star;
+                    _out.WriteLine($"width {width} ly, pitch {pitch / Deg:0}°, point at {ex - 960:0} px: max deviation {maxErr:E2} px from " +
+                                   $"the expected pixel, {maxLinearErr:E2} px from moving the point, over 200 steps of {step} ly");
+                    // Under 0.1 px. The 1 AU point at the deepest zoom lies 300 000 px off centre, where the rounding of the
+                    // eye's depth (about 1e-14 ly of 5e-8) shows as up to 0.02 px; points in the view stay under 1e-4 px.
+                    Assert.True(maxErr < 0.1, "max deviation " + maxErr);
+                    Assert.True(maxLinearErr < 0.1, "max deviation " + maxLinearErr);
+                    if (Math.Abs(ex - 960) < 1920) Assert.True(maxErr < 1e-3, "max deviation in the view " + maxErr);
+                }
             }
         }
     }

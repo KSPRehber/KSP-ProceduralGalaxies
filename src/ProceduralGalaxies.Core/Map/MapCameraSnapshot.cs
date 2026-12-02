@@ -22,7 +22,7 @@ namespace ProceduralGalaxies.Core.Map
     /// </para>
     /// <para>
     /// Positions are always handled as sector plus offset (<see cref="GalaxyPosition.DeltaTo"/>), never as one large
-    /// double, so a 0.01 ly view 59 000 ly from the centre is as steady as one at the origin.
+    /// double, so a 1e-6 ly view 59 000 ly from the centre is as steady as one at the origin.
     /// </para>
     /// </summary>
     public sealed class MapCameraSnapshot
@@ -30,8 +30,11 @@ namespace ProceduralGalaxies.Core.Map
         /// <summary>Near plane as a fraction of <see cref="DistanceLy"/> (research 19 §3.3).</summary>
         public const double NearFraction = 1e-3;
 
-        /// <summary>Smallest near plane, light-years.</summary>
-        public const double MinNearLy = 1e-6;
+        /// <summary>
+        /// Smallest near plane, light-years: a floor for safety only, so <see cref="NearFraction"/> × <see cref="DistanceLy"/>
+        /// holds down to <see cref="GalaxyMapCamera.MinViewWidthLy"/> at any field of view.
+        /// </summary>
+        public const double MinNearLy = 1e-15;
 
         /// <summary>The far plane lies this far beyond the focus, light-years (the whole galaxy fits behind any focus).</summary>
         public const double FarBeyondFocusLy = 300_000;
