@@ -16,6 +16,11 @@ namespace ProceduralGalaxies.Core.Surface
         public float A;
         /// <summary>Index into <see cref="TerrainField.Biomes"/>.</summary>
         public int Biome;
+        /// <summary>
+        /// How much the ground glows, 0–1 (P5 step 9): the hot cores of a lava world's channels; 0 elsewhere and on every
+        /// other kind. Cosmetic and new: heights, colours and biomes do not depend on it.
+        /// </summary>
+        public float Glow;
     }
 
     /// <summary>The biome categories a surface can have. Display names depend on the body kind.</summary>
@@ -212,6 +217,7 @@ namespace ProceduralGalaxies.Core.Surface
                 G = Channel(col.G),
                 B = Channel(col.B),
                 A = Channel(band),
+                Glow = _s.Kind == BodyKind.Lava ? (float)LavaGlow(band, v, n) : 0f,
             };
         }
 
@@ -250,6 +256,24 @@ namespace ProceduralGalaxies.Core.Surface
                 if (i < BiomeCraterScales && b > bigBowl) bigBowl = b;
             }
             return h;
+        }
+
+        /// <summary>
+        /// Lava glow: the middle of the dark channels <see cref="Accent"/> draws (about half their width), strongest on the
+        /// lowest plains and gone by the upper midlands, with the finer colour noise breaking it into hot patches.
+        /// </summary>
+        private double LavaGlow(double band, double v, double n)
+        {
+            double a = _s.AccentAmount;
+            if (a <= 0) return 0;
+            double an = n + 0.25 * v;
+            if (an < 0) an = -an;
+            double core = 0.11 * a - an, low = 1.0 - 1.4 * band;
+            if (core <= 0 || low <= 0) return 0;
+            double g = core * 30 * low;
+            if (g > 1) g = 1;
+            g = g * g * (3 - 2 * g);
+            return g * (0.7 + 0.3 * (v * 0.5 + 0.5));
         }
 
         private SurfaceColor Accent(SurfaceColor col, double band, double v, double n, double c, double h)

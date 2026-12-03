@@ -318,7 +318,7 @@ namespace ProceduralGalaxies.Pool
             nameof(PQSMod_CelestialBodyTransform), nameof(PQSMod_QuadMeshColliders), nameof(PQSMod_UVPlanetRelativePosition),
             nameof(PQSMod_MaterialSetDirection), nameof(PQSMod_AerialPerspectiveMaterial), nameof(PQSMod_AltitudeUV),
             nameof(PQSMod_QuadEnhanceCoast), nameof(PQSROCControl), nameof(PQSMod_RemoveQuadMap), nameof(PGTerrainMod),
-            nameof(PGScatterMod),
+            nameof(PGScatterMod), nameof(PGGlowMod),
         };
 
         private static void InstallTerrain(PQS pqs, string name)
@@ -349,6 +349,16 @@ namespace ProceduralGalaxies.Pool
             scatter.sphere = pqs;
             scatter.order = PGScatterMod.ModOrder;
             scatter.modEnabled = true;
+            // Lava glow close up (P5 step 9): an overlay material on the quads of lava worlds.
+            var ggo = new GameObject("PGGlow");
+            ggo.layer = pqs.gameObject.layer;
+            ggo.transform.parent = pqs.transform;
+            ggo.transform.localPosition = Vector3.zero;
+            ggo.transform.localRotation = Quaternion.identity;
+            var glow = ggo.AddComponent<PGGlowMod>();
+            glow.sphere = pqs;
+            glow.order = PGGlowMod.ModOrder;
+            glow.modEnabled = true;
             Log.Info("Pool: " + name + " terrain mod installed; template mods off: " + string.Join(", ", off.ToArray()));
         }
 

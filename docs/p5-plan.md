@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-03): step 0 groups A–D, steps 1–8 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-03): step 0 groups A–D, steps 1–9 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -1091,6 +1091,51 @@ The system view drew planets as dots on thin lines. KSP's map shows them three w
   - a lava world from orbit (day and night side) and on the ground at night;
   - the cross-fade between scaled and local;
   - frame cost.
+
+**Done (2026-12-03).**
+- **Core:**
+  - `SurfaceSample.Glow` (0–1) marks the hot cores of a lava world's channels: the middle half of the dark channels
+    `Accent` draws, strongest on the lowest plains, gone by the upper midlands, broken up by the colour noise. It is 0
+    on every other kind.
+  - It is computed with the colour in the same pass. Heights, colours and biomes are unchanged (golden OK).
+  - `SurfaceTextures.BuildGlow` builds the R8 glow map with mips in the scaled UV layout, or null when nothing glows.
+  - The sampled lava worlds glow on 0.9–5.4 % of their surface, peaks 0.81–0.92.
+- **From afar** (`Pool/LavaGlowScaled`, `PGGlowScaled` shader):
+  - a child of the scaled body draws the same mesh at 1.0008 scale, additively, in queue 2990 (before the
+    atmosphere glow);
+  - it uses the glow map (half the colour map's width, built with it on the worker) and the lava colour;
+  - it is weighted to the night side (15 % by day), from the star KSP's light comes from;
+  - `GlowOverlay` copies the scaled body's visibility and `_Opacity` from its `ScaledSpaceFader` every frame.
+- **Close up** (`Pool/PGGlowMod`, `PGGlowPQS` shader):
+  - `PGTerrainMod` writes the glow to UV4.x (`MeshUV4`);
+  - lava worlds get an additive overlay material appended to each quad when it is built and taken off when it is
+    destroyed, and from every quad on re-skin and park;
+  - it sits in `materialsForUpdates`, so KSP writes the terrain's fade to it;
+  - the star direction comes from the mod every frame: Unity's light direction left the glow at its day share at
+    midnight.
+- **KSP's `_PlanetOpacity` is a fade-out amount**, measured in game: 0 landed and at 20 km, 0.28 at 80 km, 1 at
+  250 km and above. The close-up overlay shows as 1 − it (`_PGInvert`). This answers research 20's open question.
+- **In game** (`tools/ingame/p5step9.py`, PG 420.0.0-31 b, a tidally locked lava world in slot 1):
+  - KSP's map from the night side shows glowing channels on the dark disc; by day, a faint glow over the red rock;
+    from the side, the night half glows more;
+  - a rover landed near midnight on a glowing plain (found with `POST /glow-spot`) sits silhouetted on bright orange
+    ground;
+  - frame time there 6.94 ms mean (p99 8.1 ms), as on other planets;
+  - the hand-over, rising through equatorial orbits:
+
+    | Altitude | Close-up glow | Far glow |
+    |---|---|---|
+    | 20 km | full | hidden |
+    | 80 km | 72 % | 52 % |
+    | 250 km and up | gone | full |
+
+  From orbit over the night side only a little glow shows, at the limb: the channels cover a few per cent of the
+  surface, and the close-up mask is per vertex, so on coarse distant quads it is sparse. The far map takes over by
+  250 km.
+- **Cost:** one extra draw per visible terrain quad on lava worlds only (about 1 000 quads tracked near a landed
+  vessel), with no measurable frame-time change.
+- **Dev routes:** `GET /glow` (quads, the fade KSP writes, the far overlay, the midnight point) and
+  `POST /glow-spot`.
 
 ### Step 10: exit tests
 - **The sky:**

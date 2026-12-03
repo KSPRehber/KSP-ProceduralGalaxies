@@ -38,6 +38,8 @@ namespace ProceduralGalaxies.Pool
             // Custom normals: without them the terrain is lit as if flat. Colour channel: our vertex colour and height band.
             // No VertexMapCoords: that would add two Asin per vertex and is not needed (research 15 §3.2).
             requirements |= PQS.ModiferRequirements.MeshCustomNormals | PQS.ModiferRequirements.MeshColorChannel;
+            // The lava glow mask (P5 step 9) rides in UV4.x for PGGlowMod's overlay; 0 on every other kind.
+            requirements |= PQS.ModiferRequirements.MeshUV4;
         }
 
         public override void OnVertexBuildHeight(PQS.VertexBuildData data)
@@ -59,6 +61,8 @@ namespace ProceduralGalaxies.Pool
             Vector3d d = data.directionFromCenter;
             SurfaceSample s = d.x == lastX && d.y == lastY && d.z == lastZ ? last : f.Sample(d.x, d.y, d.z);
             data.vertColor = new Color(s.R, s.G, s.B, s.A); // the first colour writer: it must assign, not blend
+            data.u4 = s.Glow;
+            data.v4 = 0;
         }
 
         public override double GetVertexMaxHeight() => Field != null ? Field.Spec.MaxHeightM : 0;

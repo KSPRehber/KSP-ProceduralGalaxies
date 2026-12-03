@@ -132,6 +132,58 @@ namespace ProceduralGalaxies.Core.Surface
             return new SurfaceTextureData(w, h, color, normal);
         }
 
+        /// <summary>
+        /// The glow map of a surface (P5 step 9): <see cref="SurfaceSample.Glow"/> as one byte per texel in the same
+        /// equirectangular layout as <see cref="Build"/>, with a full mip chain (2 × 2 box filter), level 0 first, ready for
+        /// an R8 texture. Null when nothing glows.
+        /// </summary>
+        public static byte[]? BuildGlow(TerrainField field, int width)
+        {
+            if (field == null) throw new ArgumentNullException(nameof(field));
+            if (width < 8 || width % 8 != 0) throw new ArgumentOutOfRangeException(nameof(width), "Width must be a multiple of 8.");
+            if (field.Spec.Kind != Systems.BodyKind.Lava) return null;
+            int w = width, h = width / 2;
+            var level0 = new byte[w * h];
+            int lit = 0;
+            Parallel.For(0, h, j =>
+            {
+                double lat = ((j + 0.5) / h - 0.5) * DetMath.Pi;
+                double sy = DetMath.Sin(lat), cy = DetMath.Cos(lat);
+                int any = 0;
+                for (int i = 0; i < w; i++)
+                {
+                    double theta = (i + 0.5) / w * DetMath.TwoPi;
+                    byte g = Byte(field.Sample(cy * DetMath.Sin(theta), sy, cy * DetMath.Cos(theta)).Glow);
+                    level0[j * w + i] = g;
+                    if (g > 0) any = 1;
+                }
+                if (any != 0) System.Threading.Interlocked.Exchange(ref lit, 1);
+            });
+            if (lit == 0) return null;
+            var levels = new System.Collections.Generic.List<byte[]> { level0 };
+            int lw = w, lh = h;
+            while (lw > 1 || lh > 1)
+            {
+                int nw = Math.Max(1, lw / 2), nh = Math.Max(1, lh / 2);
+                byte[] prev = levels[levels.Count - 1], next = new byte[nw * nh];
+                for (int y = 0; y < nh; y++)
+                    for (int x = 0; x < nw; x++)
+                    {
+                        int x0 = Math.Min(2 * x, lw - 1), x1 = Math.Min(2 * x + 1, lw - 1), y0 = Math.Min(2 * y, lh - 1), y1 = Math.Min(2 * y + 1, lh - 1);
+                        next[y * nw + x] = (byte)((prev[y0 * lw + x0] + prev[y0 * lw + x1] + prev[y1 * lw + x0] + prev[y1 * lw + x1] + 2) / 4);
+                    }
+                levels.Add(next);
+                lw = nw;
+                lh = nh;
+            }
+            int total = 0;
+            foreach (byte[] l in levels) total += l.Length;
+            var all = new byte[total];
+            int at = 0;
+            foreach (byte[] l in levels) { Buffer.BlockCopy(l, 0, all, at, l.Length); at += l.Length; }
+            return all;
+        }
+
         private static byte Byte(double v)
         {
             int b = (int)(v * 255 + 0.5);

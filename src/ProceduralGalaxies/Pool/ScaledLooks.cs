@@ -38,6 +38,9 @@ namespace ProceduralGalaxies.Pool
             // Close-ups (step 7b): a wider colour map only, for the body that fills the view
             public bool CloseUp;
             public SurfaceSpec Surface;
+            // Lava glow from afar (step 9): R8 with mips, GlowWidth × GlowWidth / 2, or null
+            public byte[] GlowMap;
+            public int GlowWidth;
             public Exception Error;
             public double WorkerMs;
         }
@@ -204,7 +207,16 @@ namespace ProceduralGalaxies.Pool
                 var sw = Stopwatch.StartNew();
                 try
                 {
-                    if (!job.Giant) job.Result = SurfaceTextures.Build(job.Field ?? new TerrainField(job.Surface), job.Width, normals: !job.CloseUp);
+                    if (!job.Giant)
+                    {
+                        TerrainField f = job.Field ?? new TerrainField(job.Surface);
+                        job.Result = SurfaceTextures.Build(f, job.Width, normals: !job.CloseUp);
+                        if (!job.CloseUp && f.Spec.Kind == BodyKind.Lava)
+                        {
+                            job.GlowWidth = Math.Max(512, job.Width / 2);
+                            job.GlowMap = SurfaceTextures.BuildGlow(f, job.GlowWidth);
+                        }
+                    }
                     else
                     {
                         job.GiantResult = GiantLook.Build(job.Id, job.Kind, job.TemperatureK, job.CloseUp ? job.Width : GiantLook.BaseWidth);
@@ -287,6 +299,7 @@ namespace ProceduralGalaxies.Pool
         {
             int key = slot.Definition.Slot;
             if (key == closeUpSlot || key == closeUpPendingSlot) DropCloseUp(false); // the baseline below covers its properties
+            LavaGlowScaled.Remove(slot);
             Material m = MaterialOf(slot);
             if (StarBaselines.TryGetValue(key, out StarBaseline sb))
             {
@@ -391,6 +404,7 @@ namespace ProceduralGalaxies.Pool
                     else if (baseline.Floats.TryGetValue("_rimBlend", out float rb)) m.SetFloat("_rimBlend", rb);
                 }
             }
+            if (!job.Giant) LavaGlowScaled.Apply(job.Slot, job.GlowMap, job.GlowWidth); // null for other kinds: removed
             if (job.Sky != null && m.HasProperty("_rimColorRamp"))
             {
                 Texture2D rim = RimRamp(job.Sky.SkyColor, name);

@@ -20,6 +20,10 @@ namespace ProceduralGalaxies.Dev
     /// <item>GET /scatter: per shown pool body, its rocks (step 8): asset, max-level quads tracked, objects and rocks
     /// live, quads waiting, build time; and the settings. POST /scatter {on, factor, shadows}: changes KSP's settings for
     /// this session and fires the settings-applied event, as the settings screen would.</item>
+    /// <item>GET /glow: per shown pool body with lava glow (step 9): quads carrying the close-up overlay, the terrain fade
+    /// KSP writes to it, the terrain's own fade, and the far overlay's state.</item>
+    /// <item>POST /glow-spot {slot, lat, lon, radiusDeg, min}: the nearest point to (lat, lon) whose terrain glows at
+    /// least <c>min</c>, searched on the slot's terrain field.</item>
     /// </list>
     /// </summary>
     internal static class RingProbe
@@ -35,6 +39,8 @@ namespace ProceduralGalaxies.Dev
                 case "GET /orbits": return Orbits();
                 case "GET /scatter": return Scatter();
                 case "POST /scatter": return SetScatter(body);
+                case "GET /glow": return Glow();
+                case "POST /glow-spot": return GlowSpot(body);
                 default: return null;
             }
         }
@@ -208,6 +214,65 @@ namespace ProceduralGalaxies.Dev
                 { "ok", true }, { "on", GameSettings.PLANET_SCATTER }, { "factor", GameSettings.PLANET_SCATTER_FACTOR },
                 { "shadows", GameSettings.CELESTIAL_BODIES_CAST_SHADOWS }, { "slots", list },
             };
+        }
+
+        private static object Glow()
+        {
+            var list = new List<object>();
+            foreach (PoolSlot slot in PoolRegistry.Slots)
+            {
+                if (slot.IsParked || slot.Body == null) continue;
+                PQS pqs = slot.Body.pqsController;
+                PGGlowMod m = pqs != null ? pqs.GetComponentInChildren<PGGlowMod>(true) : null;
+                GlowOverlay far = LavaGlowScaled.Of(slot);
+                if ((m == null || m.Material == null) && far == null) continue;
+                Material surf = pqs != null ? pqs.surfaceMaterial : null;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "slot", slot.Definition.InternalName }, { "quads", m != null ? m.Quads : 0 },
+                    { "overlayFade", m?.Material != null && m.Material.HasProperty("_PlanetOpacity") ? m.Material.GetFloat("_PlanetOpacity") : (object)null },
+                    { "terrainFade", surf != null && surf.HasProperty("_PlanetOpacity") ? surf.GetFloat("_PlanetOpacity") : (object)null },
+                    { "pqsActive", pqs != null && pqs.isActive },
+                    { "farShown", far != null && far.Shown }, { "farOpacity", far != null ? far.Opacity : (object)null },
+                    // The point facing away from the star (midnight): where to land to see the glow at night.
+                    { "midnightLat", Midnight(slot.Body, true) }, { "midnightLon", Midnight(slot.Body, false) },
+                });
+            }
+            Vessel v = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "slots", list }, { "altitude", v != null ? v.altitude : (object)null },
+                { "body", v?.mainBody != null ? v.mainBody.bodyName : null },
+            };
+        }
+
+        private static object GlowSpot(IDictionary<string, object> body)
+        {
+            PoolSlot slot = PoolRegistry.Get((int)Num(body, "slot", 1));
+            PGTerrainMod t = slot?.Body?.pqsController != null ? slot.Body.pqsController.GetComponentInChildren<PGTerrainMod>(true) : null;
+            if (t?.Field == null) return Refuse("No terrain field on that slot.");
+            double lat0 = Num(body, "lat", 0), lon0 = Num(body, "lon", 0), r = Num(body, "radiusDeg", 20), min = Num(body, "min", 0.5);
+            double bestD = double.MaxValue, bestLat = 0, bestLon = 0;
+            float bestG = 0;
+            for (double dlat = -r; dlat <= r; dlat += 0.1)
+                for (double dlon = -r; dlon <= r; dlon += 0.1)
+                {
+                    double la = (lat0 + dlat) * Math.PI / 180, lo = (lon0 + dlon) * Math.PI / 180;
+                    double x = Math.Cos(la) * Math.Cos(lo), y = Math.Sin(la), z = Math.Cos(la) * Math.Sin(lo);
+                    float g = t.Field.Sample(x, y, z).Glow;
+                    double d = dlat * dlat + dlon * dlon * Math.Cos(la) * Math.Cos(la);
+                    if (g >= min && d < bestD) { bestD = d; bestLat = lat0 + dlat; bestLon = lon0 + dlon; bestG = g; }
+                }
+            if (bestD == double.MaxValue) return Refuse("Nothing glows that much within " + r + "°.");
+            return new Dictionary<string, object> { { "ok", true }, { "lat", bestLat }, { "lon", bestLon }, { "glow", bestG }, { "offDeg", Math.Sqrt(bestD) } };
+        }
+
+        private static double Midnight(CelestialBody b, bool lat)
+        {
+            CelestialBody star = Stars.ActiveStar.StarOf(b);
+            if (star == null || star == b) return 0;
+            Vector3d away = b.position - (star.position - b.position).normalized * b.Radius;
+            return lat ? b.GetLatitude(away) : b.GetLongitude(away);
         }
 
         private static object SetScatter(IDictionary<string, object> body)
