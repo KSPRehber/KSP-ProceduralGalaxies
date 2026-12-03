@@ -33,8 +33,9 @@ namespace ProceduralGalaxies.Core.Surface
 
         /// <summary>
         /// The look of <paramref name="body"/>'s atmosphere, or null without one. Colour rules (taste): oxygen skies are
-        /// blue; thick CO₂ yellow-orange, thin CO₂ butterscotch; cold hazy skies orange; hydrogen skies blue; ice giants
-        /// cyan; gas giants cream; hot Jupiters deep blue. Each body shifts its hue a little (stream 7 on its hash).
+        /// blue; thick CO₂ yellow-orange, thin CO₂ butterscotch; cold hazy skies orange; hydrogen skies blue; giants take
+        /// the bright-zone colour of their own bands (<see cref="GiantLook.SkyColor"/>). Each body shifts its hue a little
+        /// (stream 7 on its hash).
         /// </summary>
         public static AtmosphereLook? For(BodyData body, KspBodySpec ksp)
         {
@@ -50,9 +51,12 @@ namespace ProceduralGalaxies.Core.Surface
             switch (body.Kind)
             {
                 case BodyKind.IceGiant:
-                case BodyKind.MiniNeptune: c = new SurfaceColor(0.42, 0.78, 1.0); break;
-                case BodyKind.HotJupiter: c = new SurfaceColor(0.30, 0.50, 1.0); break;
-                case BodyKind.GasGiant: c = new SurfaceColor(1.0, 0.88, 0.66); break;
+                case BodyKind.MiniNeptune:
+                case BodyKind.HotJupiter:
+                case BodyKind.GasGiant:
+                    // The rim matches the bands (looks phase B1): the giant's class and colour family pick both.
+                    c = GiantLook.SkyColor(body.Id, body.Kind, ksp.Atmosphere.TemperatureSeaLevelK);
+                    break;
                 default:
                     if (a.HasOxygen) c = new SurfaceColor(0.29, 0.48, 1.0);                       // Kerbin's default
                     else if (a.MolarMassKgPerMol < 0.01) c = new SurfaceColor(0.36, 0.60, 1.0);  // hydrogen

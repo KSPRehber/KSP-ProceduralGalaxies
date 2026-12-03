@@ -20,9 +20,10 @@ namespace ProceduralGalaxies.Core.Ksp
         /// Mapping rules version. Bump it when mapped values change (not <c>GeneratorVersion</c>, which feeds every
         /// sector hash). 1 = M1/M2 mapping; 2 = P3: per-archetype pool limits, smallest moons dropped first, atmospheres
         /// removed instead of moons, temperature offsets, surfaces and looks, altitude thresholds above the terrain;
-        /// 3 = P5: rings (edges in parent radii, clear of the atmosphere and the moons; none on hot Jupiters).
+        /// 3 = P5: rings (edges in parent radii, clear of the atmosphere and the moons; none on hot Jupiters);
+        /// 4 = looks phase B1: a giant's sky colour follows its temperature class and colour family.
         /// </summary>
-        public const int Version = 3;
+        public const int Version = 4;
 
         /// <summary>A ring's inner edge stays this far above the top of the atmosphere (fraction of the radius).</summary>
         public const double RingAtmosphereClearance = 0.02;
