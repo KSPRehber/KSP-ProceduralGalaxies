@@ -191,6 +191,24 @@ internal static class Program
             Console.WriteLine(style + ": " + pick.Count + " of " + ids.Count);
         }
 
+        // Looks phase B4: the mod's own clouds, four bodies of each cloud kind.
+        var withClouds = Enumerable.Range(0, all.Count).Select(i => (i, look: CloudLook.For(all[i].Ksp))).Where(t => t.look != null && specs[t.i] != null).ToList();
+        index.AppendLine("== Clouds over " + all.Count + " candidates: " + string.Join(", ", withClouds.GroupBy(t => t.look!.Kind).Select(g => g.Key + " " + g.Count())) + " ==");
+        foreach (var g in withClouds.GroupBy(t => t.look!.Kind))
+        {
+            var globes = new List<Image>();
+            foreach (var (i, look) in g.Take(o.PerStyle))
+            {
+                var field = new TerrainField(specs[i]!);
+                const int cw = 1024;
+                byte[] map = CloudLook.Build(look!, cw);
+                var cl = new Clouds { Map = map, W = cw, H = cw / 2, Color = new Vec(look!.Color.R, look.Color.G, look.Color.B), Opacity = look.Opacity };
+                globes.Add(RenderGlobe(field, o.GlobeSize, SlopeScale(o.Exaggeration, field.Spec.RadiusM), null, 1, cl));
+                index.AppendLine($"clouds-{g.Key}: {all[i].Body.Id} {field.Spec.Kind} {all[i].Ksp.Atmosphere!.PressureSeaLevelKPa:0.#} kPa {all[i].Ksp.Atmosphere!.TemperatureSeaLevelK:0} K, cover {look.Coverage:0.00}");
+            }
+            Png.Write(Path.Combine(o.OutDir, $"sheet-clouds-{g.Key.ToString().ToLowerInvariant()}.png"), ContactSheet(globes));
+        }
+
         // Looks phase B3: bodies with each feature type.
         var types = new (string Name, Func<SurfaceFeatures, int> Count)[]
             { ("volcanoes", f => f.VolcanoCount), ("basins", f => f.BasinCount), ("canyons", f => f.CanyonCount) };
@@ -376,7 +394,25 @@ internal static class Program
     /// Orthographic globe centred on latitude 20° N, longitude 0, north up and east to the right (as KSP shows it),
     /// lit by a distant light from the upper left; shading is done in linear light.
     /// </summary>
-    private static Image RenderGlobe(TerrainField field, int size, double exaggeration, Vec? at = null, double zoom = 1)
+    /// <summary>A cloud cover map for <see cref="RenderGlobe"/>: level 0 of <see cref="CloudLook.Build"/>.</summary>
+    private sealed class Clouds
+    {
+        public byte[] Map = Array.Empty<byte>();
+        public int W, H;
+        public Vec Color;
+        public double Opacity;
+
+        public double At(Vec d)
+        {
+            double theta = Math.Atan2(d.X, d.Z);
+            if (theta < 0) theta += 2 * Math.PI;
+            int i = Math.Min(W - 1, (int)(theta / (2 * Math.PI) * W));
+            int j = Math.Min(H - 1, Math.Max(0, (int)((Math.Asin(Math.Clamp(d.Y, -1, 1)) / Math.PI + 0.5) * H)));
+            return Map[j * W + i] / 255.0 * Opacity;
+        }
+    }
+
+    private static Image RenderGlobe(TerrainField field, int size, double exaggeration, Vec? at = null, double zoom = 1, Clouds? clouds = null)
     {
         var img = new Image(size, size);
         SurfaceSpec spec = field.Spec;
@@ -417,6 +453,12 @@ internal static class Program
                 lambert *= Math.Clamp(sphere * 10, 0, 1); // no lit slopes past the terminator
                 double k = 0.03 + 1.1 * lambert;
                 Vec lit = new Vec(ToSrgb(ToLinear(c.X) * k), ToSrgb(ToLinear(c.Y) * k), ToSrgb(ToLinear(c.Z) * k));
+                if (clouds != null)
+                {
+                    double a = clouds.At(d), ks = 0.03 + 1.1 * Math.Max(0, (sphere + 0.1) / 1.1);
+                    var cc = new Vec(ToSrgb(ToLinear(clouds.Color.X) * ks), ToSrgb(ToLinear(clouds.Color.Y) * ks), ToSrgb(ToLinear(clouds.Color.Z) * ks));
+                    lit = Vec.Lerp(lit, cc, a);
+                }
                 Vec outC = Vec.Lerp(Background, lit, cover);
                 img.Set(px, py, outC.X, outC.Y, outC.Z);
             }

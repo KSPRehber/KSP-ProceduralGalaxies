@@ -1,0 +1,191 @@
+using System;
+using System.Threading.Tasks;
+using ProceduralGalaxies.Core.Determinism;
+using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Noise;
+using ProceduralGalaxies.Core.Systems;
+
+namespace ProceduralGalaxies.Core.Surface
+{
+    /// <summary>The kind of cloud deck a solid body with air gets (looks phase B4).</summary>
+    public enum CloudKind
+    {
+        /// <summary>Water clouds: white, banded by latitude (rain belt, clear subtropics, storm tracks), swirled.</summary>
+        Wet,
+        /// <summary>A thick, hot atmosphere: an unbroken pale deck with faint bands (Venus-like).</summary>
+        Deck,
+        /// <summary>Cold, thick air: an even orange-brown haze (Titan-like).</summary>
+        Haze,
+        /// <summary>Thin air: a few white wisps, mostly over the poles (Mars-like).</summary>
+        Wisps,
+        /// <summary>Anything else: scattered clouds tinted by the sky.</summary>
+        Scattered,
+    }
+
+    /// <summary>
+    /// The mod's own cloud layer for a solid body with air, drawn on the scaled body when no visual mod brings clouds
+    /// (looks phase B4, <c>docs/looks-plan.md</c>). Derived from the stored KSP atmosphere and sky colour, so nothing new
+    /// is saved; cosmetic, so it is versioned here (<see cref="Version"/>) and not in the golden file. The same description
+    /// is meant to feed the EVE emitter later ("Core describes; the plugin emits").
+    /// </summary>
+    public sealed class CloudLook
+    {
+        /// <summary>Bump when the clouds of an existing body change.</summary>
+        public const int Version = 1;
+
+        /// <summary>No clouds under this surface pressure.</summary>
+        public const double MinPressureKPa = 0.3;
+
+        private const ulong CloudStream = 30;
+
+        private CloudLook(ulong seed, CloudKind kind, double coverage, double altitudeM, SurfaceColor color, double opacity, double banding,
+            double polar, double streak)
+        {
+            Seed = seed;
+            Kind = kind;
+            Coverage = coverage;
+            AltitudeM = altitudeM;
+            Color = color;
+            Opacity = opacity;
+            Banding = banding;
+            Polar = polar;
+            Streak = streak;
+        }
+
+        public ulong Seed { get; }
+        public CloudKind Kind { get; }
+        /// <summary>Share of the sphere under cloud, 0–1.</summary>
+        public double Coverage { get; }
+        /// <summary>Height of the layer above sea level, metres.</summary>
+        public double AltitudeM { get; }
+        /// <summary>Lit colour of the tops.</summary>
+        public SurfaceColor Color { get; }
+        /// <summary>Opacity of full cover, 0–1.</summary>
+        public double Opacity { get; }
+        /// <summary>How strongly latitude belts shape the cover, 0–1.</summary>
+        public double Banding { get; }
+        /// <summary>Extra cover toward the poles, 0–1.</summary>
+        public double Polar { get; }
+        /// <summary>East–west stretching of the cloud shapes (zonal winds), 1 = none.</summary>
+        public double Streak { get; }
+
+        /// <summary>The clouds of <paramref name="spec"/>, or null for bodies without air (or giants: their bands are their clouds).</summary>
+        public static CloudLook? For(KspBodySpec spec)
+        {
+            if (spec == null) throw new ArgumentNullException(nameof(spec));
+            KspAtmosphereSpec? atm = spec.Atmosphere;
+            if (!spec.HasSolidSurface || atm == null || atm.PressureSeaLevelKPa < MinPressureKPa) return null;
+            ulong seed = AddressHash.Combine(SystemGenerator.BodyHash(spec.Id), CloudStream);
+            var d = new Draw(seed);
+            double r1 = d.Uniform(), r2 = d.Uniform(), r3 = d.Uniform();
+            double p = atm.PressureSeaLevelKPa, t = atm.TemperatureSeaLevelK;
+            SurfaceColor sky = spec.Appearance?.Atmosphere?.SkyColor ?? new SurfaceColor(0.6, 0.7, 0.9);
+            bool wet = spec.BodyKind == BodyKind.Ocean || atm.ContainsOxygen;
+            double alt = DetMath.Clamp(0.08 * atm.DepthM, 1_000, 15_000);
+            var white = new SurfaceColor(0.96, 0.96, 0.95);
+
+            // Taste: kinds by pressure and temperature, coverage and look per kind.
+            if (p >= 300 || (t >= 420 && p >= 50))
+            {
+                // Hot decks are sulfur-yellow (Venus); cooler ones grey-white and a little thinner, so the ground shows through.
+                double hot = DetMath.Clamp((t - 280) / 150, 0, 1);
+                var deck = SurfaceColor.Lerp(new SurfaceColor(0.88, 0.88, 0.86), new SurfaceColor(0.93, 0.86, 0.66), hot);
+                return new CloudLook(seed, CloudKind.Deck, 0.9 + 0.08 * r1, alt * 2, SurfaceColor.Lerp(deck, sky, 0.15), 0.85 + 0.12 * hot, 0.6, 0, 4);
+            }
+            if (t < 170 && p >= 20)
+                return new CloudLook(seed, CloudKind.Haze, 0.85 + 0.1 * r1, alt * 2, SurfaceColor.Lerp(new SurfaceColor(0.78, 0.52, 0.26), sky, 0.15),
+                    0.9, 0.3, 0.2, 3);
+            if (p < 10)
+                return new CloudLook(seed, CloudKind.Wisps, 0.06 + 0.1 * r1, alt, white, 0.55, 0.2, 0.8, 2);
+            if (wet && t >= 240 && t <= 340)
+                return new CloudLook(seed, CloudKind.Wet, 0.42 + 0.22 * r1, alt, white, 0.92, 0.5 + 0.3 * r2, 0.3, 1.6 + 0.8 * r3);
+            return new CloudLook(seed, CloudKind.Scattered, 0.2 + 0.25 * r1, alt, SurfaceColor.Lerp(white, sky, 0.25), 0.8, 0.35, 0.3, 1.5 + r3);
+        }
+
+        /// <summary>
+        /// The cover map: one byte per texel (0 clear, 255 full cover), <paramref name="width"/> × width/2 in the same
+        /// equirectangular layout as <see cref="SurfaceTextures.Build"/> (column 0 at +z, latitude −90° in row 0), with a
+        /// full mip chain, level 0 first, ready for an R8 texture.
+        /// </summary>
+        public static byte[] Build(CloudLook look, int width)
+        {
+            if (look == null) throw new ArgumentNullException(nameof(look));
+            if (width < 8 || width % 8 != 0) throw new ArgumentOutOfRangeException(nameof(width), "Width must be a multiple of 8.");
+            int w = width, h = width / 2;
+            var shape = new GradientNoise3(AddressHash.Combine(look.Seed, 1));
+            var warp = new GradientNoise3(AddressHash.Combine(look.Seed, 2));
+            var raw = new double[w * h];
+            Parallel.For(0, h, j =>
+            {
+                double lat = ((j + 0.5) / h - 0.5) * DetMath.Pi;
+                double sy = DetMath.Sin(lat), cy = DetMath.Cos(lat);
+                for (int i = 0; i < w; i++)
+                {
+                    double theta = (i + 0.5) / w * DetMath.TwoPi;
+                    raw[j * w + i] = Value(look, shape, warp, cy * DetMath.Sin(theta), sy, cy * DetMath.Cos(theta), lat);
+                }
+            });
+            // The threshold that leaves Coverage of the area clouded (rows weighted by cos latitude).
+            double threshold = AreaQuantile(raw, w, h, 1 - look.Coverage);
+            const double softness = 0.22; // thin edges
+            var level0 = new byte[w * h];
+            for (int k = 0; k < raw.Length; k++)
+            {
+                double a = (raw[k] - threshold) / softness + 0.5;
+                if (a < 0) a = 0;
+                else if (a > 1) a = 1;
+                a = a * a * (3 - 2 * a);
+                level0[k] = (byte)(a * 255 + 0.5);
+            }
+            return SurfaceTextures.WithMips(level0, w, h);
+        }
+
+        /// <summary>Cloud "density" before the threshold: swirled noise stretched east–west, plus latitude belts and polar cover.</summary>
+        private static double Value(CloudLook look, GradientNoise3 shape, GradientNoise3 warp, double x, double y, double z, double lat)
+        {
+            const double f = 3.2;
+            double s = look.Streak;
+            // Domain warp: the shapes are pushed around by a second, broader noise (swirls).
+            double wx = warp.Fbm(x * 1.6, y * 1.6 * s, z * 1.6, 3, 2, 0.5);
+            double wz = warp.Fbm(x * 1.6 + 7.1, y * 1.6 * s + 2.3, z * 1.6 - 4.4, 3, 2, 0.5);
+            double v = shape.Fbm((x + 0.45 * wx) * f, y * f * s, (z + 0.45 * wz) * f, 6, 2.1, 0.55);
+            // Belts: wet near the equator and around ±55°, dry near ±28° (one cosine of 6.3 × latitude).
+            v += 0.35 * look.Banding * DetMath.Cos(6.3 * lat);
+            double pole = (lat < 0 ? -lat : lat) / (DetMath.Pi / 2);
+            v += look.Polar * 0.6 * pole * pole * pole;
+            return v;
+        }
+
+        private static double AreaQuantile(double[] values, int w, int h, double q)
+        {
+            if (q <= 0) return double.NegativeInfinity;
+            if (q >= 1) return double.PositiveInfinity;
+            // Sample every 4th texel; weight by row area.
+            int n = 0;
+            for (int j = 0; j < h; j += 2) n += (w + 3) / 4;
+            var v = new double[n];
+            var wt = new double[n];
+            int k = 0;
+            for (int j = 0; j < h; j += 2)
+            {
+                double cos = DetMath.Cos(((j + 0.5) / h - 0.5) * DetMath.Pi);
+                for (int i = 0; i < w; i += 4)
+                {
+                    v[k] = values[j * w + i];
+                    wt[k] = cos;
+                    k++;
+                }
+            }
+            Array.Sort(v, wt);
+            double total = 0;
+            foreach (double x in wt) total += x;
+            double acc = 0, target = q * total;
+            for (int i = 0; i < n; i++)
+            {
+                acc += wt[i];
+                if (acc >= target) return v[i];
+            }
+            return v[n - 1];
+        }
+    }
+}

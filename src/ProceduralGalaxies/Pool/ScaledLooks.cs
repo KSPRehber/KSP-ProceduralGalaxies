@@ -41,6 +41,10 @@ namespace ProceduralGalaxies.Pool
             // Lava glow from afar (step 9): R8 with mips, GlowWidth × GlowWidth / 2, or null
             public byte[] GlowMap;
             public int GlowWidth;
+            // Our own clouds (looks phase B4): the layer, and its cover map (R8 with mips, CloudWidth × CloudWidth / 2)
+            public CloudLook Clouds;
+            public byte[] CloudMap;
+            public int CloudWidth;
             public Exception Error;
             public double WorkerMs;
         }
@@ -149,6 +153,7 @@ namespace ProceduralGalaxies.Pool
             var job = new Job
             {
                 Slot = slot, Id = spec.Id, Field = field, Width = SurfaceTextures.WidthFor(spec.RadiusM), Sky = spec.Appearance?.Atmosphere,
+                Clouds = CloudLayerScaled.Wanted ? CloudLook.For(spec) : null,
             };
             Run(job);
         }
@@ -215,6 +220,11 @@ namespace ProceduralGalaxies.Pool
                         {
                             job.GlowWidth = Math.Max(512, job.Width / 2);
                             job.GlowMap = SurfaceTextures.BuildGlow(f, job.GlowWidth);
+                        }
+                        if (!job.CloseUp && job.Clouds != null)
+                        {
+                            job.CloudWidth = job.Width;
+                            job.CloudMap = CloudLook.Build(job.Clouds, job.CloudWidth);
                         }
                     }
                     else
@@ -300,6 +310,7 @@ namespace ProceduralGalaxies.Pool
             int key = slot.Definition.Slot;
             if (key == closeUpSlot || key == closeUpPendingSlot) DropCloseUp(false); // the baseline below covers its properties
             LavaGlowScaled.Remove(slot);
+            CloudLayerScaled.Remove(slot);
             Material m = MaterialOf(slot);
             if (StarBaselines.TryGetValue(key, out StarBaseline sb))
             {
@@ -405,6 +416,7 @@ namespace ProceduralGalaxies.Pool
                 }
             }
             if (!job.Giant) LavaGlowScaled.Apply(job.Slot, job.GlowMap, job.GlowWidth); // null for other kinds: removed
+            if (!job.Giant) CloudLayerScaled.Apply(job.Slot, job.Clouds, job.CloudMap, job.CloudWidth); // null without air: removed
             if (job.Sky != null && m.HasProperty("_rimColorRamp"))
             {
                 Texture2D rim = RimRamp(job.Sky.SkyColor, name);

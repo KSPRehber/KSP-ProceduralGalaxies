@@ -40,6 +40,8 @@ namespace ProceduralGalaxies.Dev
                 case "GET /scatter": return Scatter();
                 case "POST /scatter": return SetScatter(body);
                 case "GET /glow": return Glow();
+                case "POST /noon-at": return NoonAt(body);
+                case "GET /clouds": return Clouds();
                 case "POST /glow-spot": return GlowSpot(body);
                 default: return null;
             }
@@ -265,6 +267,54 @@ namespace ProceduralGalaxies.Dev
                 }
             if (bestD == double.MaxValue) return Refuse("Nothing glows that much within " + r + "°.");
             return new Dictionary<string, object> { { "ok", true }, { "lat", bestLat }, { "lon", bestLon }, { "glow", bestG }, { "offDeg", Math.Sqrt(bestD) } };
+        }
+
+        /// <summary>The mod's own cloud layers (looks phase B4) on live slots.</summary>
+        private static object Clouds()
+        {
+            var list = new List<object>();
+            foreach (PoolSlot slot in PoolRegistry.Slots)
+            {
+                if (slot.IsParked || slot.Body == null) continue;
+                CloudOverlay c = CloudLayerScaled.Of(slot);
+                if (c == null) continue;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "slot", slot.Definition.InternalName }, { "kind", c.Look.Kind.ToString() }, { "coverage", c.Look.Coverage },
+                    { "altitude", c.Look.AltitudeM }, { "opacity", c.Look.Opacity }, { "shown", c.Shown }, { "fade", c.Opacity },
+                });
+            }
+            return new Dictionary<string, object> { { "ok", true }, { "wanted", CloudLayerScaled.Wanted }, { "layers", list } };
+        }
+
+        /// <summary>
+        /// Moves the clock forward so that longitude <c>lon</c> of slot <c>slot</c> comes to noon (in-game shots in daylight).
+        /// One jump per call: bodies turn to the new time only on the next frame, so callers repeat until <c>offDeg</c>
+        /// (measured before the jump) is small. Tracking Station or Space Center only: every orbit jumps with the clock.
+        /// </summary>
+        private static object NoonAt(IDictionary<string, object> body)
+        {
+            if (HighLogic.LoadedSceneIsFlight) return Refuse("Not in flight: the clock jump would move loaded vessels.");
+            PoolSlot slot = PoolRegistry.Get((int)Num(body, "slot", 1));
+            CelestialBody b = slot?.Body;
+            if (b == null || slot.IsParked) return Refuse("No live body in that slot.");
+            double target = Num(body, "lon", 0);
+            // Solar day from the rotation and the year of the body (or of the planet it circles).
+            CelestialBody planet = b;
+            CelestialBody star = Stars.ActiveStar.StarOf(b);
+            while (planet.referenceBody != null && planet.referenceBody != star && planet.referenceBody != planet) planet = planet.referenceBody;
+            double year = planet.orbit != null ? planet.orbit.period : double.PositiveInfinity, rot = b.rotationPeriod;
+            double day = rot > 0 && year > rot ? 1 / (1 / rot - 1 / year) : rot;
+            double noon = Midnight(b, false) + 180;
+            double ahead = ((noon - target) % 360 + 360) % 360; // the noon longitude moves west as the body turns
+            double off = ahead > 180 ? 360 - ahead : ahead;
+            bool jump = off >= 0.5 && day > 0 && !b.tidallyLocked;
+            if (jump) Planetarium.SetUniversalTime(Planetarium.GetUniversalTime() + ahead / 360 * day);
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "offDeg", off }, { "jumpedS", jump ? ahead / 360 * day : 0 }, { "solarDayS", day },
+                { "tidallyLocked", b.tidallyLocked }, { "noonLonBefore", noon },
+            };
         }
 
         private static double Midnight(CelestialBody b, bool lat)

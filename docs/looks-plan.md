@@ -166,6 +166,27 @@ in-game check waits for a KSP restart.**
 A single generated cloud layer on the scaled body (our own shader, like the glow overlay), for planets with air when
 EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it when EVE is present.
 
+**B4 built (2026-12-03), first pass, seen in game.**
+- Core `CloudLook.For(KspBodySpec)` derives the layer from the stored air and sky colour (nothing new saved; cosmetic,
+  `CloudLook.Version` 1, not in the golden file). Solid bodies with at least 0.3 kPa get one of five kinds (taste):
+  - **wet** (ocean or oxygen worlds at 240–340 K): white, 42–64 % cover, belts by latitude, swirled;
+  - **deck** (300 kPa and up, or hot and 50 kPa): 90–98 % cover, sulfur-yellow when hot, grey-white when cool;
+  - **haze** (under 170 K, 20 kPa and up): orange-brown, 85–95 %;
+  - **wisps** (under 10 kPa): 6–16 %, mostly over the poles;
+  - **scattered**: everything else, 20–45 %, tinted by the sky.
+
+  Around sector 420.0.0 (720 bodies): deck 127, haze 65, wet 60, scattered 32, wisps 31. Decks hide many surfaces;
+  a taste item.
+- `CloudLook.Build` makes the cover map (R8, mips, the scaled UV layout) on the texture worker with the other scaled
+  textures. The plugin's `CloudLayerScaled` draws it as a smooth shell (`ProceduralGalaxies/CloudScaled` shader:
+  alpha-blended, lit by the system's star with a soft terminator, a little denser at the limb), drifting east one
+  lap every 8 body days, faded with the scaled body.
+- The shell is drawn at most 0.5 % of the radius above the ground: at the real cloud height (up to 3 % of a KSP
+  radius) it showed as a second hard edge around the planet.
+- `CloudLayerScaled.Wanted` is always true for now; the EVE emitter will switch it off for the bodies it covers.
+- Dev route `GET /clouds`. In-game check: `tools/ingame/looksb4.py`. Previews: TerrainPreview's cloud sheets.
+- Not yet: clouds seen from below (from the ground the scaled body is faded out, so the layer goes with it).
+
 ## C. Visual mods (research 21–23)
 
 ### What the research found

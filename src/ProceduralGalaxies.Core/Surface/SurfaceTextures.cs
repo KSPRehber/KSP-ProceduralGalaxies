@@ -160,6 +160,15 @@ namespace ProceduralGalaxies.Core.Surface
                 if (any != 0) System.Threading.Interlocked.Exchange(ref lit, 1);
             });
             if (lit == 0) return null;
+            return WithMips(level0, w, h);
+        }
+
+        /// <summary>
+        /// <paramref name="level0"/> (one byte per texel, <paramref name="w"/> × <paramref name="h"/>) followed by its full
+        /// mip chain (2 × 2 box filter), as an R8 texture with mips loads it.
+        /// </summary>
+        internal static byte[] WithMips(byte[] level0, int w, int h)
+        {
             var levels = new System.Collections.Generic.List<byte[]> { level0 };
             int lw = w, lh = h;
             while (lw > 1 || lh > 1)
