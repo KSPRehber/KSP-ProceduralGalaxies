@@ -43,6 +43,8 @@ internal static class Program
         public int GlobeSize = 384;
         public int MaxStars = 20_000;
         public List<BodyKind> Kinds = new List<BodyKind>(SolidKinds);
+        /// <summary>Above 0: draw this many bodies per surface style (looks phase B2) instead of per kind.</summary>
+        public int PerStyle;
     }
 
     private sealed class Candidate
@@ -81,7 +83,7 @@ internal static class Program
         {
             Console.Error.WriteLine(e.Message);
             Console.Error.WriteLine("usage: TerrainPreview <outDir> [--per-kind 8] [--exaggeration 8] [--map-width 1024] [--globe-size 384]");
-            Console.Error.WriteLine("                      [--seed 0x92678FBC1719A9CB] [--sector 420,0,0] [--max-stars 20000] [--kinds Ocean,Lava]");
+            Console.Error.WriteLine("                      [--seed 0x92678FBC1719A9CB] [--sector 420,0,0] [--max-stars 20000] [--kinds Ocean,Lava] [--per-style 4]");
             return 2;
         }
         Directory.CreateDirectory(o.OutDir);
@@ -102,6 +104,14 @@ internal static class Program
         index.AppendLine("is the body number below. \"At clamp\" is the share of the map at the spec's height bounds (flattened peaks/pits).");
         index.AppendLine("Biome map colours: " + string.Join(", ", BiomeColors.Select(kv => kv.Key + " " + Hex(kv.Value))));
         index.AppendLine();
+
+        if (o.PerStyle > 0)
+        {
+            ByStyle(o, found, index);
+            File.WriteAllText(Path.Combine(o.OutDir, "index.txt"), index.ToString());
+            Console.WriteLine("wrote " + Path.GetFullPath(o.OutDir));
+            return 0;
+        }
 
         foreach (BodyKind kind in o.Kinds)
         {
@@ -142,6 +152,44 @@ internal static class Program
         File.WriteAllText(Path.Combine(o.OutDir, "index.txt"), index.ToString());
         Console.WriteLine("wrote " + Path.GetFullPath(o.OutDir));
         return 0;
+    }
+
+    /// <summary>Looks phase B2: the style counts per kind over every candidate, and one contact sheet per style.</summary>
+    private static void ByStyle(Options o, Dictionary<BodyKind, List<Candidate>> found, StringBuilder index)
+    {
+        var all = found.Values.SelectMany(l => l).ToList();
+        var specs = new SurfaceSpec?[all.Count];
+        Parallel.For(0, all.Count, i => specs[i] = SurfaceGenerator.Generate(all[i].Body, all[i].Ksp));
+        index.AppendLine("== Styles per kind, over " + all.Count + " candidates ==");
+        foreach (var g in all.Select((c, i) => (c, s: specs[i])).Where(t => t.s != null).GroupBy(t => t.c.Body.Kind))
+            index.AppendLine(g.Key + ": " + string.Join(", ", g.GroupBy(t => t.s!.Style).OrderByDescending(x => x.Count())
+                .Select(x => x.Key + " " + x.Count())));
+        index.AppendLine();
+        foreach (SurfaceStyle style in Enum.GetValues(typeof(SurfaceStyle)))
+        {
+            List<int> ids = Enumerable.Range(0, all.Count).Where(i => specs[i]?.Style == style).OrderBy(i => all[i].Ksp.RadiusM).ToList();
+            if (ids.Count == 0) { index.AppendLine("== " + style + ": none =="); continue; }
+            int n = Math.Min(o.PerStyle, ids.Count);
+            var pick = Enumerable.Range(0, n).Select(k => ids[n == 1 ? ids.Count / 2 : (int)Math.Round(k * (ids.Count - 1) / (double)(n - 1))]).Distinct().ToList();
+            string styleName = style.ToString().ToLowerInvariant();
+            index.AppendLine($"== {style}: {pick.Count} bodies (of {ids.Count}), sheet-style-{styleName}.png ==");
+            var globes = new List<Image>();
+            for (int k = 0; k < pick.Count; k++)
+            {
+                Candidate c = all[pick[k]];
+                var field = new TerrainField(specs[pick[k]]!);
+                double sk = SlopeScale(o.Exaggeration, field.Spec.RadiusM);
+                MapStats stats = RenderMaps(field, o.MapWidth, sk, out Image map, out Image biomes);
+                Image globe = RenderGlobe(field, o.GlobeSize, sk);
+                string name = $"style-{styleName}-{k + 1:00}";
+                Png.Write(Path.Combine(o.OutDir, name + "-map.png"), map);
+                Png.Write(Path.Combine(o.OutDir, name + "-globe.png"), globe);
+                globes.Add(globe);
+                Describe(index, name, k + 1, c, field, stats, sk);
+            }
+            Png.Write(Path.Combine(o.OutDir, $"sheet-style-{styleName}.png"), ContactSheet(globes));
+            Console.WriteLine(style + ": " + pick.Count + " of " + ids.Count);
+        }
     }
 
     // ---- finding bodies ----
@@ -497,6 +545,7 @@ internal static class Program
                 case "--map-width": o.MapWidth = int.Parse(v, Inv) / 2 * 2; break;
                 case "--globe-size": o.GlobeSize = int.Parse(v, Inv); break;
                 case "--max-stars": o.MaxStars = int.Parse(v, Inv); break;
+                case "--per-style": o.PerStyle = int.Parse(v, Inv); break;
                 case "--seed":
                     o.Seed = v.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
                         ? ulong.Parse(v.Substring(2), NumberStyles.HexNumber, Inv)

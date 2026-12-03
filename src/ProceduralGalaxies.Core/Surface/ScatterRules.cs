@@ -46,6 +46,16 @@ namespace ProceduralGalaxies.Core.Surface
         public static ScatterStyle? For(SurfaceSpec spec)
         {
             if (spec == null) throw new ArgumentNullException(nameof(spec));
+            switch (spec.Style) // looks phase B2; taste
+            {
+                case SurfaceStyle.Desert: // sand seas: few rocks
+                    return new ScatterStyle(ScatterAsset.Rock, Tint(spec.MidColor, spec.HighColor, 0.35), 0.35);
+                case SurfaceStyle.Carbon:
+                case SurfaceStyle.DarkRubble:
+                    return new ScatterStyle(ScatterAsset.DarkRock, Tint(spec.LowColor, spec.MidColor, 0.4), 0.9);
+                case SurfaceStyle.Sulfur:
+                    return new ScatterStyle(ScatterAsset.DarkRock, Tint(spec.LowColor, spec.AccentColor, 0.3), 0.5);
+            }
             switch (spec.Kind)
             {
                 case BodyKind.Rocky:

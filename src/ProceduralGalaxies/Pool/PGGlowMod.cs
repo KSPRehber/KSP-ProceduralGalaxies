@@ -34,7 +34,7 @@ namespace ProceduralGalaxies.Pool
         internal void Configure(TerrainField field, string name)
         {
             Clear();
-            if (field == null || field.Spec.Kind != BodyKind.Lava) return;
+            if (field == null || !field.Spec.Glows) return;
             Shader shader = ShaderLibrary.Get(ShaderName);
             if (shader == null) return;
             material = new Material(shader) { name = name + " lava glow" };

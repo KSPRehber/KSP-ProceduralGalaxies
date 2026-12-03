@@ -53,6 +53,7 @@ namespace ProceduralGalaxies.Core.Ksp
         private readonly PoolLimits _pool;
 
         private readonly bool _appearance;
+        private readonly int _surfaceVersion;
 
         /// <param name="scale">Real-to-KSP scaling.</param>
         /// <param name="pool">Free slots per archetype.</param>
@@ -60,9 +61,16 @@ namespace ProceduralGalaxies.Core.Ksp
         /// False skips surfaces and looks (and the altitude thresholds raised above the terrain): for statistics and
         /// lists that only need which bodies fit and their orbits, at a fraction of the cost. Never materialize such a spec.
         /// </param>
-        public KspMapper(ScaleProfile scale, PoolLimits pool, bool appearance = true)
+        /// <param name="surfaceVersion">
+        /// The terrain rules for surfaces (<see cref="SurfaceGenerator.Version"/> by default): a system with vessels parked on
+        /// it is mapped again at the version it was parked with.
+        /// </param>
+        public KspMapper(ScaleProfile scale, PoolLimits pool, bool appearance = true, int surfaceVersion = SurfaceGenerator.Version)
         {
+            if (surfaceVersion < SurfaceGenerator.MinSupportedVersion || surfaceVersion > SurfaceGenerator.Version)
+                throw new ArgumentOutOfRangeException(nameof(surfaceVersion));
             _appearance = appearance;
+            _surfaceVersion = surfaceVersion;
             _scale = scale ?? throw new ArgumentNullException(nameof(scale));
             _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         }
@@ -358,7 +366,7 @@ namespace ProceduralGalaxies.Core.Ksp
             // Peaks need clearance below the space threshold, which must stay within half the SOI's room.
             double maxSpan = Math.Max(1000, (0.5 * (soi - radius) - 3 * TerrainClearanceM) / 1.1);
             if (!_appearance) return spec;
-            SurfaceSpec? surface = SurfaceGenerator.Generate(b, spec, allowOcean, maxSpan);
+            SurfaceSpec? surface = SurfaceGenerator.Generate(b, spec, allowOcean, maxSpan, _surfaceVersion);
             AtmosphereLook? sky = AtmosphereLook.For(b, spec);
             if (surface != null)
             {

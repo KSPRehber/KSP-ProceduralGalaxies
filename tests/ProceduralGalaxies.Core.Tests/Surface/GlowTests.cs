@@ -26,6 +26,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface
             foreach (var (body, ksp) in SurfaceBodies.All)
             {
                 var field = new TerrainField(SurfaceGenerator.Generate(body, ksp)!);
+                if (field.Spec.Glows && body.Kind != BodyKind.Lava) continue; // sulfur calderas: StyleTests
                 const int n = 4000;
                 int glowing = 0;
                 double max = 0;

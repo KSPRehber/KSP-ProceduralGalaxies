@@ -62,7 +62,8 @@ namespace ProceduralGalaxies.Swap
         internal static Task<MaterializeSpec> Prepare(Vbid star)
         {
             int density = GalaxyScenario.Instance != null ? GalaxyScenario.Instance.DensityPerMille : 1000;
-            return Task.Run(() => TestSystems.Regenerate(star, density));
+            int surfaceVersion = SurfacePins.For(GalaxyScenario.Instance, star); // vessels parked there keep their ground
+            return Task.Run(() => TestSystems.Regenerate(star, density, surfaceVersion));
         }
 
         /// <summary>

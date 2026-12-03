@@ -631,7 +631,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (nearest.Equals(GalaxyScenario.Instance?.CurrentSystem) && ShowCurrentSystem(nearest)) return;
             if (knownSystems.TryGetValue(nearest, out SystemMessage known)) { ShowGenerated(known); return; }
             pendingSystem = nearest;
-            worker.RequestSystem(nearest);
+            worker.RequestSystem(nearest, Persistence.SurfacePins.For(GalaxyScenario.Instance, nearest));
         }
 
         private Vbid NearestStar(GalaxyPosition at, double withinLy)
@@ -894,7 +894,7 @@ namespace ProceduralGalaxies.GalaxyMap
         private void Prefetch(Vbid star)
         {
             if (star == null || star.Depth != 0 || knownSystems.ContainsKey(star) || star.Equals(GalaxyScenario.Instance?.CurrentSystem)) return;
-            worker.RequestSystem(star);
+            worker.RequestSystem(star, Persistence.SurfacePins.For(GalaxyScenario.Instance, star));
         }
 
         /// <summary>A view that frames a system's planets; a planetless star gets its neighbourhood instead.</summary>
@@ -908,7 +908,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (star.Equals(GalaxyScenario.Instance?.CurrentSystem) && scene.System != null && Equals(scene.System.StarId, star))
                 width = SystemFrameWidth(scene.System.Geometry);
             else if (knownSystems.TryGetValue(star, out SystemMessage known) && known.Geometry != null) width = SystemFrameWidth(known.Geometry);
-            else if (!star.Equals(GalaxyScenario.Instance?.CurrentSystem)) { pendingFlyInto = star; worker.RequestSystem(star); }
+            else if (!star.Equals(GalaxyScenario.Instance?.CurrentSystem)) { pendingFlyInto = star; worker.RequestSystem(star, Persistence.SurfacePins.For(GalaxyScenario.Instance, star)); }
             Fly(StarPosition(star), width);
         }
 

@@ -211,7 +211,7 @@ namespace ProceduralGalaxies.Pool
                     {
                         TerrainField f = job.Field ?? new TerrainField(job.Surface);
                         job.Result = SurfaceTextures.Build(f, job.Width, normals: !job.CloseUp);
-                        if (!job.CloseUp && f.Spec.Kind == BodyKind.Lava)
+                        if (!job.CloseUp && f.Spec.Glows)
                         {
                             job.GlowWidth = Math.Max(512, job.Width / 2);
                             job.GlowMap = SurfaceTextures.BuildGlow(f, job.GlowWidth);

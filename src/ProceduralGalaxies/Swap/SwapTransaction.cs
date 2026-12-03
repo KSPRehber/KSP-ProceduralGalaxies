@@ -240,7 +240,7 @@ namespace ProceduralGalaxies.Swap
         {
             try
             {
-                MaterializeSpec regen = TestSystems.Regenerate(stored.SystemId, sc.DensityPerMille);
+                MaterializeSpec regen = TestSystems.Regenerate(stored.SystemId, sc.DensityPerMille, SurfacePins.Of(stored));
                 foreach (SlotAssignment s in stored.Bodies)
                 {
                     KspBodySpec match = null;

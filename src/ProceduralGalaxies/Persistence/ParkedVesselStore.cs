@@ -5,8 +5,10 @@ namespace ProceduralGalaxies.Persistence
 {
     /// <summary>
     /// VESSEL nodes taken out of the flight state, grouped by the system (star VBID) they belong to.
-    /// Save format: <c>PARKED { SYSTEM { id = &lt;star VBID&gt;  VESSEL { ... ORBIT { PG_BODY PG_SLOT, no REF } } } }</c>.
+    /// Save format: <c>PARKED { SYSTEM { id = &lt;star VBID&gt;  surfaceVersion = n  VESSEL { ... ORBIT { PG_BODY PG_SLOT, no REF } } } }</c>.
     /// The ORBIT REF is removed while parked: a parked vessel is identified only by its VBID-relative orbit.
+    /// <c>surfaceVersion</c> is the terrain version the system had when its vessels were parked (<see cref="SurfacePins"/>);
+    /// systems parked before it existed (looks phase B2) read as version 1.
     /// </summary>
     public sealed class ParkedVesselStore
     {
@@ -14,6 +16,17 @@ namespace ProceduralGalaxies.Persistence
         private const string SystemNode = "SYSTEM";
 
         private readonly Dictionary<string, List<ConfigNode>> bySystem = new Dictionary<string, List<ConfigNode>>();
+        private readonly Dictionary<string, int> surfaceVersion = new Dictionary<string, int>();
+
+        /// <summary>The terrain version <paramref name="system"/>'s parked vessels were parked on, or null when none are parked there.</summary>
+        public int? SurfaceVersionOf(Vbid system) =>
+            system != null && bySystem.ContainsKey(system.ToString()) && surfaceVersion.TryGetValue(system.ToString(), out int v) ? v : (int?)null;
+
+        /// <summary>Records the terrain version of <paramref name="system"/> unless one is already recorded for its parked vessels.</summary>
+        public void PinSurface(Vbid system, int version)
+        {
+            if (system != null && !surfaceVersion.ContainsKey(system.ToString())) surfaceVersion[system.ToString()] = version;
+        }
 
         public int Count
         {
@@ -61,7 +74,11 @@ namespace ProceduralGalaxies.Persistence
         {
             if (system == null || !bySystem.TryGetValue(system.ToString(), out List<ConfigNode> list)) return false;
             bool removed = list.Remove(vessel);
-            if (list.Count == 0) bySystem.Remove(system.ToString());
+            if (list.Count == 0)
+            {
+                bySystem.Remove(system.ToString());
+                surfaceVersion.Remove(system.ToString());
+            }
             return removed;
         }
 
@@ -73,6 +90,7 @@ namespace ProceduralGalaxies.Persistence
             {
                 ConfigNode sys = root.AddNode(SystemNode);
                 sys.AddValue("id", kv.Key);
+                if (surfaceVersion.TryGetValue(kv.Key, out int pinned)) sys.AddValue("surfaceVersion", pinned.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 foreach (ConfigNode v in kv.Value) sys.AddNode(v.CreateCopy());
             }
         }
@@ -80,6 +98,7 @@ namespace ProceduralGalaxies.Persistence
         public void Load(ConfigNode parent)
         {
             bySystem.Clear();
+            surfaceVersion.Clear();
             ConfigNode root = parent.GetNode(NodeName);
             if (root == null) return;
             foreach (ConfigNode sys in root.GetNodes(SystemNode))
@@ -94,6 +113,9 @@ namespace ProceduralGalaxies.Persistence
                     continue;
                 }
                 foreach (ConfigNode v in sys.GetNodes("VESSEL")) Add(id, v.CreateCopy());
+                // Parked before surface versions were recorded: the terrain then was version 1.
+                PinSurface(id, int.TryParse(sys.GetValue("surfaceVersion"), System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out int pinned) ? pinned : 1);
             }
         }
     }

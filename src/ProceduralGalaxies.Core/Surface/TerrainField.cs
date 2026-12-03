@@ -96,7 +96,7 @@ namespace ProceduralGalaxies.Core.Surface
                 var c = (BiomeCategory)i;
                 if (!Has(spec, c)) { _biomeOf[i] = -1; continue; }
                 _biomeOf[i] = names.Count;
-                names.Add(BiomeName(spec.Kind, c));
+                names.Add(BiomeName(spec.Kind, spec.Style, c));
             }
             Biomes = Array.AsReadOnly(names.ToArray());
         }
@@ -180,7 +180,7 @@ namespace ProceduralGalaxies.Core.Surface
             SurfaceColor col = band < 0.5
                 ? SurfaceColor.Lerp(_s.LowColor, _s.MidColor, band * 2)
                 : SurfaceColor.Lerp(_s.MidColor, _s.HighColor, (band - 0.5) * 2);
-            col = Accent(col, band, v, n, c, h);
+            col = _s.Style == SurfaceStyle.Classic ? Accent(col, band, v, n, c, h) : StyleAccent(col, band, v, n, c, h, y);
             if (bowl > 0) col = col.Scaled(1 - 0.12 * bowl);
             col = col.Scaled(1 + 0.07 * v);
 
@@ -217,7 +217,7 @@ namespace ProceduralGalaxies.Core.Surface
                 G = Channel(col.G),
                 B = Channel(col.B),
                 A = Channel(band),
-                Glow = _s.Kind == BodyKind.Lava ? (float)LavaGlow(band, v, n) : 0f,
+                Glow = _s.Kind == BodyKind.Lava ? (float)LavaGlow(band, v, n) : _s.Style == SurfaceStyle.Sulfur ? (float)CalderaGlow(v, n) : 0f,
             };
         }
 
@@ -274,6 +274,69 @@ namespace ProceduralGalaxies.Core.Surface
             if (g > 1) g = 1;
             g = g * g * (3 - 2 * g);
             return g * (0.7 + 0.3 * (v * 0.5 + 0.5));
+        }
+
+        /// <summary>
+        /// The accent pattern of a styled surface (looks phase B2; Classic keeps <see cref="Accent"/>). Taste:
+        /// maria in the large-scale lowlands for iron-red and carbon worlds (carbon's are paler dust); dark rocky uplands
+        /// on deserts; dark caldera spots where the pattern noise peaks on sulfur worlds; bright nitrogen plains on the
+        /// lowest ground of nitrogen worlds; blue fractures along the pattern noise's zero line south of 50° S on
+        /// tiger-stripe worlds; ridged dark fields on rubble moons.
+        /// </summary>
+        private SurfaceColor StyleAccent(SurfaceColor col, double band, double v, double n, double c, double h, double y)
+        {
+            double a = _s.AccentAmount;
+            if (a <= 0) return col;
+            double t;
+            switch (_s.Style)
+            {
+                case SurfaceStyle.Desert:
+                    t = a * (band - 0.55) * 3.5 + 0.15 * v;
+                    break;
+                case SurfaceStyle.Sulfur:
+                    t = (n + 0.2 * v - CalderaEdge(a)) * 9;
+                    break;
+                case SurfaceStyle.Nitrogen:
+                    t = a * (0.35 - band) * 4 + 0.1 * v;
+                    break;
+                case SurfaceStyle.TigerStripes:
+                {
+                    double south = (-y - 0.6) * 6; // only toward the south pole
+                    if (south <= 0) return col;
+                    if (south > 1) south = 1;
+                    double av = n + 0.1 * v;
+                    if (av < 0) av = -av;
+                    t = (0.05 + 0.05 * a - av) * 30 * south;
+                    break;
+                }
+                case SurfaceStyle.DarkRubble:
+                    t = a * (c + 0.15) * 2.5 + 0.2 * v;
+                    break;
+                case SurfaceStyle.Archipelago:
+                    return Accent(col, band, v, n, c, h); // an ocean world's own vegetation tint
+                default: // IronRed, Carbon: maria in the large-scale lowlands
+                    t = a * (-c - 0.1) * 3;
+                    break;
+            }
+            if (t <= 0) return col;
+            if (t > 1) t = 1;
+            return SurfaceColor.Lerp(col, _s.AccentColor, t);
+        }
+
+        /// <summary>
+        /// Where a sulfur world's dark calderas start on the pattern noise (plus a fifth of the colour noise): about 3–8 %
+        /// of the surface is caldera, more with a stronger accent. Taste.
+        /// </summary>
+        private static double CalderaEdge(double accent) => 0.58 - 0.25 * accent;
+
+        /// <summary>Sulfur worlds: the cores of the dark calderas glow faintly (hot lava lakes), about 1 % of the surface. 0–0.6.</summary>
+        private double CalderaGlow(double v, double n)
+        {
+            if (_s.AccentAmount <= 0) return 0;
+            double g = (n + 0.2 * v - CalderaEdge(_s.AccentAmount) - 0.12) * 14;
+            if (g <= 0) return 0;
+            if (g > 1) g = 1;
+            return 0.6 * g * g * (3 - 2 * g);
         }
 
         private SurfaceColor Accent(SurfaceColor col, double band, double v, double n, double c, double h)
@@ -353,6 +416,23 @@ namespace ProceduralGalaxies.Core.Surface
         }
 
         /// <summary>Plain display names (letters and spaces only: KSP strips spaces into science subject IDs).</summary>
+        internal static string BiomeName(BodyKind kind, SurfaceStyle style, BiomeCategory c)
+        {
+            // Styled names first (looks phase B2); everything else keeps the kind's names.
+            switch (style)
+            {
+                case SurfaceStyle.Sulfur when c == BiomeCategory.Lowlands: return "Sulfur Plains";
+                case SurfaceStyle.Sulfur when c == BiomeCategory.Highlands: return "Paterae";
+                case SurfaceStyle.Desert when c == BiomeCategory.Lowlands: return "Dune Seas";
+                case SurfaceStyle.Desert when c == BiomeCategory.Highlands: return "Rocky Uplands";
+                case SurfaceStyle.Nitrogen when c == BiomeCategory.Lowlands: return "Nitrogen Plains";
+                case SurfaceStyle.Nitrogen when c == BiomeCategory.Highlands: return "Tholin Uplands";
+                case SurfaceStyle.IronRed when c == BiomeCategory.Lowlands: return "Red Plains";
+                case SurfaceStyle.DarkRubble when c == BiomeCategory.Highlands: return "Rubble Fields";
+            }
+            return BiomeName(kind, c);
+        }
+
         internal static string BiomeName(BodyKind kind, BiomeCategory c)
         {
             bool icy = kind == BodyKind.Ice || kind == BodyKind.IcyMoon;

@@ -148,7 +148,7 @@ namespace ProceduralGalaxies.Swap
         {
             // Only safe with no vessel around the pool; park them first so they are not dragged onto the new bodies.
             int parked = VesselParking.ParkPoolVessels(sc);
-            MaterializeSpec spec = star != null ? TestSystems.Regenerate(star, sc.DensityPerMille) : TestSystems.Find(sc.Seed, sc.DensityPerMille, sc.CurrentSystem, want);
+            MaterializeSpec spec = star != null ? TestSystems.Regenerate(star, sc.DensityPerMille, SurfacePins.For(sc, star)) : TestSystems.Find(sc.Seed, sc.DensityPerMille, sc.CurrentSystem, want);
             if (spec == null) return "No test system found";
             foreach (MaterializeIssue i in spec.Issues)
                 if (i.Severity == IssueSeverity.Invalid) return "Refused: " + spec.Source.Star.Id + " maps with an invalid value: " + i;

@@ -45,8 +45,10 @@ namespace ProceduralGalaxies.Core.Surface
             double seaLevelOffsetM, bool hasOcean, double polarCapStart,
             SurfaceColor lowColor, SurfaceColor midColor, SurfaceColor highColor, SurfaceColor accentColor, SurfaceColor polarColor,
             SurfaceColor seabedColor, double accentAmount,
-            double minHeightM, double maxHeightM, double bandLowM, double bandHighM, int biomeMask)
+            double minHeightM, double maxHeightM, double bandLowM, double bandHighM, int biomeMask,
+            SurfaceStyle style = SurfaceStyle.Classic)
         {
+            Style = style;
             BiomeMask = biomeMask;
             Version = version;
             Kind = kind;
@@ -143,9 +145,13 @@ namespace ProceduralGalaxies.Core.Surface
         {
             const double maxFrequency = 1e4, maxAmplitudeM = 1e6;
             reason = "";
-            if (Version != SurfaceGenerator.Version)
-                reason = "terrain version " + Version.ToString(System.Globalization.CultureInfo.InvariantCulture) + ", this build makes " +
+            // Every version this build can evaluate stays valid, so a stored surface (and the ground under a landed vessel)
+            // never changes when the generator moves on: version 1 is the Classic style.
+            if (Version < SurfaceGenerator.MinSupportedVersion || Version > SurfaceGenerator.Version)
+                reason = "terrain version " + Version.ToString(System.Globalization.CultureInfo.InvariantCulture) + ", this build reads " +
+                         SurfaceGenerator.MinSupportedVersion.ToString(System.Globalization.CultureInfo.InvariantCulture) + "–" +
                          SurfaceGenerator.Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            else if (!Enum.IsDefined(typeof(SurfaceStyle), Style) || (Version < 2 && Style != SurfaceStyle.Classic)) reason = "style";
             else if (!InRange(RadiusM, 1, 1e9)) reason = "radius";
             else if (!InRange(ContinentFrequency, 1e-6, maxFrequency) || ContinentOctaves < 1 || ContinentOctaves > 12 ||
                      !InRange(ContinentGain, 0, 1) || !InRange(ContinentAmplitudeM, 0, maxAmplitudeM)) reason = "continents";
@@ -173,6 +179,12 @@ namespace ProceduralGalaxies.Core.Surface
         /// Midlands and Highlands are always listed; a point that falls in an unlisted category takes its height band's.
         /// </summary>
         public int BiomeMask { get; }
+
+        /// <summary>The surface style (looks phase B2); <see cref="SurfaceStyle.Classic"/> for version 1 surfaces.</summary>
+        public SurfaceStyle Style { get; }
+
+        /// <summary>True when <see cref="SurfaceSample.Glow"/> can be above zero: lava worlds, and sulfur calderas.</summary>
+        public bool Glows => Kind == BodyKind.Lava || Style == SurfaceStyle.Sulfur;
 
         public bool HasMountains => MountainAmplitudeM > 0 && MountainOctaves > 0;
         public bool HasCraters => CraterScales > 0 && CraterPresence > 0 && CraterDepthScale > 0;

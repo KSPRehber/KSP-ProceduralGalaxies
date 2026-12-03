@@ -135,6 +135,7 @@ namespace ProceduralGalaxies.Persistence
             D(n, "bandLow", f.BandLowM);
             D(n, "bandHigh", f.BandHighM);
             n.AddValue("biomeMask", Invariant(f.BiomeMask));
+            n.AddValue("style", f.Style.ToString());
         }
 
         private static void SaveSky(ConfigNode n, AtmosphereLook sky)
@@ -236,6 +237,10 @@ namespace ProceduralGalaxies.Persistence
                 {
                     string surfaceKindText = fn.GetValue("kind");
                     if (!TryEnum(surfaceKindText, out BodyKind surfaceKind)) return Fail("bad surface kind '" + surfaceKindText + "'", out error);
+                    // Saved before the looks phase (B2): no style, which is Classic.
+                    string surfaceStyleText = fn.GetValue("style");
+                    SurfaceStyle surfaceStyle = SurfaceStyle.Classic;
+                    if (surfaceStyleText != null && !TryEnum(surfaceStyleText, out surfaceStyle)) return Fail("bad surface style '" + surfaceStyleText + "'", out error);
                     var f = new Reader(fn);
                     surface = new SurfaceSpec(
                         version: f.Int("version"),
@@ -268,7 +273,8 @@ namespace ProceduralGalaxies.Persistence
                         maxHeightM: f.D("maxHeight"),
                         bandLowM: f.D("bandLow"),
                         bandHighM: f.D("bandHigh"),
-                        biomeMask: f.Int("biomeMask"));
+                        biomeMask: f.Int("biomeMask"),
+                        style: surfaceStyle);
                     r.Merge(f);
                 }
 
@@ -433,6 +439,7 @@ namespace ProceduralGalaxies.Persistence
                 d.D("surface.bandLow", x.BandLowM, y.BandLowM);
                 d.D("surface.bandHigh", x.BandHighM, y.BandHighM);
                 d.Same("surface.biomeMask", x.BiomeMask == y.BiomeMask);
+                d.Same("surface.style", x.Style == y.Style);
             }
 
             if (d.Both("sky", a.Appearance?.Atmosphere, b.Appearance?.Atmosphere))

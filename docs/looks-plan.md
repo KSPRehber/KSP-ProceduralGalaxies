@@ -106,6 +106,33 @@ and biome names:
   - a shallow archipelago world.
 - **Moons:** grey cratered (today's), dark captured-rock moons, and bright young icy moons.
 
+**B2 in Core and the plugin (2026-12-03); in-game check waits for a KSP restart.**
+- `SurfaceGenerator.Version` 2. Every body draws a style (`SurfaceStyle`, stored in `SurfaceSpec.Style` and the save's
+  `SURFACE` node). Classic is the old look; a Classic body at version 2 is the version 1 surface exactly (test).
+- **Styles and where they occur** (720 candidate bodies around sector 420.0.0):
+  - rocky: Classic 64, iron-red 26, carbon 13, sulfur 10 (only above 500 K), desert 7 (only with air);
+  - moons: Classic 70, dark rubble 31, sulfur 12, carbon 7;
+  - ice: Classic 74, nitrogen 29 (only under 60 K), tiger stripes 17;
+  - icy moons: Classic 64, tiger stripes 38, nitrogen 18;
+  - ocean: Classic 82, archipelago 38 (sea over 85–93 % of the world);
+  - lava: Classic only.
+- Each style sets its palette, accent pattern and biome names ("Red Plains", "Dune Seas", "Rocky Uplands", "Sulfur
+  Plains", "Paterae", "Nitrogen Plains", "Tholin Uplands", "Rubble Fields"). Desert has 0.55× relief and half the
+  craters; sulfur 0.15× the craters; dark rubble 1.4× relief and more, deeper craters. Rocks: few on deserts, dark
+  rocks on carbon, rubble and sulfur worlds.
+- Sulfur calderas glow faintly at night (about 1 % of the surface), through the lava glow's overlays
+  (`SurfaceSpec.Glows`).
+- **Landed vessels keep their ground.** A stored surface keeps its version (version 1 stays valid and Classic). A
+  system with vessels parked on it is generated again at the version it was parked on: the parked store records it
+  (`PARKED/SYSTEM/surfaceVersion`; systems parked before this read as 1), see `Persistence/SurfacePins`. The galaxy
+  map draws such systems at that version too.
+- Golden: surface digests regenerated (style and glow now in the digest); 133 mapper digests moved with the new
+  heights (altitude thresholds follow the highest peak); generation digests unchanged. Golden OK under .NET and Mono;
+  `--validate` 100 000 systems, 0 problems.
+- Not done: the eyeball world (needs the star's direction in the body frame of a tidally locked KSP body), and a
+  "Tiger Stripes" biome (icy bodies have no polar biome to rename).
+- Previews without KSP: `TerrainPreview <out> --per-kind 12 --per-style 4`.
+
 ### B3. Terrain features (Core `TerrainField`; `SurfaceGenerator.Version`)
 - Rift valleys and canyon systems (a few long, branching troughs).
 - Shield volcanoes with summit calderas (on volcanic styles).

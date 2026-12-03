@@ -270,7 +270,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface
                 }
                 double below = under / (double)n;
                 Assert.Equal(body.Kind == BodyKind.Ocean, spec.HasOcean);
-                if (spec.HasOcean) Assert.InRange(below, 0.42, 0.83);
+                if (spec.HasOcean) Assert.InRange(below, spec.Style == SurfaceStyle.Archipelago ? 0.82 : 0.42, spec.Style == SurfaceStyle.Archipelago ? 0.95 : 0.83);
                 else Assert.InRange(below, 0, 0.04);
                 Assert.Equal(spec.HasOcean, field.Biomes.Contains("Water"));
             }

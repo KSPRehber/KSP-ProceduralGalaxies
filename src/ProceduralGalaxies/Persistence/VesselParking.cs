@@ -73,6 +73,8 @@ namespace ProceduralGalaxies.Persistence
 
             Vbid system = VbidStamping.SystemOf(body);
             scenario.Parked.Add(system, node);
+            // The ground under it must not change when the system is generated again (looks phase B2).
+            scenario.Parked.PinSurface(system, system.Equals(scenario.CurrentSystem) ? SurfacePins.Of(scenario.Materialized) : Core.Surface.SurfaceGenerator.Version);
             Log.Info("Parked " + label + " (persistentId " + pv.persistentId + ", sit " + pv.situation + ") at " + body + " under system " + system);
             return node;
         }

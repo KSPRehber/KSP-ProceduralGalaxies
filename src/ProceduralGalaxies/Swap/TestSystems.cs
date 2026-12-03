@@ -93,12 +93,15 @@ namespace ProceduralGalaxies.Swap
                    (!want.HasFlag(Want.Companion) || companion) && (!want.HasFlag(Want.MoonWithAir) || airMoon);
         }
 
-        /// <summary>Regenerates the spec of a system from its star VBID (diagnostics: compare with the stored values).</summary>
-        public static MaterializeSpec Regenerate(Vbid star, int densityPerMille)
+        /// <summary>
+        /// Regenerates the spec of a system from its star VBID, with surfaces at <paramref name="surfaceVersion"/> (see
+        /// <see cref="Persistence.SurfacePins"/>; the current rules by default).
+        /// </summary>
+        public static MaterializeSpec Regenerate(Vbid star, int densityPerMille, int surfaceVersion = Core.Surface.SurfaceGenerator.Version)
         {
             var parameters = new GalaxyParameters(densityPerMille: densityPerMille);
             StarRecord record = new SectorGenerator(star.Seed, parameters).GenerateStar(star.Sector, star.StarIndex);
-            return new KspMapper(ScaleProfile.Stock, Pool.PoolLayout.Limits).Map(new SystemGenerator(parameters).Generate(record));
+            return new KspMapper(ScaleProfile.Stock, Pool.PoolLayout.Limits, surfaceVersion: surfaceVersion).Map(new SystemGenerator(parameters).Generate(record));
         }
     }
 }

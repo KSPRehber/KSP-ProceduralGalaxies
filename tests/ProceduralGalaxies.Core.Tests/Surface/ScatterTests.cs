@@ -19,8 +19,10 @@ namespace ProceduralGalaxies.Core.Tests.Surface
                 Assert.NotNull(style);
                 Assert.InRange(style!.Density, 0.05, 1);
                 foreach (double c in new[] { style.Tint.R, style.Tint.G, style.Tint.B }) Assert.InRange(c, 0, 1);
+                bool dark = spec.Kind == BodyKind.Lava || spec.Style == SurfaceStyle.Carbon || spec.Style == SurfaceStyle.DarkRubble ||
+                            spec.Style == SurfaceStyle.Sulfur;
                 ScatterAsset expected = spec.Kind == BodyKind.Ice || spec.Kind == BodyKind.IcyMoon ? ScatterAsset.IceRock
-                    : spec.Kind == BodyKind.Lava ? ScatterAsset.DarkRock : ScatterAsset.Rock;
+                    : dark ? ScatterAsset.DarkRock : ScatterAsset.Rock;
                 Assert.Equal(expected, style.Asset);
             }
         }

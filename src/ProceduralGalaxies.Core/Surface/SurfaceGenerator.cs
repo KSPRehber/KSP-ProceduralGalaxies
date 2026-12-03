@@ -16,8 +16,17 @@ namespace ProceduralGalaxies.Core.Surface
     /// </summary>
     public static class SurfaceGenerator
     {
-        /// <summary>Terrain rules version, stored in every <see cref="SurfaceSpec"/>.</summary>
-        public const int Version = 1;
+        /// <summary>
+        /// Terrain rules version, stored in every <see cref="SurfaceSpec"/>. 2: surface styles (looks phase B2).
+        /// </summary>
+        public const int Version = 2;
+
+        /// <summary>
+        /// The oldest version this build still generates and evaluates. Stored surfaces keep their version, and a system
+        /// with vessels parked on it is regenerated at the version it was parked with, so the ground under a landed vessel
+        /// never changes. Version 1 is every body in <see cref="SurfaceStyle.Classic"/>.
+        /// </summary>
+        public const int MinSupportedVersion = 1;
 
         private const ulong SurfaceStream = 5;
         private const ulong NoiseSeedStream = 6;
@@ -47,17 +56,19 @@ namespace ProceduralGalaxies.Core.Surface
         /// <paramref name="maxSpanM"/> caps the height range (lowest to highest point), on top of the atmosphere cap;
         /// the mapper uses it to keep peaks under the altitude thresholds a small SOI allows.
         /// </summary>
-        public static SurfaceSpec? Generate(BodyData body, KspBodySpec ksp, bool allowOcean = true, double maxSpanM = double.MaxValue)
+        /// <remarks><c>version</c> picks the terrain rules, <see cref="MinSupportedVersion"/> to <see cref="Version"/>.</remarks>
+        public static SurfaceSpec? Generate(BodyData body, KspBodySpec ksp, bool allowOcean = true, double maxSpanM = double.MaxValue,
+            int version = Version)
         {
             if (body == null) throw new ArgumentNullException(nameof(body));
             if (ksp == null) throw new ArgumentNullException(nameof(ksp));
+            if (version < MinSupportedVersion || version > Version) throw new ArgumentOutOfRangeException(nameof(version));
             if (!body.HasSolidSurface) return null;
 
             ulong bodyHash = SystemGenerator.BodyHash(body.Id);
             var d = new Draw(AddressHash.Combine(bodyHash, SurfaceStream));
             ulong seed = AddressHash.Combine(bodyHash, NoiseSeedStream);
             BodyKind kind = body.Kind;
-            KindRules k = Rules(kind);
 
             // Fixed draw order. Append new draws at the end.
             double reliefRoll = d.LogRange(0.6, 1.6);
@@ -72,6 +83,14 @@ namespace ProceduralGalaxies.Core.Surface
             double brightRoll = d.Range(-1, 1);
             double accentRoll = d.Uniform();
             double capRoll = d.Range(-1, 1);
+            // Version 2: surface styles.
+            double styleRoll = d.Uniform();
+            double archipelagoRoll = d.Uniform();
+
+            bool ocean = kind == BodyKind.Ocean && allowOcean;
+            SurfaceStyle style = version >= 2 ? PickStyle(kind, body.EquilibriumTempK, ksp.Atmosphere != null, ocean, styleRoll) : SurfaceStyle.Classic;
+            KindRules k = Styled(Rules(kind), style);
+            if (style == SurfaceStyle.Archipelago) oceanFraction = 0.85 + 0.08 * archipelagoRoll;
 
             double radius = ksp.RadiusM;
             double gravity = ksp.GeeAsl * Astro.Units.G0;
@@ -100,11 +119,10 @@ namespace ProceduralGalaxies.Core.Surface
             double mountainFrequency = continentFrequency * 4;
             int mountainOctaves = mountains ? Octaves(mountainFrequency, maxFrequency, 2, 5) : 0;
 
-            bool ocean = kind == BodyKind.Ocean && allowOcean;
             double capStart = PolarCapStart(kind, body.EquilibriumTempK, atm != null) + 0.05 * capRoll;
             if (capStart > 0.98) capStart = 1.5;
 
-            Palette pal = Colors(kind, toneRoll, hueRoll, brightRoll, body.Albedo, body.Atmosphere?.HasOxygen == true);
+            Palette pal = Colors(kind, style, toneRoll, hueRoll, brightRoll, body.Albedo, body.Atmosphere?.HasOxygen == true);
             double accent = k.AccentMin + (k.AccentMax - k.AccentMin) * accentRoll;
             if (ocean && body.Atmosphere?.HasOxygen != true) accent *= 0.4;
 
@@ -113,7 +131,7 @@ namespace ProceduralGalaxies.Core.Surface
             double ceiling = Math.Min(atm != null ? MaxReliefOfAtmosphere * atm.DepthM : double.MaxValue, maxSpanM);
             var draft = Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                 mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, 0, ocean, capStart, pal, accent,
-                0, 0, 0, 1, TerrainField.AllBiomes);
+                0, 0, 0, 1, TerrainField.AllBiomes, version, style);
             var field = new TerrainField(draft);
             double[] heights = SampleHeights(field);
             Array.Sort(heights);
@@ -126,7 +144,7 @@ namespace ProceduralGalaxies.Core.Surface
                 craterDepth *= s;
                 draft = Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                     mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, 0, ocean, capStart, pal, accent,
-                    0, 0, 0, 1, TerrainField.AllBiomes);
+                    0, 0, 0, 1, TerrainField.AllBiomes, version, style);
                 field = new TerrainField(draft);
                 heights = SampleHeights(field);
                 Array.Sort(heights);
@@ -144,12 +162,12 @@ namespace ProceduralGalaxies.Core.Surface
             // List only the biomes that occur: classify the sample directions on the finished surface.
             SurfaceSpec unmasked = Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                 mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, offset, ocean, capStart, pal, accent,
-                min, max, bandLow, bandHigh, TerrainField.AllBiomes);
+                min, max, bandLow, bandHigh, TerrainField.AllBiomes, version, style);
             int mask = TerrainField.SampledBiomes(new TerrainField(unmasked), SampleCount, MinBiomeShare);
 
             return Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                 mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, offset, ocean, capStart, pal, accent,
-                min, max, bandLow, bandHigh, mask);
+                min, max, bandLow, bandHigh, mask, version, style);
         }
 
         /// <summary>Heights at <see cref="SampleCount"/> Fibonacci-sphere directions.</summary>
@@ -192,9 +210,9 @@ namespace ProceduralGalaxies.Core.Surface
 
         private static SurfaceSpec Build(ulong seed, BodyKind kind, double radius, double cf, int co, double cg, double ca, double mf, int mo,
             double ma, double mt, int cs, double cp, double cd, double offset, bool ocean, double capStart, Palette p, double accent,
-            double min, double max, double bandLow, double bandHigh, int biomeMask) =>
-            new SurfaceSpec(Version, kind, seed, radius, cf, co, cg, ca, mf, mo, ma, mt, CraterFrequency, cs, cp, cd, offset, ocean, capStart,
-                p.Low, p.Mid, p.High, p.Accent, p.Polar, p.Seabed, accent, min, max, bandLow, bandHigh, biomeMask);
+            double min, double max, double bandLow, double bandHigh, int biomeMask, int version, SurfaceStyle style) =>
+            new SurfaceSpec(version, kind, seed, radius, cf, co, cg, ca, mf, mo, ma, mt, CraterFrequency, cs, cp, cd, offset, ocean, capStart,
+                p.Low, p.Mid, p.High, p.Accent, p.Polar, p.Seabed, accent, min, max, bandLow, bandHigh, biomeMask, style);
 
         /// <summary>|sin latitude| where ice caps start, from the equilibrium temperature; above 1 = none. Taste.</summary>
         private static double PolarCapStart(BodyKind kind, double tempK, bool hasAtmosphere)
@@ -213,6 +231,71 @@ namespace ProceduralGalaxies.Core.Surface
                     if (tempK < 275 || (hasAtmosphere && tempK < 290)) return 0.90;
                     return 1.5;
             }
+        }
+
+        /// <summary>
+        /// The style of a version 2 surface, from its kind, temperature and air, and a draw. Shares are taste; the rest of
+        /// each kind stays <see cref="SurfaceStyle.Classic"/>.
+        /// </summary>
+        internal static SurfaceStyle PickStyle(BodyKind kind, double tempK, bool hasAtmosphere, bool ocean, double roll)
+        {
+            switch (kind)
+            {
+                case BodyKind.Rocky:
+                    if (tempK >= 500) return roll < 0.35 ? SurfaceStyle.Sulfur : roll < 0.5 ? SurfaceStyle.Carbon : SurfaceStyle.Classic;
+                    if (hasAtmosphere)
+                        return tempK < 240
+                            ? (roll < 0.4 ? SurfaceStyle.IronRed : roll < 0.55 ? SurfaceStyle.Desert : SurfaceStyle.Classic)
+                            : (roll < 0.25 ? SurfaceStyle.IronRed : roll < 0.55 ? SurfaceStyle.Desert : SurfaceStyle.Classic);
+                    return roll < 0.2 ? SurfaceStyle.IronRed : roll < 0.4 ? SurfaceStyle.Carbon : SurfaceStyle.Classic;
+                case BodyKind.Moon:
+                    return roll < 0.25 ? SurfaceStyle.DarkRubble : roll < 0.37 ? SurfaceStyle.Sulfur : roll < 0.47 ? SurfaceStyle.Carbon : SurfaceStyle.Classic;
+                case BodyKind.Ice:
+                    if (tempK < 60) return roll < 0.5 ? SurfaceStyle.Nitrogen : roll < 0.6 ? SurfaceStyle.TigerStripes : SurfaceStyle.Classic;
+                    return roll < 0.15 ? SurfaceStyle.TigerStripes : SurfaceStyle.Classic;
+                case BodyKind.IcyMoon:
+                    if (tempK < 60) return roll < 0.35 ? SurfaceStyle.Nitrogen : roll < 0.6 ? SurfaceStyle.TigerStripes : SurfaceStyle.Classic;
+                    return roll < 0.3 ? SurfaceStyle.TigerStripes : SurfaceStyle.Classic;
+                case BodyKind.Ocean:
+                    return ocean && roll < 0.3 ? SurfaceStyle.Archipelago : SurfaceStyle.Classic;
+                default: // Lava: its own look already
+                    return SurfaceStyle.Classic;
+            }
+        }
+
+        /// <summary>A style's changes to its kind's relief, craters and accent (taste). Classic returns the rules unchanged.</summary>
+        private static KindRules Styled(KindRules k, SurfaceStyle style)
+        {
+            switch (style)
+            {
+                case SurfaceStyle.IronRed:
+                    k.AccentMin = 0.45; k.AccentMax = 0.8;
+                    break;
+                case SurfaceStyle.Desert: // wind-worn: low, smooth, few craters
+                    k.ReliefM *= 0.55; k.MountainChance *= 0.6; k.CraterPresence *= 0.5;
+                    k.AccentMin = 0.45; k.AccentMax = 0.8;
+                    break;
+                case SurfaceStyle.Carbon:
+                    k.AccentMin = 0.35; k.AccentMax = 0.65;
+                    break;
+                case SurfaceStyle.Sulfur: // young volcanic plains: craters buried
+                    k.CraterPresence *= 0.15;
+                    k.AccentMin = 0.5; k.AccentMax = 0.9;
+                    break;
+                case SurfaceStyle.Nitrogen:
+                    k.CraterPresence *= 0.5;
+                    k.AccentMin = 0.55; k.AccentMax = 0.9;
+                    break;
+                case SurfaceStyle.TigerStripes:
+                    k.CraterPresence *= 0.7;
+                    k.AccentMin = 0.5; k.AccentMax = 0.9;
+                    break;
+                case SurfaceStyle.DarkRubble: // rough captured rock
+                    k.ReliefM *= 1.4; k.CraterPresence = Math.Min(0.95, k.CraterPresence * 1.3); k.CraterDepth *= 1.2;
+                    k.AccentMin = 0.35; k.AccentMax = 0.65;
+                    break;
+            }
+            return k;
         }
 
         private struct KindRules
@@ -239,12 +322,59 @@ namespace ProceduralGalaxies.Core.Surface
             public SurfaceColor Low, Mid, High, Accent, Polar, Seabed;
         }
 
-        /// <summary>Base colours per kind, mixed by a tone draw, shifted in hue and scaled by albedo. Taste.</summary>
-        private static Palette Colors(BodyKind kind, double tone, double hue, double bright, double albedo, bool oxygen)
+        /// <summary>Base colours per kind or style, mixed by a tone draw, shifted in hue and scaled by albedo. Taste.</summary>
+        private static Palette Colors(BodyKind kind, SurfaceStyle style, double tone, double hue, double bright, double albedo, bool oxygen)
         {
             Palette p;
             var polar = new SurfaceColor(0.92, 0.94, 0.97);
             var seabed = new SurfaceColor(0.26, 0.29, 0.28);
+            switch (style)
+            {
+                case SurfaceStyle.IronRed: // rust plains, dark basalt maria
+                    p = Mix(tone, C(0.36, 0.20, 0.13), C(0.52, 0.30, 0.18), C(0.66, 0.46, 0.32),
+                                  C(0.44, 0.25, 0.15), C(0.60, 0.37, 0.22), C(0.72, 0.55, 0.40), C(0.20, 0.14, 0.11));
+                    break;
+                case SurfaceStyle.Desert: // sand, dark rock on the uplands
+                    p = Mix(tone, C(0.62, 0.50, 0.34), C(0.74, 0.62, 0.44), C(0.80, 0.72, 0.56),
+                                  C(0.66, 0.48, 0.30), C(0.78, 0.60, 0.40), C(0.86, 0.72, 0.52), C(0.30, 0.24, 0.19));
+                    break;
+                case SurfaceStyle.Carbon: // near-black, paler dust in the lowlands
+                    p = Mix(tone, C(0.10, 0.10, 0.10), C(0.15, 0.14, 0.13), C(0.22, 0.21, 0.19),
+                                  C(0.12, 0.10, 0.09), C(0.18, 0.15, 0.13), C(0.26, 0.22, 0.19), C(0.32, 0.30, 0.27));
+                    break;
+                case SurfaceStyle.Sulfur: // yellow and orange plains, white frost on the heights, black calderas
+                    p = Mix(tone, C(0.70, 0.62, 0.30), C(0.80, 0.72, 0.38), C(0.86, 0.82, 0.58),
+                                  C(0.72, 0.50, 0.24), C(0.82, 0.62, 0.30), C(0.88, 0.78, 0.54), C(0.12, 0.09, 0.07));
+                    break;
+                case SurfaceStyle.Nitrogen: // tholin-red uplands, bright nitrogen ice in the lowlands
+                    p = Mix(tone, C(0.55, 0.36, 0.24), C(0.66, 0.48, 0.34), C(0.74, 0.60, 0.48),
+                                  C(0.48, 0.30, 0.22), C(0.60, 0.42, 0.30), C(0.70, 0.56, 0.45), C(0.93, 0.91, 0.87));
+                    break;
+                case SurfaceStyle.TigerStripes: // clean ice, blue-grey fractures
+                    p = Mix(tone, C(0.84, 0.87, 0.90), C(0.90, 0.92, 0.94), C(0.95, 0.96, 0.97),
+                                  C(0.80, 0.84, 0.88), C(0.87, 0.90, 0.93), C(0.93, 0.95, 0.97), C(0.40, 0.55, 0.66));
+                    break;
+                case SurfaceStyle.DarkRubble: // dark captured rock
+                    p = Mix(tone, C(0.20, 0.19, 0.18), C(0.26, 0.25, 0.23), C(0.33, 0.31, 0.29),
+                                  C(0.24, 0.20, 0.17), C(0.30, 0.25, 0.21), C(0.38, 0.32, 0.27), C(0.12, 0.11, 0.10));
+                    break;
+                default: // Classic and Archipelago: the kind's colours
+                    p = KindColors(kind, tone, oxygen);
+                    break;
+            }
+            double b = DetMath.Clamp(0.85 + 0.6 * (albedo - 0.3), 0.7, 1.2) * (1 + 0.08 * bright);
+            p.Low = Shift(p.Low, hue, b);
+            p.Mid = Shift(p.Mid, hue, b);
+            p.High = Shift(p.High, hue, b);
+            p.Accent = Shift(p.Accent, hue, 1);
+            p.Polar = polar;
+            p.Seabed = seabed;
+            return p;
+        }
+
+        private static Palette KindColors(BodyKind kind, double tone, bool oxygen)
+        {
+            Palette p;
             switch (kind)
             {
                 case BodyKind.Lava:
@@ -275,13 +405,6 @@ namespace ProceduralGalaxies.Core.Surface
                                   C(0.50, 0.29, 0.19), C(0.61, 0.39, 0.26), C(0.70, 0.53, 0.41), C(0.24, 0.22, 0.21));
                     break;
             }
-            double b = DetMath.Clamp(0.85 + 0.6 * (albedo - 0.3), 0.7, 1.2) * (1 + 0.08 * bright);
-            p.Low = Shift(p.Low, hue, b);
-            p.Mid = Shift(p.Mid, hue, b);
-            p.High = Shift(p.High, hue, b);
-            p.Accent = Shift(p.Accent, hue, 1);
-            p.Polar = polar;
-            p.Seabed = seabed;
             return p;
         }
 

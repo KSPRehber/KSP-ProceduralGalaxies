@@ -141,7 +141,7 @@ namespace ProceduralGalaxies.Core.Surface
         {
             if (field == null) throw new ArgumentNullException(nameof(field));
             if (width < 8 || width % 8 != 0) throw new ArgumentOutOfRangeException(nameof(width), "Width must be a multiple of 8.");
-            if (field.Spec.Kind != Systems.BodyKind.Lava) return null;
+            if (!field.Spec.Glows) return null;
             int w = width, h = width / 2;
             var level0 = new byte[w * h];
             int lit = 0;
