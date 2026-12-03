@@ -1073,8 +1073,15 @@ namespace ProceduralGalaxies.Pool
                 r.upperCamVsSmaRatio = s.UpperRatio;
                 if (visible)
                 {
-                    r.drawMode = s.DrawMode == OrbitRendererBase.DrawMode.OFF ? OrbitRendererBase.DrawMode.REDRAW_AND_RECALCULATE : s.DrawMode;
-                    r.drawIcons = s.DrawIcons == OrbitRendererBase.DrawIcons.NONE ? OrbitRendererBase.DrawIcons.ALL : s.DrawIcons;
+                    // The ProxyStar's orbit around Kerbol is how the pool places a system, not part of it: no line (owner:
+                    // "this star system's orbiting a space center"; zoomed out, Kerbol and the KSC marker coincide). Its
+                    // icon still draws: OrbitRendererBase draws nodes whatever the line mode.
+                    bool proxy = slot.Definition.Role == SlotRole.ProxyStar;
+                    r.drawMode = proxy ? OrbitRendererBase.DrawMode.OFF
+                        : s.DrawMode == OrbitRendererBase.DrawMode.OFF ? OrbitRendererBase.DrawMode.REDRAW_AND_RECALCULATE : s.DrawMode;
+                    // Bodies show their icon only, as stock's do (OrbitRendererBase's default OBJ). ALL added Ap, Pe, AN and DN
+                    // markers to every orbit (owner: "so many asc and desc nodes").
+                    r.drawIcons = OrbitRendererBase.DrawIcons.OBJ;
                 }
                 try { r.RefreshMapObject(); }
                 catch (Exception e) { Log.Warn("Pool: RefreshMapObject on " + Name(slot) + " threw: " + e.Message); }

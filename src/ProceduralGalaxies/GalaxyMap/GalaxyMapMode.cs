@@ -218,6 +218,7 @@ namespace ProceduralGalaxies.GalaxyMap
             foreach (Texture2D tex in bodyTextures.Values) if (tex != null) Destroy(tex);
             bodyTextures.Clear();
             DropCloseUp(false);
+            CancelLoad();
             requestedTextures.Clear();
             workerBusy = false;
             Hovered = MapStarPick.None;
@@ -294,6 +295,7 @@ namespace ProceduralGalaxies.GalaxyMap
             view.Update(Time.unscaledDeltaTime);
             UpdateRoll(Time.unscaledDeltaTime);
             FollowLock();
+            UpdateLoad();
             if (ReturnToStockMapIfZoomedIn()) return;
 
             if (!scene.ImageReady && worker.Image != null) scene.SetImage(worker.Image);
@@ -471,6 +473,7 @@ namespace ProceduralGalaxies.GalaxyMap
                     // From afar, to the star's neighbourhood; once close, straight to its planets.
                     if (view.ViewWidthLy > IntoSystemBelowLy) { LockStar(pick.Id); Fly(pick.Sector.Position(pick.Index), 30); }
                     else FlyIntoSystem(pick.Id);
+                    RequestLoad(pick.Id); // and into KSP, where it can be (step 7c)
                 }
                 Log.Info("Galaxy map: selected " + pick.Id + (doubleClick ? " (fly to)" : ""));
                 return;
@@ -478,6 +481,15 @@ namespace ProceduralGalaxies.GalaxyMap
             if (HomeUnder(s, at))
             {
                 if (doubleClick) FlyIntoHome();
+                return;
+            }
+            // Zoomed into a system the star field has faded, so the system's own star is picked here: a click selects it,
+            // a double-click loads it into KSP (owner: it "didn't load in as stock map" from inside the system).
+            if (SystemStarUnder(s, at, out Vbid systemStar))
+            {
+                Navigation.Select(systemStar, "map", true);
+                if (doubleClick) RequestLoad(systemStar);
+                Log.Info("Galaxy map: picked the system's star " + systemStar + (doubleClick ? " (load)" : ""));
                 return;
             }
             if (!doubleClick) { Navigation.Select(null, "map", false); return; }
@@ -530,6 +542,9 @@ namespace ProceduralGalaxies.GalaxyMap
         {
             if (!open || id == null) return;
             var star = new Vbid(id.Seed, id.Sector, id.StarIndex);
+            // Show on map also loads the system into KSP where it can be (owner: "auto loads on view on map"); it asks first
+            // when that would park vessels, and in flight the note says why not.
+            RequestLoad(star);
             if (id.Depth > 0)
             {
                 pendingBodyFocus = id;
@@ -790,6 +805,19 @@ namespace ProceduralGalaxies.GalaxyMap
         }
 
         /// <summary>The system body under the cursor (index into the system view), or −1.</summary>
+        /// <summary>The shown system's star under the cursor (its point or globe), for systems other than home.</summary>
+        private bool SystemStarUnder(MapCameraSnapshot s, Vector2 at, out Vbid star)
+        {
+            star = null;
+            MapSystemView sys = scene.System;
+            if (sys == null || sys.IsHome || sys.StarId == null || sys.FadeFor(view.ViewWidthLy) < 0.5f) return false;
+            if (!s.Project(sys.StarPosition, out double x, out double y, out _)) return false;
+            double d = Math.Sqrt((x - at.x) * (x - at.x) + (y - at.y) * (y - at.y));
+            if (d > Math.Max(PickRadiusPx, sys.StarRadiusPx(s))) return false;
+            star = sys.StarId;
+            return true;
+        }
+
         private int PickBody(MapCameraSnapshot s, Vector2 at)
         {
             MapSystemView sys = scene.System;
@@ -964,17 +992,126 @@ namespace ProceduralGalaxies.GalaxyMap
         private static string Plural(int n, string word) => n + " " + word + (n == 1 ? "" : "s");
 
         /// <summary>
-        /// Under the system line: a system KSP has not loaded (neither home nor the current one) cannot hand over to KSP's
-        /// map, so the HUD says so (owner: "map switch didn't seem to happen?"). Null otherwise.
+        /// Under the system line: what KSP can do with the shown system (owner: "map switch didn't seem to happen?"). Nothing
+        /// for a loaded one (home, the current one); for another, that it is loading, or how to load it, or why it cannot
+        /// be loaded here. A load's outcome shows for a few seconds.
         /// </summary>
         internal string SystemNote()
         {
+            if (loadMessage != null && Time.unscaledTime < loadMessageUntil) return loadMessage;
             if (SystemLine() == null) return null;
             MapSystemView sys = scene?.System;
             bool shown = sys != null && sys.FadeFor(view.ViewWidthLy) > 0.05f;
-            if (shown ? sys.IsHome || sys.KspStar != null : lockStar != null && lockStar.Equals(GalaxyScenario.Instance?.CurrentSystem)) return null;
-            return "Not in KSP yet. Travel here to see it in KSP's map.";
+            if (shown && (sys.IsHome || sys.KspStar != null)) return null;
+            Vbid star = shown ? sys.StarId : lockStar;
+            if (star == null || star.Equals(GalaxyScenario.Instance?.CurrentSystem)) return null;
+            if (star.Equals(loadStar)) return LoadConfirmText != null ? null : "Loading into KSP…";
+            string why = Swap.SystemLoader.WhyNot(star);
+            return why == null ? "Not in KSP yet." : "Not in KSP yet. " + why;
         }
+
+        /// <summary>The shown system when it can be loaded into KSP now (the HUD's Load into KSP button), else null.</summary>
+        internal Vbid LoadableShown()
+        {
+            if (loadStar != null || SystemLine() == null) return null;
+            MapSystemView sys = scene?.System;
+            bool shown = sys != null && sys.FadeFor(view.ViewWidthLy) > 0.05f;
+            if (shown && (sys.IsHome || sys.KspStar != null)) return null;
+            Vbid star = shown ? sys.StarId : lockStar;
+            if (star == null || star.Equals(GalaxyScenario.Instance?.CurrentSystem)) return null;
+            return Swap.SystemLoader.WhyNot(star) == null ? star : null;
+        }
+
+        /// <summary>The HUD's Load into KSP button.</summary>
+        internal void LoadShown() => RequestLoad(LoadableShown());
+
+        // ------------------------------------------------------------------ loading a system into KSP (step 7c)
+
+        private Vbid loadStar;
+        private System.Threading.Tasks.Task<MaterializeSpec> loadTask;
+        private List<string> loadParks;
+        private bool loadConfirmed;
+        private string loadMessage;
+        private float loadMessageUntil;
+
+        /// <summary>
+        /// A double-click on a star that KSP can load (Tracking Station, not already loaded) starts generating it on a
+        /// worker. It is applied once the fly-in lands; when that would park vessels, the HUD asks first.
+        /// </summary>
+        private void RequestLoad(Vbid star)
+        {
+            if (star == null || star.Equals(GalaxyScenario.Instance?.CurrentSystem) || star.Equals(loadStar)) return;
+            if (Swap.SystemLoader.WhyNot(star) != null) return; // the note says why
+            loadStar = star;
+            loadTask = Swap.SystemLoader.Prepare(star);
+            loadParks = Swap.SystemLoader.VesselsToPark();
+            loadConfirmed = loadParks.Count == 0;
+            Log.Info("Galaxy map: preparing " + star + " to load into KSP" + (loadParks.Count > 0 ? " (would park " + loadParks.Count + " vessels; asking)" : ""));
+        }
+
+        private void UpdateLoad()
+        {
+            if (loadTask == null || !loadTask.IsCompleted) return;
+            if (loadTask.IsFaulted || loadTask.Result == null)
+            {
+                Log.Error("Galaxy map: generating " + loadStar + " failed: " + loadTask.Exception?.GetBaseException().Message);
+                ShowLoadMessage("Could not generate " + Describe(loadStar).Name + ".");
+                CancelLoad();
+                return;
+            }
+            if (!loadConfirmed || view.IsFlying) return; // asked and waiting, or still flying in (the apply takes a few frames' time)
+            MaterializeSpec spec = loadTask.Result;
+            string name = Describe(loadStar).Name;
+            CancelLoad();
+            string err = Swap.SystemLoader.Load(spec);
+            if (err != null) { ShowLoadMessage(err); return; }
+            ShowLoadMessage(name + " is loaded in KSP.");
+            // Show it from KSP's own orbits now, so zooming in on a planet hands over to KSP's map.
+            systemTarget = null;
+            systemTargetIsHome = false;
+            pendingSystem = null;
+            nextSystemCheck = 0;
+        }
+
+        private void ShowLoadMessage(string text)
+        {
+            loadMessage = text;
+            loadMessageUntil = Time.unscaledTime + 5;
+        }
+
+        /// <summary>The HUD's question when loading would park vessels, or null.</summary>
+        internal string LoadConfirmText
+        {
+            get
+            {
+                if (loadStar == null || loadConfirmed || loadParks == null || loadParks.Count == 0) return null;
+                GalaxyScenario sc = GalaxyScenario.Instance;
+                string current = sc?.CurrentSystem != null ? Describe(sc.CurrentSystem).Name : "the loaded system";
+                string names = string.Join(", ", loadParks.GetRange(0, Math.Min(4, loadParks.Count)).ToArray()) +
+                               (loadParks.Count > 4 ? " and " + (loadParks.Count - 4) + " more" : "");
+                return "Load " + Describe(loadStar).Name + " into KSP? " + Plural(loadParks.Count, "vessel") + " in " + current +
+                       " will be parked until it is loaded again: " + names + ".";
+            }
+        }
+
+        internal void ConfirmLoad()
+        {
+            if (loadStar == null) return;
+            loadConfirmed = true;
+            Log.Info("Galaxy map: loading " + loadStar + " confirmed (" + loadParks.Count + " vessels to park)");
+        }
+
+        internal void CancelLoad()
+        {
+            loadStar = null;
+            loadTask = null;
+            loadParks = null;
+            loadConfirmed = false;
+        }
+
+        /// <summary>Dev: the pending load, as "VBID ready|preparing confirmed|asking", or null.</summary>
+        internal string LoadStatus => loadStar == null ? null
+            : loadStar + " " + (loadTask != null && loadTask.IsCompleted ? "ready" : "preparing") + " " + (loadConfirmed ? "confirmed" : "asking");
 
         // ------------------------------------------------------------------ the roll (step 6d)
 
@@ -1474,10 +1611,13 @@ namespace ProceduralGalaxies.GalaxyMap
             if (id == null || worker == null) return null;
             var star = worker.Generator.GenerateStar(id.Sector, id.StarIndex);
             GalaxyPosition here = CurrentSystemPosition() ?? HomeSystem.Position(view.Parameters);
+            // What it is now, as the map draws it: an old massive star may be a remnant (a black hole draws no light).
+            Core.Systems.StarKind kind = Core.MapData.StarEstimate.Evolved(star, view.Parameters).Kind;
             return new StarRecordInfo
             {
                 Name = star.CatalogName,
-                Class = star.SpectralClass.ToString(),
+                Class = Core.Browse.BrowseFormat.IsRemnant(kind) ? Core.Browse.BrowseFormat.StarBadge(star.SpectralClass, kind) : star.SpectralClass.ToString(),
+                Remnant = Core.Browse.BrowseFormat.IsRemnant(kind) ? Core.Browse.BrowseFormat.StarBadge(star.SpectralClass, kind).ToLowerInvariant() : null,
                 Position = GalaxyPosition.Of(star),
                 DistanceLy = here.DistanceLy(GalaxyPosition.Of(star), view.Parameters),
             };
@@ -1486,6 +1626,8 @@ namespace ProceduralGalaxies.GalaxyMap
         internal sealed class StarRecordInfo
         {
             public string Name, Class;
+            /// <summary>"black hole", "white dwarf" or "neutron star" for a remnant, else null.</summary>
+            public string Remnant;
             public GalaxyPosition Position;
             public double DistanceLy;
         }
@@ -1531,6 +1673,8 @@ namespace ProceduralGalaxies.GalaxyMap
             d["lock"] = m.lockKind.ToString() + (m.lockKind == LockKind.Body ? " " + m.lockBodyName : m.lockKind == LockKind.Star ? " " + m.lockStar : "");
             d["systemLine"] = m.SystemLine();
             d["systemNote"] = m.SystemNote();
+            d["load"] = m.LoadStatus;
+            d["loadConfirm"] = m.LoadConfirmText;
             d["enteredFromStock"] = m.enteredFromStock;
             d["handoff"] = MapSettings.Handoff;
             d["route"] = m.routeTo != null;

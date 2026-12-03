@@ -136,7 +136,7 @@ namespace ProceduralGalaxies.UI
             else UIF.Badge(badges, "Current system", Theme.Primary);
             if (v != null)
             {
-                UIF.Badge(badges, BrowseFormat.ClassBadge(v.Class), GalaxyPalette.Star(v.Class));
+                UIF.Badge(badges, BrowseFormat.StarBadge(v.Class, v.Kind), BrowseFormat.IsRemnant(v.Kind) ? Theme.MutedForeground : GalaxyPalette.Star(v.Class));
                 UIF.Muted(badges, v.HeaderLine).Ellipsis().E.PrefW(0).Flex(1f);
             }
 

@@ -210,7 +210,12 @@ namespace ProceduralGalaxies.Core.Browse
             string name = edit?.CustomName ?? system?.DisplayName ?? star.CatalogName;
             bool fav = edit?.Favorite ?? false;
 
-            var badges = new List<DetailBadge> { new DetailBadge(BrowseFormat.ClassBadge(star.SpectralClass), DetailBadgeStyle.StarClass) };
+            StarKind? kind = system?.Primary.Kind;
+            bool remnant = BrowseFormat.IsRemnant(kind);
+            var badges = new List<DetailBadge>
+            {
+                new DetailBadge(BrowseFormat.StarBadge(star.SpectralClass, kind), remnant ? DetailBadgeStyle.Neutral : DetailBadgeStyle.StarClass),
+            };
             if (current) badges.Add(new DetailBadge("Current system", DetailBadgeStyle.Primary));
             if (dest) badges.Add(new DetailBadge("Destination", DetailBadgeStyle.Info));
             if (fav) badges.Add(new DetailBadge("Favorite", DetailBadgeStyle.Neutral));
@@ -232,10 +237,11 @@ namespace ProceduralGalaxies.Core.Browse
                 new DetailField("Distance", LiveFormat.LightYears, SlotDistance),
                 new DetailField("Relative velocity", LiveFormat.KilometresPerSecond, SlotRelativeVelocity),
                 new DetailField("Range rate", LiveFormat.RangeRate, SlotRangeRate),
-                new DetailField("Mass", BrowseFormat.SolarMass(star.MassSolar)),
+                new DetailField("Mass", BrowseFormat.SolarMass(system?.Primary.MassSolar ?? star.MassSolar)),
                 new DetailField("Luminosity", BrowseFormat.SolarLuminosity(lum)),
                 new DetailField("Surface temperature", BrowseFormat.Kelvin(temp)),
             };
+            if (remnant) main.Add(new DetailField("Formed as", BrowseFormat.FormedAs(star.SpectralClass, star.MassSolar)));
             if (system != null)
             {
                 int moons = 0;

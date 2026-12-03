@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-03): step 0 groups A–D, steps 1–7b done (7b's galaxy-map check pending).** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-03): step 0 groups A–D, steps 1–7c done (in-game checks pending: 7b's galaxy-map close-ups, 7c's flight case, Show on map and star double-click, the playtest fixes).** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -955,6 +955,51 @@ The system view drew planets as dots on thin lines. KSP's map shows them three w
   - During the run the owner was using the game, and close-ups followed their own zooming on several bodies (built
     in 650–870 ms, uploaded in under 8 ms).
   - The galaxy-map half of the run was cut short by a hand-off from the owner's wheel. Its check is still to be run.
+
+### Step 7c: loading a system into KSP from the map (owner request 2026-12-03)
+- **Owner:** "can we also switch without a vessel physically going there?", then "start loading them when the star is
+  double clicked ... process on a non-main thread". Rule chosen: load right away, but ask first when vessels would be
+  parked. Also "make sure to handle universe views when the galaxy is browsed from a map while on a craft that's on a
+  loadable universe", and later "make so that it auto loads on view on map".
+- **What loads it:**
+  - a double-click on a star;
+  - a double-click on a system's own star once zoomed into the system (the star field has faded there);
+  - the HUD's Load into KSP button;
+  - Show on map.
+- **How (`Swap/SystemLoader`):**
+  - The system is generated and mapped on a worker.
+  - It is applied on the main thread once the fly-in lands: about 300 ms for a full system, in the Tracking Station,
+    where every vessel is a ProtoVessel.
+  - Vessels in the loaded generated system are parked (kept in the save) and come back when it is loaded again.
+    Kerbol's vessels are never touched.
+  - If any would be parked, the HUD asks first, naming them, with "Load and park" or "Cancel".
+- **In flight the map only browses**, and the note says why:
+  - with the active vessel inside the loaded system, "Your vessel is in X, so KSP can't load another system while you
+    fly there";
+  - otherwise, "Load it from the Tracking Station".
+- **In game (first run, `tools/ingame/p5step7c.py`):**
+  - a double-click loaded PG 420.0.-2-300 in 0.7 s;
+  - zooming in on its planet b handed over to KSP's map (PGSlot12);
+  - with Kerbal X in orbit there, a double-click on PG 420.0.0-144 asked first, naming the vessels, and after "Load"
+    it loaded in 0.6 s with the vessels parked;
+  - loading PG 420.0.-2-300 again brought both copies of Kerbal X back in orbit of PGSlot01.
+
+  Still to run: the flight case (the test looked the vessel up by its display name, but the save stores
+  "#autoLOC_501232"), Show on map, and the double-click on a system's own star.
+- **Fixed on the way:** the question showed vessel names as localization tags; they now go through `Localizer.Format`.
+- **From the owner's playtest:**
+  - **Ap, Pe, AN and DN on every orbit** in KSP's map: pool bodies were set to draw every orbit icon. They now draw
+    their icon only, as stock bodies do (`OrbitRendererBase`'s default).
+  - **"This star system's orbiting a space center":** the ProxyStar's orbit around Kerbol (how the pool places a
+    system) drew a line with Kerbol, and the KSC marker on top of it, at its centre. That line is now off; the star's
+    icon stays.
+  - **A selected star with nothing drawn:** PG 421.-1.1-378 formed as a 27 Msun O star and is now a black hole of 8.2
+    Msun, which the map rightly draws no light for, but the navigator said "O class · 27.25 Msun". Remnants now show
+    what they are:
+    - "Black hole", "White dwarf" or "Neutron star" badges;
+    - their mass now, plus "formed as an O star of 27.25 Msun";
+    - a "Formed as" field;
+    - "(black hole)" on the map's selection label.
 
 ### Step 8: scatter
 - `PGScatterMod`:

@@ -13,7 +13,8 @@ namespace ProceduralGalaxies.Dev
     /// Dev routes for the galaxy map (docs/p5-plan.md step 5), on the agent bridge:
     /// <list type="bullet">
     /// <item>GET /gmap: state, tiers, timings, locks.</item>
-    /// <item>POST /gmap {action: open | close | toggle}.</item>
+    /// <item>POST /gmap {action: open | close | toggle | confirmLoad | cancelLoad}: the last two answer the HUD's question
+    /// before loading a system that parks vessels (step 7c).</item>
     /// <item>POST /gmap/view {width, headingDeg, pitchDeg, star (VBID), sector "x,y,z", home, current, fly, constellations}: move the
     /// camera (and switch the constellation figures).</item>
     /// <item>POST /gmap/click {x, y, double}: a click at a screen point, as the mouse would.</item>
@@ -55,7 +56,9 @@ namespace ProceduralGalaxies.Dev
             if (a == "open") why = m.Open();
             else if (a == "close") m.Close(true);
             else if (a == "toggle") GalaxyMapMode.Toggle();
-            else return Refuse("action must be open, close or toggle.");
+            else if (a == "confirmLoad") m.ConfirmLoad();
+            else if (a == "cancelLoad") m.CancelLoad();
+            else return Refuse("action must be open, close, toggle, confirmLoad or cancelLoad.");
             var d = GalaxyMapMode.Status();
             if (why != null) { d["ok"] = false; d["reason"] = why; }
             return d;

@@ -18,7 +18,8 @@ namespace ProceduralGalaxies.GalaxyMap
         private readonly GalaxyMapMode mode;
         private readonly GameObject root;
         private readonly Canvas canvas;
-        private readonly Lbl scale, status, hover, selectedLabel, currentLabel, destinationLabel, systemLine, systemNote;
+        private readonly Lbl scale, status, hover, selectedLabel, currentLabel, destinationLabel, systemLine, systemNote, confirmText;
+        private readonly El confirmBox, loadRow;
         private readonly El selectedRing, currentRing, destinationRing, hoverBox;
         private Vbid describedDestination;
         private Btn constellationsButton;
@@ -174,6 +175,19 @@ namespace ProceduralGalaxies.GalaxyMap
             labelRoot.Rt.SetAsFirstSibling();
             systemLine = UIF.Label(panel, "", Theme.FontSm);
             systemNote = UIF.Muted(panel, "");
+            // A system KSP can load now: one button (a double-click on its star does the same, step 7c).
+            loadRow = UIF.Box(panel, "Load").Row(6).Fit(true, true);
+            UIF.Button(loadRow, "Load into KSP", mode.LoadShown, BtnStyle.Primary).E.W(130);
+            loadRow.Go.SetActive(false);
+            // Loading a system that parks vessels asks first (step 7c).
+            confirmBox = UIF.Box(panel, "Confirm load").Column(4).Fit(false, true);
+            confirmBox.W(380);
+            confirmText = UIF.Label(confirmBox, "", Theme.FontSm).Wrap();
+            confirmText.E.W(380);
+            El confirmRow = UIF.Box(confirmBox, "Confirm buttons").Row(6).Fit(true, true);
+            UIF.Button(confirmRow, "Load and park", mode.ConfirmLoad, BtnStyle.Primary).E.W(120);
+            UIF.Button(confirmRow, "Cancel", mode.CancelLoad).E.W(74);
+            confirmBox.Go.SetActive(false);
             scale = UIF.Label(panel, "", Theme.FontSm);
             status = UIF.Muted(panel, "");
         }
@@ -214,6 +228,11 @@ namespace ProceduralGalaxies.GalaxyMap
             string line = mode.SystemLine();
             systemLine.Text = line ?? "";
             if (systemLine.E.Go.activeSelf != (line != null)) systemLine.E.Go.SetActive(line != null);
+            bool loadable = mode.LoadableShown() != null;
+            if (loadRow.Go.activeSelf != loadable) loadRow.Go.SetActive(loadable);
+            string ask = mode.LoadConfirmText;
+            confirmText.Text = ask ?? "";
+            if (confirmBox.Go.activeSelf != (ask != null)) confirmBox.Go.SetActive(ask != null);
             string note = mode.SystemNote();
             systemNote.Text = note ?? "";
             if (systemNote.E.Go.activeSelf != (note != null)) systemNote.E.Go.SetActive(note != null);
@@ -245,7 +264,9 @@ namespace ProceduralGalaxies.GalaxyMap
             if (!Equals(mode.Selected, describedSelection))
             {
                 describedSelection = mode.Selected;
-                selectedLabel.Text = mode.Selected != null ? mode.Describe(mode.Selected).Name : "";
+                // A black hole draws no light: say what is there, so the ring does not look like a missing star.
+                var sd = mode.Selected != null ? mode.Describe(mode.Selected) : null;
+                selectedLabel.Text = sd == null ? "" : sd.Remnant != null ? sd.Name + " (" + sd.Remnant + ")" : sd.Name;
             }
         }
 
