@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-03): step 0 groups A–D, steps 1–7 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-03): step 0 groups A–D, steps 1–7b done (7b's galaxy-map check pending).** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -921,6 +921,40 @@ The system view drew planets as dots on thin lines. KSP's map shows them three w
   - `/orbit-planet-slot` now also takes `inclinationDeg` and `meanAnomalyDeg`.
 - **Not done:** the ring's shadow on the planet. With the star near the ring plane, it would be a thin line along the
   equator.
+
+### Step 7b: sharper planet textures close up (owner request 2026-12-03)
+- **Problem.** A planet filling the view looked soft:
+  - On the galaxy map, generated bodies use 512-wide colour maps.
+  - In KSP, pool bodies use 2048 wide (1024 for small ones).
+  - Gas giants never hand over to terrain, so close up they are stretched.
+- **In KSP** (`Pool/ScaledLooks` close-ups):
+  - At 2 Hz in flight and the Tracking Station, the pool body largest on screen gets a 4096-wide colour map once it
+    passes 450 px in radius. It is built on a worker and swapped into the material.
+  - It goes back when the body drops below 280 px or another body takes over.
+  - One body at a time, about 11 MB: the normal map stays 2048, and the colour map is built without one
+    (`SurfaceTextures.Build(normals: false)`).
+  - Left alone while the galaxy map is open (KSP's cameras are off), and dropped in other scenes.
+  - Giant bands take a width (`GiantLook.Build(width)`). Each doubling adds one octave of finer turbulence with the
+    base octaves' weight kept, so a close-up is the base map plus detail. At 2048 the bytes are unchanged (golden OK).
+- **On the galaxy map** (`GalaxyMapMode` close-ups):
+  - The body largest on screen gets a 2048-wide map from 110 px radius and a 4096-wide one from 450 px. It never
+    steps down, and it is dropped below 60 % of the first threshold or when another body takes over.
+  - It is built on the thread pool, so the map thread keeps working, and only when it beats the body's everyday map
+    (512 for generated bodies, KSP's own for loaded ones, 2048 for giants).
+- **The note.** Under the system line, a system KSP has not loaded says "Not in KSP yet. Travel here to see it in
+  KSP's map." Owner: "map switch didn't seem to happen?" was in a system KSP had not loaded.
+- **Tests.**
+  - Core:
+    - colour-only builds give the same colour map;
+    - a giant's 2048 map is unchanged;
+    - its 4096 map averaged back down stays close to it and adds detail.
+  - In game (`tools/ingame/p5step7b.py`), KSP's map in the Tracking Station:
+    - the gas giant's close-up came in 1.5 s after getting close (built in 480 ms, uploaded in 3.5 ms) and went
+      0.5 s after pulling back;
+    - a solid planet's came in 1.2 s (753 ms, 4.4 ms).
+  - During the run the owner was using the game, and close-ups followed their own zooming on several bodies (built
+    in 650–870 ms, uploaded in under 8 ms).
+  - The galaxy-map half of the run was cut short by a hand-off from the owner's wheel. Its check is still to be run.
 
 ### Step 8: scatter
 - `PGScatterMod`:

@@ -35,6 +35,9 @@ namespace ProceduralGalaxies.Pool
             public double TemperatureK;
             public GiantLookData GiantResult;
             public byte[] BakedBands; // DXT1 colour map for the low-quality material (no gas giant shader)
+            // Close-ups (step 7b): a wider colour map only, for the body that fills the view
+            public bool CloseUp;
+            public SurfaceSpec Surface;
             public Exception Error;
             public double WorkerMs;
         }
@@ -201,10 +204,10 @@ namespace ProceduralGalaxies.Pool
                 var sw = Stopwatch.StartNew();
                 try
                 {
-                    if (!job.Giant) job.Result = SurfaceTextures.Build(job.Field, job.Width);
+                    if (!job.Giant) job.Result = SurfaceTextures.Build(job.Field ?? new TerrainField(job.Surface), job.Width, normals: !job.CloseUp);
                     else
                     {
-                        job.GiantResult = GiantLook.Build(job.Id, job.Kind, job.TemperatureK);
+                        job.GiantResult = GiantLook.Build(job.Id, job.Kind, job.TemperatureK, job.CloseUp ? job.Width : GiantLook.BaseWidth);
                         if (!job.GasShader) job.BakedBands = BakeBands(job.GiantResult);
                     }
                 }
@@ -283,6 +286,7 @@ namespace ProceduralGalaxies.Pool
         internal static void Restore(PoolSlot slot)
         {
             int key = slot.Definition.Slot;
+            if (key == closeUpSlot || key == closeUpPendingSlot) DropCloseUp(false); // the baseline below covers its properties
             Material m = MaterialOf(slot);
             if (StarBaselines.TryGetValue(key, out StarBaseline sb))
             {
@@ -300,6 +304,8 @@ namespace ProceduralGalaxies.Pool
         private void Update()
         {
             PGBiomeMap.Pump();
+            try { CheckCloseUp(); }
+            catch (Exception e) { Log.Error("Looks: close-up check failed: " + e.Message); }
             Job[] ready;
             lock (Gate)
             {
@@ -317,16 +323,21 @@ namespace ProceduralGalaxies.Pool
         private static void ApplyJob(Job job)
         {
             string name = job.Slot.Definition.InternalName;
+            // A close-up that failed or went stale is no longer pending, so the body can ask again.
+            if (job.CloseUp && job.Slot.Definition.Slot == closeUpPendingSlot && (job.Error != null || !job.Id.Equals(job.Slot.CurrentId)))
+                closeUpPendingSlot = -1;
             if (job.Error != null)
             {
                 Log.Error("Looks " + name + " (" + job.Id + "): texture build failed: " + job.Error.Message);
                 return;
             }
             if (!job.Id.Equals(job.Slot.CurrentId)) return; // re-skinned or parked meanwhile: stale result
+            if (job.CloseUp) { ApplyCloseUp(job); return; }
             Material m = MaterialOf(job.Slot);
             if (m == null) return;
             var sw = Stopwatch.StartNew();
             int key = job.Slot.Definition.Slot;
+            if (key == closeUpSlot) DropCloseUp(false); // new everyday textures replace the same properties
             if (!Baselines.ContainsKey(key))
             {
                 var nb = new Baseline();
@@ -393,6 +404,142 @@ namespace ProceduralGalaxies.Pool
             TexturesApplied++;
             Log.Info("Looks " + name + " <- " + job.Id + ": " + size + " built in " + job.WorkerMs.ToString("F0") + " ms (worker), uploaded in " +
                      ms.ToString("F1") + " ms (main thread)");
+        }
+
+        // ------------------------------------------------------------------ close-ups (step 7b)
+
+        /// <summary>The close-up colour map's width: twice the everyday 2048.</summary>
+        public const int CloseUpWidth = 4096;
+        /// <summary>A body this many pixels in radius on screen gets the close-up; it goes once below the smaller value.</summary>
+        private const float CloseUpFromPx = 450, CloseUpKeepPx = 280;
+
+        private static int closeUpSlot = -1, closeUpPendingSlot = -1;
+        private static readonly Dictionary<string, Texture> CloseUpReplaced = new Dictionary<string, Texture>();
+        private static readonly List<Texture2D> CloseUpTextures = new List<Texture2D>();
+        private static float nextCloseUpCheck;
+
+        /// <summary>Dev: the slot with a close-up colour map now ("PGSlotNN 4096"), or null.</summary>
+        internal static string CloseUpStatus =>
+            closeUpSlot >= 0 ? PoolRegistry.Get(closeUpSlot)?.Definition.InternalName + " " + CloseUpWidth : null;
+
+        /// <summary>
+        /// At 2 Hz in flight and the Tracking Station: the pool body largest on screen gets a 4096-wide colour map once it
+        /// is big enough for the everyday 2048 one to look soft, built on a worker (seconds) and swapped in; it goes back
+        /// when the body shrinks or another takes over. One body at a time (about 11 MB; the normal map stays 2048). Left
+        /// alone while the galaxy map is open (KSP's cameras are off), dropped in other scenes.
+        /// </summary>
+        private static void CheckCloseUp()
+        {
+            if (Time.unscaledTime < nextCloseUpCheck) return;
+            nextCloseUpCheck = Time.unscaledTime + 0.5f;
+            if (GalaxyMap.GalaxyMapMode.IsOpen) return;
+            bool map = HighLogic.LoadedScene == GameScenes.TRACKSTATION || (HighLogic.LoadedSceneIsFlight && MapView.MapIsEnabled);
+            Camera cam = map ? PlanetariumCamera.Camera : HighLogic.LoadedSceneIsFlight && ScaledCamera.Instance != null ? ScaledCamera.Instance.cam : null;
+            if (cam == null || !cam.isActiveAndEnabled)
+            {
+                if (closeUpSlot >= 0 && !HighLogic.LoadedSceneIsFlight && HighLogic.LoadedScene != GameScenes.TRACKSTATION) DropCloseUp(true);
+                return;
+            }
+            PoolSlot best = null;
+            float bestPx = 0, currentPx = 0;
+            foreach (PoolSlot slot in PoolRegistry.Slots)
+            {
+                if (slot.IsParked || slot.Definition.IsStar || slot.Body == null || slot.Body.scaledBody == null || !slot.Body.scaledBody.activeInHierarchy) continue;
+                float px = ScreenRadiusPx(cam, slot.Body);
+                if (slot.Definition.Slot == closeUpSlot) currentPx = px;
+                if (px > bestPx) { bestPx = px; best = slot; }
+            }
+            if (closeUpSlot >= 0 && (currentPx < CloseUpKeepPx || (best != null && best.Definition.Slot != closeUpSlot && bestPx >= CloseUpFromPx)))
+                DropCloseUp(true);
+            if (best == null || bestPx < CloseUpFromPx) return;
+            int key = best.Definition.Slot;
+            if (key == closeUpSlot || key == closeUpPendingSlot) return;
+            KspBodySpec spec = SpecOf(key);
+            if (spec == null || spec.Id == null || !spec.Id.Equals(best.CurrentId)) return;
+            Material m = MaterialOf(best);
+            var job = new Job { Slot = best, Id = spec.Id, Width = CloseUpWidth, CloseUp = true, Sky = spec.Appearance?.Atmosphere };
+            if (!spec.HasSolidSurface && spec.BodyKind != null)
+            {
+                job.Giant = true;
+                job.Kind = spec.BodyKind.Value;
+                job.TemperatureK = spec.Atmosphere?.TemperatureSeaLevelK ?? 150;
+                job.GasShader = m != null && m.shader != null && m.shader.name == "Terrain/Gas Giant";
+            }
+            else if (spec.Appearance?.Surface != null) job.Surface = spec.Appearance.Surface;
+            else return;
+            closeUpPendingSlot = key;
+            Log.Info("Looks " + best.Definition.InternalName + ": close-up " + CloseUpWidth + " wide requested (" + bestPx.ToString("F0") + " px radius)");
+            Run(job);
+        }
+
+        /// <summary>A body's apparent radius in pixels (from its angular radius, so it holds right up to the surface).</summary>
+        private static float ScreenRadiusPx(Camera cam, CelestialBody b)
+        {
+            double r = b.Radius / ScaledSpace.ScaleFactor;
+            double d = (b.scaledBody.transform.position - cam.transform.position).magnitude;
+            if (d <= r * 1.0001) return 1e6f;
+            double angle = Math.Asin(r / d);
+            return (float)(Math.Tan(angle) / Math.Tan(cam.fieldOfView * Math.PI / 360) * cam.pixelHeight / 2);
+        }
+
+        private static KspBodySpec SpecOf(int slot)
+        {
+            var bodies = GalaxyScenario.Instance?.Materialized?.Bodies;
+            if (bodies == null) return null;
+            foreach (var a in bodies) if (a.Slot == slot) return a.Spec;
+            return null;
+        }
+
+        private static void ApplyCloseUp(Job job)
+        {
+            int key = job.Slot.Definition.Slot;
+            string name = job.Slot.Definition.InternalName;
+            if (key != closeUpPendingSlot) return; // no longer wanted
+            closeUpPendingSlot = -1;
+            Material m = MaterialOf(job.Slot);
+            if (m == null) return;
+            var sw = Stopwatch.StartNew();
+            DropCloseUp(true);
+            void Put(string prop, Texture2D tex)
+            {
+                if (!m.HasProperty(prop)) { Destroy(tex); return; }
+                CloseUpReplaced[prop] = m.GetTexture(prop);
+                CloseUpTextures.Add(tex);
+                m.SetTexture(prop, tex);
+            }
+            string size;
+            if (job.Giant)
+            {
+                GiantLookData g = job.GiantResult;
+                size = g.Width + "x" + g.Height + " bands";
+                if (job.GasShader) Put("_CloudPatternTexture", Upload(g.PatternDxt1, g.Width, g.Height, TextureFormat.DXT1, true, name + "_bandsCloseUp"));
+                else if (job.BakedBands != null) Put("_MainTex", Upload(job.BakedBands, g.Width, g.Height, TextureFormat.DXT1, false, name + "_bandsColorCloseUp"));
+            }
+            else
+            {
+                SurfaceTextureData t = job.Result;
+                size = t.Width + "x" + t.Height;
+                Put("_MainTex", Upload(t.Color, t.Width, t.Height, TextureFormat.DXT5, false, name + "_colorCloseUp"));
+            }
+            closeUpSlot = key;
+            Log.Info("Looks " + name + ": close-up " + size + " in, built in " + job.WorkerMs.ToString("F0") + " ms (worker), uploaded in " +
+                     sw.Elapsed.TotalMilliseconds.ToString("F1") + " ms (main thread)");
+        }
+
+        /// <summary>Takes the close-up out: the replaced textures back (when <paramref name="restore"/>) and ours freed.</summary>
+        private static void DropCloseUp(bool restore)
+        {
+            if (closeUpSlot >= 0 && restore)
+            {
+                Material m = MaterialOf(PoolRegistry.Get(closeUpSlot));
+                if (m != null) foreach (var kv in CloseUpReplaced) m.SetTexture(kv.Key, kv.Value);
+                Log.Info("Looks " + PoolRegistry.Get(closeUpSlot)?.Definition.InternalName + ": close-up out");
+            }
+            foreach (Texture2D t in CloseUpTextures) if (t != null) Destroy(t);
+            CloseUpTextures.Clear();
+            CloseUpReplaced.Clear();
+            closeUpSlot = -1;
+            closeUpPendingSlot = -1;
         }
 
         private static Texture2D RampTexture(byte[] rgba, string name)

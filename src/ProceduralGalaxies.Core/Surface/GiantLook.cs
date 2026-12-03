@@ -38,12 +38,25 @@ namespace ProceduralGalaxies.Core.Surface
     {
         public const int RampHeight = 256;
         private const ulong BandStream = 8;
-        private const int Width = 2048, Height = 1024;
+        /// <summary>The width of the scaled-space band map; <see cref="Build"/> takes wider ones for close-ups.</summary>
+        public const int BaseWidth = 2048;
 
-        /// <summary>The bands of giant <paramref name="id"/> (stream 8 on its body hash), coloured for its kind and temperature.</summary>
-        public static GiantLookData Build(Model.Vbid id, BodyKind kind, double temperatureK)
+        /// <summary>
+        /// The bands of giant <paramref name="id"/> (stream 8 on its body hash), coloured for its kind and temperature,
+        /// <paramref name="width"/> × width / 2 texels. Each doubling of the width over <see cref="BaseWidth"/> adds one
+        /// octave of finer turbulence; the coarser octaves are unchanged, so a close-up map is the base map with more detail
+        /// (and the base width gives the same bytes as before close-ups existed).
+        /// </summary>
+        public static GiantLookData Build(Model.Vbid id, BodyKind kind, double temperatureK, int width = BaseWidth)
         {
             if (id == null) throw new ArgumentNullException(nameof(id));
+            if (width < 64 || width % 64 != 0) throw new ArgumentOutOfRangeException(nameof(width), "Width must be a multiple of 64.");
+            int Width = width, Height = width / 2;
+            int extra = 0;
+            for (int w = BaseWidth; w < width; w *= 2) extra++;
+            // Fbm divides by the sum of its octave weights: keep the base octaves' weight so added octaves only add detail.
+            double swirlScale = OctaveWeight(4 + extra, 0.55) / OctaveWeight(4, 0.55);
+            double bandScale = OctaveWeight(3 + extra, 0.5) / OctaveWeight(3, 0.5);
             var d = new Draw(AddressHash.Combine(SystemGenerator.BodyHash(id), BandStream));
             // Fixed draw order (append only).
             double bandFrequency = d.Range(5, 11);      // bands from pole to pole
@@ -84,8 +97,8 @@ namespace ProceduralGalaxies.Core.Surface
                     double theta = (i + 0.5) / Width * DetMath.TwoPi;
                     double x = cy * sinU[i], z = cy * cosU[i];
                     // Band edges wander with a stretched turbulence field (long along the bands, short across).
-                    double wander = swirl.Fbm(x * 6, sy * 18, z * 6, 4, 2, 0.55) * turbulence;
-                    double v = bands.Fbm(0.37, (sy + wander) * bandFrequency, 0.73, 3, 2.1, 0.5);
+                    double wander = swirl.Fbm(x * 6, sy * 18, z * 6, 4 + extra, 2, 0.55) * swirlScale * turbulence;
+                    double v = bands.Fbm(0.37, (sy + wander) * bandFrequency, 0.73, 3 + extra, 2.1, 0.5) * bandScale;
                     double p = 0.5 + 0.5 * contrast * v;
                     for (int s = 0; s < storms; s++)
                     {
@@ -115,6 +128,13 @@ namespace ProceduralGalaxies.Core.Surface
             var ramps = new byte[3][];
             for (int r = 0; r < 3; r++) ramps[r] = Ramp(stops, r);
             return new GiantLookData(Width, Height, pattern, dxt, ramps);
+        }
+
+        private static double OctaveWeight(int octaves, double gain)
+        {
+            double sum = 0, amp = 1;
+            for (int i = 0; i < octaves; i++) { sum += amp; amp *= gain; }
+            return sum;
         }
 
         /// <summary>Colour stops from dark band to bright zone. Taste.</summary>

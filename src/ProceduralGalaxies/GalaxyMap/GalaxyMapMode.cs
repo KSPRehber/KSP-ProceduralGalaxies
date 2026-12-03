@@ -217,6 +217,7 @@ namespace ProceduralGalaxies.GalaxyMap
             rollHint = null;
             foreach (Texture2D tex in bodyTextures.Values) if (tex != null) Destroy(tex);
             bodyTextures.Clear();
+            DropCloseUp(false);
             requestedTextures.Clear();
             workerBusy = false;
             Hovered = MapStarPick.None;
@@ -494,7 +495,8 @@ namespace ProceduralGalaxies.GalaxyMap
             MapSystemView sys = scene?.System;
             if (sys == null) return list;
             for (int i = 0; i < sys.Geometry.Bodies.Count; i++)
-                list.Add(i + " " + sys.Geometry.Bodies[i].DisplayName + (sys.HasTexture(i) ? " (texture)" : ""));
+                list.Add(i + " " + sys.Geometry.Bodies[i].DisplayName + (sys.HasTexture(i) ? " (texture)" : "") +
+                         " r=" + (sys.Geometry.Bodies[i].RadiusLy * 9.4607304725808e15 / 1000).ToString("F0") + "km");
             return list;
         }
 
@@ -961,6 +963,19 @@ namespace ProceduralGalaxies.GalaxyMap
 
         private static string Plural(int n, string word) => n + " " + word + (n == 1 ? "" : "s");
 
+        /// <summary>
+        /// Under the system line: a system KSP has not loaded (neither home nor the current one) cannot hand over to KSP's
+        /// map, so the HUD says so (owner: "map switch didn't seem to happen?"). Null otherwise.
+        /// </summary>
+        internal string SystemNote()
+        {
+            if (SystemLine() == null) return null;
+            MapSystemView sys = scene?.System;
+            bool shown = sys != null && sys.FadeFor(view.ViewWidthLy) > 0.05f;
+            if (shown ? sys.IsHome || sys.KspStar != null : lockStar != null && lockStar.Equals(GalaxyScenario.Instance?.CurrentSystem)) return null;
+            return "Not in KSP yet. Travel here to see it in KSP's map.";
+        }
+
         // ------------------------------------------------------------------ the roll (step 6d)
 
         /// <summary>
@@ -1264,7 +1279,8 @@ namespace ProceduralGalaxies.GalaxyMap
                 var sky = spec.Appearance?.Atmosphere?.SkyColor;
                 rim = sky != null ? Rim(new Color((float)sky.Value.R, (float)sky.Value.G, (float)sky.Value.B)) : Rim(Color.Lerp(sys.BodyColor(i), Color.white, 0.35f));
             }
-            Texture tex = b.Id != null && bodyTextures.TryGetValue(b.Id, out Texture2D made) ? made : null;
+            Texture tex = b.Id != null && b.Id.Equals(closeUpId) && closeUpTexture != null ? closeUpTexture
+                        : b.Id != null && bodyTextures.TryGetValue(b.Id, out Texture2D made) ? made : null;
             sys.SetLook(i, tex, rim);
         }
 
@@ -1283,10 +1299,126 @@ namespace ProceduralGalaxies.GalaxyMap
                 requestedTextures.Add(b.Id);
                 worker.RequestBodyTexture(b.Id, b.Spec);
             }
+            UpdateCloseUp(sys, s);
         }
+
+        // ------------------------------------------------------------------ close-up textures (step 7b)
+
+        /// <summary>A globe this many pixels in radius gets a 2048-wide colour map, and from the larger one a 4096-wide one.</summary>
+        private const float CloseUp2048Px = 110, CloseUp4096Px = 450;
+        /// <summary>A close-up is dropped once its globe shrinks below this share of the radius that called for it.</summary>
+        private const float CloseUpKeep = 0.6f;
+
+        private Vbid closeUpId, closeUpPendingId;
+        private int closeUpWidth, closeUpPendingWidth;
+        private Texture2D closeUpTexture;
+        private Texture closeUpReplaced;
+
+        /// <summary>
+        /// The one body whose globe fills the view gets a sharper colour map than everyday globes (512 wide for generated
+        /// bodies, KSP's own for loaded ones): 2048, then 4096 wide, built off the map thread. Only one at a time (11 MB at
+        /// most); dropped when it shrinks or another body takes over, and the everyday map comes back.
+        /// </summary>
+        private void UpdateCloseUp(MapSystemView sys, MapCameraSnapshot s)
+        {
+            int best = -1;
+            float bestPx = 0;
+            for (int i = 0; i < sys.Geometry.Bodies.Count; i++)
+            {
+                MapSystemBody b = sys.Geometry.Bodies[i];
+                if (b.Id == null || b.Spec == null || b.IsStar) continue;
+                float px = sys.RadiusPx(s, i);
+                if (px > bestPx) { bestPx = px; best = i; }
+            }
+            Vbid id = best >= 0 ? sys.Geometry.Bodies[best].Id : null;
+            int index = closeUpId != null ? IndexOf(sys, closeUpId) : -1;
+            if (closeUpId != null && index < 0) DropCloseUp(false); // another system now
+
+            int wanted = bestPx >= CloseUp4096Px ? 4096 : bestPx >= CloseUp2048Px ? 2048 : 0;
+            // Never step down, only out: keep what is there until the globe is well below the size that asks for a close-up.
+            if (id != null && id.Equals(closeUpId) && bestPx >= CloseUp2048Px * CloseUpKeep) wanted = Math.Max(wanted, closeUpWidth);
+            if (wanted > 0 && wanted <= EverydayWidth(sys, best)) wanted = 0;
+            if (wanted == 0)
+            {
+                if (closeUpId != null) DropCloseUp(true);
+                closeUpPendingId = null;
+                return;
+            }
+            if (id.Equals(closeUpId) && closeUpWidth >= wanted) return;
+            if (id.Equals(closeUpPendingId) && closeUpPendingWidth >= wanted) return;
+            closeUpPendingId = id;
+            closeUpPendingWidth = wanted;
+            worker.RequestBodyTexture(id, sys.Geometry.Bodies[best].Spec, wanted, closeUp: true);
+            Log.Info("Galaxy map: close-up texture " + wanted + " wide requested for " + sys.Geometry.Bodies[best].DisplayName +
+                     " (" + bestPx.ToString("F0") + " px radius)");
+        }
+
+        /// <summary>How wide the globe's everyday colour map is: KSP's scaled one for loaded bodies, else the map's own.</summary>
+        private static int EverydayWidth(MapSystemView sys, int i)
+        {
+            KspBodySpec spec = sys.Geometry.Bodies[i].Spec;
+            if (spec != null && !spec.HasSolidSurface) return Core.Surface.GiantLook.BaseWidth;
+            if (sys.KspStar != null) return spec != null ? Core.Surface.SurfaceTextures.WidthFor(spec.RadiusM) : 2048;
+            return MapWorker.BodyTextureWidth;
+        }
+
+        private static int IndexOf(MapSystemView sys, Vbid id)
+        {
+            for (int i = 0; i < sys.Geometry.Bodies.Count; i++) if (id.Equals(sys.Geometry.Bodies[i].Id)) return i;
+            return -1;
+        }
+
+        private void OnCloseUp(BodyTextureMessage m)
+        {
+            MapSystemView sys = scene?.System;
+            int i = sys != null ? IndexOf(sys, m.Id) : -1;
+            if (m.Data == null || !m.Id.Equals(closeUpPendingId) || m.Width < closeUpPendingWidth || i < 0) return; // no longer wanted
+            var tex = new Texture2D(m.Width, m.Height, m.Dxt5 ? TextureFormat.DXT5 : TextureFormat.DXT1, true)
+            {
+                name = "PG map close-up " + m.Id, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, anisoLevel = 4,
+            };
+            tex.LoadRawTextureData(m.Data);
+            tex.Apply(false, true);
+            if (closeUpId != null && !closeUpId.Equals(m.Id)) DropCloseUp(true);
+            if (closeUpId == null) closeUpReplaced = sys.TextureOf(i);
+            if (closeUpTexture != null) Destroy(closeUpTexture);
+            closeUpId = m.Id;
+            closeUpWidth = m.Width;
+            closeUpTexture = tex;
+            closeUpPendingId = null;
+            sys.SetTexture(i, tex);
+            Log.Info("Galaxy map: close-up texture " + m.Width + "x" + m.Height + " of " + sys.Geometry.Bodies[i].DisplayName + " in, built in " +
+                     m.Ms.ToString("F0") + " ms");
+        }
+
+        /// <summary>Puts the everyday colour map back (when <paramref name="restore"/>) and frees the close-up one.</summary>
+        private void DropCloseUp(bool restore)
+        {
+            if (closeUpId != null && restore)
+            {
+                MapSystemView sys = scene?.System;
+                int i = sys != null ? IndexOf(sys, closeUpId) : -1;
+                if (i >= 0)
+                {
+                    // A generated body's everyday map may have arrived meanwhile.
+                    Texture back = bodyTextures.TryGetValue(closeUpId, out Texture2D made) && made != null ? made : closeUpReplaced;
+                    sys.SetTexture(i, back);
+                }
+            }
+            if (closeUpTexture != null) Destroy(closeUpTexture);
+            closeUpTexture = null;
+            closeUpReplaced = null;
+            closeUpId = null;
+            closeUpWidth = 0;
+            closeUpPendingId = null;
+        }
+
+        /// <summary>Dev: the close-up texture now, as "VBID width", or null.</summary>
+        internal string CloseUpStatus => closeUpId != null ? closeUpId + " " + closeUpWidth : null;
 
         private void OnBodyTexture(BodyTextureMessage m)
         {
+            if (m.CloseUp) { OnCloseUp(m); return; }
             if (m.Data == null) return;
             var tex = new Texture2D(m.Width, m.Height, m.Dxt5 ? TextureFormat.DXT5 : TextureFormat.DXT1, true)
             {
@@ -1370,6 +1502,7 @@ namespace ProceduralGalaxies.GalaxyMap
             d["headingDeg"] = m.view.HeadingRad * 180 / Math.PI;
             d["pitchDeg"] = m.view.PitchRad * 180 / Math.PI;
             d["rollDeg"] = m.view.Frame.AngleTo(MapFrame.Galactic) * 180 / Math.PI; // the camera frame's turn from galactic (step 6d)
+            d["closeUp"] = m.CloseUpStatus;
             d["flying"] = m.view.IsFlying;
             d["imageReady"] = m.scene.ImageReady;
             d["chunks"] = m.scene.ChunkCount;
@@ -1397,6 +1530,7 @@ namespace ProceduralGalaxies.GalaxyMap
             d["constellations"] = m.scene.HasConstellations;
             d["lock"] = m.lockKind.ToString() + (m.lockKind == LockKind.Body ? " " + m.lockBodyName : m.lockKind == LockKind.Star ? " " + m.lockStar : "");
             d["systemLine"] = m.SystemLine();
+            d["systemNote"] = m.SystemNote();
             d["enteredFromStock"] = m.enteredFromStock;
             d["handoff"] = MapSettings.Handoff;
             d["route"] = m.routeTo != null;

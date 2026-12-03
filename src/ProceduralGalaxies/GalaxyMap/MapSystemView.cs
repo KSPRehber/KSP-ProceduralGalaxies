@@ -166,6 +166,12 @@ namespace ProceduralGalaxies.GalaxyMap
 
         public bool HasTexture(int i) => textures[i] != null;
 
+        /// <summary>The globe's colour map now (a close-up one included), or null.</summary>
+        public Texture TextureOf(int i) => textures[i];
+
+        /// <summary>Swaps the globe's colour map only (a close-up texture in or out), keeping its rim.</summary>
+        public void SetTexture(int i, Texture texture) => textures[i] = texture;
+
         /// <summary>
         /// 0 while the view is wider than 80 times the system (its largest orbit around the star), 1 from 30 times: KSP-scale
         /// systems are a few 1e-5 ly across, so a fixed width would show them as a dot.

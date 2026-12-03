@@ -8,7 +8,7 @@ namespace ProceduralGalaxies.Core.Surface
     /// <summary>A body's scaled-space textures, DXT5-compressed with full mip chains, ready for <c>LoadRawTextureData</c>.</summary>
     public sealed class SurfaceTextureData
     {
-        public SurfaceTextureData(int width, int height, byte[] color, byte[] normal)
+        public SurfaceTextureData(int width, int height, byte[] color, byte[]? normal)
         {
             Width = width;
             Height = height;
@@ -20,8 +20,11 @@ namespace ProceduralGalaxies.Core.Surface
         public int Height { get; }
         /// <summary><c>_MainTex</c>: RGB albedo, alpha = gloss (research 16 §2.2).</summary>
         public byte[] Color { get; }
-        /// <summary><c>_BumpMap</c>: tangent-space normal packed as (255, y, y, x), as stock's scaled normal maps decode.</summary>
-        public byte[] Normal { get; }
+        /// <summary>
+        /// <c>_BumpMap</c>: tangent-space normal packed as (255, y, y, x), as stock's scaled normal maps decode. Null when
+        /// built without normals.
+        /// </summary>
+        public byte[]? Normal { get; }
     }
 
     /// <summary>
@@ -41,7 +44,11 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>Map width (height is half): 2048 for large bodies, 1024 for small ones (research 16 §3). Taste.</summary>
         public static int WidthFor(double radiusM) => radiusM >= 450_000 ? 2048 : 1024;
 
-        public static SurfaceTextureData Build(TerrainField field, int width)
+        /// <summary>
+        /// The colour map and, with <paramref name="normals"/>, the normal map (<see cref="SurfaceTextureData.Normal"/> is null
+        /// without). Close-ups and the galaxy map's globes need only the colour map.
+        /// </summary>
+        public static SurfaceTextureData Build(TerrainField field, int width, bool normals = true)
         {
             if (field == null) throw new ArgumentNullException(nameof(field));
             if (width < 8 || width % 8 != 0) throw new ArgumentOutOfRangeException(nameof(width), "Width must be a multiple of 8.");
@@ -95,6 +102,8 @@ namespace ProceduralGalaxies.Core.Surface
                     rgba[p * 4 + 3] = gloss;
                 }
             });
+
+            if (!normals) return new SurfaceTextureData(w, h, Dxt.EncodeWithMips(rgba, w, h, true), null);
 
             var nrm = new byte[w * h * 4];
             double dv = DetMath.Pi * radius / h; // metres per row

@@ -66,7 +66,10 @@ namespace ProceduralGalaxies.Dev
                     { "starElevationDeg", star != null ? 90 - Vector3d.Angle(axis, toStar) : (object)null },
                 });
             }
-            var d = new Dictionary<string, object> { { "ok", true }, { "rings", list }, { "scene", HighLogic.LoadedScene.ToString() } };
+            var d = new Dictionary<string, object>
+            {
+                { "ok", true }, { "rings", list }, { "scene", HighLogic.LoadedScene.ToString() }, { "closeUp", ScaledLooks.CloseUpStatus },
+            };
             Vessel v = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
             if (v != null && v.mainBody != null)
             {

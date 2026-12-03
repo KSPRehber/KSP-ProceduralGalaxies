@@ -74,6 +74,8 @@ namespace ProceduralGalaxies.GalaxyMap
         public byte[] Data;
         public int Width, Height;
         public bool Dxt5;
+        /// <summary>A close-up texture (step 7b) for the body that fills the view, not its everyday one.</summary>
+        public bool CloseUp;
         public double Ms;
         public string Failure;
     }
@@ -249,13 +251,15 @@ namespace ProceduralGalaxies.GalaxyMap
 
         /// <summary>
         /// Builds a generated body's colour map with the same Core builders the pool uses (P3): the surface's terrain and
-        /// colours for a rocky body, the bands for a giant. Narrower than the pool's, so it takes a fraction of a second.
+        /// colours for a rocky body, the bands for a giant (at least <see cref="Core.Surface.GiantLook.BaseWidth"/>). The
+        /// everyday one is narrow and quick and runs on the map thread; a close-up (step 7b: <paramref name="width"/> above
+        /// it) takes seconds, so it runs on the thread pool and the map keeps updating meanwhile.
         /// </summary>
-        public void RequestBodyTexture(Vbid id, KspBodySpec spec)
+        public void RequestBodyTexture(Vbid id, KspBodySpec spec, int width = BodyTextureWidth, bool closeUp = false)
         {
-            jobs.Enqueue(() =>
+            Action build = () =>
             {
-                var m = new BodyTextureMessage { Id = id };
+                var m = new BodyTextureMessage { Id = id, CloseUp = closeUp };
                 var sw = Stopwatch.StartNew();
                 try
                 {
@@ -263,14 +267,15 @@ namespace ProceduralGalaxies.GalaxyMap
                     if (!spec.HasSolidSurface && spec.BodyKind != null)
                     {
                         double temperature = spec.Atmosphere?.TemperatureSeaLevelK ?? 150;
-                        Core.Surface.GiantLookData g = Core.Surface.GiantLook.Build(id, spec.BodyKind.Value, temperature);
+                        int w = Math.Max(width, Core.Surface.GiantLook.BaseWidth);
+                        Core.Surface.GiantLookData g = Core.Surface.GiantLook.Build(id, spec.BodyKind.Value, temperature, w);
                         m.Data = Pool.ScaledLooks.BakeBands(g);
                         m.Width = g.Width;
                         m.Height = g.Height;
                     }
                     else if (surface != null)
                     {
-                        Core.Surface.SurfaceTextureData tex = Core.Surface.SurfaceTextures.Build(new Core.Surface.TerrainField(surface), BodyTextureWidth);
+                        Core.Surface.SurfaceTextureData tex = Core.Surface.SurfaceTextures.Build(new Core.Surface.TerrainField(surface), width, normals: false);
                         m.Data = tex.Color;
                         m.Width = tex.Width;
                         m.Height = tex.Height;
@@ -285,7 +290,13 @@ namespace ProceduralGalaxies.GalaxyMap
                 }
                 m.Ms = sw.Elapsed.TotalMilliseconds;
                 Results.Enqueue(m);
-            });
+            };
+            if (closeUp)
+            {
+                System.Threading.Tasks.Task.Run(build);
+                return;
+            }
+            jobs.Enqueue(build);
             wake.Set();
         }
 
