@@ -98,6 +98,13 @@ namespace ProceduralGalaxies.Core.Surface
 
         public SurfaceSpec Spec => _s;
 
+        /// <summary>The category of biome index <paramref name="biome"/> (an index into <see cref="Biomes"/>).</summary>
+        public BiomeCategory CategoryOf(int biome)
+        {
+            for (int c = 0; c < _biomeOf.Length; c++) if (_biomeOf[c] == biome) return (BiomeCategory)c;
+            return BiomeCategory.Midlands;
+        }
+
         /// <summary>Biome display names, in a fixed order per spec. <see cref="SurfaceSample.Biome"/> indexes this list.</summary>
         public IReadOnlyList<string> Biomes { get; }
 

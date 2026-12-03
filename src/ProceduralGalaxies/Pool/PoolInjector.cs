@@ -318,6 +318,7 @@ namespace ProceduralGalaxies.Pool
             nameof(PQSMod_CelestialBodyTransform), nameof(PQSMod_QuadMeshColliders), nameof(PQSMod_UVPlanetRelativePosition),
             nameof(PQSMod_MaterialSetDirection), nameof(PQSMod_AerialPerspectiveMaterial), nameof(PQSMod_AltitudeUV),
             nameof(PQSMod_QuadEnhanceCoast), nameof(PQSROCControl), nameof(PQSMod_RemoveQuadMap), nameof(PGTerrainMod),
+            nameof(PGScatterMod),
         };
 
         private static void InstallTerrain(PQS pqs, string name)
@@ -338,6 +339,16 @@ namespace ProceduralGalaxies.Pool
             terrain.sphere = pqs;
             terrain.order = PGTerrainMod.ModOrder;
             terrain.modEnabled = true;
+            // Rocks (P5 step 8): our own scatter, driven by the same field; the template's LandControl stays off.
+            var sgo = new GameObject("PGScatter");
+            sgo.layer = pqs.gameObject.layer;
+            sgo.transform.parent = pqs.transform;
+            sgo.transform.localPosition = Vector3.zero;
+            sgo.transform.localRotation = Quaternion.identity;
+            var scatter = sgo.AddComponent<PGScatterMod>();
+            scatter.sphere = pqs;
+            scatter.order = PGScatterMod.ModOrder;
+            scatter.modEnabled = true;
             Log.Info("Pool: " + name + " terrain mod installed; template mods off: " + string.Join(", ", off.ToArray()));
         }
 

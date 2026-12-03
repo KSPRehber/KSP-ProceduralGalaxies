@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-03): step 0 groups A–D, steps 1–7c done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-03): step 0 groups A–D, steps 1–8 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -1041,6 +1041,47 @@ The system view drew planets as dots on thin lines. KSP's map shows them three w
   - draw calls and frame time at 300 m against probe E3's baseline;
   - the landed round trips still pass;
   - the setting toggles live.
+
+**Done (2026-12-03).**
+- **Core** (`Surface/ScatterRules`, taste):
+  - styles by kind, each borrowing a stock asset and tinted from the surface's own colours:
+    - rocky worlds and moons get the Mun's boulder, density 0.8;
+    - ocean worlds the same boulder at 0.45, on land only;
+    - lava worlds Ike's dark rock, 0.6;
+    - icy worlds Minmus' ice boulder, 0.5;
+  - weight by biome: craters 1.0, mountains 0.9, highlands 0.8, midlands 0.6, lowlands 0.45, poles 0.4, shores 0.3,
+    water 0;
+  - weight by slope: rising to 1.3 at 15°, falling past it, 0.2 at 45° and none past 70°;
+  - none under the sea;
+  - sizes between the asset's smallest and largest by u^1.5.
+- `TerrainField.CategoryOf` maps a biome index to its category.
+- **In KSP** (`Pool/PGScatterMod`, `ScatterAssets`):
+  - a PQS mod beside the terrain mod (order 51) on every pool slot; the template's LandControl stays off;
+  - it tracks max-level quads (`OnQuadBuilt` / `OnQuadDestroy`), and per visible quad builds one combined mesh of
+    copies of the stock boulder in a tinted copy of its material, on layer 15 at the quad's position, within 1 ms
+    per frame;
+  - rocks sit between the quad's own vertices, sunk 15 % of their size, rotated to the local up;
+  - they are drawn from a hash of the quad's position and the surface seed, so the same quad always gets the same
+    rocks;
+  - shown and hidden with their quad, pooled, freed on sphere reset, re-skin and park;
+  - no colliders.
+- **Settings, live:** Planet Scatter on/off, its factor and body shadows are read from `GameSettings` on the
+  settings-applied event, and the rocks follow at once.
+- **In game** (`tools/ingame/p5step8.py`, PG 420.0.0-144 b, a rover in daylight):
+  - 152 max-level quads around the rover, 1 565 rocks, built in 70 ms in total at 1 ms per frame;
+  - frame time 6.94 ms mean with scatter on and off alike (p99 8.0 ms, worst 8.7 ms on);
+  - off: 0 objects;
+  - factor 0.5: 799 rocks;
+  - back to 1: exactly 1 565 again.
+
+  One draw call per visible quad with rocks (152 here), against stock's 300 to 600 for one or two scatter types
+  near a landed vessel (research 20 §4.3). Probe E3's stock baseline was not run separately.
+- **Landed round trip** (`landed_reload.py`, P3's regression test, with scatter on): PASS. The vessel stayed landed
+  after the reload, with ground under it.
+- **Taste, for the review:**
+  - rocks are about as sparse as stock's Mun boulders (one or two dozen per square kilometre);
+  - they read as dark specks at a distance;
+  - density and sizes are constants in `ScatterRules`.
 
 ### Step 9: lava glow
 - `PGTerrainMod` writes a glow mask to UV4 from the field. Heights and colours stay the same.

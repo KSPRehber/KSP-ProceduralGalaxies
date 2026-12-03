@@ -114,6 +114,7 @@ namespace ProceduralGalaxies.Pool
                 }
 
                 s.Terrain = pqs.GetComponentInChildren<PGTerrainMod>(true);
+                s.Scatter = pqs.GetComponentInChildren<PGScatterMod>(true);
                 if (s.Terrain == null) Log.Error("Pool: " + Name(slot) + " has no terrain mod; its surface stays a smooth sphere.");
                 s.TemplateOcean = b.ocean;
                 s.TemplateBiomeMap = b.BiomeMap;
@@ -630,6 +631,7 @@ namespace ProceduralGalaxies.Pool
             if (!s.HasPending && spec.HasSolidSurface)
                 Log.Warn("Pool: " + Name(slot) + " applied without prepared terrain; its surface is a smooth sphere.");
             if (s.Terrain != null) s.Terrain.Field = field;
+            if (s.Scatter != null) s.Scatter.Configure(field, Name(slot)); // rocks from the same field (P5 step 8)
             // Biomes from the same field (step 6); without a field the template's map stays.
             SetBiomeMap(slot, s, field != null ? PGBiomeMap.Create(field, Name(slot)) : null);
             // Buoyancy, splashes and contracts read this flag; the ocean sphere only draws the water (research 15 §5).
@@ -824,6 +826,7 @@ namespace ProceduralGalaxies.Pool
         {
             CelestialBody b = slot.Body;
             SlotState s = State(slot);
+            if (s.Scatter != null) s.Scatter.Configure(null, Name(slot)); // no rocks on a parked slot
 
             foreach (CelestialBody other in FlightGlobals.Bodies) other.orbitingBodies?.Remove(b);
 
@@ -1242,6 +1245,7 @@ namespace ProceduralGalaxies.Pool
             public double CbtDeactivate, CbtHqDeactivate;
             public float FadeStart, FadeEnd, FadeHqStart, FadeHqEnd;
             public PGTerrainMod Terrain;
+            public PGScatterMod Scatter;
             public bool TemplateOcean;
             /// <summary>Set by <see cref="PrepareTerrain"/> for the next Apply; consumed (cleared) by it.</summary>
             public TerrainField PendingField;

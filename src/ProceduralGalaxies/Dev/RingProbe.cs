@@ -17,6 +17,9 @@ namespace ProceduralGalaxies.Dev
     /// <item>POST /flight-camera {headingDeg, pitchDeg, distance}: the flight camera's angles (KSP's own) and distance.</item>
     /// <item>GET /orbits: KSP's map focus and, per shown pool body, its orbit line: opacity, the camera-to-orbit ratio
     /// against the line's visible range, whether stock counts the orbit as renderable, draw mode and icons.</item>
+    /// <item>GET /scatter: per shown pool body, its rocks (step 8): asset, max-level quads tracked, objects and rocks
+    /// live, quads waiting, build time; and the settings. POST /scatter {on, factor, shadows}: changes KSP's settings for
+    /// this session and fires the settings-applied event, as the settings screen would.</item>
     /// </list>
     /// </summary>
     internal static class RingProbe
@@ -30,6 +33,8 @@ namespace ProceduralGalaxies.Dev
                 case "POST /map-camera": return MapCamera(body);
                 case "POST /flight-camera": return FlightCam(body);
                 case "GET /orbits": return Orbits();
+                case "GET /scatter": return Scatter();
+                case "POST /scatter": return SetScatter(body);
                 default: return null;
             }
         }
@@ -180,6 +185,38 @@ namespace ProceduralGalaxies.Dev
                 { "ok", true }, { "target", t != null ? t.name : null }, { "targetBody", tgt != null ? tgt.bodyName : null },
                 { "distance", pc != null ? pc.Distance : -1 }, { "maxDistance", pc != null ? pc.maxDistance : -1 }, { "orbits", list },
             };
+        }
+
+        private static object Scatter()
+        {
+            var list = new List<object>();
+            foreach (PoolSlot slot in PoolRegistry.Slots)
+            {
+                if (slot.IsParked || slot.Body?.pqsController == null) continue;
+                PGScatterMod m = slot.Body.pqsController.GetComponentInChildren<PGScatterMod>(true);
+                if (m == null) continue;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "slot", slot.Definition.InternalName }, { "asset", m.AssetName }, { "style", m.Style?.Asset.ToString() },
+                    { "density", m.Style?.Density }, { "quads", m.TrackedQuads }, { "pending", m.PendingQuads }, { "objects", m.LiveObjects },
+                    { "rocks", m.LiveRocks }, { "quadsBuilt", m.QuadsBuilt }, { "rocksBuilt", m.RocksBuilt }, { "buildMs", m.BuildMs },
+                    { "pqsActive", slot.Body.pqsController.isActive },
+                });
+            }
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "on", GameSettings.PLANET_SCATTER }, { "factor", GameSettings.PLANET_SCATTER_FACTOR },
+                { "shadows", GameSettings.CELESTIAL_BODIES_CAST_SHADOWS }, { "slots", list },
+            };
+        }
+
+        private static object SetScatter(IDictionary<string, object> body)
+        {
+            if (Str(body, "on") != null) GameSettings.PLANET_SCATTER = Str(body, "on") == "true";
+            if (Str(body, "factor") != null) GameSettings.PLANET_SCATTER_FACTOR = (float)Num(body, "factor", 1);
+            if (Str(body, "shadows") != null) GameSettings.CELESTIAL_BODIES_CAST_SHADOWS = Str(body, "shadows") == "true";
+            GameEvents.OnGameSettingsApplied.Fire();
+            return Scatter();
         }
 
         private static object FlightCam(IDictionary<string, object> body)
