@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-03): step 0 groups A–D, steps 1–7c done (in-game checks pending: 7b's galaxy-map close-ups, 7c's flight case, Show on map and star double-click, the playtest fixes).** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-03): step 0 groups A–D, steps 1–7c done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -984,9 +984,38 @@ The system view drew planets as dots on thin lines. KSP's map shows them three w
     it loaded in 0.6 s with the vessels parked;
   - loading PG 420.0.-2-300 again brought both copies of Kerbal X back in orbit of PGSlot01.
 
-  Still to run: the flight case (the test looked the vessel up by its display name, but the save stores
-  "#autoLOC_501232"), Show on map, and the double-click on a system's own star.
+- **Second run** (`p5step7c.py`, `p5step7c2.py`):
+  - Show on map started a load and asked first (vessels in the loaded system), naming them "Kerbal X".
+  - Confirmed, PG 420.0.0-144 loaded in 0.5 s. Loading PG 420.0.-2-300 again brought all four Kerbal X back in orbit.
+  - In flight, with the vessel in PG 420.0.-2-300, loading was refused and the note said why.
+  - Zoomed into PG 420.0.0-144, a double-click on its own star asked to load it.
+  - The Load into KSP button asked too, and moving on to another star replaced the question.
+- **Fixed in that run:**
+  - a double-click on the system's star picked an inner planet within the pick radius; the nearer one now wins;
+  - a question stayed up after moving on to another star; it now goes when another star is locked, or the loaded
+    one is asked for.
 - **Fixed on the way:** the question showed vessel names as localization tags; they now go through `Localizer.Format`.
+- **Orbit lines fading on the hand-off** (owner: "orbit lines of stars seem to disappear sometimes now, fading away on
+  entry", zooming in from the galaxy map in the Tracking Station). Found with `GET /orbits`:
+  - `RecomputeMapLimits` counted the ProxyStar's placement orbit around Kerbol (about 1e13 m), so KSP's furthest map
+    zoom was 5e9 scaled units, 50 times stock. A hand-off landed there, where every planet's orbit lay beyond stock's
+    visible range (camera distance over the semi-major axis above 25).
+  - Stock then faded each line in at a quarter per second as the player zoomed in.
+  - Now:
+    - a pool star counts through its own planets' orbits, so the furthest zoom is back to stock's 1e8 for compact
+      systems;
+    - the galaxy map applies stock's per-orbit range, read from each body's renderer, to its own lines, with soft
+      edges;
+    - the hand-off sets every KSP line straight to where stock's fade is heading.
+  - In game, after the hand-off both planet lines of the current system were at full opacity at once (ratios 21 and
+    10), and both maps showed the same two orbits.
+- **The ProxyStar's line** needed more than `drawMode = OFF`: stock then only stops redrawing, and the Vectrosity line
+  keeps its last shape. `ProxyOrbitLine` switches the line itself off every frame; seen gone in game.
+- **Step 7b's galaxy-map check** (`p5step7b.py`, second run):
+  - the gas giant's 4096-wide map came in 1.0 s after filling the view;
+  - a solid planet's went 2048 wide, then 4096 wide in 1.2 s;
+  - both were dropped on zooming out;
+  - KSP's side again took 1.0 s and 1.5 s.
 - **From the owner's playtest:**
   - **Ap, Pe, AN and DN on every orbit** in KSP's map: pool bodies were set to draw every orbit icon. They now draw
     their icon only, as stock bodies do (`OrbitRendererBase`'s default).

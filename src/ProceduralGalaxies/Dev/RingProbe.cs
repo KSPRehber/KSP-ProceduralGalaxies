@@ -15,6 +15,8 @@ namespace ProceduralGalaxies.Dev
     /// Station, or map view in flight) at a body. Heading and pitch are KSP's own camera angles; with <c>sunRelative</c>
     /// the heading counts from the direction of the body's star.</item>
     /// <item>POST /flight-camera {headingDeg, pitchDeg, distance}: the flight camera's angles (KSP's own) and distance.</item>
+    /// <item>GET /orbits: KSP's map focus and, per shown pool body, its orbit line: opacity, the camera-to-orbit ratio
+    /// against the line's visible range, whether stock counts the orbit as renderable, draw mode and icons.</item>
     /// </list>
     /// </summary>
     internal static class RingProbe
@@ -27,6 +29,7 @@ namespace ProceduralGalaxies.Dev
                 case "POST /rings": return SetRings(body);
                 case "POST /map-camera": return MapCamera(body);
                 case "POST /flight-camera": return FlightCam(body);
+                case "GET /orbits": return Orbits();
                 default: return null;
             }
         }
@@ -106,6 +109,12 @@ namespace ProceduralGalaxies.Dev
             if (pc == null) return Refuse("No map camera.");
             if (HighLogic.LoadedSceneIsFlight && !MapView.MapIsEnabled) return Refuse("Not in map view.");
             string name = Str(body, "body");
+            if (name == null && Str(body, "distance") != null)
+            {
+                // Zoom only (scaled units), keeping the focus: as the player's wheel would.
+                pc.SetDistance(Mathf.Clamp((float)Num(body, "distance", pc.Distance), pc.minDistance, pc.maxDistance));
+                return new Dictionary<string, object> { { "ok", true }, { "target", pc.target != null ? pc.target.name : null }, { "distance", pc.Distance } };
+            }
             CelestialBody b = null;
             foreach (CelestialBody c in FlightGlobals.Bodies) if (c.bodyName == name) { b = c; break; }
             if (b == null || b.MapObject == null) return Refuse("No body '" + name + "' on the map.");
@@ -132,6 +141,44 @@ namespace ProceduralGalaxies.Dev
                 { "ok", true }, { "target", pc.target != null ? pc.target.name : null }, { "distance", pc.Distance },
                 { "hdgDeg", pc.camHdg * 180 / Math.PI }, { "pitchDeg", pc.camPitch * 180 / Math.PI },
                 { "minPitchDeg", pc.minPitch * 180 / Math.PI }, { "maxPitchDeg", pc.maxPitch * 180 / Math.PI },
+            };
+        }
+
+        private static readonly System.Reflection.FieldInfo LineOpacity =
+            typeof(OrbitRendererBase).GetField("lineOpacity", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+        private static object Orbits()
+        {
+            PlanetariumCamera pc = PlanetariumCamera.fetch;
+            MapObject t = pc != null ? pc.target : null;
+            CelestialBody tgt = t == null ? null : t.celestialBody != null ? t.celestialBody : t.orbit?.referenceBody;
+            var list = new List<object>();
+            foreach (PoolSlot slot in PoolRegistry.Slots)
+            {
+                if (slot.IsParked || slot.Body == null || slot.Body.orbitDriver == null) continue;
+                OrbitRendererBase r = slot.Body.orbitDriver.Renderer;
+                if (r == null) continue;
+                Orbit o = slot.Body.orbit;
+                double ratio = MapView.MapCamera != null && o != null ? MapView.MapCamera.Distance / (Math.Abs(o.semiMajorAxis) * ScaledSpace.InverseScaleFactor) : -1;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "slot", slot.Definition.InternalName },
+                    { "parent", o?.referenceBody != null ? o.referenceBody.bodyName : null },
+                    { "opacity", LineOpacity != null ? LineOpacity.GetValue(r) : null },
+                    { "ratio", ratio },
+                    { "lower", r.lowerCamVsSmaRatio },
+                    { "upper", r.upperCamVsSmaRatio },
+                    { "renderable", tgt != null && o != null ? r.IsRenderableOrbit(o, tgt) : (object)null },
+                    { "focused", r.isFocused },
+                    { "drawMode", r.drawMode.ToString() },
+                    { "icons", r.drawIcons.ToString() },
+                    { "lineActive", r.OrbitLine != null && r.OrbitLine.active },
+                });
+            }
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "target", t != null ? t.name : null }, { "targetBody", tgt != null ? tgt.bodyName : null },
+                { "distance", pc != null ? pc.Distance : -1 }, { "maxDistance", pc != null ? pc.maxDistance : -1 }, { "orbits", list },
             };
         }
 

@@ -1,0 +1,35 @@
+using UnityEngine;
+
+namespace ProceduralGalaxies.Pool
+{
+    /// <summary>
+    /// Keeps the ProxyStar's orbit line around Kerbol out of KSP's map (owner, 2026-12-03: "this star system's orbiting a
+    /// space center"; zoomed out, Kerbol and the KSC marker sit at the centre of that orbit). The orbit is how the pool
+    /// places a system, not part of it. Setting the renderer's draw mode to OFF is not enough: stock then only stops
+    /// redrawing, and the Vectrosity line keeps its last shape on screen, so the line itself is switched off too, every
+    /// frame (one renderer: nothing to measure). The star's icon still draws.
+    /// </summary>
+    [KSPAddon(KSPAddon.Startup.AllGameScenes, false)]
+    public sealed class ProxyOrbitLine : MonoBehaviour
+    {
+        private OrbitRendererBase logged;
+
+        private void LateUpdate()
+        {
+            foreach (PoolSlot slot in PoolRegistry.Slots)
+            {
+                if (slot.Definition.Role != SlotRole.ProxyStar || slot.IsParked || slot.Body == null) continue;
+                OrbitDriver d = slot.Body.orbitDriver;
+                OrbitRendererBase r = d == null ? null : d.Renderer != null ? d.Renderer : d.GetComponent<OrbitRendererBase>();
+                if (r == null) continue;
+                if (r.drawMode != OrbitRendererBase.DrawMode.OFF) r.drawMode = OrbitRendererBase.DrawMode.OFF;
+                if (r.OrbitLine != null && r.OrbitLine.active) r.OrbitLine.active = false;
+                if (logged != r)
+                {
+                    logged = r;
+                    Log.Info("Pool: " + slot.Definition.InternalName + " orbit line around Kerbol kept off in " + HighLogic.LoadedScene + ".");
+                }
+            }
+        }
+    }
+}

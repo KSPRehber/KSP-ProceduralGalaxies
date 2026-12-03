@@ -43,6 +43,10 @@ if ksp.state().get("scene") != "TRACKSTATION" or ksp.state().get("save") != SAVE
     ksp.load_save(SAVE, scene="TRACKSTATION"); time.sleep(6)
 ksp.guard_save([SAVE])
 pg("/gmap", {"action": "close"}); time.sleep(1)
+# The checks below use PG 420.0.0-144 (the ringed giant's system); other tests may have loaded another.
+B = "G92678FBC1719A9CB/S420.0.0/144"
+if (pg("/status").get("galaxy") or {}).get("currentSystem") != B:
+    log("setup", pg("/materialize", {"star": B}).get("message")); time.sleep(2)
 
 # 1. KSP's map: the giant, then a solid planet, close up and far.
 solid = None

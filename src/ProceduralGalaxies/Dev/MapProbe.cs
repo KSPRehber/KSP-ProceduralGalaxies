@@ -58,6 +58,7 @@ namespace ProceduralGalaxies.Dev
             else if (a == "toggle") GalaxyMapMode.Toggle();
             else if (a == "confirmLoad") m.ConfirmLoad();
             else if (a == "cancelLoad") m.CancelLoad();
+            else if (a == "loadShown") m.LoadShown();
             else return Refuse("action must be open, close, toggle, confirmLoad or cancelLoad.");
             var d = GalaxyMapMode.Status();
             if (why != null) { d["ok"] = false; d["reason"] = why; }

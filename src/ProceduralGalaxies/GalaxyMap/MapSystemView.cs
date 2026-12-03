@@ -36,6 +36,7 @@ namespace ProceduralGalaxies.GalaxyMap
         private readonly double[] px, py, pz, phase;
         private readonly Texture[] textures;
         private readonly RingLook[] rings;
+        private readonly float[] lowerRatio, upperRatio;
         private readonly Texture2D[] ringProfiles;
         private static Mesh ringMesh;
         private readonly Color[] rims;
@@ -70,6 +71,9 @@ namespace ProceduralGalaxies.GalaxyMap
             rims = new Color[n];
             orbits = new Mesh[n];
             for (int i = 0; i < n; i++) orbits[i] = OrbitMesh(geo.Bodies[i].OrbitLine);
+            lowerRatio = new float[n];
+            upperRatio = new float[n];
+            for (int i = 0; i < n; i++) { lowerRatio[i] = StockLowerRatio; upperRatio[i] = StockUpperRatio; }
             rings = new RingLook[n];
             ringProfiles = new Texture2D[n];
             for (int i = 0; i < n; i++)
@@ -169,6 +173,38 @@ namespace ProceduralGalaxies.GalaxyMap
         /// <summary>The globe's colour map now (a close-up one included), or null.</summary>
         public Texture TextureOf(int i) => textures[i];
 
+        /// <summary>Stock's orbit-line visible range (<c>OrbitRendererBase</c> defaults): camera distance over the semi-major axis.</summary>
+        public const float StockLowerRatio = 0.03f, StockUpperRatio = 25f;
+
+        /// <summary>The visible range of body <paramref name="i"/>'s orbit line, from its KSP renderer.</summary>
+        public void SetOrbitRange(int i, float lower, float upper)
+        {
+            lowerRatio[i] = lower;
+            upperRatio[i] = upper;
+        }
+
+        /// <summary>
+        /// How much of body <paramref name="i"/>'s orbit line shows: KSP's rule (shown while the camera distance over the
+        /// semi-major axis lies in the line's range), with soft edges instead of stock's fade over time, so the galaxy map
+        /// and KSP's map show the same lines across a hand-off.
+        /// </summary>
+        public float OrbitVisibility(MapCameraSnapshot cam, int i)
+        {
+            double a = Math.Abs(geo.Bodies[i].SemiMajorAxisLy);
+            if (!(a > 0)) return 1;
+            double ratio = cam.DistanceLy / a;
+            double up = upperRatio[i], low = lowerRatio[i];
+            float outer = Smooth((float)((up * 1.15 - ratio) / (up * 0.3)));
+            float inner = low > 0 ? Smooth((float)((ratio - low * 0.85) / (low * 0.3))) : 1;
+            return outer * inner;
+        }
+
+        private static float Smooth(float t)
+        {
+            t = Mathf.Clamp01(t);
+            return t * t * (3 - 2 * t);
+        }
+
         /// <summary>Swaps the globe's colour map only (a close-up texture in or out), keeping its rim.</summary>
         public void SetTexture(int i, Texture texture) => textures[i] = texture;
 
@@ -242,7 +278,9 @@ namespace ProceduralGalaxies.GalaxyMap
                 block.SetFloat("_PGFadeStrength", fadeStrength);
                 block.SetFloat("_PGFadeDirection", fadeDirection);
                 block.SetFloat("_PGWidth", OrbitWidthPx);
-                block.SetFloat("_PGFade", fade);
+                float shown = fade * OrbitVisibility(cam, i);
+                if (shown < 0.002f) continue;
+                block.SetFloat("_PGFade", shown);
                 cb.DrawMesh(orbits[i], Matrix4x4.Translate(new Vector3((float)ox, (float)oy, (float)oz)), orbitMat, 0, 0, block);
             }
 

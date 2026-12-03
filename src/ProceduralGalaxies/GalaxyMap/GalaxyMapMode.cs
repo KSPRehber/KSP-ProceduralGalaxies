@@ -453,6 +453,9 @@ namespace ProceduralGalaxies.GalaxyMap
         {
             MapCameraSnapshot s = view.Snapshot();
             int body = PickBody(s, at);
+            // The system's own star wins over a planet only when it is nearer the cursor (an inner planet can sit within
+            // the pick radius of its star).
+            if (body >= 0 && SystemStarUnder(s, at, out _) && StarDistancePx(s, at) < BodyDistancePx(s, at, body)) body = -1;
             if (body >= 0)
             {
                 MapSystemView sys = scene.System;
@@ -805,6 +808,20 @@ namespace ProceduralGalaxies.GalaxyMap
         }
 
         /// <summary>The system body under the cursor (index into the system view), or −1.</summary>
+        private double StarDistancePx(MapCameraSnapshot s, Vector2 at)
+        {
+            MapSystemView sys = scene.System;
+            if (sys == null || !s.Project(sys.StarPosition, out double x, out double y, out _)) return double.MaxValue;
+            return Math.Sqrt((x - at.x) * (x - at.x) + (y - at.y) * (y - at.y));
+        }
+
+        private double BodyDistancePx(MapCameraSnapshot s, Vector2 at, int i)
+        {
+            MapSystemView sys = scene.System;
+            if (sys == null || !s.Project(sys.BodyPosition(i), out double x, out double y, out _)) return double.MaxValue;
+            return Math.Sqrt((x - at.x) * (x - at.x) + (y - at.y) * (y - at.y));
+        }
+
         /// <summary>The shown system's star under the cursor (its point or globe), for systems other than home.</summary>
         private bool SystemStarUnder(MapCameraSnapshot s, Vector2 at, out Vbid star)
         {
@@ -858,6 +875,8 @@ namespace ProceduralGalaxies.GalaxyMap
 
         private void LockStar(Vbid star)
         {
+            // Moving on to another star drops a question about loading the last one (still pending, not confirmed).
+            if (loadStar != null && !loadConfirmed && !loadStar.Equals(star)) CancelLoad();
             Unlock();
             lockKind = LockKind.Star;
             lockStar = star;
@@ -1040,7 +1059,9 @@ namespace ProceduralGalaxies.GalaxyMap
         /// </summary>
         private void RequestLoad(Vbid star)
         {
-            if (star == null || star.Equals(GalaxyScenario.Instance?.CurrentSystem) || star.Equals(loadStar)) return;
+            if (star == null || star.Equals(loadStar)) return;
+            // Asking for the loaded system again (or for home) also drops a pending question about another one.
+            if (star.Equals(GalaxyScenario.Instance?.CurrentSystem) || HomeSystem.IsHome(star)) { if (!loadConfirmed) CancelLoad(); return; }
             if (Swap.SystemLoader.WhyNot(star) != null) return; // the note says why
             loadStar = star;
             loadTask = Swap.SystemLoader.Prepare(star);
@@ -1361,8 +1382,43 @@ namespace ProceduralGalaxies.GalaxyMap
                 distance = Mathf.Clamp((float)(meters / ScaledSpace.ScaleFactor), pc.minDistance, pc.maxDistance);
             }
             pc.SetDistance(distance);
+            SyncStockOrbitLines(target != null ? target : StockFocusBody(pc), distance);
             Log.Info("Galaxy map: back to KSP's map view" + (target != null ? ", focused on " + target.bodyName : ""));
             return true;
+        }
+
+        private static readonly System.Reflection.FieldInfo LineOpacityField =
+            typeof(OrbitRendererBase).GetField("lineOpacity", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+        private static CelestialBody StockFocusBody(PlanetariumCamera pc)
+        {
+            MapObject t = pc != null ? pc.target : null;
+            return t == null ? null : t.celestialBody != null ? t.celestialBody : t.orbit?.referenceBody;
+        }
+
+        /// <summary>
+        /// Stock fades each orbit line in or out at a quarter per second as it enters or leaves its visible range, so after
+        /// a hand-off KSP's map took about four seconds to show the lines the galaxy map had just drawn (owner: "orbit
+        /// lines ... fading away on entry"). Set each line straight to where stock's fade is heading, for the new focus and
+        /// distance: the two maps then show the same lines at once.
+        /// </summary>
+        private static void SyncStockOrbitLines(CelestialBody focus, float distance)
+        {
+            if (focus == null || LineOpacityField == null || FlightGlobals.Bodies == null) return;
+            foreach (CelestialBody b in FlightGlobals.Bodies)
+            {
+                OrbitRendererBase r = b != null && b.orbitDriver != null ? b.orbitDriver.Renderer : null;
+                Orbit o = b != null ? b.orbit : null;
+                if (r == null || o == null || !b.gameObject.activeInHierarchy) continue;
+                bool shown;
+                if (b == focus) shown = true; // stock keeps the focused body's own line at full opacity
+                else
+                {
+                    double ratio = distance / (Math.Abs(o.semiMajorAxis) * ScaledSpace.InverseScaleFactor);
+                    shown = r.IsRenderableOrbit(o, focus) && ratio > r.lowerCamVsSmaRatio && ratio < r.upperCamVsSmaRatio;
+                }
+                LineOpacityField.SetValue(r, shown ? 1f : 0f);
+            }
         }
 
         // ------------------------------------------------------------------ globes in KSP's style (step 6c)
@@ -1398,6 +1454,9 @@ namespace ProceduralGalaxies.GalaxyMap
                 if (tex != null && tex.name.EndsWith("_bands", StringComparison.Ordinal)) tex = null;
                 Color rim = b.atmosphere ? Rim(Color.Lerp(sys.BodyColor(i), Color.white, 0.35f)) : Color.clear;
                 sys.SetLook(i, tex, rim);
+                // The orbit line's visible range, as KSP's own renderer has it (step 7c fix: the same lines on both maps).
+                OrbitRendererBase or = b.orbitDriver != null ? b.orbitDriver.Renderer : null;
+                if (or != null) sys.SetOrbitRange(i, or.lowerCamVsSmaRatio, or.upperCamVsSmaRatio);
                 Vbid id = sys.Geometry.Bodies[i].Id;
                 if (tex == null && id != null && bodyTextures.TryGetValue(id, out Texture2D made)) sys.SetLook(i, made, rim);
             }

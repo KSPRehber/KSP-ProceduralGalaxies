@@ -366,6 +366,24 @@ namespace ProceduralGalaxies.Pool
                 if (slot.Body == null) continue;
                 SlotState s = State(slot);
                 if (s.Hidden) EnforceHidden(slot, s);
+                else EnforceMapLooks(slot);
+            }
+        }
+
+        /// <summary>
+        /// A shown slot's orbit in KSP's map: its icon only, and no line for the ProxyStar (see RefreshMap). Re-applied on
+        /// every scene: a system applied while a save loads can precede the scene's orbit renderers, which then come up
+        /// with stock's defaults (seen in game: the ProxyStar's line around Kerbol was back after loading a save).
+        /// </summary>
+        private static void EnforceMapLooks(PoolSlot slot)
+        {
+            OrbitRendererBase r = RendererOf(slot.Body);
+            if (r == null) return;
+            r.drawIcons = OrbitRendererBase.DrawIcons.OBJ;
+            if (slot.Definition.Role == SlotRole.ProxyStar && r.drawMode != OrbitRendererBase.DrawMode.OFF)
+            {
+                r.drawMode = OrbitRendererBase.DrawMode.OFF;
+                Log.Info("Pool: " + Name(slot) + " orbit line around Kerbol hidden again for this scene.");
             }
         }
 
@@ -1125,7 +1143,8 @@ namespace ProceduralGalaxies.Pool
 
         /// <summary>
         /// Recomputes PlanetariumCamera.maxDistance the way Kopernicus does at spawn: 3 x the largest apoapsis of the
-        /// root's visible direct children, in scaled units, cast to float (07 §1.2, §6.3). Nobody else maintains it.
+        /// root's visible direct children, in scaled units, cast to float (07 §1.2, §6.3). Nobody else maintains it. A pool
+        /// star counts through its own children's orbits, not its placement orbit around Kerbol.
         /// Never below the stock value seen on the first call: with every slot hidden the map must zoom out as far as
         /// stock (the first M1 run showed 3 x Eeloo's apoapsis is 5.7e7, under stock's 1e8).
         /// </summary>
@@ -1138,8 +1157,22 @@ namespace ProceduralGalaxies.Pool
             double max = root.Radius * 100.0;
             if (root.orbitingBodies != null)
                 foreach (CelestialBody c in root.orbitingBodies)
-                    if (c != null && c.orbit != null && c.gameObject.activeSelf)
-                        max = Math.Max(max, c.orbit.semiMajorAxis * (1.0 + c.orbit.eccentricity));
+                {
+                    if (c == null || c.orbit == null || !c.gameObject.activeSelf) continue;
+                    // A pool star's orbit around Kerbol only places its system: the zoom covers that system's own orbits
+                    // instead. Counting the placement orbit (about 1e13 m) made the map's furthest zoom 50 times stock's,
+                    // so a hand-off from the galaxy map landed where every planet's line had faded (owner, 2026-12-03).
+                    PoolSlot ps = PoolRegistry.Find(c);
+                    if (ps != null && ps.Definition.IsStar)
+                    {
+                        if (c.orbitingBodies != null)
+                            foreach (CelestialBody p in c.orbitingBodies)
+                                if (p != null && p.orbit != null && p.gameObject.activeSelf)
+                                    max = Math.Max(max, p.orbit.semiMajorAxis * (1.0 + p.orbit.eccentricity));
+                        continue;
+                    }
+                    max = Math.Max(max, c.orbit.semiMajorAxis * (1.0 + c.orbit.eccentricity));
+                }
             float factor = ScaledSpace.Instance != null ? ScaledSpace.Instance.scaleFactor : ScaledSpaceFactor;
             float before = cam.maxDistance;
             cam.maxDistance = Math.Max(stockMaxDistance, (float)(max * 3.0 / factor));
