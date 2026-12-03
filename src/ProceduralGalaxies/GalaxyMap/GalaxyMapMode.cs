@@ -415,7 +415,8 @@ namespace ProceduralGalaxies.GalaxyMap
             if (rightDown)
             {
                 if (!Input.GetMouseButton(1)) rightDown = false;
-                else if (mouse != lastMouse) { view.Orbit(mouse.x - lastMouse.x, mouse.y - lastMouse.y); lastMouse = mouse; }
+                // Vertical as in KSP's map (owner: the Y axis was inverted): the view follows the mouse.
+                else if (mouse != lastMouse) { view.Orbit(mouse.x - lastMouse.x, lastMouse.y - mouse.y); lastMouse = mouse; }
             }
 
             // Middle-drag pans at once.
