@@ -372,6 +372,24 @@ namespace ProceduralGalaxies.Dev
                 d["maxHeight"] = t.Field.Spec.MaxHeightM;
                 d["ocean"] = t.Field.Spec.HasOcean;
                 d["biomes"] = string.Join(",", new List<string>(t.Field.Biomes).ToArray());
+                d["style"] = t.Field.Spec.Style.ToString();
+                d["version"] = t.Field.Spec.Version;
+                d["features"] = t.Field.Spec.Features.ToString();
+                // Feature probe points (two per volcano, two per basin, one per trough) as stock latitude/longitude, so tests
+                // can land on them.
+                var probes = new List<object>();
+                foreach (var (x, y, z) in t.Field.FeatureProbes())
+                {
+                    Core.Surface.SurfaceSample s = t.Field.Sample(x, y, z);
+                    probes.Add(new Dictionary<string, object>
+                    {
+                        { "lat", Math.Asin(Math.Max(-1, Math.Min(1, y))) * 180 / Math.PI },
+                        { "lon", Math.Atan2(z, x) * 180 / Math.PI },
+                        { "height", s.Height },
+                        { "biome", t.Field.Biomes[s.Biome] },
+                    });
+                }
+                d["featureProbes"] = probes;
             }
             return d;
         }

@@ -190,6 +190,34 @@ internal static class Program
             Png.Write(Path.Combine(o.OutDir, $"sheet-style-{styleName}.png"), ContactSheet(globes));
             Console.WriteLine(style + ": " + pick.Count + " of " + ids.Count);
         }
+
+        // Looks phase B3: bodies with each feature type.
+        var types = new (string Name, Func<SurfaceFeatures, int> Count)[]
+            { ("volcanoes", f => f.VolcanoCount), ("basins", f => f.BasinCount), ("canyons", f => f.CanyonCount) };
+        index.AppendLine("== Features over " + all.Count + " candidates: " + string.Join(", ", types.Select(t =>
+            t.Name + " on " + specs.Count(x => x != null && t.Count(x.Features) > 0))) + " ==");
+        foreach (var t in types)
+        {
+            List<int> ids = Enumerable.Range(0, all.Count).Where(i => specs[i] != null && t.Count(specs[i]!.Features) > 0).ToList();
+            var globes = new List<Image>();
+            for (int k = 0; k < Math.Min(o.PerStyle, ids.Count); k++)
+            {
+                SurfaceSpec spec = specs[ids[k * ids.Count / Math.Min(o.PerStyle, ids.Count)]]!;
+                var field = new TerrainField(spec);
+                double sk = SlopeScale(o.Exaggeration, spec.RadiusM);
+                RenderMaps(field, o.MapWidth, sk, out Image map, out Image biomes);
+                string name = $"feature-{t.Name}-{k + 1:00}";
+                Png.Write(Path.Combine(o.OutDir, name + "-map.png"), map);
+                Png.Write(Path.Combine(o.OutDir, name + "-biomes.png"), biomes);
+                globes.Add(RenderGlobe(field, o.GlobeSize, sk));
+                int skip = t.Name == "volcanoes" ? 0 : t.Name == "basins" ? 2 * spec.Features.VolcanoCount
+                    : 2 * (spec.Features.VolcanoCount + spec.Features.BasinCount);
+                var (fx, fy, fz) = field.FeatureProbes().Skip(skip).First();
+                globes.Add(RenderGlobe(field, o.GlobeSize, sk, new Vec(fx, fy, fz), t.Name == "basins" ? 1.6 : 3));
+                index.AppendLine(name + ": " + spec.Kind + " " + spec.Style + ", " + spec.Features + ", biomes " + string.Join(", ", field.Biomes));
+            }
+            if (globes.Count > 0) Png.Write(Path.Combine(o.OutDir, $"sheet-feature-{t.Name}.png"), ContactSheet(globes));
+        }
     }
 
     // ---- finding bodies ----
@@ -348,12 +376,12 @@ internal static class Program
     /// Orthographic globe centred on latitude 20° N, longitude 0, north up and east to the right (as KSP shows it),
     /// lit by a distant light from the upper left; shading is done in linear light.
     /// </summary>
-    private static Image RenderGlobe(TerrainField field, int size, double exaggeration)
+    private static Image RenderGlobe(TerrainField field, int size, double exaggeration, Vec? at = null, double zoom = 1)
     {
         var img = new Image(size, size);
         SurfaceSpec spec = field.Spec;
-        double half = size / 2.0, rad = half * 0.94;
-        Vec centre = Dir(20 * Math.PI / 180, 0);
+        double half = size / 2.0, rad = half * 0.94 * zoom;
+        Vec centre = at ?? Dir(20 * Math.PI / 180, 0);
         Frame(centre, out Vec e0, out Vec n0);
         Vec light = new Vec(-0.62, 0.34, 0.71).Normalized(); // view space: right, up, toward the viewer
         double eps = 1 / rad; // one pixel at the disc centre, in radians
@@ -362,7 +390,7 @@ internal static class Program
         {
             for (int px = 0; px < size; px++)
             {
-                double u = (px + 0.5 - half) / rad, v = (half - py - 0.5) / rad;
+                double u = (px + 0.5 - half) / rad, v = (half - py - 0.5) / rad; // zoomed: rad spans more than the image
                 double dist = Math.Sqrt(u * u + v * v);
                 double cover = Math.Clamp((1 - dist) * rad + 0.5, 0, 1); // anti-aliased limb
                 if (cover <= 0)

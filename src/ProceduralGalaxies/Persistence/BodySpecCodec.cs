@@ -136,6 +136,17 @@ namespace ProceduralGalaxies.Persistence
             D(n, "bandHigh", f.BandHighM);
             n.AddValue("biomeMask", Invariant(f.BiomeMask));
             n.AddValue("style", f.Style.ToString());
+            SurfaceFeatures x = f.Features;
+            if (x.Any)
+            {
+                ConfigNode fx = n.AddNode("FEATURES");
+                fx.AddValue("volcanoes", Invariant(x.VolcanoCount));
+                D(fx, "volcanoHeight", x.VolcanoHeightM);
+                fx.AddValue("basins", Invariant(x.BasinCount));
+                D(fx, "basinDepth", x.BasinDepthM);
+                fx.AddValue("canyons", Invariant(x.CanyonCount));
+                D(fx, "canyonDepth", x.CanyonDepthM);
+            }
         }
 
         private static void SaveSky(ConfigNode n, AtmosphereLook sky)
@@ -241,6 +252,16 @@ namespace ProceduralGalaxies.Persistence
                     string surfaceStyleText = fn.GetValue("style");
                     SurfaceStyle surfaceStyle = SurfaceStyle.Classic;
                     if (surfaceStyleText != null && !TryEnum(surfaceStyleText, out surfaceStyle)) return Fail("bad surface style '" + surfaceStyleText + "'", out error);
+                    // Saved before the looks phase (B3): no FEATURES, which is none.
+                    SurfaceFeatures features = SurfaceFeatures.None;
+                    ConfigNode fxn = fn.GetNode("FEATURES");
+                    if (fxn != null)
+                    {
+                        var fx = new Reader(fxn);
+                        features = new SurfaceFeatures(fx.Int("volcanoes"), fx.D("volcanoHeight"), fx.Int("basins"), fx.D("basinDepth"),
+                            fx.Int("canyons"), fx.D("canyonDepth"));
+                        r.Merge(fx);
+                    }
                     var f = new Reader(fn);
                     surface = new SurfaceSpec(
                         version: f.Int("version"),
@@ -274,7 +295,8 @@ namespace ProceduralGalaxies.Persistence
                         bandLowM: f.D("bandLow"),
                         bandHighM: f.D("bandHigh"),
                         biomeMask: f.Int("biomeMask"),
-                        style: surfaceStyle);
+                        style: surfaceStyle,
+                        features: features);
                     r.Merge(f);
                 }
 
@@ -440,6 +462,7 @@ namespace ProceduralGalaxies.Persistence
                 d.D("surface.bandHigh", x.BandHighM, y.BandHighM);
                 d.Same("surface.biomeMask", x.BiomeMask == y.BiomeMask);
                 d.Same("surface.style", x.Style == y.Style);
+                d.Same("surface.features", x.Features.Equals(y.Features));
             }
 
             if (d.Both("sky", a.Appearance?.Atmosphere, b.Appearance?.Atmosphere))

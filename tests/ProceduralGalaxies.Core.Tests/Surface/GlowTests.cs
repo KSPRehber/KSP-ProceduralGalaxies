@@ -37,7 +37,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface
                     Assert.InRange(s.Glow, 0f, 1f);
                     if (body.Kind != BodyKind.Lava) { Assert.Equal(0f, s.Glow); continue; }
                     if (s.Glow > 0.05f) glowing++;
-                    if (s.Glow > 0) Assert.True(s.A < 0.75f, "glow on high ground (band " + s.A + ")");
+                    if (s.Glow > 0 && !field.Spec.Features.Any) Assert.True(s.A < 0.75f, "glow on high ground (band " + s.A + ")"); // summit calderas glow too
                     max = Math.Max(max, s.Glow);
                 }
                 if (body.Kind != BodyKind.Lava)

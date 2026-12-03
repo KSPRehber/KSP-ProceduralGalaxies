@@ -86,6 +86,10 @@ namespace ProceduralGalaxies.Core.Surface
             // Version 2: surface styles.
             double styleRoll = d.Uniform();
             double archipelagoRoll = d.Uniform();
+            // Version 2: large features (looks phase B3).
+            double volcanoRoll = d.Uniform();
+            double basinRoll = d.Uniform();
+            double canyonRoll = d.Uniform();
 
             bool ocean = kind == BodyKind.Ocean && allowOcean;
             SurfaceStyle style = version >= 2 ? PickStyle(kind, body.EquilibriumTempK, ksp.Atmosphere != null, ocean, styleRoll) : SurfaceStyle.Classic;
@@ -103,6 +107,9 @@ namespace ProceduralGalaxies.Core.Surface
             bool mountains = mountainRoll < k.MountainChance;
             double mountainAmp = mountains ? relief * k.MountainShare : 0;
             double continentAmp = relief * k.ContinentShare * (mountains ? 1 - k.MountainShare * 0.5 : 1);
+            SurfaceFeatures features = version >= 2
+                ? PickFeatures(kind, style, pressureKPa, relief, volcanoRoll, basinRoll, canyonRoll)
+                : SurfaceFeatures.None;
 
             // Craters: thick air erodes them.
             double erosion = pressureKPa > 10 ? 0.3 : pressureKPa > 1 ? 0.6 : 1;
@@ -131,27 +138,30 @@ namespace ProceduralGalaxies.Core.Surface
             double ceiling = Math.Min(atm != null ? MaxReliefOfAtmosphere * atm.DepthM : double.MaxValue, maxSpanM);
             var draft = Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                 mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, 0, ocean, capStart, pal, accent,
-                0, 0, 0, 1, TerrainField.AllBiomes, version, style);
+                0, 0, 0, 1, TerrainField.AllBiomes, version, style, features);
             var field = new TerrainField(draft);
             double[] heights = SampleHeights(field);
             Array.Sort(heights);
-            double span = (heights[heights.Length - 1] - heights[0]) * (1 + 2 * BoundMargin);
+            ProbeRange(field, heights, out double lo, out double hi);
+            double span = (hi - lo) * (1 + 2 * BoundMargin);
             if (span > ceiling)
             {
                 double s = ceiling / span;
                 continentAmp *= s;
                 mountainAmp *= s;
                 craterDepth *= s;
+                features = features.Scaled(s);
                 draft = Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                     mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, 0, ocean, capStart, pal, accent,
-                    0, 0, 0, 1, TerrainField.AllBiomes, version, style);
+                    0, 0, 0, 1, TerrainField.AllBiomes, version, style, features);
                 field = new TerrainField(draft);
                 heights = SampleHeights(field);
                 Array.Sort(heights);
+                ProbeRange(field, heights, out lo, out hi);
             }
 
-            // Sea level, bounds and height bands from the sampled heights.
-            double lo = heights[0], hi = heights[heights.Length - 1], margin = (hi - lo) * BoundMargin;
+            // Sea level, bounds and height bands from the sampled heights (the bounds also from the feature probes).
+            double margin = (hi - lo) * BoundMargin;
             double offset = -Quantile(heights, ocean ? oceanFraction : 0.02);
             double min = Math.Max(field.RawMinM, lo - margin) + offset;
             double max = Math.Min(field.RawMaxM, hi + margin) + offset;
@@ -162,12 +172,25 @@ namespace ProceduralGalaxies.Core.Surface
             // List only the biomes that occur: classify the sample directions on the finished surface.
             SurfaceSpec unmasked = Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                 mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, offset, ocean, capStart, pal, accent,
-                min, max, bandLow, bandHigh, TerrainField.AllBiomes, version, style);
+                min, max, bandLow, bandHigh, TerrainField.AllBiomes, version, style, features);
             int mask = TerrainField.SampledBiomes(new TerrainField(unmasked), SampleCount, MinBiomeShare);
 
             return Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                 mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, offset, ocean, capStart, pal, accent,
-                min, max, bandLow, bandHigh, mask, version, style);
+                min, max, bandLow, bandHigh, mask, version, style, features);
+        }
+
+        /// <summary>The lowest and highest of the sorted sample heights and the heights at the field's feature probes.</summary>
+        private static void ProbeRange(TerrainField field, double[] sorted, out double lo, out double hi)
+        {
+            lo = sorted[0];
+            hi = sorted[sorted.Length - 1];
+            foreach (var (x, y, z) in field.FeatureProbes())
+            {
+                double h = field.Height(x, y, z);
+                if (h < lo) lo = h;
+                if (h > hi) hi = h;
+            }
         }
 
         /// <summary>Heights at <see cref="SampleCount"/> Fibonacci-sphere directions.</summary>
@@ -210,9 +233,9 @@ namespace ProceduralGalaxies.Core.Surface
 
         private static SurfaceSpec Build(ulong seed, BodyKind kind, double radius, double cf, int co, double cg, double ca, double mf, int mo,
             double ma, double mt, int cs, double cp, double cd, double offset, bool ocean, double capStart, Palette p, double accent,
-            double min, double max, double bandLow, double bandHigh, int biomeMask, int version, SurfaceStyle style) =>
+            double min, double max, double bandLow, double bandHigh, int biomeMask, int version, SurfaceStyle style, SurfaceFeatures features) =>
             new SurfaceSpec(version, kind, seed, radius, cf, co, cg, ca, mf, mo, ma, mt, CraterFrequency, cs, cp, cd, offset, ocean, capStart,
-                p.Low, p.Mid, p.High, p.Accent, p.Polar, p.Seabed, accent, min, max, bandLow, bandHigh, biomeMask, style);
+                p.Low, p.Mid, p.High, p.Accent, p.Polar, p.Seabed, accent, min, max, bandLow, bandHigh, biomeMask, style, features);
 
         /// <summary>|sin latitude| where ice caps start, from the equilibrium temperature; above 1 = none. Taste.</summary>
         private static double PolarCapStart(BodyKind kind, double tempK, bool hasAtmosphere)
@@ -261,6 +284,57 @@ namespace ProceduralGalaxies.Core.Surface
                 default: // Lava: its own look already
                     return SurfaceStyle.Classic;
             }
+        }
+
+        /// <summary>
+        /// Large features of a version 2 surface (looks phase B3), from the kind, style and air, each type by its own draw
+        /// (presence, then count from the same draw). Heights are shares of the body's relief. Taste.
+        /// <list type="bullet">
+        /// <item>Shield volcanoes on volcanic and Mars-like worlds, and as islands on archipelagos.</item>
+        /// <item>Impact basins only where the air is thin (under 1 kPa) and the surface old: not on sulfur, lava, desert or ocean worlds.</item>
+        /// <item>Canyon systems (rifts on icy bodies) on rocky and icy worlds.</item>
+        /// </list>
+        /// </summary>
+        internal static SurfaceFeatures PickFeatures(BodyKind kind, SurfaceStyle style, double pressureKPa, double relief,
+            double volcanoRoll, double basinRoll, double canyonRoll)
+        {
+            bool icy = kind == BodyKind.Ice || kind == BodyKind.IcyMoon;
+            double volcanoChance, basinChance, canyonChance;
+            int volcanoMax, basinMax;
+            switch (style)
+            {
+                case SurfaceStyle.Sulfur: volcanoChance = 0.7; volcanoMax = 5; basinChance = 0; basinMax = 0; canyonChance = 0; break;
+                case SurfaceStyle.IronRed: volcanoChance = 0.5; volcanoMax = 3; basinChance = 0.35; basinMax = 2; canyonChance = 0.5; break;
+                case SurfaceStyle.Desert: volcanoChance = 0.25; volcanoMax = 2; basinChance = 0; basinMax = 0; canyonChance = 0.35; break;
+                case SurfaceStyle.Carbon: volcanoChance = 0.15; volcanoMax = 1; basinChance = 0.4; basinMax = 2; canyonChance = 0.2; break;
+                case SurfaceStyle.DarkRubble: volcanoChance = 0; volcanoMax = 0; basinChance = 0.6; basinMax = 3; canyonChance = 0.1; break;
+                case SurfaceStyle.Nitrogen: volcanoChance = 0; volcanoMax = 0; basinChance = 0.3; basinMax = 1; canyonChance = 0.2; break;
+                case SurfaceStyle.TigerStripes: volcanoChance = 0; volcanoMax = 0; basinChance = 0.2; basinMax = 1; canyonChance = 0; break;
+                case SurfaceStyle.Archipelago: volcanoChance = 0.5; volcanoMax = 4; basinChance = 0; basinMax = 0; canyonChance = 0; break;
+                default:
+                    switch (kind)
+                    {
+                        case BodyKind.Lava: volcanoChance = 0.6; volcanoMax = 3; basinChance = 0; basinMax = 0; canyonChance = 0.15; break;
+                        case BodyKind.Rocky: volcanoChance = pressureKPa > 1 ? 0.3 : 0.1; volcanoMax = 2; basinChance = 0.35; basinMax = 2; canyonChance = 0.25; break;
+                        case BodyKind.Moon: volcanoChance = 0; volcanoMax = 0; basinChance = 0.5; basinMax = 2; canyonChance = 0.1; break;
+                        case BodyKind.Ice:
+                        case BodyKind.IcyMoon: volcanoChance = 0; volcanoMax = 0; basinChance = 0.25; basinMax = 1; canyonChance = 0.3; break;
+                        default: volcanoChance = 0; volcanoMax = 0; basinChance = 0; basinMax = 0; canyonChance = 0; break; // ocean
+                    }
+                    break;
+            }
+            if (pressureKPa >= 1) basinChance = 0; // weather has filled them
+            int volcanoes = Count(volcanoRoll, volcanoChance, volcanoMax);
+            int basins = Count(basinRoll, basinChance, basinMax);
+            int canyons = Count(canyonRoll, canyonChance, icy ? 2 : 1);
+            // Shields stand about twice the ordinary relief (Olympus Mons: 22 km on Mars). Sulfur worlds' many volcanoes
+            // are lower; archipelago volcanoes rise from the sea floor.
+            double volcanoHeight = relief * (style == SurfaceStyle.Sulfur ? 0.9 : style == SurfaceStyle.Archipelago ? 1.5 : 2.0);
+            return new SurfaceFeatures(volcanoes, volcanoes > 0 ? volcanoHeight : 0, basins, basins > 0 ? relief * 0.6 : 0,
+                canyons, canyons > 0 ? relief * 0.8 : 0);
+
+            static int Count(double roll, double chance, int max) =>
+                chance <= 0 || max <= 0 || roll >= chance ? 0 : Math.Min(max, 1 + (int)(roll / chance * max));
         }
 
         /// <summary>A style's changes to its kind's relief, craters and accent (taste). Classic returns the rules unchanged.</summary>

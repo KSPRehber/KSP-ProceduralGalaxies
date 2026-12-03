@@ -140,6 +140,28 @@ and biome names:
 - Each can bring a biome: "Canyons", "Volcanoes" or "Basins". New biome categories change `BiomeMask` and science;
   `KspValidator` and the landed tests must still pass.
 
+**B3 in Core and the plugin (2026-12-03), in the same terrain version as B2 (2), which no save holds yet;
+in-game check waits for a KSP restart.**
+- `SurfaceFeatures` on the spec stores only counts and base sizes; `TerrainField` places each feature from the surface
+  seed (stream 20). The save's `SURFACE` node gets a `FEATURES` node; surfaces without one have none.
+- **Shapes:**
+  - shield volcano: a dome (1 − s²)^1.5, 0.05–0.12 rad across (0.6× on sulfur worlds), about twice the body's relief
+    tall, with a flat-floored summit caldera; darker basalt flanks; the calderas of lava and sulfur worlds glow;
+  - impact basin: 0.25–0.5 rad, a smooth floor (old relief half buried, darker like maria), an outer ring and a lower
+    inner ring;
+  - canyon system: a great-circle trough 0.6–1.4 rad long and 0.03–0.07 rad wide with a flat floor, gently wiggling,
+    plus 2–4 narrower branches; where troughs meet the deeper wins.
+- **Where:** volcanoes on lava, sulfur, iron-red, some desert and rocky worlds, and as islands on archipelagos; basins
+  only under 1 kPa of air on old surfaces (none on sulfur, lava, desert or ocean worlds); canyons on rocky worlds and
+  as "Rifts" on icy ones. Around sector 420.0.0: volcanoes on 128, basins on 103, canyons on 113 of 720 bodies.
+- **Biomes:** "Canyons"/"Rifts", "Volcanoes", "Basins", listed from 0.15 % of the sample (the others need 0.5 %), and
+  always when a feature's own probe point lands in it. Scatter: most rocks under canyon walls.
+- The height bounds include the features' extremes (probe points at summits, caldera rims, basin centres and rims,
+  trough centres), so no summit or canyon floor is clamped flat.
+- Golden: 212 surface digests and 164 mapper digests moved, generation unchanged; .NET and Mono OK; `--validate` 0
+  problems. Dev route: `/status` terrain info lists `style`, `features` and `featureProbes` (lat/lon/biome).
+- Previews: `TerrainPreview <out> --per-kind 12 --per-style 4` also writes feature sheets with close-ups.
+
 ### B4. Clouds without any visual mod (optional)
 A single generated cloud layer on the scaled body (our own shader, like the glow overlay), for planets with air when
 EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it when EVE is present.

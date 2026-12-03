@@ -68,7 +68,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface
 
                 SurfaceSpec v2 = SurfaceGenerator.Generate(body, ksp)!;
                 Assert.Equal(SurfaceGenerator.Version, v2.Version);
-                if (v2.Style != SurfaceStyle.Classic) continue;
+                if (v2.Style != SurfaceStyle.Classic || v2.Features.Any) continue;
                 classic++;
                 Assert.Equal(v1.ContinentAmplitudeM, v2.ContinentAmplitudeM);
                 Assert.Equal(v1.MountainAmplitudeM, v2.MountainAmplitudeM);
@@ -118,12 +118,13 @@ namespace ProceduralGalaxies.Core.Tests.Surface
             var (body, ksp) = StyledBodies.ByStyle[SurfaceStyle.IronRed];
             SurfaceSpec g = SurfaceGenerator.Generate(body, ksp)!;
             Assert.True(g.IsValid(out string why), why);
-            Assert.True(With(g, 1, SurfaceStyle.Classic).IsValid(out why), why);
-            Assert.False(With(g, 1, SurfaceStyle.IronRed).IsValid(out why));
+            Assert.True(With(g, 1, SurfaceStyle.Classic, SurfaceFeatures.None).IsValid(out why), why);
+            if (g.Features.Any) Assert.False(With(g, 1, SurfaceStyle.Classic).IsValid(out why));
+            Assert.False(With(g, 1, SurfaceStyle.IronRed, SurfaceFeatures.None).IsValid(out why));
             Assert.Equal("style", why);
             Assert.False(With(g, SurfaceGenerator.Version + 1, g.Style).IsValid(out why));
             Assert.Contains("terrain version", why);
-            Assert.False(With(g, 0, SurfaceStyle.Classic).IsValid(out why));
+            Assert.False(With(g, 0, SurfaceStyle.Classic, SurfaceFeatures.None).IsValid(out why));
             Assert.False(With(g, 2, (SurfaceStyle)99).IsValid(out why));
         }
 
@@ -229,11 +230,11 @@ namespace ProceduralGalaxies.Core.Tests.Surface
             return m;
         }
 
-        private static SurfaceSpec With(SurfaceSpec s, int version, SurfaceStyle style) =>
+        private static SurfaceSpec With(SurfaceSpec s, int version, SurfaceStyle style, SurfaceFeatures? features = null) =>
             new SurfaceSpec(version, s.Kind, s.Seed, s.RadiusM, s.ContinentFrequency, s.ContinentOctaves, s.ContinentGain, s.ContinentAmplitudeM,
                 s.MountainFrequency, s.MountainOctaves, s.MountainAmplitudeM, s.MountainThreshold, s.CraterFrequency, s.CraterScales,
                 s.CraterPresence, s.CraterDepthScale, s.SeaLevelOffsetM, s.HasOcean, s.PolarCapStart, s.LowColor, s.MidColor, s.HighColor,
                 s.AccentColor, s.PolarColor, s.SeabedColor, s.AccentAmount, s.MinHeightM, s.MaxHeightM, s.BandLowM, s.BandHighM,
-                s.BiomeMask, style);
+                s.BiomeMask, style, features ?? s.Features);
     }
 }

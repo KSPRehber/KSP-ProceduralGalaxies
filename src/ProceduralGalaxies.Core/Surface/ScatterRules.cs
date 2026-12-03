@@ -91,6 +91,9 @@ namespace ProceduralGalaxies.Core.Surface
                 case BiomeCategory.Lowlands: b = 0.45; break;
                 case BiomeCategory.Poles: b = 0.4; break;
                 case BiomeCategory.Shores: b = 0.3; break;
+                case BiomeCategory.Canyons: b = 1.0; break;   // rock fall under the walls
+                case BiomeCategory.Volcanoes: b = 0.7; break;
+                case BiomeCategory.Basins: b = 0.45; break;   // smooth floors, like lowlands
                 default: b = 0.5; break;
             }
             double s = slopeDeg <= 15 ? 1 + slopeDeg / 50

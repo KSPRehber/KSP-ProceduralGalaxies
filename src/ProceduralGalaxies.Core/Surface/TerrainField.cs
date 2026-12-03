@@ -34,6 +34,12 @@ namespace ProceduralGalaxies.Core.Surface
         Lowlands,
         Midlands,
         Highlands,
+        /// <summary>Canyon floors (looks phase B3).</summary>
+        Canyons,
+        /// <summary>Volcano flanks and calderas (looks phase B3).</summary>
+        Volcanoes,
+        /// <summary>Impact basin floors (looks phase B3).</summary>
+        Basins,
     }
 
     /// <summary>
@@ -52,7 +58,14 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>Low-frequency noise for colour and biome patterns (lava channels, icy lineae, biome edges).</summary>
         private const double PatternNoiseFrequency = 5;
         /// <summary>Every biome category; the mask of a spec built before its biomes were sampled.</summary>
-        public const int AllBiomes = 0xFF;
+        public const int AllBiomes = (1 << CategoryCount) - 1;
+        private const int CategoryCount = (int)BiomeCategory.Basins + 1;
+        /// <summary>
+        /// Feature biomes are listed from this share of the sample directions (the others from the generator's 0.5 %): a
+        /// canyon system covers well under 1 % of a body.
+        /// </summary>
+        private const double FeatureBiomeShare = 0.0015;
+        private const ulong FeatureStream = 20;
         private const int BandBiomes = (1 << (int)BiomeCategory.Lowlands) | (1 << (int)BiomeCategory.Midlands) | (1 << (int)BiomeCategory.Highlands);
         /// <summary>Range of crater radii in cells: 0.37 × (1 + RimWidth) stays within half a cell.</summary>
         internal const double CraterMinRadiusCells = 0.08, CraterMaxRadiusCells = 0.37;
@@ -66,7 +79,10 @@ namespace ProceduralGalaxies.Core.Surface
         private readonly double _bandScale;
         private readonly double _shoreM;
         private readonly bool _clamp;
-        private readonly int[] _biomeOf = new int[8];
+        private readonly int[] _biomeOf = new int[CategoryCount];
+        private readonly Dome[] _volcanoes;
+        private readonly Bowl[] _basins;
+        private readonly Trough[] _troughs;
 
         public TerrainField(SurfaceSpec spec)
         {
@@ -85,6 +101,7 @@ namespace ProceduralGalaxies.Core.Surface
                     CraterMinRadiusCells, CraterMaxRadiusCells, Math.Min(MaxDepthRatio, CraterDepthRatioAt(i) * spec.CraterDepthScale));
                 f *= 3;
             }
+            PlaceFeatures(spec, out _volcanoes, out _basins, out _troughs);
             double band = spec.BandHighM - spec.BandLowM;
             _bandScale = band > 1 ? 1 / band : 1;
             _shoreM = Math.Max(15, 0.02 * Math.Max(0, spec.BandHighM));
@@ -120,7 +137,11 @@ namespace ProceduralGalaxies.Core.Surface
             {
                 double m = -_s.ContinentAmplitudeM;
                 foreach (CraterField c in _craters) m -= CraterField.FloorDepth * c.MaxDepth * _radius;
-                return m;
+                foreach (Dome v in _volcanoes) m -= v.Dc;
+                foreach (Bowl b in _basins) m -= b.D;
+                double canyon = 0;
+                foreach (Trough t in _troughs) if (t.D > canyon) canyon = t.D;
+                return m - canyon;
             }
         }
 
@@ -131,12 +152,14 @@ namespace ProceduralGalaxies.Core.Surface
             {
                 double m = _s.ContinentAmplitudeM + (_s.HasMountains ? _s.MountainAmplitudeM : 0);
                 foreach (CraterField c in _craters) m += CraterField.RimHeight * c.MaxDepth * _radius;
+                foreach (Dome v in _volcanoes) m += v.H;
+                foreach (Bowl b in _basins) m += BasinRing * b.D;
                 return m;
             }
         }
 
         /// <summary>Height in metres above the body radius at unit direction (x, y, z).</summary>
-        public double Height(double x, double y, double z) => Bound(Raw(x, y, z, out _, out _, out _, out _) + _s.SeaLevelOffsetM);
+        public double Height(double x, double y, double z) => Bound(Raw(x, y, z, out _) + _s.SeaLevelOffsetM);
 
         /// <summary>Height, colour, height band and biome at unit direction (x, y, z).</summary>
         public SurfaceSample Sample(double x, double y, double z)
@@ -154,7 +177,7 @@ namespace ProceduralGalaxies.Core.Surface
         /// </summary>
         internal static int SampledBiomes(TerrainField field, int n, double minShare)
         {
-            var count = new int[8];
+            var count = new int[CategoryCount];
             for (int i = 0; i < n; i++)
             {
                 SurfaceGenerator.FibonacciDirection(i, n, out double x, out double y, out double z);
@@ -163,13 +186,20 @@ namespace ProceduralGalaxies.Core.Surface
             }
             int mask = BandBiomes;
             for (int c = 0; c < count.Length; c++)
-                if (count[c] >= minShare * n && count[c] > 0) mask |= 1 << c;
+                if (count[c] >= (c >= (int)BiomeCategory.Canyons ? FeatureBiomeShare : minShare) * n && count[c] > 0) mask |= 1 << c;
+            // A feature too small for the sample still gets its biome where it is plainly there.
+            foreach (var (x, y, z) in field.FeatureProbes())
+            {
+                field.Evaluate(x, y, z, out BiomeCategory cat);
+                if (cat >= BiomeCategory.Canyons) mask |= 1 << (int)cat;
+            }
             return mask;
         }
 
         private SurfaceSample Evaluate(double x, double y, double z, out BiomeCategory cat)
         {
-            double h = Bound(Raw(x, y, z, out double c, out double ridge, out double bowl, out double bigBowl) + _s.SeaLevelOffsetM);
+            double h = Bound(Raw(x, y, z, out Marks mk) + _s.SeaLevelOffsetM);
+            double c = mk.C, ridge = mk.Ridge, bowl = mk.Bowl, bigBowl = mk.BigBowl;
             double band = (h - _s.BandLowM) * _bandScale;
             if (band < 0) band = 0;
             else if (band > 1) band = 1;
@@ -182,6 +212,9 @@ namespace ProceduralGalaxies.Core.Surface
                 : SurfaceColor.Lerp(_s.MidColor, _s.HighColor, (band - 0.5) * 2);
             col = _s.Style == SurfaceStyle.Classic ? Accent(col, band, v, n, c, h) : StyleAccent(col, band, v, n, c, h, y);
             if (bowl > 0) col = col.Scaled(1 - 0.12 * bowl);
+            if (mk.Basin > 0) col = SurfaceColor.Lerp(col, _s.LowColor.Scaled(0.8), 0.45 * mk.Basin);   // mare-dark floors
+            if (mk.Volcano > 0) col = SurfaceColor.Lerp(col, _s.LowColor.Scaled(0.7), 0.4 * mk.Volcano).Scaled(1 - 0.25 * mk.Caldera); // fresh basalt
+            if (mk.Canyon > 0) col = col.Scaled(1 - 0.22 * mk.Canyon);                                 // shaded floors
             col = col.Scaled(1 + 0.07 * v);
 
             bool polar = false;
@@ -206,6 +239,9 @@ namespace ProceduralGalaxies.Core.Surface
             if (_s.HasOcean && h < 0) cat = BiomeCategory.Water;
             else if (_s.HasOcean && h < _shoreM) cat = BiomeCategory.Shores;
             else if (polar) cat = BiomeCategory.Poles;
+            else if (mk.Canyon > 0.5) cat = BiomeCategory.Canyons;
+            else if (mk.Volcano > 0.3) cat = BiomeCategory.Volcanoes;
+            else if (mk.Basin > 0.35) cat = BiomeCategory.Basins;
             else if (_s.HasCraters && bigBowl > 0.15) cat = BiomeCategory.Craters;
             else if (_s.HasMountains && ridge > 0.45) cat = BiomeCategory.Mountains;
             else cat = BandCategory(band + 0.18 * n); // the low-frequency noise breaks up height-contour rings
@@ -217,24 +253,32 @@ namespace ProceduralGalaxies.Core.Surface
                 G = Channel(col.G),
                 B = Channel(col.B),
                 A = Channel(band),
-                Glow = _s.Kind == BodyKind.Lava ? (float)LavaGlow(band, v, n) : _s.Style == SurfaceStyle.Sulfur ? (float)CalderaGlow(v, n) : 0f,
+                Glow = (float)Math.Max(_s.Kind == BodyKind.Lava ? LavaGlow(band, v, n) : _s.Style == SurfaceStyle.Sulfur ? CalderaGlow(v, n) : 0,
+                    _s.Glows ? 0.8 * mk.Caldera : 0), // volcanic worlds: lava lakes in the summit calderas
             };
         }
 
         private static BiomeCategory BandCategory(double band) =>
             band < 0.33 ? BiomeCategory.Lowlands : band < 0.66 ? BiomeCategory.Midlands : BiomeCategory.Highlands;
 
-        /// <summary>
-        /// Raw height (before the sea-level offset), plus what colour and biomes reuse: the large-scale value
-        /// <paramref name="c"/>, the ridge strength, and how deep inside a crater the point is (any scale, and the
-        /// largest scales only).
-        /// </summary>
-        private double Raw(double x, double y, double z, out double c, out double ridge, out double bowl, out double bigBowl)
+        /// <summary>What colour and biomes reuse from <see cref="Raw"/>.</summary>
+        private struct Marks
         {
+            /// <summary>The large-scale value, the ridge strength, and how deep inside a crater the point is (any scale, and the largest scales only).</summary>
+            public double C, Ridge, Bowl, BigBowl;
+            /// <summary>Feature presence, 0–1: on a volcano (1 at the summit), in its caldera, on a basin floor, in a canyon.</summary>
+            public double Volcano, Caldera, Basin, Canyon;
+        }
+
+        /// <summary>Raw height (before the sea-level offset), plus what colour and biomes reuse.</summary>
+        private double Raw(double x, double y, double z, out Marks mk)
+        {
+            mk = default;
             double cf = _s.ContinentFrequency;
-            c = _continents.Fbm(x * cf, y * cf, z * cf, _s.ContinentOctaves, Lacunarity, _s.ContinentGain);
+            double c = _continents.Fbm(x * cf, y * cf, z * cf, _s.ContinentOctaves, Lacunarity, _s.ContinentGain);
+            mk.C = c;
             double h = c * _s.ContinentAmplitudeM;
-            ridge = 0;
+            double ridge = 0;
             if (_s.HasMountains)
             {
                 double m = (c - _s.MountainThreshold) * 4;
@@ -247,15 +291,257 @@ namespace ProceduralGalaxies.Core.Surface
                     h += ridge * _s.MountainAmplitudeM;
                 }
             }
-            bowl = 0;
-            bigBowl = 0;
+            mk.Ridge = ridge;
+            if (_basins.Length > 0) h = Basins(x, y, z, h, ref mk);
+            if (_volcanoes.Length > 0) h += Volcanoes(x, y, z, ref mk);
+            if (_troughs.Length > 0) h -= Canyons(x, y, z, ref mk);
+            double bowl = 0, bigBowl = 0;
             for (int i = 0; i < _craters.Length; i++)
             {
                 h += _craters[i].Evaluate(x, y, z, out double b) * _radius;
                 if (b > bowl) bowl = b;
                 if (i < BiomeCraterScales && b > bigBowl) bigBowl = b;
             }
+            mk.Bowl = bowl;
+            mk.BigBowl = bigBowl;
             return h;
+        }
+
+        // ---- Large features (looks phase B3) ----
+
+        /// <summary>A shield volcano: centre, radius (chord), height, caldera radius and depth.</summary>
+        private struct Dome
+        {
+            public double X, Y, Z, R, H, Rc, Dc, MinDot;
+        }
+
+        /// <summary>An impact basin: centre, radius (chord) and floor depth.</summary>
+        private struct Bowl
+        {
+            public double X, Y, Z, R, D, MinDot;
+        }
+
+        /// <summary>
+        /// One trough of a canyon system along a great circle: centre C, tangent T, normal N = C × T, sin of the half
+        /// length, width (chord), depth, wiggle phases. A branch starts at its parent (e = −1) and tapers only at its far end.
+        /// </summary>
+        private struct Trough
+        {
+            public double Cx, Cy, Cz, Tx, Ty, Tz, Nx, Ny, Nz, SinL, W, D, P1, P2;
+            public bool Branch;
+        }
+
+        /// <summary>Outer ring height as a share of the basin depth; an inner ring at 0.55 R is lower.</summary>
+        private const double BasinRing = 0.3, BasinInnerRing = 0.12;
+
+        private double Basins(double x, double y, double z, double h, ref Marks mk)
+        {
+            double floorMax = 0, sum = 0;
+            foreach (Bowl b in _basins)
+            {
+                double dot = x * b.X + y * b.Y + z * b.Z;
+                if (dot < b.MinDot) continue;
+                double s = DetMath.Sqrt(Math.Max(0, 2 - 2 * dot)) / b.R;
+                double floor = 0;
+                if (s < 1)
+                {
+                    floor = 1 - s * s;
+                    floor *= floor;
+                }
+                double u = (s - 1) / 0.12, ring = u > -1 && u < 1 ? (1 - u * u) * (1 - u * u) : 0;
+                double w = (s - 0.55) / 0.07, inner = w > -1 && w < 1 ? (1 - w * w) * (1 - w * w) : 0;
+                sum += b.D * (BasinRing * ring + BasinInnerRing * inner - floor);
+                if (floor > floorMax) floorMax = floor;
+            }
+            mk.Basin = floorMax;
+            return h * (1 - 0.5 * floorMax) + sum; // old relief half buried under the floor
+        }
+
+        private double Volcanoes(double x, double y, double z, ref Marks mk)
+        {
+            double add = 0;
+            foreach (Dome v in _volcanoes)
+            {
+                double dot = x * v.X + y * v.Y + z * v.Z;
+                if (dot < v.MinDot) continue;
+                double chord2 = Math.Max(0, 2 - 2 * dot);
+                double t = 1 - chord2 / (v.R * v.R);
+                if (t <= 0) continue;
+                add += v.H * t * DetMath.Sqrt(t); // (1 − s²)^1.5: a broad dome, flat at the summit and the foot
+                if (t > mk.Volcano) mk.Volcano = t;
+                double k = (1 - DetMath.Sqrt(chord2) / v.Rc) * 3;
+                if (k <= 0) continue;
+                if (k > 1) k = 1;
+                k = k * k * (3 - 2 * k);
+                add -= v.Dc * k; // steep-walled, flat-floored caldera
+                if (k > mk.Caldera) mk.Caldera = k;
+            }
+            return add;
+        }
+
+        private double Canyons(double x, double y, double z, ref Marks mk)
+        {
+            double deepest = 0, share = 0;
+            foreach (Trough t in _troughs)
+            {
+                double q = x * t.Nx + y * t.Ny + z * t.Nz;
+                if (q > 1.6 * t.W || q < -1.6 * t.W) continue;
+                if (x * t.Cx + y * t.Cy + z * t.Cz <= 0) continue;
+                double e = (x * t.Tx + y * t.Ty + z * t.Tz) / t.SinL;
+                if (e <= -1 || e >= 1) continue;
+                double wig = t.W * (0.35 * DetMath.Sin(e * 5 + t.P1) + 0.15 * DetMath.Sin(e * 13 + t.P2));
+                double u = (q - wig) / t.W;
+                if (u < 0) u = -u;
+                if (u >= 1) continue;
+                double w = (1 - u) * 2.5; // flat floor over the middle 60 %, then the walls
+                if (w > 1) w = 1;
+                w = w * w * (3 - 2 * w);
+                double te = (1 - (t.Branch ? e : (e < 0 ? -e : e))) * 5;
+                if (te > 1) te = 1;
+                te = te * te * (3 - 2 * te);
+                double k = w * te;
+                if (t.D * k > deepest) deepest = t.D * k; // where troughs meet, the deeper one wins
+                if (k > share) share = k;
+            }
+            mk.Canyon = share;
+            return deepest;
+        }
+
+        /// <summary>Places the spec's features from its seed (stream 20, fixed draw order: volcanoes, basins, canyons).</summary>
+        private static void PlaceFeatures(SurfaceSpec spec, out Dome[] volcanoes, out Bowl[] basins, out Trough[] troughs)
+        {
+            SurfaceFeatures f = spec.Features;
+            double r = Math.Max(1, spec.RadiusM);
+            var d = new Draw(AddressHash.Combine(spec.Seed, FeatureStream));
+            double small = spec.Style == SurfaceStyle.Sulfur ? 0.6 : 1; // Io's many volcanoes are small
+            volcanoes = new Dome[f.VolcanoCount];
+            for (int i = 0; i < volcanoes.Length; i++)
+            {
+                RandomDirection(ref d, out double x, out double y, out double z);
+                double R = Clamp(d.Range(0.05, 0.12) * small, 10_000 / r, 0.3);
+                var v = new Dome { X = x, Y = y, Z = z, R = R, H = f.VolcanoHeightM * d.Range(0.6, 1.2) };
+                v.Rc = Math.Max(R * d.Range(0.1, 0.18), 2_000 / r);
+                v.Dc = v.H * d.Range(0.08, 0.16);
+                v.MinDot = 1 - 0.5 * R * R;
+                volcanoes[i] = v;
+            }
+            basins = new Bowl[f.BasinCount];
+            for (int i = 0; i < basins.Length; i++)
+            {
+                RandomDirection(ref d, out double x, out double y, out double z);
+                double R = d.Range(0.25, 0.5);
+                double reach = 1.15 * R;
+                basins[i] = new Bowl { X = x, Y = y, Z = z, R = R, D = f.BasinDepthM * d.Range(0.6, 1.2), MinDot = 1 - 0.5 * reach * reach };
+            }
+            var list = new List<Trough>();
+            for (int i = 0; i < f.CanyonCount; i++)
+            {
+                RandomDirection(ref d, out double cx, out double cy, out double cz);
+                RandomDirection(ref d, out double rx, out double ry, out double rz);
+                Perpendicular(cx, cy, cz, rx, ry, rz, out double tx, out double ty, out double tz);
+                double L = d.Range(0.3, 0.7);
+                double W = Math.Max(d.Range(0.03, 0.07), 4_000 / r);
+                double D = f.CanyonDepthM * d.Range(0.6, 1.2);
+                list.Add(MakeTrough(cx, cy, cz, tx, ty, tz, L, W, D, d.Range(0, 6.3), d.Range(0, 6.3), false));
+                int branches = d.Int(2, 4);
+                for (int b = 0; b < branches; b++)
+                {
+                    double e0 = d.Range(-0.7, 0.7) * L;
+                    double turn = d.Range(0.5, 1.2) * (d.Chance(0.5) ? -1 : 1);
+                    double lb = L * d.Range(0.25, 0.5);
+                    double wb = W * d.Range(0.4, 0.6), db = D * d.Range(0.55, 0.8);
+                    double ce = DetMath.Cos(e0), se = DetMath.Sin(e0);
+                    // The junction on the main trough, the main tangent there, and the branch's heading.
+                    double px = ce * cx + se * tx, py = ce * cy + se * ty, pz = ce * cz + se * tz;
+                    double ux = -se * cx + ce * tx, uy = -se * cy + ce * ty, uz = -se * cz + ce * tz;
+                    double nx = cy * tz - cz * ty, ny = cz * tx - cx * tz, nz = cx * ty - cy * tx;
+                    double ct = DetMath.Cos(turn), st = DetMath.Sin(turn);
+                    double hx = ct * ux + st * nx, hy = ct * uy + st * ny, hz = ct * uz + st * nz;
+                    // Its centre lies lb along the heading; its tangent there keeps the heading.
+                    double cl = DetMath.Cos(lb), sl = DetMath.Sin(lb);
+                    list.Add(MakeTrough(cl * px + sl * hx, cl * py + sl * hy, cl * pz + sl * hz,
+                        -sl * px + cl * hx, -sl * py + cl * hy, -sl * pz + cl * hz, lb, wb, db, d.Range(0, 6.3), d.Range(0, 6.3), true));
+                }
+            }
+            troughs = list.ToArray();
+        }
+
+        private static Trough MakeTrough(double cx, double cy, double cz, double tx, double ty, double tz, double halfLength, double width,
+            double depth, double p1, double p2, bool branch)
+        {
+            Normalize(ref cx, ref cy, ref cz);
+            Perpendicular(cx, cy, cz, tx, ty, tz, out tx, out ty, out tz);
+            return new Trough
+            {
+                Cx = cx, Cy = cy, Cz = cz, Tx = tx, Ty = ty, Tz = tz,
+                Nx = cy * tz - cz * ty, Ny = cz * tx - cx * tz, Nz = cx * ty - cy * tx,
+                SinL = DetMath.Sin(halfLength), W = width, D = depth, P1 = p1, P2 = p2, Branch = branch,
+            };
+        }
+
+        /// <summary>A uniformly distributed unit vector (two draws).</summary>
+        private static void RandomDirection(ref Draw d, out double x, out double y, out double z)
+        {
+            y = d.Range(-1, 1);
+            double a = d.Range(0, 2 * DetMath.Pi), r = DetMath.Sqrt(Math.Max(0, 1 - y * y));
+            x = r * DetMath.Cos(a);
+            z = r * DetMath.Sin(a);
+        }
+
+        /// <summary>The unit vector along (rx, ry, rz) with its component along the unit vector c removed.</summary>
+        private static void Perpendicular(double cx, double cy, double cz, double rx, double ry, double rz, out double tx, out double ty, out double tz)
+        {
+            double k = rx * cx + ry * cy + rz * cz;
+            tx = rx - k * cx;
+            ty = ry - k * cy;
+            tz = rz - k * cz;
+            if (tx * tx + ty * ty + tz * tz < 1e-12)
+            {
+                // Parallel: any perpendicular will do.
+                tx = cy * cy + cz * cz > 1e-6 ? 0 : 1;
+                ty = cz;
+                tz = -cy;
+                if (tx == 0 && ty == 0 && tz == 0) ty = 1;
+            }
+            Normalize(ref tx, ref ty, ref tz);
+        }
+
+        private static void Normalize(ref double x, ref double y, ref double z)
+        {
+            double l = DetMath.Sqrt(x * x + y * y + z * z);
+            if (l <= 0) return;
+            x /= l;
+            y /= l;
+            z /= l;
+        }
+
+        private static double Clamp(double v, double min, double max) => v < min ? min : v > max ? max : v;
+
+        /// <summary>
+        /// Points where the features reach their extremes (volcano summits and caldera rims, basin centres and rims, trough
+        /// centres), for the generator's height bounds (a 2 048-point sample can miss a narrow canyon or a summit) and for
+        /// tests and previews. Order: two per volcano, two per basin, one per trough.
+        /// </summary>
+        public IEnumerable<(double X, double Y, double Z)> FeatureProbes()
+        {
+            foreach (Dome v in _volcanoes)
+            {
+                yield return (v.X, v.Y, v.Z);
+                yield return Offset(v.X, v.Y, v.Z, 0.95 * v.Rc);
+            }
+            foreach (Bowl b in _basins)
+            {
+                yield return (b.X, b.Y, b.Z);
+                yield return Offset(b.X, b.Y, b.Z, b.R);
+            }
+            foreach (Trough t in _troughs) yield return (t.Cx, t.Cy, t.Cz);
+        }
+
+        private static (double, double, double) Offset(double x, double y, double z, double angle)
+        {
+            Perpendicular(x, y, z, 0.31, 0.83, 0.47, out double tx, out double ty, out double tz);
+            double c = DetMath.Cos(angle), s = DetMath.Sin(angle);
+            return (c * x + s * tx, c * y + s * ty, c * z + s * tz);
         }
 
         /// <summary>
@@ -411,6 +697,9 @@ namespace ProceduralGalaxies.Core.Surface
                 case BiomeCategory.Poles: return s.HasPolarCaps;
                 case BiomeCategory.Craters: return s.HasCraters;
                 case BiomeCategory.Mountains: return s.HasMountains;
+                case BiomeCategory.Canyons: return s.Features.CanyonCount > 0;
+                case BiomeCategory.Volcanoes: return s.Features.VolcanoCount > 0;
+                case BiomeCategory.Basins: return s.Features.BasinCount > 0;
                 default: return true;
             }
         }
@@ -446,6 +735,9 @@ namespace ProceduralGalaxies.Core.Surface
                 case BiomeCategory.Lowlands:
                     return kind == BodyKind.Lava ? "Lava Plains" : icy ? "Ice Plains" : "Lowlands";
                 case BiomeCategory.Midlands: return kind == BodyKind.Lava ? "Basalt Fields" : "Midlands";
+                case BiomeCategory.Canyons: return icy ? "Rifts" : "Canyons";
+                case BiomeCategory.Volcanoes: return "Volcanoes";
+                case BiomeCategory.Basins: return "Basins";
                 default: return "Highlands";
             }
         }

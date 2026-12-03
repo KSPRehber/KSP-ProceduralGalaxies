@@ -44,6 +44,9 @@ namespace ProceduralGalaxies.GoldenCheck
             h = AddressHash.Combine(h, s.HasOcean ? 1UL : 0UL);
             h = AddressHash.Combine(h, (ulong)s.BiomeMask);
             h = AddressHash.Combine(h, (ulong)s.Style);
+            SurfaceFeatures fx = s.Features;
+            h = AddressHash.Combine(h, (ulong)(fx.VolcanoCount | fx.BasinCount << 8 | fx.CanyonCount << 16));
+            h = D(D(D(h, fx.VolcanoHeightM), fx.BasinDepthM), fx.CanyonDepthM);
             foreach (SurfaceColor c in new[] { s.LowColor, s.MidColor, s.HighColor, s.AccentColor, s.PolarColor, s.SeabedColor })
                 h = D(D(D(h, c.R), c.G), c.B);
 
