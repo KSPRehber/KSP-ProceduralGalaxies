@@ -15,9 +15,10 @@ namespace ProceduralGalaxies.Persistence
     /// Materialized values are stored, not regenerated (research 00 §4), so a generator change cannot move a body
     /// under a parked vessel.
     /// <para>Layout: <c>BODY</c> holds the body's values and the child nodes <c>BODY_ORBIT</c>, <c>ATMOSPHERE</c> (with
-    /// <c>TEMPERATURE_OFFSETS</c>), <c>STAR</c>, <c>SURFACE</c> (<see cref="SurfaceSpec"/>) and <c>SKY</c>
-    /// (<see cref="AtmosphereLook"/>). Each child node is written only when its object exists, so a save made before P3
-    /// (no <c>TEMPERATURE_OFFSETS</c>, <c>SURFACE</c> or <c>SKY</c>) loads with those left null. Integers are invariant
+    /// <c>TEMPERATURE_OFFSETS</c>), <c>STAR</c>, <c>SURFACE</c> (<see cref="SurfaceSpec"/>), <c>SKY</c>
+    /// (<see cref="AtmosphereLook"/>) and <c>RING</c> (<see cref="RingLook"/>). Each child node is written only when its
+    /// object exists, so a save made before P3 (no <c>TEMPERATURE_OFFSETS</c>, <c>SURFACE</c> or <c>SKY</c>) or P5 (no
+    /// <c>RING</c>) loads with those left null. Integers are invariant
     /// decimal, the surface seed is hex, enums are names, and a colour is three bit patterns.</para>
     /// <para>Objects with many parameters of one type are rebuilt with named arguments, so a reordered constructor fails
     /// to compile instead of loading values into the wrong fields.</para>
@@ -97,6 +98,7 @@ namespace ProceduralGalaxies.Persistence
 
             if (s.Appearance?.Surface != null) SaveSurface(n.AddNode("SURFACE"), s.Appearance.Surface);
             if (s.Appearance?.Atmosphere != null) SaveSky(n.AddNode("SKY"), s.Appearance.Atmosphere);
+            if (s.Appearance?.Ring != null) SaveRing(n.AddNode("RING"), s.Appearance.Ring);
             return n;
         }
 
@@ -142,6 +144,17 @@ namespace ProceduralGalaxies.Persistence
             D(n, "waveLengthG", sky.WaveLengthG);
             D(n, "waveLengthB", sky.WaveLengthB);
             D(n, "scaleToApply", sky.ScaleToApply);
+        }
+
+        private static void SaveRing(ConfigNode n, RingLook ring)
+        {
+            D(n, "inner", ring.InnerRadiusM);
+            D(n, "outer", ring.OuterRadiusM);
+            Rgb(n, "color", ring.Color);
+            D(n, "opacity", ring.Opacity);
+            D(n, "forwardScatter", ring.ForwardScatter);
+            n.AddValue("style", ring.Style.ToString());
+            n.AddValue("seed", Hex(ring.Seed));
         }
 
         // ------------------------------------------------------------------ load
@@ -273,9 +286,26 @@ namespace ProceduralGalaxies.Persistence
                     r.Merge(sk);
                 }
 
+                RingLook ring = null;
+                ConfigNode gn = n.GetNode("RING");
+                if (gn != null)
+                {
+                    var rg = new Reader(gn);
+                    if (!TryEnum(gn.GetValue("style"), out RingStyle style)) return Fail("RING: bad style '" + gn.GetValue("style") + "'", out error);
+                    ring = new RingLook(
+                        innerRadiusM: rg.D("inner"),
+                        outerRadiusM: rg.D("outer"),
+                        color: rg.Rgb("color"),
+                        opacity: rg.D("opacity"),
+                        forwardScatter: rg.D("forwardScatter"),
+                        style: style,
+                        seed: rg.Hex("seed"));
+                    r.Merge(rg);
+                }
+
                 if (r.Error != null) return Fail(r.Error, out error);
 
-                BodyAppearance appearance = surface != null || sky != null ? new BodyAppearance(surface, sky) : null;
+                BodyAppearance appearance = surface != null || sky != null || ring != null ? new BodyAppearance(surface, sky, ring) : null;
                 return new KspBodySpec(id, parent, role, n.GetValue("displayName") ?? id.ToString(), kind, solid, radius, gm, rot,
                     locked, tilt, orbit, soi, hill, atmo, warp, invRot, flying, space, star, appearance: appearance);
             }
@@ -413,6 +443,18 @@ namespace ProceduralGalaxies.Persistence
                 d.D("sky.waveLengthG", x.WaveLengthG, y.WaveLengthG);
                 d.D("sky.waveLengthB", x.WaveLengthB, y.WaveLengthB);
                 d.D("sky.scaleToApply", x.ScaleToApply, y.ScaleToApply);
+            }
+
+            if (d.Both("ring", a.Appearance?.Ring, b.Appearance?.Ring))
+            {
+                RingLook x = a.Appearance.Ring, y = b.Appearance.Ring;
+                d.D("ring.inner", x.InnerRadiusM, y.InnerRadiusM);
+                d.D("ring.outer", x.OuterRadiusM, y.OuterRadiusM);
+                d.Rgb("ring.color", x.Color, y.Color);
+                d.D("ring.opacity", x.Opacity, y.Opacity);
+                d.D("ring.forwardScatter", x.ForwardScatter, y.ForwardScatter);
+                d.Same("ring.style", x.Style == y.Style);
+                d.Same("ring.seed", x.Seed == y.Seed);
             }
             return d.Names;
         }

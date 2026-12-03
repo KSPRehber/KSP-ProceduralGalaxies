@@ -1,0 +1,157 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using ProceduralGalaxies.Pool;
+using UnityEngine;
+
+namespace ProceduralGalaxies.Dev
+{
+    /// <summary>
+    /// Dev routes for rings (docs/p5-plan.md step 7), on the agent bridge:
+    /// <list type="bullet">
+    /// <item>GET /rings: every pool ring (slot, edges, style, shader, queues, whether it is drawn) and where the star is.</item>
+    /// <item>POST /rings {afgQueue}: sets the atmosphere glow's render queue on ringed planets, to compare draw orders.</item>
+    /// <item>POST /map-camera {body (bodyName), distanceRadii, headingDeg, pitchDeg}: points KSP's map camera (Tracking
+    /// Station, or map view in flight) at a body. Heading and pitch are KSP's own camera angles; with <c>sunRelative</c>
+    /// the heading counts from the direction of the body's star.</item>
+    /// <item>POST /flight-camera {headingDeg, pitchDeg, distance}: the flight camera's angles (KSP's own) and distance.</item>
+    /// </list>
+    /// </summary>
+    internal static class RingProbe
+    {
+        public static object Dispatch(string method, string path, IDictionary<string, object> body)
+        {
+            switch (method + " " + path)
+            {
+                case "GET /rings": return Rings();
+                case "POST /rings": return SetRings(body);
+                case "POST /map-camera": return MapCamera(body);
+                case "POST /flight-camera": return FlightCam(body);
+                default: return null;
+            }
+        }
+
+        private static object Rings()
+        {
+            var list = new List<object>();
+            foreach (PoolSlot slot in PoolRegistry.Slots)
+            {
+                PGRing r = PlanetRings.Of(slot);
+                if (r == null) continue;
+                CelestialBody b = slot.Body;
+                var look = r.Look;
+                AtmosphereFromGround afg = b.afg;
+                Renderer afgR = afg != null ? afg.GetComponent<Renderer>() : null;
+                CelestialBody star = b;
+                for (int i = 0; star != null && !star.isStar && i < 8; i++) star = star.referenceBody;
+                Vector3d toStar = star != null ? (star.position - b.position).normalized : Vector3d.zero;
+                Vector3d axis = b.transform.up;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "slot", slot.Definition.InternalName },
+                    { "body", b.bodyDisplayName },
+                    { "innerKm", look != null ? look.InnerRadiusM / 1000 : (object)null },
+                    { "outerKm", look != null ? look.OuterRadiusM / 1000 : (object)null },
+                    { "radiusKm", b.Radius / 1000 },
+                    { "style", look?.Style.ToString() },
+                    { "opacity", look?.Opacity },
+                    { "ourShader", r.UsesOurShader },
+                    { "shader", r.Material != null ? r.Material.shader.name : null },
+                    { "queue", r.Material != null ? r.Material.renderQueue : -1 },
+                    { "afgQueue", afgR != null && afgR.sharedMaterial != null ? afgR.sharedMaterial.renderQueue : -1 },
+                    { "drawn", r.gameObject.activeInHierarchy },
+                    { "layer", r.gameObject.layer },
+                    { "worldScale", r.transform.lossyScale.x },
+                    // The star's elevation above the ring plane, degrees: KSP bodies have no axial tilt, so it stays small.
+                    { "starElevationDeg", star != null ? 90 - Vector3d.Angle(axis, toStar) : (object)null },
+                });
+            }
+            var d = new Dictionary<string, object> { { "ok", true }, { "rings", list }, { "scene", HighLogic.LoadedScene.ToString() } };
+            Vessel v = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
+            if (v != null && v.mainBody != null)
+            {
+                // The active vessel's height above its body's equatorial (ring) plane, and its distance from the centre.
+                Vector3d rel = v.GetWorldPos3D() - v.mainBody.position;
+                d["vesselBody"] = v.mainBody.bodyName;
+                d["vesselPlaneHeightKm"] = Vector3d.Dot(rel, v.mainBody.transform.up) / 1000;
+                d["vesselRadiusKm"] = rel.magnitude / 1000;
+            }
+            return d;
+        }
+
+        private static object SetRings(IDictionary<string, object> body)
+        {
+            string q = Str(body, "afgQueue");
+            int changed = 0;
+            if (q != null && int.TryParse(q, NumberStyles.Integer, CultureInfo.InvariantCulture, out int queue))
+                foreach (PoolSlot slot in PoolRegistry.Slots)
+                {
+                    if (PlanetRings.Of(slot) == null || slot.Body?.afg == null) continue;
+                    Renderer r = slot.Body.afg.GetComponent<Renderer>();
+                    if (r == null || r.sharedMaterial == null) continue;
+                    r.sharedMaterial.renderQueue = queue;
+                    changed++;
+                }
+            var d = (Dictionary<string, object>)Rings();
+            d["afgChanged"] = changed;
+            return d;
+        }
+
+        private static object MapCamera(IDictionary<string, object> body)
+        {
+            PlanetariumCamera pc = PlanetariumCamera.fetch;
+            if (pc == null) return Refuse("No map camera.");
+            if (HighLogic.LoadedSceneIsFlight && !MapView.MapIsEnabled) return Refuse("Not in map view.");
+            string name = Str(body, "body");
+            CelestialBody b = null;
+            foreach (CelestialBody c in FlightGlobals.Bodies) if (c.bodyName == name) { b = c; break; }
+            if (b == null || b.MapObject == null) return Refuse("No body '" + name + "' on the map.");
+            pc.SetTarget(b.MapObject);
+            float distance = (float)(Num(body, "distanceRadii", 6) * b.Radius / ScaledSpace.ScaleFactor);
+            pc.SetDistance(Mathf.Clamp(distance, pc.minDistance, pc.maxDistance));
+            double hdg = Num(body, "headingDeg", 0) * Math.PI / 180;
+            if (Str(body, "sunRelative") == "true")
+            {
+                // KSP's camera looks along (sin h cos p, −sin p, cos h cos p) after InverseRotAngle; heading 0 then looks
+                // from the star toward the body (the lit face toward the camera at heading 180).
+                CelestialBody star = b;
+                for (int i = 0; star != null && !star.isStar && i < 8; i++) star = star.referenceBody;
+                if (star != null)
+                {
+                    Vector3d d = (b.position - star.position).normalized;
+                    hdg += Math.Atan2(d.x, d.z) - Planetarium.InverseRotAngle * Math.PI / 180;
+                }
+            }
+            pc.camHdg = (float)hdg;
+            pc.camPitch = Mathf.Clamp((float)(Num(body, "pitchDeg", 20) * Math.PI / 180), pc.minPitch, pc.maxPitch);
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "target", pc.target != null ? pc.target.name : null }, { "distance", pc.Distance },
+                { "hdgDeg", pc.camHdg * 180 / Math.PI }, { "pitchDeg", pc.camPitch * 180 / Math.PI },
+                { "minPitchDeg", pc.minPitch * 180 / Math.PI }, { "maxPitchDeg", pc.maxPitch * 180 / Math.PI },
+            };
+        }
+
+        private static object FlightCam(IDictionary<string, object> body)
+        {
+            FlightCamera fc = FlightCamera.fetch;
+            if (fc == null || !HighLogic.LoadedSceneIsFlight) return Refuse("Not in flight.");
+            if (Str(body, "headingDeg") != null) fc.camHdg = (float)(Num(body, "headingDeg", 0) * Math.PI / 180);
+            if (Str(body, "pitchDeg") != null) fc.camPitch = (float)(Num(body, "pitchDeg", 0) * Math.PI / 180);
+            if (Str(body, "distance") != null) fc.SetDistance((float)Num(body, "distance", 50));
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "hdgDeg", fc.camHdg * 180 / Math.PI }, { "pitchDeg", fc.camPitch * 180 / Math.PI }, { "distance", fc.Distance },
+                { "mode", fc.mode.ToString() },
+            };
+        }
+
+        private static string Str(IDictionary<string, object> body, string key) =>
+            body != null && body.TryGetValue(key, out object v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture) : null;
+
+        private static double Num(IDictionary<string, object> body, string key, double fallback) =>
+            double.TryParse(Str(body, key), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : fallback;
+
+        private static Dictionary<string, object> Refuse(string reason) => new Dictionary<string, object> { { "ok", false }, { "reason", reason } };
+    }
+}

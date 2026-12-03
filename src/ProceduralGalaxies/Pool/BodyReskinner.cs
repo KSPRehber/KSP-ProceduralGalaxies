@@ -300,6 +300,7 @@ namespace ProceduralGalaxies.Pool
             else if (slot.Definition.Role == SlotRole.GiantPlanet && !spec.HasSolidSurface) ScaledLooks.RequestGiant(slot, spec);
             else if (slot.Definition.IsStar && spec.Star != null) ScaledLooks.RecolorStar(slot, spec);
             else ScaledLooks.Restore(slot);
+            PlanetRings.Apply(slot, spec); // after the scaled mesh and its scale (step 7)
             s.HasPending = false;
             s.PendingField = null;
             s.PendingScaledVertices = null;
@@ -333,6 +334,7 @@ namespace ProceduralGalaxies.Pool
                     Park(child);
             phase.Mark("children");
 
+            PlanetRings.Remove(slot);
             if (!s.Hidden)
             {
                 Hide(slot);

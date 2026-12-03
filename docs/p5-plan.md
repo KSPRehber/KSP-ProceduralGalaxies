@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-03): step 0 groups A–D, steps 1–6d done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-03): step 0 groups A–D, steps 1–7 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -850,6 +850,77 @@ The system view drew planets as dots on thin lines. KSP's map shows them three w
   - the camera in the ring plane;
   - an orbit inside the ring;
   - map view.
+
+**Done (2026-12-03).**
+- **Core.**
+  - `Surface/RingLook`: the edges in KSP metres, a tint, a peak opacity, forward scattering, a style and a seed.
+  - Styles by temperature and kind: below 150 K, gas giants get broad icy bands with gaps (Saturn) and ice giants a
+    few narrow, darker ringlets (Uranus); warmer planets get faint dusty bands that glow when backlit.
+  - `Profile()` makes the 512-texel radial profile from the seed: bands, gaps, ringlets, soft edges. The widest band
+    is the densest, so a ring never reads as faint with one bright sliver. The profile is cosmetic and outside the
+    golden digest.
+  - `KspMapper` 3 maps rings after the moons are chosen:
+    - edges in planet radii, as the moons are placed;
+    - the inner edge 2 % of the radius above the atmosphere;
+    - the outer edge inside 95 % of the closest any moon's sphere of influence comes;
+    - dropped below 1.1× width, or on a hot Jupiter (owner default).
+
+    Each change is reported as an issue.
+  - `KspValidator`: rings only on planets, clear of the atmosphere and of every moon's sphere of influence, opacity
+    in (0, 1].
+  - Golden: the mapper section moved for the 41 pinned systems with rings, and the generation digests are unchanged.
+    Golden OK under .NET and Mono. `--validate`: 100 000 systems, 0 problems.
+  - In 384 sampled systems: 456 ringed planets, 445 mapped (51 with an edge moved), 11 hot Jupiters dropped. Styles:
+    295 ringlets, 149 bands, 1 dusty. Warm giants with rings are rare.
+- **Codec.** A `RING` node in `BODY`. Older saves load without one. The in-game check round-trips 292 bodies (9
+  with rings) with 0 mismatches. It also checks a P3-era copy of each ringed body without the node: everything else
+  comes back.
+- **In KSP** (`Pool/PlanetRings`, `PGRing` shader).
+  - An annulus `PGSlotNNRing` under the scaled body, layer 10, queue 3010, rebuilt on every re-skin and removed on
+    park. One draw call. The only texture is the 512 × 1 profile.
+  - Phase 1 and phase 2 were done together: our shader is used whenever the bundle is there. Stock's
+    `Legacy Shaders/Transparent/Diffuse` with the same profile is the fallback.
+  - The shader:
+    - draws both faces: the lit face shows the profile, and the far face shows light diffusing through, brightest
+      where the ring is half transparent;
+    - grows the opacity seen edge-on as 1 / |cos|;
+    - casts the planet's shadow on the ring analytically, with a soft edge;
+    - adds forward scattering against the star;
+    - fades the ring out within 2 km of the camera (full from 8 km).
+- **The star is always near the ring plane.** KSP bodies have no axial tilt, so the star stays within the planet's
+  orbital inclination of the ring plane (1.06° for the test giant). A real ring lit at 1° is nearly dark. The shader
+  therefore dims a low-lit ring only a little and blends the two faces smoothly as the star crosses the plane (taste,
+  for the review).
+- **Lighting on the map** (`Stars/MapStarLight`, found here).
+  - Outside flight, stock lights everything from Kerbol, so the Tracking Station showed a materialized system lit
+    from Kerbol's direction. The planet's lighting then disagreed with the shadow on its ring.
+  - In the Tracking Station and flight map view, KSP's light now comes from the star of the body the map looks at.
+    Leaving map view puts the active vessel's star back. It is off when star physics is off.
+  - The ring shader takes its star from the same light, so the ring and the planet always agree.
+- **The atmosphere glow's queue.** The AFG is at stock's 3000, before the ring. Drawing it after (3020) only tinted the
+  near half of the ring, the part in front of the planet, with glow. The two looked nearly alike at the limb, so stock's
+  order stays (not "AFG after", as planned).
+- **The galaxy map** (`PGMapRing` shader, `MapSystemView`). Ringed planets show their rings there too, from the
+  spec's ring look. Lighting is the same as in KSP. The map has no depth buffer, so the planet hides the ring's far
+  half per pixel against its sphere.
+- **In game** (`tools/ingame/p5step7.py`, save `pgrings`, a copy of pgtest switched to PG 420.0.0-144; gas giant j
+  has an icy banded ring, 7 150 to 13 217 km around a 5 720 km planet):
+  - Tracking Station: lit face, from above, from below, backlit and at the limb. The planet hides the far half and
+    casts its shadow on the ring. Both faces show.
+  - The galaxy map from above, edge-on and from below, matching KSP's map.
+  - Flight on an orbit through the middle of the ring: the camera is in the ring plane, and the ring is a thin line
+    across the sky.
+  - Flight inside the inner edge: on the night side the nearby ring is in the planet's shadow.
+  - A near pass 5.3 km above the ring plane (a 0.03° inclined orbit): the ring is a sheet below, clearing toward
+    the camera.
+  - Flight map view shows the ring around the giant with the vessel's orbit inside it.
+- **Dev routes:**
+  - `GET /rings`, and `POST /rings {afgQueue}`;
+  - `POST /map-camera {body, distanceRadii, headingDeg, pitchDeg, sunRelative}`;
+  - `POST /flight-camera`;
+  - `/orbit-planet-slot` now also takes `inclinationDeg` and `meanAnomalyDeg`.
+- **Not done:** the ring's shadow on the planet. With the star near the ring plane, it would be a thin line along the
+  equator.
 
 ### Step 8: scatter
 - `PGScatterMod`:

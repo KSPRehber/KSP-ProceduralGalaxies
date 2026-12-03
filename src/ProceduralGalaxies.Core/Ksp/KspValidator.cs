@@ -79,6 +79,16 @@ namespace ProceduralGalaxies.Core.Ksp
                     if (surface.HasOcean && !(surface.MinHeightM < 0 && surface.MaxHeightM > 0)) Fail("ocean without sea floor or land");
                     if (Math.Abs(surface.RadiusM - b.RadiusM) > 0.5) Fail("surface made for another radius");
                 }
+
+                RingLook? ring = b.Appearance?.Ring;
+                if (ring != null)
+                {
+                    if (b.Role != KspBodyRole.Planet) Fail("rings on a body that is not a planet");
+                    if (!(ring.InnerRadiusM > b.RadiusM + atm)) Fail("ring inside the planet or its atmosphere");
+                    if (!(ring.OuterRadiusM > ring.InnerRadiusM)) Fail("ring outer edge inside its inner edge");
+                    if (!(ring.OuterRadiusM < KspMapper.MoonRoom(b, bodies))) Fail("ring reaches a moon's sphere of influence");
+                    if (!(ring.Opacity > 0 && ring.Opacity <= 1)) Fail("ring opacity " + N(ring.Opacity));
+                }
             }
 
             // Bodies sharing a parent must keep their SOI bands [periapsis − SOI, apoapsis + SOI] apart.

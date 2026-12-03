@@ -44,7 +44,7 @@ namespace ProceduralGalaxies.Dev
                     return new Dictionary<string, object> { { "ok", true }, { "enabled", StockFixes.StoredQuadResync.Enabled } };
                 case "GET /home-guards": return HomeGuards();
                 case "POST /home-guards": return SetHomeGuards(body);
-                default: return TemplateProbe.Dispatch(method, path, body) ?? CodecProbe.Dispatch(method, path, body) ?? P5Probe.Dispatch(method, path, body) ?? MapProbe.Dispatch(method, path, body);
+                default: return TemplateProbe.Dispatch(method, path, body) ?? CodecProbe.Dispatch(method, path, body) ?? P5Probe.Dispatch(method, path, body) ?? MapProbe.Dispatch(method, path, body) ?? RingProbe.Dispatch(method, path, body);
             }
         }
 
@@ -604,7 +604,9 @@ namespace ProceduralGalaxies.Dev
             if (planet?.Body == null || planet.IsParked) return Refuse("The planet slot is parked (materialize a system first).");
             if (FlightGlobals.ActiveVessel == null) return Refuse("No active vessel.");
             double altitude = Num(body, "altitude", -1, out double a) ? a : -1;
-            return Run(() => SwapDebugWindow.PutInSlotOrbit(planet, altitude));
+            double inc = Num(body, "inclinationDeg", 0, out double i) ? i : 0;
+            double mna = Num(body, "meanAnomalyDeg", 0, out double m) ? m : 0;
+            return Run(() => SwapDebugWindow.PutInSlotOrbit(planet, altitude, inc, mna));
         }
 
         private static object LandOnPlanetSlot(IDictionary<string, object> body)

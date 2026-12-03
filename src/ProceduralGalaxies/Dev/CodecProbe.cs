@@ -136,6 +136,7 @@ namespace ProceduralGalaxies.Dev
             if (c.Giants < Wanted) missing.Add("giants: " + c.Giants + " of " + Wanted);
             if (c.Skies < Wanted) missing.Add("skies: " + c.Skies + " of " + Wanted);
             if (c.Offsets < Wanted) missing.Add("temperature offsets: " + c.Offsets + " of " + Wanted);
+            if (c.Rings < Wanted) missing.Add("rings: " + c.Rings + " of " + Wanted);
             return missing;
         }
 
@@ -146,6 +147,7 @@ namespace ProceduralGalaxies.Dev
             {
                 if (c.Oceans < Wanted && p.Kind == BodyKind.Ocean) return true;
                 if (c.Giants < Wanted && p.IsGiant) return true;
+                if (c.Rings < Wanted && p.Rings != null) return true;
                 if ((c.Skies < Wanted || c.Offsets < Wanted) && p.Atmosphere != null) return true;
                 foreach (BodyData m in p.Moons)
                     if (c.MoonsWithAtmosphere < Wanted && m.Atmosphere != null) return true;
@@ -158,7 +160,7 @@ namespace ProceduralGalaxies.Dev
         private sealed class Check
         {
             public int Bodies, Mismatched, LoadErrors, ResaveChanged, LegacyChecked, LegacyFailures;
-            public int Surfaces, Skies, Offsets, Oceans, MoonsWithAtmosphere, Giants;
+            public int Surfaces, Skies, Offsets, Oceans, MoonsWithAtmosphere, Giants, Rings;
             public readonly Stopwatch Clock = new Stopwatch();
             private readonly Dictionary<string, object> roles = new Dictionary<string, object>();
             private readonly List<object> first = new List<object>();
@@ -204,6 +206,7 @@ namespace ProceduralGalaxies.Dev
                 if (surface != null) Surfaces++;
                 if (surface != null && surface.HasOcean) Oceans++;
                 if (b.Appearance?.Atmosphere != null) Skies++;
+                if (b.Appearance?.Ring != null) Rings++;
                 if (b.Atmosphere?.TemperatureOffsets != null) Offsets++;
                 if (b.Role == KspBodyRole.Moon && b.Atmosphere != null) MoonsWithAtmosphere++;
                 if (!b.IsStar && !b.HasSolidSurface) Giants++;
@@ -235,26 +238,50 @@ namespace ProceduralGalaxies.Dev
             /// <summary>A save from before P3: the same node without TEMPERATURE_OFFSETS, SURFACE and SKY.</summary>
             private void Legacy(KspBodySpec b, string text)
             {
+                // A save from before P3: no surface, sky, temperature offsets or rings.
                 bool hasP3 = b.Appearance?.Surface != null || b.Appearance?.Atmosphere != null || b.Atmosphere?.TemperatureOffsets != null;
-                if (!hasP3) return;
+                if (hasP3)
+                {
+                    LegacyChecked++;
+                    ConfigNode old = ConfigNode.Parse(text).GetNode(BodySpecCodec.NodeName);
+                    old.RemoveNodes("SURFACE");
+                    old.RemoveNodes("SKY");
+                    old.RemoveNodes("RING");
+                    old.GetNode("ATMOSPHERE")?.RemoveNodes("TEMPERATURE_OFFSETS");
+                    KspBodySpec back = BodySpecCodec.Load(old, out string error);
+                    var problems = new List<string>();
+                    if (back == null) problems.Add("load failed: " + error);
+                    else
+                    {
+                        if (back.Appearance != null) problems.Add("appearance not null");
+                        if (back.Atmosphere?.TemperatureOffsets != null) problems.Add("temperature offsets not null");
+                        foreach (string field in BodySpecCodec.Differences(b, back))
+                            if (field != "surface" && field != "sky" && field != "ring" && field != "atmosphere.temperatureOffsets") problems.Add(field);
+                    }
+                    if (problems.Count > 0)
+                    {
+                        LegacyFailures++;
+                        Report(b, "legacy", problems);
+                    }
+                }
+
+                // A save from P3 (before rings, step 7 of P5): everything but the ring comes back.
+                if (b.Appearance?.Ring == null) return;
                 LegacyChecked++;
-                ConfigNode old = ConfigNode.Parse(text).GetNode(BodySpecCodec.NodeName);
-                old.RemoveNodes("SURFACE");
-                old.RemoveNodes("SKY");
-                old.GetNode("ATMOSPHERE")?.RemoveNodes("TEMPERATURE_OFFSETS");
-                KspBodySpec back = BodySpecCodec.Load(old, out string error);
-                var problems = new List<string>();
-                if (back == null) problems.Add("load failed: " + error);
+                ConfigNode p3 = ConfigNode.Parse(text).GetNode(BodySpecCodec.NodeName);
+                p3.RemoveNodes("RING");
+                KspBodySpec noRing = BodySpecCodec.Load(p3, out string why);
+                var issues = new List<string>();
+                if (noRing == null) issues.Add("load failed: " + why);
                 else
                 {
-                    if (back.Appearance != null) problems.Add("appearance not null");
-                    if (back.Atmosphere?.TemperatureOffsets != null) problems.Add("temperature offsets not null");
-                    foreach (string field in BodySpecCodec.Differences(b, back))
-                        if (field != "surface" && field != "sky" && field != "atmosphere.temperatureOffsets") problems.Add(field);
+                    if (noRing.Appearance?.Ring != null) issues.Add("ring not null");
+                    foreach (string field in BodySpecCodec.Differences(b, noRing))
+                        if (field != "ring") issues.Add(field);
                 }
-                if (problems.Count == 0) return;
+                if (issues.Count == 0) return;
                 LegacyFailures++;
-                Report(b, "legacy", problems);
+                Report(b, "legacy-p3", issues);
             }
 
             private void Report(KspBodySpec b, string pass, List<string> fields)
@@ -283,6 +310,7 @@ namespace ProceduralGalaxies.Dev
                 { "firstMismatches", first },
                 { "surfaces", Surfaces },
                 { "skies", Skies },
+                { "rings", Rings },
                 { "temperatureOffsets", Offsets },
                 { "oceanSurfaces", Oceans },
                 { "moonsWithAtmosphere", MoonsWithAtmosphere },

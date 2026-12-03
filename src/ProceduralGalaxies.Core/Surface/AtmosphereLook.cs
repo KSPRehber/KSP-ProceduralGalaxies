@@ -81,16 +81,21 @@ namespace ProceduralGalaxies.Core.Surface
         }
     }
 
-    /// <summary>A body's generated looks: its surface (solid bodies) and its sky (bodies with an atmosphere).</summary>
+    /// <summary>
+    /// A body's generated looks: its surface (solid bodies), its sky (bodies with an atmosphere) and its rings (some
+    /// giants).
+    /// </summary>
     public sealed class BodyAppearance
     {
-        public BodyAppearance(SurfaceSpec? surface, AtmosphereLook? atmosphere)
+        public BodyAppearance(SurfaceSpec? surface, AtmosphereLook? atmosphere, RingLook? ring = null)
         {
             Surface = surface;
             Atmosphere = atmosphere;
+            Ring = ring;
         }
 
         public SurfaceSpec? Surface { get; }
         public AtmosphereLook? Atmosphere { get; }
+        public RingLook? Ring { get; }
     }
 }

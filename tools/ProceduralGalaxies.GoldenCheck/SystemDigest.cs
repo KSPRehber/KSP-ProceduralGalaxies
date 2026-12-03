@@ -152,6 +152,15 @@ namespace ProceduralGalaxies.GoldenCheck
                     h = D(h, sky.ScaleToApply);
                 }
                 if (b.Appearance?.Surface != null) h = D(h, b.Appearance.Surface.MaxHeightM);
+                var ring = b.Appearance?.Ring;
+                if (ring != null) // the mapped edges and the stored look; the radial profile is cosmetic and left out
+                {
+                    h = D(h, ring.InnerRadiusM);
+                    h = D(h, ring.OuterRadiusM);
+                    h = D(h, ring.Opacity);
+                    h = AddressHash.Combine(h, (ulong)ring.Style);
+                    h = AddressHash.Combine(h, ring.Seed);
+                }
                 if (b.Star != null) h = D(h, b.Star.FluxAtReferenceWm2);
             }
             foreach (var issue in m.Issues) h = Str(h, issue.ToString());

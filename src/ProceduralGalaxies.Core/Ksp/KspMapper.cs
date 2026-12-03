@@ -19,9 +19,17 @@ namespace ProceduralGalaxies.Core.Ksp
         /// <summary>
         /// Mapping rules version. Bump it when mapped values change (not <c>GeneratorVersion</c>, which feeds every
         /// sector hash). 1 = M1/M2 mapping; 2 = P3: per-archetype pool limits, smallest moons dropped first, atmospheres
-        /// removed instead of moons, temperature offsets, surfaces and looks, altitude thresholds above the terrain.
+        /// removed instead of moons, temperature offsets, surfaces and looks, altitude thresholds above the terrain;
+        /// 3 = P5: rings (edges in parent radii, clear of the atmosphere and the moons; none on hot Jupiters).
         /// </summary>
-        public const int Version = 2;
+        public const int Version = 3;
+
+        /// <summary>A ring's inner edge stays this far above the top of the atmosphere (fraction of the radius).</summary>
+        public const double RingAtmosphereClearance = 0.02;
+        /// <summary>A ring's outer edge stays this fraction inside the closest a moon's sphere of influence comes.</summary>
+        public const double RingMoonClearance = 0.95;
+        /// <summary>A ring squeezed narrower than this (outer / inner) is dropped.</summary>
+        public const double MinRingWidthRatio = 1.1;
 
         /// <summary>Clearance between the highest terrain and the frame-switch and space thresholds.</summary>
         private const double TerrainClearanceM = 1000;
@@ -221,6 +229,17 @@ namespace ProceduralGalaxies.Core.Ksp
             foreach (KspBodySpec m in moonCandidates)
                 if (keep.Contains(m)) bodies.Add(m);
 
+            // --- Rings, once the moons are known: the outer edge must stay clear of every moon's sphere of influence -------
+            if (_appearance)
+                foreach (var (pData, pSpec) in planetSpecs)
+                {
+                    if (pData.Rings == null) continue;
+                    RingLook? ring = MapRing(pData, pSpec, bodies, issues);
+                    if (ring == null) continue;
+                    int at = bodies.IndexOf(pSpec);
+                    bodies[at] = pSpec.With(new BodyAppearance(pSpec.Appearance?.Surface, pSpec.Appearance?.Atmosphere, ring));
+                }
+
             foreach (string problem in KspValidator.Check(bodies, _pool, _appearance))
                 issues.Add(new MaterializeIssue(sys.Star.Id, IssueSeverity.Invalid, problem));
 
@@ -228,6 +247,53 @@ namespace ProceduralGalaxies.Core.Ksp
         }
 
         // ---------------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// A planet's rings in KSP metres: the generated edges in parent radii (as the moons are placed), the inner edge
+        /// lifted clear of the atmosphere and the outer edge pulled inside the closest moon's sphere of influence. Null,
+        /// with an issue, when the planet is a hot Jupiter (owner default: no rings) or too little ring is left.
+        /// </summary>
+        private static RingLook? MapRing(BodyData planet, KspBodySpec spec, List<KspBodySpec> bodies, List<MaterializeIssue> issues)
+        {
+            RingData rings = planet.Rings!;
+            if (planet.Kind == BodyKind.HotJupiter)
+            {
+                issues.Add(new MaterializeIssue(planet.Id, IssueSeverity.Dropped, "Rings left out: hot Jupiters are shown without rings."));
+                return null;
+            }
+            double r = spec.RadiusM;
+            double inner = rings.InnerRadiusM / planet.RadiusM * r;
+            double outer = rings.OuterRadiusM / planet.RadiusM * r;
+            double floor = r + (spec.Atmosphere?.DepthM ?? 0) + RingAtmosphereClearance * r;
+            double ceiling = MoonRoom(spec, bodies) * RingMoonClearance;
+            if (inner < floor)
+            {
+                issues.Add(Adjusted(planet.Id, "Ring inner edge raised from {0:0} to {1:0} km, clear of the atmosphere.", inner / 1000, floor / 1000));
+                inner = floor;
+            }
+            if (outer > ceiling)
+            {
+                issues.Add(Adjusted(planet.Id, "Ring outer edge lowered from {0:0} to {1:0} km, inside the moons.", outer / 1000, ceiling / 1000));
+                outer = ceiling;
+            }
+            if (!(outer >= inner * MinRingWidthRatio))
+            {
+                issues.Add(new MaterializeIssue(planet.Id, IssueSeverity.Dropped, "Rings left out: no room between the atmosphere and the moons."));
+                return null;
+            }
+            return RingLook.Create(rings, planet, inner, outer);
+        }
+
+        /// <summary>How far out a planet's rings may reach: the closest any of its moons' spheres of influence come.</summary>
+        internal static double MoonRoom(KspBodySpec planet, IReadOnlyList<KspBodySpec> bodies)
+        {
+            double room = planet.SphereOfInfluenceM;
+            string id = planet.Id.ToString();
+            foreach (KspBodySpec m in bodies)
+                if (m.Orbit != null && m.Parent != null && m.Parent.ToString() == id)
+                    room = Math.Min(room, m.Orbit.PeriapsisM - m.SphereOfInfluenceM);
+            return room;
+        }
 
         /// <summary>
         /// Maps one planet or moon. <c>sunOrbitEccentricity</c> is the eccentricity of the orbit around the star that

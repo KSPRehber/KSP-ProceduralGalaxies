@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using ProceduralGalaxies.Core.Generation;
+using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.Map;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Sky;
+using ProceduralGalaxies.Core.Surface;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -33,6 +35,9 @@ namespace ProceduralGalaxies.GalaxyMap
         private readonly Color starColor;
         private readonly double[] px, py, pz, phase;
         private readonly Texture[] textures;
+        private readonly RingLook[] rings;
+        private readonly Texture2D[] ringProfiles;
+        private static Mesh ringMesh;
         private readonly Color[] rims;
         private static Mesh sphere;
 
@@ -65,6 +70,13 @@ namespace ProceduralGalaxies.GalaxyMap
             rims = new Color[n];
             orbits = new Mesh[n];
             for (int i = 0; i < n; i++) orbits[i] = OrbitMesh(geo.Bodies[i].OrbitLine);
+            rings = new RingLook[n];
+            ringProfiles = new Texture2D[n];
+            for (int i = 0; i < n; i++)
+            {
+                KspBodySpec spec = geo.Bodies[i].Spec;
+                if (spec?.Appearance?.Ring != null && spec.RadiusM > 0) rings[i] = spec.Appearance.Ring;
+            }
         }
 
         private static readonly Bounds Huge = new Bounds(Vector3.zero, Vector3.one * 1e7f);
@@ -206,7 +218,7 @@ namespace ProceduralGalaxies.GalaxyMap
         /// <summary>Whether the HUD should draw body <paramref name="i"/>'s map icon (it is too small to see as a globe).</summary>
         public bool Icon(MapCameraSnapshot cam, int i) => RadiusPx(cam, i) < IconBelowPx;
 
-        public void Record(CommandBuffer cb, MapCameraSnapshot cam, float fade, Material orbitMat, Material planetMat, Material starPointMat,
+        public void Record(CommandBuffer cb, MapCameraSnapshot cam, float fade, Material orbitMat, Material planetMat, Material ringMat, Material starPointMat,
             MaterialPropertyBlock block, Texture orbitGradient, float fadeStrength, float fadeDirection)
         {
             var (sx, sy, sz) = cam.Eye.DeltaTo(StarPosition, parameters);
@@ -258,6 +270,21 @@ namespace ProceduralGalaxies.GalaxyMap
                 }
                 Matrix4x4 m = Matrix4x4.TRS(new Vector3((float)gx, (float)gy, (float)gz), frame, Vector3.one * (float)radius);
                 cb.DrawMesh(globe, m, planetMat, 0, 0, block);
+
+                // Its rings, right after it: the near half over the globe, the far half cut where the globe hides it.
+                if (i >= 0 && rings[i] != null && ringMat != null)
+                {
+                    RingLook ring = rings[i];
+                    double r = geo.Bodies[i].Spec.RadiusM;
+                    block.Clear();
+                    block.SetTexture("_MainTex", RingProfile(i));
+                    block.SetFloat("_PGInner", (float)(ring.InnerRadiusM / r));
+                    block.SetFloat("_PGOuter", (float)(ring.OuterRadiusM / r));
+                    block.SetFloat("_PGForward", (float)ring.ForwardScatter);
+                    block.SetVector("_PGLight", new Vector4((float)(sx - gx), (float)(sy - gy), (float)(sz - gz), 0));
+                    block.SetFloat("_PGFade", fade);
+                    cb.DrawMesh(RingMesh(), m, ringMat, 0, 0, block);
+                }
             }
 
             if (!starGlobe)
@@ -269,6 +296,45 @@ namespace ProceduralGalaxies.GalaxyMap
         }
 
         private Mesh starPoint;
+
+        private Texture2D RingProfile(int i)
+        {
+            if (ringProfiles[i] != null) return ringProfiles[i];
+            var tex = new Texture2D(RingLook.ProfileSamples, 1, TextureFormat.RGBA32, false)
+            {
+                name = "PG map ring " + geo.Bodies[i].DisplayName, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear,
+            };
+            tex.LoadRawTextureData(rings[i].Profile());
+            tex.Apply(false, true);
+            return ringProfiles[i] = tex;
+        }
+
+        /// <summary>A unit annulus in the XY plane: x, y give the direction, u = 0 inner and 1 outer (the shader sets the radii).</summary>
+        private static Mesh RingMesh()
+        {
+            if (ringMesh != null) return ringMesh;
+            const int segments = 256;
+            var v = new Vector3[2 * (segments + 1)];
+            var uv = new Vector2[v.Length];
+            var tri = new int[6 * segments];
+            for (int k = 0; k <= segments; k++)
+            {
+                double a = 2 * Math.PI * k / segments;
+                var d = new Vector3((float)Math.Cos(a), (float)Math.Sin(a), 0);
+                v[2 * k] = v[2 * k + 1] = d;
+                uv[2 * k] = new Vector2(0, (float)k / segments);
+                uv[2 * k + 1] = new Vector2(1, (float)k / segments);
+            }
+            for (int k = 0; k < segments; k++)
+            {
+                int t = 6 * k, b = 2 * k;
+                tri[t] = b; tri[t + 1] = b + 1; tri[t + 2] = b + 2;
+                tri[t + 3] = b + 1; tri[t + 4] = b + 3; tri[t + 5] = b + 2;
+            }
+            ringMesh = new Mesh { name = "PG map ring", vertices = v, uv = uv, triangles = tri, bounds = Huge };
+            ringMesh.UploadMeshData(true);
+            return ringMesh;
+        }
 
         private Mesh StarPoint(Color c)
         {
@@ -315,6 +381,7 @@ namespace ProceduralGalaxies.GalaxyMap
         {
             foreach (Mesh m in orbits) if (m != null) UnityEngine.Object.Destroy(m);
             if (starPoint != null) UnityEngine.Object.Destroy(starPoint);
+            foreach (Texture2D t in ringProfiles) if (t != null) UnityEngine.Object.Destroy(t);
         }
     }
 }

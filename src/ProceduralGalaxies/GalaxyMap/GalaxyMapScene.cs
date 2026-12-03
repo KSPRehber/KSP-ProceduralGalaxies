@@ -47,7 +47,7 @@ namespace ProceduralGalaxies.GalaxyMap
 
         private readonly GalaxyParameters parameters;
         private readonly List<UnityEngine.Object> owned = new List<UnityEngine.Object>();
-        private readonly Material starMat, pointMat, spriteMat, dustMat, imageMat, lineMat, bodyMat, systemStarMat, orbitMat, planetMat;
+        private readonly Material starMat, pointMat, spriteMat, dustMat, imageMat, lineMat, bodyMat, systemStarMat, orbitMat, planetMat, ringMat;
         private readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
         private Texture2D imageTex;
         private Mesh imageQuad;
@@ -91,6 +91,8 @@ namespace ProceduralGalaxies.GalaxyMap
             systemStarMat = PointMaterial(11);
             orbitMat = NewMaterial("ProceduralGalaxies/MapOrbit");
             planetMat = NewMaterial("ProceduralGalaxies/MapPlanet");
+            // Rings are optional: an older bundle without the shader just leaves them out.
+            if (ShaderLibrary.IsSupported("ProceduralGalaxies/MapRing")) ringMat = NewMaterial("ProceduralGalaxies/MapRing");
             foreach (MapLayer l in new[] { MapLayer.DeepSky })
             {
                 layers[l] = new List<Batch>();
@@ -450,7 +452,7 @@ namespace ProceduralGalaxies.GalaxyMap
                 Material stockLines = MapView.OrbitLinesMaterial;
                 Texture gradient = stockLines != null ? stockLines.mainTexture : null;
                 float direction = GameSettings.ORBIT_FADE_DIRECTION_INV ? -1f : 1f;
-                System.Record(cb, cam, systemFade, orbitMat, planetMat, systemStarMat, block, gradient, GameSettings.ORBIT_FADE_STRENGTH, direction);
+                System.Record(cb, cam, systemFade, orbitMat, planetMat, ringMat, systemStarMat, block, gradient, GameSettings.ORBIT_FADE_STRENGTH, direction);
             }
             if (route != null)
             {

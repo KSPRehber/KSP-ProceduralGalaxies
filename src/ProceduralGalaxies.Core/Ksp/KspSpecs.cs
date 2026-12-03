@@ -187,6 +187,9 @@ namespace ProceduralGalaxies.Core.Ksp
         /// <summary>Surface and sky looks (terrain is physical too: it is the ground vessels land on). Null for stars.</summary>
         public BodyAppearance? Appearance { get; }
 
+        /// <summary>A copy with <paramref name="appearance"/> and the same altitude thresholds.</summary>
+        internal KspBodySpec With(BodyAppearance? appearance) => With(appearance, InverseRotThresholdAltitudeM, SpaceAltitudeThresholdM);
+
         /// <summary>A copy with <paramref name="appearance"/> and the altitude thresholds the terrain needs.</summary>
         internal KspBodySpec With(BodyAppearance? appearance, double inverseRotThresholdAltitudeM, double spaceAltitudeThresholdM) =>
             new KspBodySpec(Id, Parent, Role, DisplayName, BodyKind, HasSolidSurface, RadiusM, GravParameter, RotationPeriodS, TidallyLocked,
