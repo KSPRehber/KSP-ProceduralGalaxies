@@ -49,7 +49,7 @@ The repo is private, so git asks you to sign in. GitHub Desktop or the GitHub CL
 | KSP mapping | Real → KSP units with limit checks (Earth twin = Kerbin) | Tune gravity, atmospheres, warp limits in game |
 | Orbit maths | Kepler solvers, propagation, live readouts | — |
 | UI data layer | Lists, search, sort, filters, live values, favorites, detail | — |
-| Galaxy map data | Star colours, brightness, cloud LOD, picking | The renderer (shaders, cameras) |
+| Galaxy map data | Star colours, brightness, cloud LOD, picking | — (the renderer is done in P5) |
 | Travel logic | Checks, planner, arrival aiming, trip state | Cruise speed, jump cost, arrival ΔV; the in-game flow |
 | M1 pool test | Done: injection, re-skin, save stamping, parking, swap, physics fixes, debug window; run in game (`docs/m1-results.md`) | Open `M1-VERIFY` notes (list below); career-only checks |
 | Parked crew | Fixed locally: away crew stay Assigned (`Persistence/AwayCrew.cs`), verified in game (`docs/m1-results.md`) | — |
@@ -58,7 +58,8 @@ The repo is private, so git asks you to sign in. GitHub Desktop or the GitHub CL
 | Generated systems (P3) | Done on branch `p3-plan`, draft PR #3 (`docs/p3-plan.md`, `docs/p3-results.md`): any star on a 40-slot pool with generated terrain, scaled textures, gas-giant bands, star colours, atmospheres and biomes; 100/100 systems validated in game; landed vessels survive reloads | Taste review of the looks; merge PR #3 |
 | Celestial objects | In Core on `p3-plan`: asteroids, comets, constellations, nebulae, remnants, clusters (`docs/celestial-objects.md`) | Spawning asteroids and comets as KSP vessels; drawing constellations and nebulae |
 | System tab | Merged into `p5-plan` (P5 step 6): System panel (ui-design §6.3) and "View system" on the star detail | Check its `UI-VERIFY` layout in game |
-| Not started | — | System and Travel tabs, map renderer, travel flow |
+| Sky, galaxy map, planet visuals (P5) | Done locally on branch `p5-plan` (`docs/p5-plan.md`, `docs/p5-results.md`): generated sky; galaxy map with KSP-style systems and hand-offs to KSP's map; loading a system from the map; rings, rocks, lava glow, close-up textures; our own shaders (D3D11 and OpenGL checked) | Taste review (`tools/ingame/out/p5review/`); Escape/Alt+G by hand; Metal on a Mac |
+| Not started | — | Travel tab and travel flow (P4) |
 
 Every guess about stock KSP behaviour is marked in the code. To list them:
 ```bash
@@ -70,14 +71,20 @@ grep -rn "UI-VERIFY" src/ProceduralGalaxies/UI
 
 ## 4. What to do next, in order
 
-1. **Review and merge P3** (draft PR #3; results in `docs/p3-results.md`). In-game tests: `tools/ingame/`.
-2. **Owner decisions:**
+1. **Review and merge P3** (draft PR #3; results in `docs/p3-results.md`) and P5 (branch `p5-plan`, results in
+   `docs/p5-results.md`). In-game tests: `tools/ingame/`.
+2. **The looks phase** (owner decision 2026-12-03), before P4:
+   - the taste pass over P3 and P5 values, with the review shots in `tools/ingame/out/p5review/`;
+   - more terrain and planet types;
+   - EVE (Redux), Blackrack's volumetric clouds and Scatterer, through generated per-planet settings. Each gets a fresh
+     test install; Blackrack's clouds needs the owner's copy.
+3. **Owner decisions:**
    - P3 taste values: palettes, relief, crater density, sky and water colours, band contrast, star colour strength;
    - thick atmospheres (some ocean worlds get 1 100–3 400 kPa);
    - the travel numbers in `src/ProceduralGalaxies.Core/Travel/TravelSettings.cs` (all marked "TBD by owner");
    - star-light taste values (`docs/m2-results.md`, "Open");
    - contracts in foreign systems, and progress and crew XP keyed by slot name (P4).
-3. **P4:** travel between systems, with parked vessels and save keys per system (`docs/research/00-SUMMARY.md` §8).
+4. **P4:** travel between systems, with parked vessels and save keys per system (`docs/research/00-SUMMARY.md` §8).
 
 ## 5. Decisions already made
 

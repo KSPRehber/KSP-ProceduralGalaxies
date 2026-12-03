@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-03): step 0 groups A–D, steps 1–9 done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-03): P5 done (step 0 groups A–D, steps 1–10; results in `docs/p5-results.md`).** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -1166,6 +1166,15 @@ The system view drew planets as dots on thin lines. KSP's map shows them three w
     - ground detail and rings add no texture memory beyond their generated profiles;
     - scatter stays within the stock scatter cost at the same density.
 - Results go in `docs/p5-results.md`.
+
+**Done (2026-12-03).** Results in `docs/p5-results.md`:
+- 50 skies in a row and the reload;
+- the map re-run, with the zoom sweep, picks, scenes, exits and cycles;
+- OpenGL;
+- 73 review close-ups;
+- the budgets table.
+
+Escape and Alt+G need a real keyboard, and Metal needs a Mac; both are left to the owner.
 
 ## Owner input
 I chose defaults so work can start. Each is a constant or a setting.
