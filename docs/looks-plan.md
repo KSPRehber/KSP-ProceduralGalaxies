@@ -12,6 +12,13 @@
 - Fresh test installs, one per visual mod ("there are a lot of installs, best is to setup new ones").
 - Blackrack's volumetric clouds is a paid release: it needs the owner's copy.
 
+**Owner decisions (2026-12-03, on the draft):**
+- **Order:** solid planet styles (B2) next, then terrain features (B3), then the visual mods.
+- **Test installs:** create them and download EVE Redux and Scatterer from their GitHub releases.
+- **Own clouds:** yes. The mod gets its own simple cloud layer (B4) for players without EVE; EVE replaces it when
+  installed.
+- **Volumetric clouds:** the owner's copy is Release 5 (`layerRaymarchedVolumeV5`).
+
 ## A. Taste pass (owner-led)
 
 The values are constants in Core and the shaders. Notes collected so far:
@@ -108,7 +115,7 @@ and biome names:
 
 ### B4. Clouds without any visual mod (optional)
 A single generated cloud layer on the scaled body (our own shader, like the glow overlay), for planets with air when
-EVE is not installed. Owner decision: build it, or leave clouds to EVE only.
+EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it when EVE is present.
 
 ## C. Visual mods (research 21–23)
 
