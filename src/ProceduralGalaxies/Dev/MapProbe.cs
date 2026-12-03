@@ -89,6 +89,13 @@ namespace ProceduralGalaxies.Dev
                 r["bodies"] = m.SystemBodies();
                 return r;
             }
+            // At a system's scale the camera orbits the system's north (step 6d): roll now, so heading and pitch are measured from it.
+            Vbid rollStar = null;
+            if (Str(body, "star") != null) Vbid.TryParse(Str(body, "star"), out rollStar);
+            else if (Str(body, "current") == "true") rollStar = GalaxyScenario.Instance?.CurrentSystem;
+            if (target != null)
+                m.RollForJump(Str(body, "home") == "true" ? Core.Sky.SkyFrame.Home : rollStar != null ? Core.Sky.SkyFrame.ForSystem(rollStar) : (Core.Sky.SkyRotation?)null,
+                    width, keepView: Str(body, "headingDeg") == null && Str(body, "pitchDeg") == null);
             if (Str(body, "headingDeg") != null) v.HeadingRad = Num(body, "headingDeg", 0) * Math.PI / 180;
             if (Str(body, "pitchDeg") != null) v.PitchRad = Num(body, "pitchDeg", 90) * Math.PI / 180;
             if (target != null) m.Unlock(); // a moved camera is no longer locked on the old target
@@ -275,19 +282,21 @@ namespace ProceduralGalaxies.Dev
             GalaxyMapMode m = GalaxyMapMode.Instance;
             if (m == null) return Refuse("No map addon.");
             if (Str(body, "enabled") != null) MapSettings.Handoff = Str(body, "enabled") == "true";
-            Vector3d before = GalaxyMapMode.ViewForwardWorld();
+            GalaxyMapMode.ViewAxesWorld(out Vector3d before, out Vector3d upBefore);
             string why = null;
             string dir = Str(body, "direction");
             if (dir == "out") why = m.HandoffOut();
             else if (dir == "in") why = m.HandoffIn();
             var d = GalaxyMapMode.Status();
             d["forwardBefore"] = before.ToString();
+            d["upBefore"] = upBefore.ToString();
             PlanetariumCamera pc = PlanetariumCamera.fetch;
             if (pc != null)
             {
                 d["stockDistance"] = pc.Distance;
                 d["stockMaxDistance"] = pc.maxDistance;
                 d["stockHdg"] = pc.camHdg;
+                d["stockTarget"] = pc.target != null ? pc.target.name : null;
                 d["stockPitch"] = pc.camPitch;
             }
             d["mapView"] = MapView.MapIsEnabled;
@@ -295,8 +304,12 @@ namespace ProceduralGalaxies.Dev
             return d;
         }
 
-        /// <summary>The view direction now (galaxy map if open, else KSP's map camera), in KSP world axes.</summary>
-        internal static object ForwardNow() => new Dictionary<string, object> { { "ok", true }, { "forward", GalaxyMapMode.ViewForwardWorld().ToString() } };
+        /// <summary>The view direction and screen up now (galaxy map if open, else KSP's map camera), in KSP world axes.</summary>
+        internal static object ForwardNow()
+        {
+            GalaxyMapMode.ViewAxesWorld(out Vector3d forward, out Vector3d up);
+            return new Dictionary<string, object> { { "ok", true }, { "forward", forward.ToString() }, { "up", up.ToString() } };
+        }
 
         private static object SkyClick(IDictionary<string, object> body)
         {

@@ -38,6 +38,9 @@ namespace ProceduralGalaxies.GalaxyMap
 
         public Vbid StarId { get; }
         public bool IsHome { get; }
+        /// <summary>For a system KSP has loaded (home, or the current one): its star and bodies in KSP, in body order; else null.</summary>
+        public CelestialBody KspStar { get; set; }
+        public CelestialBody[] KspBodies { get; set; }
         public GalaxyPosition StarPosition { get; }
         public MapSystemGeometry Geometry => geo;
         public Color StarColor => starColor;

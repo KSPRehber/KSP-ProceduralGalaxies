@@ -214,6 +214,7 @@ namespace ProceduralGalaxies.GalaxyMap
             Unlock();
             pendingFlyInto = null;
             enteredFromStock = false;
+            rollHint = null;
             foreach (Texture2D tex in bodyTextures.Values) if (tex != null) Destroy(tex);
             bodyTextures.Clear();
             requestedTextures.Clear();
@@ -290,6 +291,7 @@ namespace ProceduralGalaxies.GalaxyMap
             view.SetScreen(Screen.width, Screen.height);
             HandleInput();
             view.Update(Time.unscaledDeltaTime);
+            UpdateRoll(Time.unscaledDeltaTime);
             FollowLock();
             if (ReturnToStockMapIfZoomedIn()) return;
 
@@ -588,6 +590,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (view.ViewWidthLy > MapSystemView.FadeStartLy * 3)
             {
                 if (scene.System != null) { scene.System.Dispose(); scene.System = null; }
+                rollHint = null;
                 systemTarget = null;
                 systemTargetIsHome = false;
                 pendingSystem = null;
@@ -675,7 +678,10 @@ namespace ProceduralGalaxies.GalaxyMap
             if (sun == null) return;
             MapSystemGeometry geo = KspSystem(sun, SkyFrame.Home, b => Pool.PoolRegistry.Find(b) == null, null, out Color[] colors, out List<CelestialBody> bodies);
             scene.System?.Dispose();
-            scene.System = new MapSystemView(geo, null, true, home, StarColorOf(5772), colors, view.Parameters);
+            scene.System = new MapSystemView(geo, null, true, home, StarColorOf(5772), colors, view.Parameters)
+            {
+                KspStar = sun, KspBodies = bodies.ToArray(),
+            };
             ApplyKspLooks(scene.System, bodies);
             systemTarget = null;
             systemTargetIsHome = true;
@@ -699,7 +705,10 @@ namespace ProceduralGalaxies.GalaxyMap
             KspBodySpec starSpec = PoolSpec(root);
             Color starColor = StarColorOf(starSpec?.Star != null ? starSpec.Star.TemperatureK : 5800);
             scene.System?.Dispose();
-            scene.System = new MapSystemView(geo, star, false, at, starColor, colors, view.Parameters);
+            scene.System = new MapSystemView(geo, star, false, at, starColor, colors, view.Parameters)
+            {
+                KspStar = root, KspBodies = bodies.ToArray(),
+            };
             ApplyKspLooks(scene.System, bodies);
             systemTarget = star;
             systemTargetIsHome = false;
@@ -952,6 +961,54 @@ namespace ProceduralGalaxies.GalaxyMap
 
         private static string Plural(int n, string word) => n + " " + word + (n == 1 ? "" : "s");
 
+        // ------------------------------------------------------------------ the roll (step 6d)
+
+        /// <summary>
+        /// Zoomed in on a system, the camera orbits the system's north as KSP's map does, so the picture keeps its roll across
+        /// a hand-off: it rolls from galactic north to the system's as the view narrows from <see cref="RollFromLy"/> to
+        /// <see cref="RollFullLy"/> (KSP's furthest map zoom is narrower still), keeping the view direction.
+        /// </summary>
+        private const double RollFromLy = MapSystemView.FadeStartLy, RollFullLy = MapSystemView.FadeStartLy / 4;
+        /// <summary>Per second: the camera's frame closes this much of the gap to the target in log terms (snappy, not instant).</summary>
+        private const double RollRate = 8;
+
+        /// <summary>The frame of the system to roll to while no system view is up yet (KSP's map's on a hand-off, a dev jump's).</summary>
+        private MapFrame? rollHint;
+
+        /// <summary>How far the camera has rolled to a system's north at this width: 0 above RollFromLy, 1 below RollFullLy.</summary>
+        internal static double RollWeight(double widthLy)
+        {
+            double t = Math.Log(RollFromLy / widthLy) / Math.Log(RollFromLy / RollFullLy);
+            t = Math.Max(0, Math.Min(1, t));
+            return t * t * (3 - 2 * t);
+        }
+
+        private MapFrame RollTarget(double widthLy)
+        {
+            MapFrame? sys = scene?.System != null ? MapFrame.Of(scene.System.Geometry.SystemFrame) : rollHint;
+            return sys.HasValue ? MapFrame.Galactic.Toward(sys.Value, RollWeight(widthLy)) : MapFrame.Galactic;
+        }
+
+        private void UpdateRoll(double dt)
+        {
+            MapFrame target = RollTarget(view.ViewWidthLy);
+            MapFrame now = view.Frame;
+            double angle = now.AngleTo(target);
+            if (angle == 0) return;
+            view.SetFrame(angle < 1e-6 ? target : now.Toward(target, 1 - Math.Exp(-RollRate * Math.Max(0, dt))));
+        }
+
+        /// <summary>
+        /// Dev: a jump to a system's surroundings <paramref name="widthLy"/> wide rolls at once, so a heading and pitch given
+        /// with it are measured from that system's north (null: the galactic frame, for jumps away from any system).
+        /// </summary>
+        internal void RollForJump(SkyRotation? system, double widthLy, bool keepView)
+        {
+            rollHint = system.HasValue ? MapFrame.Of(system.Value) : (MapFrame?)null;
+            MapFrame? sys = rollHint;
+            view.SetFrame(sys.HasValue ? MapFrame.Galactic.Toward(sys.Value, RollWeight(widthLy)) : MapFrame.Galactic, keepView);
+        }
+
         // ------------------------------------------------------------------ the hand-off with KSP's map view (step 6b)
 
         private bool enteredFromStock;
@@ -1044,21 +1101,34 @@ namespace ProceduralGalaxies.GalaxyMap
             PlanetariumCamera pc = PlanetariumCamera.fetch;
             if (pc == null) return "No map camera.";
             view.StopFlying();
-            view.ViewWidthLy = StockMaxWidthLy(pc) * 0.95;
+            // Locked on a loaded planet: just past its framing width; otherwise just below KSP's furthest zoom.
+            MapSystemView sys = scene.System;
+            if (lockKind == LockKind.Body && sys != null && lockBodyIndex >= 0 && lockBodyIndex < sys.Geometry.Bodies.Count)
+                view.ViewWidthLy = sys.FrameWidthLy(lockBodyIndex) * 0.8;
+            else view.ViewWidthLy = StockMaxWidthLy(pc) * 0.95;
             pendingZoom = 0.5;
-            return ReturnToStockMapIfZoomedIn() ? null : "Not handed back (is the current system shown?).";
+            return ReturnToStockMapIfZoomedIn() ? null : "Not handed back (is a loaded system shown?).";
         }
 
-        /// <summary>Dev: the view direction now, in KSP world axes (the galaxy map's when open, else KSP's map camera's).</summary>
-        internal static Vector3d ViewForwardWorld()
+        /// <summary>
+        /// Dev: the view direction and screen up now, in KSP world axes (the galaxy map's when open, else KSP's map
+        /// camera's).
+        /// </summary>
+        internal static void ViewAxesWorld(out Vector3d forward, out Vector3d up)
         {
             if (Instance != null && Instance.open)
             {
+                // In the frame of the system the galaxy map shows (what a hand-off uses), else of the one KSP's map shows.
                 MapCameraSnapshot s = Instance.view.Snapshot();
-                return GalacticToWorld(new Core.Orbits.Double3(s.Forward.x, s.Forward.y, s.Forward.z), CurrentFrame());
+                MapSystemView sys = Instance.scene?.System;
+                SkyRotation frame = sys != null && sys.KspStar != null ? sys.Geometry.SystemFrame : CurrentFrame();
+                forward = GalacticToWorld(new Core.Orbits.Double3(s.Forward.x, s.Forward.y, s.Forward.z), frame);
+                up = GalacticToWorld(new Core.Orbits.Double3(s.Up.x, s.Up.y, s.Up.z), frame);
+                return;
             }
             Camera c = PlanetariumCamera.Camera;
-            return c != null ? (Vector3d)c.transform.forward : Vector3d.zero;
+            forward = c != null ? (Vector3d)c.transform.forward : Vector3d.zero;
+            up = c != null ? (Vector3d)c.transform.up : Vector3d.zero;
         }
 
         private void OpenFromStockMap(PlanetariumCamera pc)
@@ -1071,13 +1141,11 @@ namespace ProceduralGalaxies.GalaxyMap
             SkyRotation frame = CurrentFrame();
             Core.Orbits.Double3 f = WorldToGalactic(new Vector3d(fw.x, fw.y, fw.z), frame);
             Core.Orbits.Double3 u = WorldToGalactic(new Vector3d(up.x, up.y, up.z), frame);
-            // Our camera: Forward = cos p·look − sin p·Z, Up = sin p·look + cos p·Z, look = (−sin h, cos h, 0).
-            double pitch = Math.Asin(Math.Max(-1, Math.Min(1, -f.Z)));
-            double lx = f.X, ly = f.Y;
-            if (Math.Sqrt(lx * lx + ly * ly) < 1e-3) { lx = u.X; ly = u.Y; } // looking straight down: the up vector gives the heading
+            // In the system's frame (its north up, as KSP's map has it), facing the way KSP's map camera faced (step 6d).
             view.StopFlying();
-            view.HeadingRad = Math.Atan2(-lx, ly);
-            view.PitchRad = pitch;
+            rollHint = MapFrame.Of(frame);
+            view.SetFrame(MapFrame.Galactic.Toward(rollHint.Value, RollWeight(width)), keepView: false);
+            view.LookAlong((f.X, f.Y, f.Z), (u.X, u.Y, u.Z));
             Vbid sys = StockMapSystem();
             if (sys == null) { Unlock(); lockKind = LockKind.Home; view.Focus = HomeSystem.Position(view.Parameters); }
             else { LockStar(sys); view.Focus = StarPosition(sys); }
@@ -1087,8 +1155,10 @@ namespace ProceduralGalaxies.GalaxyMap
         }
 
         /// <summary>
-        /// Zooming into the current system below the width of KSP's furthest map zoom returns to KSP's map view, facing the
-        /// same way, at its furthest zoom.
+        /// Zooming in on a system KSP has loaded (home, or the current one) returns to KSP's map view, facing the same way:
+        /// locked on one of its planets, below the planet's framing width, focused on that planet at the same width
+        /// (step 6d); otherwise below the width of KSP's furthest map zoom, at that zoom, retargeted to the system's star
+        /// when KSP's map was looking at another system.
         /// </summary>
         private bool ReturnToStockMapIfZoomedIn()
         {
@@ -1096,23 +1166,50 @@ namespace ProceduralGalaxies.GalaxyMap
             if (HighLogic.LoadedScene != GameScenes.TRACKSTATION && !HighLogic.LoadedSceneIsFlight) return false;
             PlanetariumCamera pc = PlanetariumCamera.fetch;
             MapSystemView sys = scene.System;
-            if (pc == null || sys == null) return false;
-            Vbid stockSystem = StockMapSystem();
-            bool currentShown = stockSystem == null ? sys.IsHome : Equals(sys.StarId, stockSystem);
-            // Clearly below the switch width (3 %), so a map just opened at that width does not bounce straight back.
-            if (!currentShown || view.ViewWidthLy > 0.97 * StockMaxWidthLy(pc)) return false;
+            if (pc == null || sys == null || sys.KspStar == null) return false; // not a system KSP has loaded
+            CelestialBody target = null;
+            double width;
+            bool onBody = lockKind == LockKind.Body && LockedPosition(out _) && sys.KspBodies != null && lockBodyIndex < sys.KspBodies.Length;
+            if (onBody)
+            {
+                // Just past where a double-click lands, so the fly-in itself never hands off.
+                if (view.ViewWidthLy > 0.85 * sys.FrameWidthLy(lockBodyIndex)) return false;
+                target = sys.KspBodies[lockBodyIndex];
+                width = view.ViewWidthLy;
+            }
+            else
+            {
+                // Clearly below the switch width (3 %), so a map just opened at that width does not bounce straight back.
+                if (view.ViewWidthLy > 0.97 * StockMaxWidthLy(pc)) return false;
+                Vbid stockSystem = StockMapSystem();
+                bool sameSystem = stockSystem == null ? sys.IsHome : Equals(sys.StarId, stockSystem);
+                if (!sameSystem) target = sys.KspStar;
+                width = -1;
+            }
             MapCameraSnapshot s = view.Snapshot();
-            Vector3d fw = GalacticToWorld(new Core.Orbits.Double3(s.Forward.x, s.Forward.y, s.Forward.z), CurrentFrame());
+            Vector3d fw = GalacticToWorld(new Core.Orbits.Double3(s.Forward.x, s.Forward.y, s.Forward.z), sys.Geometry.SystemFrame);
             Close(true);
             if (HighLogic.LoadedSceneIsFlight && !MapView.MapIsEnabled) MapView.EnterMapView();
+            if (target != null && target.MapObject != null) pc.SetTarget(target.MapObject);
             // KSP's map camera: pivot = AngleAxis(camHdg + InverseRotAngle, up), then pitch about the camera's right axis;
-            // the camera looks along (sin h cos p, −sin p, cos h cos p). M1-VERIFY: sign conventions checked in game (step 6b).
+            // the camera looks along (sin h cos p, −sin p, cos h cos p). Checked in game (step 6b: within 0.04°).
             double p = Math.Asin(Math.Max(-1, Math.Min(1, -fw.y)));
             double h = Math.Atan2(fw.x, fw.z) - Planetarium.InverseRotAngle * Math.PI / 180;
             pc.camHdg = (float)h;
             pc.camPitch = Mathf.Clamp((float)p, pc.minPitch, pc.maxPitch);
-            pc.SetDistance(pc.maxDistance);
-            Log.Info("Galaxy map: back to KSP's map view");
+            float distance = pc.maxDistance;
+            if (width > 0)
+            {
+                // The same width: KSP's camera distance (scaled units) for a view this wide.
+                Camera c = PlanetariumCamera.Camera;
+                float vfov = c != null ? c.fieldOfView : 60f;
+                float aspect = c != null && c.pixelHeight > 0 ? (float)c.pixelWidth / c.pixelHeight : 16f / 9f;
+                double hfov = Camera.VerticalToHorizontalFieldOfView(vfov, aspect) * Math.PI / 180;
+                double meters = width * 9.4607304725808e15 / (2 * Math.Tan(hfov / 2));
+                distance = Mathf.Clamp((float)(meters / ScaledSpace.ScaleFactor), pc.minDistance, pc.maxDistance);
+            }
+            pc.SetDistance(distance);
+            Log.Info("Galaxy map: back to KSP's map view" + (target != null ? ", focused on " + target.bodyName : ""));
             return true;
         }
 
@@ -1272,6 +1369,7 @@ namespace ProceduralGalaxies.GalaxyMap
             d["viewWidthLy"] = m.view.ViewWidthLy;
             d["headingDeg"] = m.view.HeadingRad * 180 / Math.PI;
             d["pitchDeg"] = m.view.PitchRad * 180 / Math.PI;
+            d["rollDeg"] = m.view.Frame.AngleTo(MapFrame.Galactic) * 180 / Math.PI; // the camera frame's turn from galactic (step 6d)
             d["flying"] = m.view.IsFlying;
             d["imageReady"] = m.scene.ImageReady;
             d["chunks"] = m.scene.ChunkCount;

@@ -17,6 +17,10 @@ namespace ProceduralGalaxies.Core.Map
     /// down toward the plane.
     /// </para>
     /// <para>
+    /// All of this is in the camera's <see cref="Frame"/>: galactic by default, a star system's frame while one is shown
+    /// (read X, Y, Z for x, y, z and "the frame's horizontal plane" for the disc).
+    /// </para>
+    /// <para>
     /// Screen pixels have their origin at the bottom left with y up (Unity's <c>Input.mousePosition</c>). Not thread-safe:
     /// drive it from the main thread and hand snapshots to workers.
     /// </para>
@@ -86,7 +90,7 @@ namespace ProceduralGalaxies.Core.Map
             }
         }
 
-        /// <summary>Rotation about galactic +Z, wrapped to [0, 2π) (see the class remarks). Non-finite values are ignored.</summary>
+        /// <summary>Rotation about the frame's +Z (galactic +Z by default), wrapped to [0, 2π) (see the class remarks). Non-finite values are ignored.</summary>
         public double HeadingRad
         {
             get => _heading;
@@ -171,7 +175,59 @@ namespace ProceduralGalaxies.Core.Map
 
         /// <summary>An immutable copy for projecting and picking, safe to hand to a worker thread.</summary>
         public MapCameraSnapshot Snapshot() =>
-            new MapCameraSnapshot(Parameters, _focus, _heading, _pitch, _width, _fov, _screenW, _screenH);
+            new MapCameraSnapshot(Parameters, _focus, _heading, _pitch, _width, _fov, _screenW, _screenH, _frame);
+
+        private MapFrame _frame = MapFrame.Galactic;
+
+        /// <summary>
+        /// The frame heading and pitch are measured in: galactic by default; a star system's frame while one is shown, so
+        /// the camera orbits the system's pole as KSP's map does and a hand-off keeps the picture upright (step 6d).
+        /// </summary>
+        public MapFrame Frame => _frame;
+
+        /// <summary>
+        /// Changes the frame. With <paramref name="keepView"/> the view direction stays as it is (heading and pitch are
+        /// recomputed in the new frame); only the roll follows the new up axis. Does not stop a fly-to.
+        /// </summary>
+        public void SetFrame(MapFrame frame, bool keepView = true)
+        {
+            if (!keepView) { _frame = frame; return; }
+            MapCameraSnapshot.AxesFor(_heading, _pitch, _frame, out _, out var up, out var forward);
+            _frame = frame;
+            AimAlong(forward, up);
+        }
+
+        /// <summary>
+        /// Points the camera along <paramref name="forward"/> (galactic axes, any length), level in the current frame. Looking
+        /// straight along the frame's pole, <paramref name="up"/> (if given) sets which way is up on screen.
+        /// </summary>
+        public void LookAlong((double x, double y, double z) forward, (double x, double y, double z)? up = null) =>
+            AimAlong(forward, up ?? _frame.Z);
+
+        private void AimAlong((double x, double y, double z) forward, (double x, double y, double z) upHint)
+        {
+            double l = Math.Sqrt(MapFrame.Dot(forward, forward));
+            if (!(l > 0)) return;
+            var f = (forward.x / l, forward.y / l, forward.z / l);
+            double sp = -MapFrame.Dot(f, _frame.Z);
+            sp = Math.Max(-1, Math.Min(1, sp));
+            double p = Math.Asin(sp), cp = Math.Cos(p);
+            // The horizontal look direction: from the forward when it is not along the pole, else from the up hint.
+            double lx, ly;
+            if (cp > 1e-6)
+            {
+                var look = (f.Item1 + sp * _frame.Z.x, f.Item2 + sp * _frame.Z.y, f.Item3 + sp * _frame.Z.z);
+                lx = MapFrame.Dot(look, _frame.X);
+                ly = MapFrame.Dot(look, _frame.Y);
+            }
+            else
+            {
+                lx = MapFrame.Dot(upHint, _frame.X) * Math.Sign(sp);
+                ly = MapFrame.Dot(upHint, _frame.Y) * Math.Sign(sp);
+            }
+            if (Math.Abs(lx) + Math.Abs(ly) > 1e-12) HeadingRad = Math.Atan2(-lx, ly);
+            _pitch = p;
+        }
 
         /// <summary>
         /// Right-drag by a pixel delta (y up). Heading and pitch change by <see cref="OrbitRadPerPixel"/> per pixel:
@@ -201,8 +257,8 @@ namespace ProceduralGalaxies.Core.Map
             MapCameraSnapshot s = Snapshot();
             if (PlaneHit(s, fromXPx, fromYPx, out GalaxyPosition a) && PlaneHit(s, toXPx, toYPx, out GalaxyPosition b))
             {
-                var (dx, dy, _) = b.DeltaTo(a, Parameters); // both lie in the plane: z is zero
-                _focus = _focus.Offset(dx, dy, 0, Parameters);
+                var (dx, dy, dz) = InPlane(b.DeltaTo(a, Parameters)); // both lie in the plane: the focus keeps its height
+                _focus = _focus.Offset(dx, dy, dz, Parameters);
                 return;
             }
             var (fx, fy, fz) = s.ViewPlaneOffset(fromXPx, fromYPx);
@@ -224,11 +280,7 @@ namespace ProceduralGalaxies.Core.Map
             if (k == 1) return;
             MapCameraSnapshot s = Snapshot();
             double ax, ay, az;
-            if (PlaneHit(s, xPx, yPx, out GalaxyPosition anchor))
-            {
-                (ax, ay, _) = _focus.DeltaTo(anchor, Parameters);
-                az = 0;
-            }
+            if (PlaneHit(s, xPx, yPx, out GalaxyPosition anchor)) (ax, ay, az) = InPlane(_focus.DeltaTo(anchor, Parameters));
             else (ax, ay, az) = s.ViewPlaneOffset(xPx, yPx);
             // Scale the camera about the anchor: focus' = anchor + k (focus − anchor). The eye scales the same way, so the
             // ray through the cursor still passes through the anchor.
@@ -300,6 +352,14 @@ namespace ProceduralGalaxies.Core.Map
         {
             if (!s.IntersectHorizontalPlane(xPx, yPx, s.Focus, out hit)) return false;
             return s.Eye.DistanceLy(hit, Parameters) <= MaxPlaneHitDistanceFactor * s.DistanceLy;
+        }
+
+        // A vector with its part along the frame's Z removed (exactly zero z in the galactic frame).
+        private (double x, double y, double z) InPlane((double x, double y, double z) v)
+        {
+            var n = _frame.Z;
+            double d = MapFrame.Dot(v, n);
+            return (v.x - d * n.x, v.y - d * n.y, v.z - d * n.z);
         }
 
         private GalaxyPosition Normalise(GalaxyPosition p) => p.Offset(0, 0, 0, Parameters);

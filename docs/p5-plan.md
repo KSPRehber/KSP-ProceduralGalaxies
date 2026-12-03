@@ -1,6 +1,6 @@
 # P5 plan: the generated sky, the galaxy map and our own shaders
 
-> **Status (2026-12-02): step 0 groups A–D, steps 1–6c done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
+> **Status (2026-12-03): step 0 groups A–D, steps 1–6d done.** Research: 18 (sky and cameras), 19 (galaxy map), 20 (planet visuals and
 > the shader toolchain). Owner decisions: P5 comes before P4 (travel). Visual taste tuning waits until after P5, on the
 > final shaders.
 
@@ -800,6 +800,41 @@ The system view drew planets as dots on thin lines. KSP's map shows them three w
     - a generated rocky planet as a lit globe beside its M-dwarf star.
   - No "out of view frustum" errors in the whole session after the camera `eventMask` change.
 
+### Step 6d: hand-off to KSP's map for loaded planets (owner request 2026-12-03)
+- Zooming in on a planet of a system KSP has loaded opens KSP's map view focused on that planet, at the same width and
+  viewing direction. Loaded systems are Kerbol's (always) and the current one (the pool's).
+- The hand-off applies when the galaxy map is locked on that planet (double-click, Show on map) and the wheel zooms in
+  past the framing width. Locked on a loaded system's star, it returns below KSP's furthest zoom as before, retargeting
+  KSP's map to that star when it was looking at another system.
+- Planets of other systems are not in KSP until travelled to (P4), so they stay galaxy-map views.
+- Also: right-drag vertical now matches KSP's map (owner: the Y axis was inverted).
+- **The roll.** The first in-game run matched the view direction on both sides (0.0°), but the picture was turned about
+  90° between them. KSP's map orbits the system's north; the galaxy map orbited galactic north, and Kerbol's plane is
+  tilted 60.2° from the galactic disc.
+  - The galaxy map camera now has a frame (`MapFrame`) that heading and pitch are measured in. Zoomed in on a system,
+    it is the system's frame, so the camera orbits the system's north as KSP's map does.
+  - It rolls from galactic north to the system's as the view narrows from 0.06 ly to 0.015 ly (KSP's furthest map zoom
+    is about 0.0065 ly). The view direction stays put; only the roll changes, eased over about a tenth of a second.
+  - A hand-off out of KSP's map opens in that system's frame, facing the way KSP's map camera faced.
+  - Pan and zoom work in the frame's horizontal plane, so dragging moves along the system's plane.
+- **Tests.** Core: top-down in a frame, `SetFrame` keeping the view direction and levelling the roll, `LookAlong`
+  (along the pole too), pan and zoom in a tilted frame, the frame slerp (opposite poles included), a system's frame.
+- **In game** (`tools/ingame/p5step6d.py`). Each hand-off compares the view direction and the screen's up before and
+  after, in KSP world axes:
+
+  | Hand-off | Direction | Up |
+  |---|---|---|
+  | Tracking Station, out and back in | 0.0° | 0.0° |
+  | Kerbin, locked on it, zoomed in (KSP's map focused on Kerbin) | 0.0° | 0.0° |
+  | A planet of the current system (KSP's map focused on PGSlot01) | 0.0° | 0.0° |
+  | Flight map view at Kerbin, out and in | 0.04° | 0.02° (the vessel moves) |
+
+  - Zooming out to 1 ly turns the frame back to galactic (roll 0) with the view direction unchanged (0.0°). Back at
+    system scale it is home's frame again, with heading and pitch back at 20° and 50°.
+  - The step 6b test still passes: double-click into a system with planets and into a planetless one, Show on map,
+    and the lock held through time warp.
+  - The owner was scrolling in KSP during the step 6b run, and the wheel hand-off went out and back as it should.
+
 ### Step 7: rings
 - Core: `RingLook` from `RingData`, the codec, validator rules (inner edge above the atmosphere, outer edge below
   every moon's periapsis minus its SOI), and a `KspMapper.Version` bump. `GoldenCheck --validate` must report 0
@@ -888,6 +923,14 @@ I chose defaults so work can start. Each is a constant or a setting.
 - **Mac testing:** when the Mac is ready. Until then the macOS bundle ships untested.
 
 ## Not in P5
+- **A looks phase between P5 and P4** (owner decision 2026-12-03). It covers:
+  - the taste pass;
+  - more terrain and planet types;
+  - research and integration of EVE (Redux), Blackrack's volumetric clouds and Scatterer: generated per-planet
+    settings, rebuilt on each system change.
+
+  Parallax Continued cannot run alongside the mod, because it needs Kopernicus. Fresh test installs are set up for
+  each visual mod. Blackrack's clouds is a paid release and needs the owner's copy.
 - Travel between systems and using the destination (P4).
 - Taste tuning of palettes, colours, band contrast and star colour (after P5).
 - Generated detail textures, texture-array terrain, and replacing the stock terrain or scaled shaders.

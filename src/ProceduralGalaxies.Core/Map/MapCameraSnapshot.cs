@@ -2,6 +2,8 @@ using System;
 using System.Runtime.CompilerServices;
 using ProceduralGalaxies.Core.Generation;
 using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Orbits;
+using ProceduralGalaxies.Core.Sky;
 
 namespace ProceduralGalaxies.Core.Map
 {
@@ -45,7 +47,14 @@ namespace ProceduralGalaxies.Core.Map
 
         internal MapCameraSnapshot(GalaxyParameters parameters, GalaxyPosition focus, double headingRad, double pitchRad,
             double viewWidthLy, double verticalFovRad, int screenWidthPx, int screenHeightPx)
+            : this(parameters, focus, headingRad, pitchRad, viewWidthLy, verticalFovRad, screenWidthPx, screenHeightPx, MapFrame.Galactic)
         {
+        }
+
+        internal MapCameraSnapshot(GalaxyParameters parameters, GalaxyPosition focus, double headingRad, double pitchRad,
+            double viewWidthLy, double verticalFovRad, int screenWidthPx, int screenHeightPx, MapFrame frame)
+        {
+            Frame = frame;
             Parameters = parameters;
             Focus = focus;
             HeadingRad = headingRad;
@@ -60,7 +69,7 @@ namespace ProceduralGalaxies.Core.Map
             NearLy = Math.Max(MinNearLy, NearFraction * DistanceLy);
             FarLy = DistanceLy + FarBeyondFocusLy;
 
-            AxesFor(headingRad, pitchRad, out var right, out var up, out var forward);
+            AxesFor(headingRad, pitchRad, frame, out var right, out var up, out var forward);
             Right = right;
             Up = up;
             Forward = forward;
@@ -77,6 +86,9 @@ namespace ProceduralGalaxies.Core.Map
         }
 
         public GalaxyParameters Parameters { get; }
+
+        /// <summary>The frame heading and pitch are measured in (its Z is the "up" the camera orbits about).</summary>
+        public MapFrame Frame { get; }
 
         /// <summary>The point the camera orbits and looks at.</summary>
         public GalaxyPosition Focus { get; }
@@ -166,22 +178,26 @@ namespace ProceduralGalaxies.Core.Map
         }
 
         /// <summary>
-        /// Intersects the ray through a pixel with the horizontal plane (constant galactic z) through
-        /// <paramref name="through"/>. The hit has exactly <paramref name="through"/>'s z. False when the ray is parallel to
-        /// the plane or meets it behind the eye.
+        /// Intersects the ray through a pixel with the horizontal plane through <paramref name="through"/>: the plane
+        /// normal to the frame's Z (galactic z by default). The hit lies in that plane exactly. False when the ray is
+        /// parallel to the plane or meets it behind the eye.
         /// </summary>
         public bool IntersectHorizontalPlane(double xPx, double yPx, GalaxyPosition through, out GalaxyPosition hit)
         {
             var (dx, dy, dz) = RayDirection(xPx, yPx);
             var (ex, ey, ez) = Eye.DeltaTo(through, Parameters);
-            double t = ez / dz;
-            if (!(Math.Abs(dz) > 1e-12) || !(t > 0) || double.IsInfinity(t) || double.IsNaN(dx + dy))
+            var (nx, ny, nz) = Frame.Z;
+            double dn = dx * nx + dy * ny + dz * nz;
+            double t = (ex * nx + ey * ny + ez * nz) / dn;
+            if (!(Math.Abs(dn) > 1e-12) || !(t > 0) || double.IsInfinity(t) || double.IsNaN(dx + dy))
             {
                 hit = through;
                 return false;
             }
-            // hit − through = (eye + t·ray) − through; z is exactly zero by construction.
-            hit = through.Offset(t * dx - ex, t * dy - ey, 0, Parameters);
+            // hit − through = (eye + t·ray) − through, with its part along the normal removed so it lies in the plane exactly.
+            double ox = t * dx - ex, oy = t * dy - ey, oz = t * dz - ez;
+            double on = ox * nx + oy * ny + oz * nz;
+            hit = through.Offset(ox - on * nx, oy - on * ny, oz - on * nz, Parameters);
             return true;
         }
 
@@ -216,19 +232,136 @@ namespace ProceduralGalaxies.Core.Map
         internal static double DistanceFor(double viewWidthLy, double tanHalfHorizontal) => viewWidthLy * 0.5 / tanHalfHorizontal;
 
         /// <summary>
-        /// The camera axes for a heading and pitch. With h the heading and p the pitch, the horizontal look direction is
-        /// (−sin h, cos h, 0) and screen right (cos h, sin h, 0); Forward = cos p · look − sin p · Z and Up = sin p · look +
-        /// cos p · Z. Right = Forward × Up.
+        /// The camera axes for a heading and pitch in a frame (X, Y, Z). With h the heading and p the pitch, the horizontal
+        /// look direction is −sin h · X + cos h · Y and screen right cos h · X + sin h · Y; Forward = cos p · look − sin p · Z
+        /// and Up = sin p · look + cos p · Z. Right = Forward × Up. In the galactic frame: look (−sin h, cos h, 0).
         /// </summary>
         internal static void AxesFor(double headingRad, double pitchRad, out (double x, double y, double z) right,
+            out (double x, double y, double z) up, out (double x, double y, double z) forward) =>
+            AxesFor(headingRad, pitchRad, MapFrame.Galactic, out right, out up, out forward);
+
+        internal static void AxesFor(double headingRad, double pitchRad, MapFrame f, out (double x, double y, double z) right,
             out (double x, double y, double z) up, out (double x, double y, double z) forward)
         {
             double ch = Math.Cos(headingRad), sh = Math.Sin(headingRad);
             double cp = Math.Cos(pitchRad), sp = Math.Sin(pitchRad);
-            double lx = -sh, ly = ch;
-            right = (ch, sh, 0);
-            forward = (cp * lx, cp * ly, -sp);
-            up = (sp * lx, sp * ly, cp);
+            var (xx, xy, xz) = f.X;
+            var (yx, yy, yz) = f.Y;
+            var (zx, zy, zz) = f.Z;
+            double lx = -sh * xx + ch * yx, ly = -sh * xy + ch * yy, lz = -sh * xz + ch * yz;
+            right = (ch * xx + sh * yx, ch * xy + sh * yy, ch * xz + sh * yz);
+            forward = (cp * lx - sp * zx, cp * ly - sp * zy, cp * lz - sp * zz);
+            up = (sp * lx + cp * zx, sp * ly + cp * zy, sp * lz + cp * zz);
+        }
+    }
+
+    /// <summary>
+    /// The frame a map camera measures heading and pitch in: three orthonormal axes in galactic coordinates, right-handed.
+    /// <see cref="Galactic"/> by default; a star system's frame (its north as Z) while one is shown, so the camera orbits
+    /// the system's pole as KSP's map does (docs/p5-plan.md step 6d).
+    /// </summary>
+    public readonly struct MapFrame
+    {
+        public MapFrame((double x, double y, double z) x, (double x, double y, double z) y, (double x, double y, double z) z)
+        {
+            X = x;
+            Y = y;
+            Z = z;
+        }
+
+        public (double x, double y, double z) X { get; }
+        public (double x, double y, double z) Y { get; }
+        public (double x, double y, double z) Z { get; }
+
+        public static MapFrame Galactic => new MapFrame((1, 0, 0), (0, 1, 0), (0, 0, 1));
+
+        /// <summary>A star system's frame (<see cref="SkyFrame"/>): its axes in galactic coordinates, Z its north.</summary>
+        public static MapFrame Of(SkyRotation system)
+        {
+            (double x, double y, double z) Axis(Double3 a)
+            {
+                Double3 g = SkyFrame.SystemToGalactic(a, system);
+                return (g.X, g.Y, g.Z);
+            }
+            return new MapFrame(Axis(Double3.UnitX), Axis(Double3.UnitY), Axis(Double3.UnitZ));
+        }
+
+        /// <summary>
+        /// The frame turned a fraction <paramref name="t"/> (0 to 1) of the way to <paramref name="to"/> along the shortest
+        /// rotation between them (a slerp), for easing the camera between frames. Exact at 0 and 1; well defined for any
+        /// pair, opposite poles included.
+        /// </summary>
+        public MapFrame Toward(MapFrame to, double t)
+        {
+            if (!(t > 0)) return this;
+            if (t >= 1) return to;
+            // The rotation taking this frame's axes onto the other's: R = Σ to.axis · this.axisᵀ, as a quaternion (Shepperd).
+            double r00 = 0, r01 = 0, r02 = 0, r10 = 0, r11 = 0, r12 = 0, r20 = 0, r21 = 0, r22 = 0;
+            void Add((double x, double y, double z) b, (double x, double y, double z) a)
+            {
+                r00 += b.x * a.x; r01 += b.x * a.y; r02 += b.x * a.z;
+                r10 += b.y * a.x; r11 += b.y * a.y; r12 += b.y * a.z;
+                r20 += b.z * a.x; r21 += b.z * a.y; r22 += b.z * a.z;
+            }
+            Add(to.X, X);
+            Add(to.Y, Y);
+            Add(to.Z, Z);
+            double qw, qx, qy, qz, tr = r00 + r11 + r22;
+            if (tr > 0)
+            {
+                double q = Math.Sqrt(tr + 1) * 2;
+                qw = q / 4; qx = (r21 - r12) / q; qy = (r02 - r20) / q; qz = (r10 - r01) / q;
+            }
+            else if (r00 > r11 && r00 > r22)
+            {
+                double q = Math.Sqrt(1 + r00 - r11 - r22) * 2;
+                qw = (r21 - r12) / q; qx = q / 4; qy = (r01 + r10) / q; qz = (r02 + r20) / q;
+            }
+            else if (r11 > r22)
+            {
+                double q = Math.Sqrt(1 + r11 - r00 - r22) * 2;
+                qw = (r02 - r20) / q; qx = (r01 + r10) / q; qy = q / 4; qz = (r12 + r21) / q;
+            }
+            else
+            {
+                double q = Math.Sqrt(1 + r22 - r00 - r11) * 2;
+                qw = (r10 - r01) / q; qx = (r02 + r20) / q; qy = (r12 + r21) / q; qz = q / 4;
+            }
+            if (qw < 0) { qw = -qw; qx = -qx; qy = -qy; qz = -qz; }
+            double v = Math.Sqrt(qx * qx + qy * qy + qz * qz);
+            if (!(v > 1e-15)) return this;
+            var k = (qx / v, qy / v, qz / v);
+            double angle = 2 * Math.Atan2(v, qw) * t, c = Math.Cos(angle), sn = Math.Sin(angle);
+            (double x, double y, double z) Turn((double x, double y, double z) a)
+            {
+                var kxa = Cross(k, a);
+                double kd = Dot(k, a) * (1 - c);
+                return (a.x * c + kxa.x * sn + k.Item1 * kd, a.y * c + kxa.y * sn + k.Item2 * kd, a.z * c + kxa.z * sn + k.Item3 * kd);
+            }
+            // Turned, then re-orthonormalized (Z, X, Y = Z × X) so repeated easing cannot drift.
+            var z = Norm(Turn(Z));
+            var x = Turn(X);
+            double d = Dot(x, z);
+            x = Norm((x.x - d * z.x, x.y - d * z.y, x.z - d * z.z));
+            return new MapFrame(x, Cross(z, x), z);
+        }
+
+        /// <summary>The angle of the rotation between two frames, radians (0 to π).</summary>
+        public double AngleTo(MapFrame other)
+        {
+            double tr = Dot(other.X, X) + Dot(other.Y, Y) + Dot(other.Z, Z);
+            return Math.Acos(Math.Max(-1, Math.Min(1, (tr - 1) / 2)));
+        }
+
+        internal static double Dot((double x, double y, double z) a, (double x, double y, double z) b) => a.x * b.x + a.y * b.y + a.z * b.z;
+
+        internal static (double x, double y, double z) Cross((double x, double y, double z) a, (double x, double y, double z) b) =>
+            (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+
+        private static (double x, double y, double z) Norm((double x, double y, double z) v)
+        {
+            double l = Math.Sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+            return l > 0 ? (v.x / l, v.y / l, v.z / l) : (0, 0, 1);
         }
     }
 }

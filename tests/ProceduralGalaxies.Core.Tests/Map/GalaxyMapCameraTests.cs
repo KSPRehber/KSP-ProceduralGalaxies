@@ -385,6 +385,215 @@ namespace ProceduralGalaxies.Core.Tests.Map
             Assert.Equal(0, dz);
         }
 
+        // A random right-handed orthonormal frame.
+        private static MapFrame RandomFrame(Random rng)
+        {
+            (double x, double y, double z) Unit()
+            {
+                while (true)
+                {
+                    double x = rng.NextDouble() * 2 - 1, y = rng.NextDouble() * 2 - 1, z = rng.NextDouble() * 2 - 1;
+                    double l = Math.Sqrt(x * x + y * y + z * z);
+                    if (l > 0.1 && l <= 1) return (x / l, y / l, z / l);
+                }
+            }
+            var zA = Unit();
+            var a = Unit();
+            double d = Dot(a, zA);
+            var xA = (a.x - d * zA.x, a.y - d * zA.y, a.z - d * zA.z);
+            double lx = Math.Sqrt(Dot(xA, xA));
+            xA = (xA.Item1 / lx, xA.Item2 / lx, xA.Item3 / lx);
+            return new MapFrame(xA, Cross(zA, xA), zA);
+        }
+
+        private static void Orthonormal(MapFrame f, double tol)
+        {
+            Assert.Equal(1, Dot(f.X, f.X), tol);
+            Assert.Equal(1, Dot(f.Y, f.Y), tol);
+            Assert.Equal(1, Dot(f.Z, f.Z), tol);
+            Assert.Equal(0, Dot(f.X, f.Y), tol);
+            Assert.Equal(0, Dot(f.X, f.Z), tol);
+            Assert.Equal(0, Dot(f.Y, f.Z), tol);
+            var c = Cross(f.X, f.Y);
+            Near(c, f.Z.x, f.Z.y, f.Z.z, tol); // right-handed
+        }
+
+        [Fact]
+        public void Frame_TopDown_LooksAlongMinusZ_WithXRightAndYUp()
+        {
+            var rng = new Random(21);
+            for (int k = 0; k < 50; k++)
+            {
+                MapFrame f = RandomFrame(rng);
+                var cam = new GalaxyMapCamera(P, Home, 100) { HeadingRad = 0, PitchRad = Math.PI / 2 };
+                cam.SetFrame(f, keepView: false);
+                MapCameraSnapshot s = cam.Snapshot();
+                Near(s.Forward, -f.Z.x, -f.Z.y, -f.Z.z, 1e-12);
+                Near(s.Right, f.X.x, f.X.y, f.X.z, 1e-12);
+                Near(s.Up, f.Y.x, f.Y.y, f.Y.z, 1e-12);
+                Assert.Equal(f.Z, s.Frame.Z);
+            }
+            // The galactic frame is the default and changes nothing.
+            var a = new GalaxyMapCamera(P, Home, 100) { HeadingRad = 1.1, PitchRad = 0.3 };
+            MapCameraSnapshot before = a.Snapshot();
+            a.SetFrame(MapFrame.Galactic, keepView: false);
+            MapCameraSnapshot after = a.Snapshot();
+            Assert.Equal(before.Forward, after.Forward);
+            Assert.Equal(before.Up, after.Up);
+        }
+
+        [Fact]
+        public void SetFrame_KeepsTheViewDirection_AndLevelsTheRollToTheNewPole()
+        {
+            var rng = new Random(22);
+            for (int k = 0; k < 300; k++)
+            {
+                GalaxyMapCamera cam = RandomCamera(rng, -85, 85);
+                if (rng.Next(2) == 0) cam.SetFrame(RandomFrame(rng), keepView: false);
+                MapCameraSnapshot before = cam.Snapshot();
+                MapFrame f = RandomFrame(rng);
+                cam.SetFrame(f);
+                MapCameraSnapshot after = cam.Snapshot();
+                Near(after.Forward, before.Forward.x, before.Forward.y, before.Forward.z, 1e-9);
+                Assert.Equal(before.Focus, after.Focus);
+                Assert.Equal(before.ViewWidthLy, after.ViewWidthLy);
+                // Level in the new frame: screen right is horizontal, screen up leans toward the pole.
+                Assert.Equal(0, Dot(after.Right, f.Z), 9);
+                Assert.True(Dot(after.Up, f.Z) >= -1e-12);
+                // Pitch is the elevation of the eye above the frame's horizontal plane.
+                Assert.Equal(Math.Sin(after.PitchRad), -Dot(after.Forward, f.Z), 9);
+            }
+        }
+
+        [Fact]
+        public void LookAlong_PointsTheCamera_AlongThePoleToo()
+        {
+            var rng = new Random(23);
+            for (int k = 0; k < 200; k++)
+            {
+                var cam = new GalaxyMapCamera(P, Home, 100);
+                MapFrame f = RandomFrame(rng);
+                cam.SetFrame(f, keepView: false);
+                var d = (rng.NextDouble() * 2 - 1, rng.NextDouble() * 2 - 1, rng.NextDouble() * 2 - 1);
+                double l = Math.Sqrt(Dot(d, d));
+                if (l < 0.1) continue;
+                cam.LookAlong((d.Item1 * 3, d.Item2 * 3, d.Item3 * 3));
+                MapCameraSnapshot s = cam.Snapshot();
+                Near(s.Forward, d.Item1 / l, d.Item2 / l, d.Item3 / l, 1e-9);
+                Assert.Equal(0, Dot(s.Right, f.Z), 9);
+            }
+            // Straight down the pole and straight up it.
+            var c = new GalaxyMapCamera(P, Home, 100) { HeadingRad = 0.7, PitchRad = 0.2 };
+            MapFrame g = RandomFrame(rng);
+            c.SetFrame(g, keepView: false);
+            c.LookAlong((-g.Z.x, -g.Z.y, -g.Z.z));
+            Assert.Equal(Math.PI / 2, c.PitchRad, 12);
+            Near(c.Snapshot().Forward, -g.Z.x, -g.Z.y, -g.Z.z, 1e-12);
+            c.LookAlong(g.Z);
+            Assert.Equal(-Math.PI / 2, c.PitchRad, 12);
+            Near(c.Snapshot().Forward, g.Z.x, g.Z.y, g.Z.z, 1e-12);
+            // A zero direction changes nothing.
+            double h = c.HeadingRad, p = c.PitchRad;
+            c.LookAlong((0, 0, 0));
+            Assert.Equal(h, c.HeadingRad);
+            Assert.Equal(p, c.PitchRad);
+        }
+
+        [Fact]
+        public void Frame_PanAndZoom_KeepThePointUnderTheCursor_InTheFramesPlane()
+        {
+            var rng = new Random(24);
+            int planeCases = 0;
+            for (int k = 0; k < 300; k++)
+            {
+                GalaxyMapCamera cam = RandomCamera(rng, 15, 90);
+                MapFrame f = RandomFrame(rng);
+                cam.SetFrame(f, keepView: false);
+                double px = rng.NextDouble() * cam.ScreenWidthPx, py = rng.NextDouble() * cam.ScreenHeightPx;
+                double tx = px + rng.NextDouble() * 400 - 200, ty = py + rng.NextDouble() * 400 - 200;
+                MapCameraSnapshot before = cam.Snapshot();
+                double limit = GalaxyMapCamera.MaxPlaneHitDistanceFactor * before.DistanceLy;
+                if (!before.IntersectHorizontalPlane(px, py, out GalaxyPosition grabbed) || before.Eye.DistanceLy(grabbed, P) > limit ||
+                    !before.IntersectHorizontalPlane(tx, ty, out GalaxyPosition target) || before.Eye.DistanceLy(target, P) > limit) continue;
+                planeCases++;
+                double tol = 1e-6 * cam.ScreenWidthPx;
+                // The plane hit lies in the frame's plane through the focus.
+                Assert.True(Math.Abs(Dot(before.Focus.DeltaTo(grabbed, P), f.Z)) <= 1e-9 * cam.ViewWidthLy);
+
+                cam.Pan(px, py, tx, ty);
+                MapCameraSnapshot panned = cam.Snapshot();
+                Assert.True(Math.Abs(Dot(before.Focus.DeltaTo(panned.Focus, P), f.Z)) <= 1e-9 * cam.ViewWidthLy, "the focus left the plane");
+                Assert.True(panned.Project(grabbed, out double x, out double y, out _));
+                Assert.True(Math.Abs(x - tx) < tol && Math.Abs(y - ty) < tol, $"pan: ({tx}, {ty}) got ({x}, {y})");
+
+                if (!panned.IntersectHorizontalPlane(tx, ty, out GalaxyPosition anchor)) continue;
+                double width = cam.ViewWidthLy;
+                cam.ZoomAbout(tx, ty, rng.Next(1, 4) * (rng.Next(2) == 0 ? -1 : 1));
+                MapCameraSnapshot zoomed = cam.Snapshot();
+                Assert.True(Math.Abs(Dot(before.Focus.DeltaTo(zoomed.Focus, P), f.Z)) <= 1e-9 * Math.Max(width, cam.ViewWidthLy), "the focus left the plane");
+                Assert.True(zoomed.Project(anchor, out x, out y, out _));
+                Assert.True(Math.Abs(x - tx) < tol && Math.Abs(y - ty) < tol, $"zoom: ({tx}, {ty}) got ({x}, {y})");
+            }
+            Assert.True(planeCases > 150, "plane cases " + planeCases);
+        }
+
+        [Fact]
+        public void MapFrame_Toward_GoesFromOneFrameToTheOther_StayingOrthonormal()
+        {
+            var rng = new Random(25);
+            for (int k = 0; k < 100; k++)
+            {
+                MapFrame a = RandomFrame(rng), b = RandomFrame(rng);
+                MapFrame start = a.Toward(b, 0), end = a.Toward(b, 1);
+                Near(start.X, a.X.x, a.X.y, a.X.z, 1e-12);
+                Near(start.Z, a.Z.x, a.Z.y, a.Z.z, 1e-12);
+                Near(end.X, b.X.x, b.X.y, b.X.z, 1e-12);
+                Near(end.Y, b.Y.x, b.Y.y, b.Y.z, 1e-12);
+                Near(end.Z, b.Z.x, b.Z.y, b.Z.z, 1e-12);
+                MapFrame m = a;
+                for (int i = 0; i < 100; i++)
+                {
+                    m = m.Toward(b, 0.15);
+                    Orthonormal(m, 1e-12);
+                }
+                Assert.True(Dot(m.Z, b.Z) > 1 - 1e-6 && Dot(m.X, b.X) > 1 - 1e-6, "eased frame did not converge");
+            }
+            Orthonormal(MapFrame.Galactic, 0);
+
+            // A system's frame: its north is the system's +Z in galactic axes.
+            MapFrame home = MapFrame.Of(SkyFrame.Home);
+            Orthonormal(home, 1e-12);
+            var n = SkyFrame.SystemToGalactic(ProceduralGalaxies.Core.Orbits.Double3.UnitZ, SkyFrame.Home);
+            Near(home.Z, n.X, n.Y, n.Z, 1e-15);
+            Assert.Equal(SkyFrame.HomeTiltDegrees * Deg, home.AngleTo(MapFrame.Galactic), 9);
+
+            // Halfway is half the turn, about the same axis, opposite poles included.
+            foreach (double angleDeg in new[] { 10.0, 90, 170, 180 })
+            {
+                MapFrame a = RandomFrame(rng);
+                var axis = RandomFrame(rng).Z;
+                (double x, double y, double z) Rot((double x, double y, double z) v, double th)
+                {
+                    var c = Cross(axis, v);
+                    double kd = Dot(axis, v) * (1 - Math.Cos(th));
+                    return (v.x * Math.Cos(th) + c.x * Math.Sin(th) + axis.x * kd, v.y * Math.Cos(th) + c.y * Math.Sin(th) + axis.y * kd,
+                            v.z * Math.Cos(th) + c.z * Math.Sin(th) + axis.z * kd);
+                }
+                double full = angleDeg * Deg;
+                var b = new MapFrame(Rot(a.X, full), Rot(a.Y, full), Rot(a.Z, full));
+                Assert.Equal(full, a.AngleTo(b), 9);
+                MapFrame half = a.Toward(b, 0.5);
+                Orthonormal(half, 1e-12);
+                Assert.Equal(full / 2, a.AngleTo(half), 7);
+                Assert.Equal(full / 2, half.AngleTo(b), 7);
+                if (angleDeg < 180)
+                {
+                    var hz = Rot(a.Z, full / 2);
+                    Near(half.Z, hz.x, hz.y, hz.z, 1e-9);
+                }
+            }
+        }
+
         [Fact]
         public void FlyTo_EasesOut_AndLandsExactlyOnTheTarget()
         {
