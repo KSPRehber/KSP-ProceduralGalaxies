@@ -1,7 +1,7 @@
 # Looks phase plan: taste, variety and visual mods (between P5 and P4)
 
-> **Status (2026-12-03): draft.** Written after P5 closed (`docs/p5-results.md`). Research 21 (EVE Redux), 22
-> (Scatterer) and 23 (volumetric clouds) are in progress; the visual-mod sections below are filled in from them.
+> **Status (2026-12-03): draft for owner review.** Written after P5 closed (`docs/p5-results.md`), with research 21
+> (EVE Redux), 22 (Scatterer) and 23 (volumetric clouds). B1 is done.
 
 ## Owner decisions so far (2026-12-03)
 - A looks phase comes between P5 and P4 (travel). It covers:
@@ -110,20 +110,82 @@ and biome names:
 A single generated cloud layer on the scaled body (our own shader, like the glow overlay), for planets with air when
 EVE is not installed. Owner decision: build it, or leave clouds to EVE only.
 
-## C. Visual mods (from research 21–23; to be filled in)
-- **EVE Redux** (clouds, city lights). See `docs/research/21-eve-redux.md`.
-- **Scatterer** (atmosphere scattering, oceans). See `docs/research/22-scatterer.md`.
-- **Blackrack's volumetric clouds.** See `docs/research/23-volumetric-clouds.md`.
-- **Common shape:**
-  - Core turns a planet into a neutral description: cloud cover and colour, atmosphere scale heights and colours,
-    ocean colour.
-  - The plugin turns that description into each mod's settings when a system loads. Each mod is a soft dependency,
-    reached by reflection, and the mod keeps working without any of them.
+## C. Visual mods (research 21–23)
+
+### What the research found
+- **EVE Redux** (research 21): blackrack's (`LGhassen`), 1.11.7.2, MIT. One texture loader carries LGPL-3 code from
+  Kopernicus.
+  - Nodes `EVE_CLOUDS`, `EVE_CITY_LIGHTS`, `EVE_SHADOWS`, `PQS_MANAGER` and `EVE_TEXTURE_CONFIG`, each holding
+    `OBJECT { body = <bodyName> }`. For us that is `PGSlotNN`.
+  - Configs are read from GameDatabase when the main menu loads. The public `Apply()` (the Alt+0 editor's button)
+    rebuilds every body; there is no per-body apply.
+  - **One bad node** (a missing texture or body) stops every later body's clouds, Kerbin's included.
+  - Textures are looked up by name in GameDatabase, so a texture generated in memory works once registered.
+    KSPCommunityFixes caches lookups forever: keep one entry per name and swap the texture inside it.
+  - The radius is copied at apply, so EVE must apply again after every re-skin.
+  - Giants have no PQS, so their clouds need `PQS_MANAGER` entries in place before the first main menu.
+- **Volumetric clouds** (research 23): a build of EVE Redux itself (branch `release-5`, 3.2.2), installed instead of
+  it. Source MIT; builds, blackrack's configs and textures Patreon-only.
+  - The volumetric node is `layerRaymarchedVolumeV5` (older `layerRaymarchedVolume` configs no longer load).
+  - It needs coverage and cloud-type maps (8-bit, no mips).
+  - The same Apply path works. It is GPU-heavy; frame-splitting is the main control.
+- **Scatterer** (research 22): 0.0878 public (dev 0.0908; Patreon builds run ahead), GPL-3.
+  - Every key is the slot name.
+  - Atmosphere tables are generated on the GPU and cached on disk per radius hash: about 20.5 MiB each, never
+    cleaned up.
+  - The planets list is re-read every scene; `Atmo` and `Ocean` nodes when a body loads by distance. There is no
+    reload-all: unload a body and it reloads in range.
+  - Generated bodies need `mainSunCelestialBody = PGSlot00`, `cloudIntegrationUsesScattererSunColors = True` and
+    `sunsUseIntensityCurves = False`.
+  - **Re-skin hazard:** unload the slot from Scatterer, wait a frame, then re-skin.
+  - **Even with no slot configs:**
+    - Scatterer instances the material of `<body>Ring` objects. The ring now feeds whatever material its renderer
+      draws with (fixed, 8f20876).
+    - Kerbol's flare may draw from generated systems. That is the first probe.
+
+### Design
+- **Core describes; the plugin emits.**
+  - Core gives each planet a neutral `CloudDescription` and `SkyDescription`: layers, coverage field, cloud kinds,
+    colours, scale heights, ocean colour. They are versioned and deterministic.
+  - Plugin emitters turn them into EVE flat layers (every build), volumetric layers (when the `release-5` build is
+    detected) and Scatterer `Atmo`/`Ocean` nodes.
+  - Each mod is reached by reflection only; without it, nothing changes.
+- **On a system load, in this order:**
+  1. unload the slots from Scatterer, wait a frame;
+  2. re-skin;
+  3. write our config nodes into a shipped stub file's nodes (cleared at startup, because the EVE editor's Save would
+     write ours into it);
+  4. register the generated textures by stable names;
+  5. call EVE's Apply;
+  6. let Scatterer reload the bodies in range.
+- **Guarding EVE's "one bad node" failure:** every texture is registered before its node is written, and every node is
+  checked against the live bodies first.
+- **Scatterer's disk cache:** one ~20 MiB table per generated radius with air. Owner decision: let it grow (stock
+  Scatterer behaviour), or have the mod delete the tables it caused, by hash, when a system unloads.
+- **First version:**
+  - EVE: flat cloud layers on planets with air only; no particle volumes, city lights, eclipse shadows or giants.
+  - Scatterer: atmospheres for planets with air; oceans later.
+
+### Probes, on the fresh installs
+- **EVE:** V1–V6 (research 21 §9).
+- **Scatterer:** research 22 §9, first the Kerbol flare and our ring's lighting.
+- **Volumetric:** the nine checks of research 23 §6.3, on the owner's copy.
+
+### Open questions for the owner
+- **Volumetric clouds:**
+  - which release the owner's copy is (R5 3.x, or older), and whether to also target the reportedly free R3;
+  - whether generated clouds are on by default when it is present (GPU cost);
+  - whether Deferred is installed.
+- **EVE:**
+  - clouds on giants (needs `PQS_MANAGER` and the slot list at startup);
+  - which config pack the test install uses (BoulderCo, or a popular third-party pack);
+  - detail textures shipped as files, or generated.
+- **Scatterer's cache** (above).
 
 ## D. Test installs
 - Fresh copies of the Almost-Stock install, one per visual mod: "Looks-EVE", "Looks-Scatterer", "Looks-Volumetric"
   (with the owner's files), each with the mod's own dependencies only.
-- **Owner check:** disk space. Each copy is the size of the Almost-Stock install.
+- **Owner check:** disk space. Each copy is about 6 GB (Almost-Stock is 5.8 GB; the disk has 959 GB free).
 - The bridge (`kab`) addresses each by `KAB_KSP_DIR`.
 
 ## E. Steps (proposed order)
