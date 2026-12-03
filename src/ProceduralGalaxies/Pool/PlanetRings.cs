@@ -132,6 +132,7 @@ namespace ProceduralGalaxies.Pool
 
         private CelestialBody body;
         private Material material;
+        private Renderer rend;
         private Texture2D profile;
         private Mesh mesh;
         private bool ours;
@@ -148,6 +149,7 @@ namespace ProceduralGalaxies.Pool
             profile = tex;
             mesh = ringMesh;
             ours = ourShader;
+            rend = GetComponent<Renderer>();
             Feed();
         }
 
@@ -156,11 +158,14 @@ namespace ProceduralGalaxies.Pool
         private void Feed()
         {
             if (!ours || material == null || body == null) return;
+            // Feed the material the renderer draws with now: Scatterer finds "<name>Ring" objects and instances their
+            // material (research 22), which would leave our copy unseen and the ring's lighting frozen.
+            Material m = rend != null && rend.sharedMaterial != null ? rend.sharedMaterial : material;
             // The star KSP's light comes from, so the ring and the planet are lit alike; else the planet's own star.
             CelestialBody star = Sun.Instance != null && Sun.Instance.sun != null ? Sun.Instance.sun : Stars.ActiveStar.StarOf(body);
-            if (star != null && star.scaledBody != null) material.SetVector("_PGStarPos", star.scaledBody.transform.position);
-            material.SetFloat("_PGPlanetRadius", (float)(body.Radius / ScaledSpace.ScaleFactor));
-            material.SetFloat("_PGFadeNear", (float)(FadeNearM / ScaledSpace.ScaleFactor));
+            if (star != null && star.scaledBody != null) m.SetVector("_PGStarPos", star.scaledBody.transform.position);
+            m.SetFloat("_PGPlanetRadius", (float)(body.Radius / ScaledSpace.ScaleFactor));
+            m.SetFloat("_PGFadeNear", (float)(FadeNearM / ScaledSpace.ScaleFactor));
         }
 
         private void OnDestroy()
