@@ -11,8 +11,16 @@ namespace ProceduralGalaxies.Core.Surface
     /// </summary>
     public sealed class AtmosphereLook
     {
-        public AtmosphereLook(SurfaceColor skyColor, double waveLengthR, double waveLengthG, double waveLengthB, double scaleToApply)
+        /// <summary>
+        /// Sky colour rules. 1: by gas only (P3). 2: dust from coloured ground (looks phase, 2026-12-04). Skies stored under
+        /// rules 1 are upgraded once when a save loads (<see cref="Upgrade"/>).
+        /// </summary>
+        public const int Rules = 2;
+
+        public AtmosphereLook(SurfaceColor skyColor, double waveLengthR, double waveLengthG, double waveLengthB, double scaleToApply,
+            int rulesVersion = Rules)
         {
+            RulesVersion = rulesVersion;
             SkyColor = skyColor;
             WaveLengthR = waveLengthR;
             WaveLengthG = waveLengthG;
@@ -29,6 +37,9 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>AFG <c>scaleToApply</c>: outer shell radius / body radius.</summary>
         public double ScaleToApply { get; }
 
+        /// <summary>The <see cref="Rules"/> this look was made under.</summary>
+        public int RulesVersion { get; }
+
         private const ulong LookStream = 7;
 
         /// <summary>
@@ -36,8 +47,12 @@ namespace ProceduralGalaxies.Core.Surface
         /// blue; thick CO₂ yellow-orange, thin CO₂ butterscotch; cold hazy skies orange; hydrogen skies blue; giants take
         /// the bright-zone colour of their own bands (<see cref="GiantLook.SkyColor"/>). Each body shifts its hue a little
         /// (stream 7 on its hash).
+        /// <para>Dust (looks phase, 2026-12-04): on rocky worlds and moons, the sky leans toward the
+        /// colour of the ground: dust lifted off a rust or sand surface colours the sky as on Mars, strongly in thin air and
+        /// less in thick air, where scattering by the gas shows through. Grey and dark ground lifts no coloured dust; oxygen skies
+        /// stay blue. Without this, most iron-red and desert worlds had nitrogen-blue skies.</para>
         /// </summary>
-        public static AtmosphereLook? For(BodyData body, KspBodySpec ksp)
+        public static AtmosphereLook? For(BodyData body, KspBodySpec ksp, SurfaceSpec? surface = null)
         {
             if (body == null) throw new ArgumentNullException(nameof(body));
             if (ksp == null) throw new ArgumentNullException(nameof(ksp));
@@ -66,6 +81,7 @@ namespace ProceduralGalaxies.Core.Surface
                           : a.SurfacePressureKPa < 20 ? new SurfaceColor(1.0, 0.62, 0.42)        // Duna-like
                           : new SurfaceColor(1.0, 0.74, 0.55);
                     else c = new SurfaceColor(0.45, 0.62, 1.0);                                  // nitrogen
+                    if (TakesDust(body.Kind, a.HasOxygen, surface)) c = WithDust(c, surface!, ksp.Atmosphere.PressureSeaLevelKPa);
                     break;
             }
             c = Normalise(new SurfaceColor(c.R * (1 + 0.08 * hue), c.G, c.B * (1 - 0.08 * hue)));
@@ -73,6 +89,41 @@ namespace ProceduralGalaxies.Core.Surface
             bool giant = !body.HasSolidSurface;
             double scale = DetMath.Clamp(1 + 0.21 * ksp.Atmosphere.DepthM / ksp.RadiusM, giant ? 1.02 : 1.005, 1.05);
             return new AtmosphereLook(c, WaveLength(c.R), WaveLength(c.G), WaveLength(c.B), scale);
+        }
+
+        /// <summary>
+        /// The gas's sky colour moved toward the ground's dust colour (taste). Dustiness grows with how coloured the ground
+        /// is (saturation of the mid surface colour from 0.1, full at 0.35: sand counts fully); the weight is full under 200 kPa and falls to 0.65 from 340 kPa
+        /// (owner, 2026-12-04: red worlds should not look blue, even under thick air).
+        /// The dust colour is the ground colour, normalised and softened (each channel to the power 0.6).
+        /// </summary>
+        private static bool TakesDust(BodyKind? kind, bool oxygen, SurfaceSpec? surface) =>
+            !oxygen && surface != null && (kind == BodyKind.Rocky || kind == BodyKind.Moon);
+
+        /// <summary>
+        /// A stored sky brought up to the current <see cref="Rules"/> (a save made before them): the dust tint applied to
+        /// its stored colour, the hue shift kept. Looks already current come back unchanged, so this never tints twice.
+        /// </summary>
+        public static AtmosphereLook Upgrade(AtmosphereLook look, BodyKind? kind, KspAtmosphereSpec? atmosphere, SurfaceSpec? surface)
+        {
+            if (look == null) throw new ArgumentNullException(nameof(look));
+            if (look.RulesVersion >= Rules) return look;
+            SurfaceColor c = look.SkyColor;
+            if (atmosphere != null && TakesDust(kind, atmosphere.ContainsOxygen, surface))
+                c = Normalise(WithDust(c, surface!, atmosphere.PressureSeaLevelKPa));
+            return new AtmosphereLook(c, WaveLength(c.R), WaveLength(c.G), WaveLength(c.B), look.ScaleToApply);
+        }
+
+        internal static SurfaceColor WithDust(SurfaceColor gas, SurfaceSpec surface, double pressureKPa)
+        {
+            SurfaceColor g = surface.MidColor;
+            double max = Math.Max(g.R, Math.Max(g.G, g.B)), min = Math.Min(g.R, Math.Min(g.G, g.B));
+            if (!(max > 0)) return gas;
+            double dustiness = DetMath.Clamp(((max - min) / max - 0.1) / 0.25, 0, 1);
+            double w = dustiness * DetMath.Clamp((600 - pressureKPa) / 400, 0.65, 1);
+            if (w <= 0) return gas;
+            var dust = new SurfaceColor(DetMath.Pow(g.R / max, 0.6), DetMath.Pow(g.G / max, 0.6), DetMath.Pow(g.B / max, 0.6));
+            return SurfaceColor.Lerp(Normalise(gas), dust, w);
         }
 
         /// <summary>0.475 · (1/C)^¼; C at least 0.05, so no channel ever reaches the AFG's "unset" value of 0.</summary>

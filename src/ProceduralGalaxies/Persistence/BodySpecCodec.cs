@@ -156,6 +156,7 @@ namespace ProceduralGalaxies.Persistence
             D(n, "waveLengthG", sky.WaveLengthG);
             D(n, "waveLengthB", sky.WaveLengthB);
             D(n, "scaleToApply", sky.ScaleToApply);
+            n.AddValue("rules", Invariant(sky.RulesVersion));
         }
 
         private static void SaveRing(ConfigNode n, RingLook ring)
@@ -310,8 +311,11 @@ namespace ProceduralGalaxies.Persistence
                         waveLengthR: sk.D("waveLengthR"),
                         waveLengthG: sk.D("waveLengthG"),
                         waveLengthB: sk.D("waveLengthB"),
-                        scaleToApply: sk.D("scaleToApply"));
+                        scaleToApply: sk.D("scaleToApply"),
+                        // Saved before the dust rules: rules 1, upgraded once here (the sky is cosmetic; the ground is not touched).
+                        rulesVersion: kn.HasValue("rules") ? sk.Int("rules") : 1);
                     r.Merge(sk);
+                    sky = AtmosphereLook.Upgrade(sky, kind, atmo, surface);
                 }
 
                 RingLook ring = null;
@@ -473,6 +477,7 @@ namespace ProceduralGalaxies.Persistence
                 d.D("sky.waveLengthG", x.WaveLengthG, y.WaveLengthG);
                 d.D("sky.waveLengthB", x.WaveLengthB, y.WaveLengthB);
                 d.D("sky.scaleToApply", x.ScaleToApply, y.ScaleToApply);
+                d.Same("sky.rules", x.RulesVersion == y.RulesVersion);
             }
 
             if (d.Both("ring", a.Appearance?.Ring, b.Appearance?.Ring))

@@ -260,6 +260,19 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
 - **Volumetric build (V6, Looks-Volumetric, the owner's 3.1.1):** the same 2D layers load there (1–4 per system,
   `Setup()` 8–77 ms, no errors through swaps). Raymarched layers for generated planets come later (C3).
 
+### Sky colours over coloured ground (owner, 2026-12-04: "some Duna-like planets have blue tints")
+- Cause: the sky colour followed the gas only, so nitrogen skies were blue over rust and sand. Near home 45 of 65
+  iron-red and 30 of 33 desert worlds had blue skies (PG 420.0.0-0 c: rust ground, 122 kPa nitrogen).
+- Fix (`AtmosphereLook`, sky rules 2, `KspMapper.Version` 5): on rocky worlds and moons without oxygen the sky leans
+  toward the ground's colour (dust), by how coloured the ground is; full weight under 200 kPa, at least 0.65 above
+  340 kPa (owner: red worlds should not look blue). Grey and dark ground and other kinds keep the gas colour. Clouds
+  and Scatterer follow the sky colour. Now all 65 iron-red and 33 desert worlds near home have warm or white skies.
+- Skies already stored in a save (rules 1) are upgraded once when the save loads (`SKY` node `rules`), so the system
+  you are in changes too; the ground is not touched.
+- In game (Almost-Stock, KSP's own atmosphere): PG 420.0.0-0 c (pinned to version 1 terrain, mildly tan ground) went
+  from a blue to a neutral grey-white sky; rust worlds get butterscotch. Golden: 97 mapper digests; Mono OK;
+  `--validate` 0 problems.
+
 ### C3. Volumetric clouds, first pass (2026-12-04, the owner's 3.1.1 build)
 - On the volumetric build, wet, scattered and deck skies also get a `layerRaymarchedVolumeV5` (field meanings read
   from EVE's MIT `release-5` source): our cover map, a broad cloud-type map (`CloudLook.BuildTypes`), Worley noise,

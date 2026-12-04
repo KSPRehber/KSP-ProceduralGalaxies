@@ -21,9 +21,10 @@ namespace ProceduralGalaxies.Core.Ksp
         /// sector hash). 1 = M1/M2 mapping; 2 = P3: per-archetype pool limits, smallest moons dropped first, atmospheres
         /// removed instead of moons, temperature offsets, surfaces and looks, altitude thresholds above the terrain;
         /// 3 = P5: rings (edges in parent radii, clear of the atmosphere and the moons; none on hot Jupiters);
-        /// 4 = looks phase B1: a giant's sky colour follows its temperature class and colour family.
+        /// 4 = looks phase B1: a giant's sky colour follows its temperature class and colour family;
+        /// 5 = looks phase: dusty skies over coloured ground (rocky worlds and moons with version 2 surfaces).
         /// </summary>
-        public const int Version = 4;
+        public const int Version = 5;
 
         /// <summary>A ring's inner edge stays this far above the top of the atmosphere (fraction of the radius).</summary>
         public const double RingAtmosphereClearance = 0.02;
@@ -367,7 +368,7 @@ namespace ProceduralGalaxies.Core.Ksp
             double maxSpan = Math.Max(1000, (0.5 * (soi - radius) - 3 * TerrainClearanceM) / 1.1);
             if (!_appearance) return spec;
             SurfaceSpec? surface = SurfaceGenerator.Generate(b, spec, allowOcean, maxSpan, _surfaceVersion);
-            AtmosphereLook? sky = AtmosphereLook.For(b, spec);
+            AtmosphereLook? sky = AtmosphereLook.For(b, spec, surface);
             if (surface != null)
             {
                 double top = surface.MaxHeightM + Math.Max(TerrainClearanceM, 0.1 * surface.MaxHeightM);

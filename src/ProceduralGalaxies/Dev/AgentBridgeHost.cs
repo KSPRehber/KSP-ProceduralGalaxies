@@ -312,6 +312,11 @@ namespace ProceduralGalaxies.Dev
             if (b.afg != null)
             {
                 d["afgScaleToApply"] = b.afg.scaleToApply;
+                Color wl = b.afg.waveLength, inv = b.afg.invWaveLength;
+                d["afgWaveLength"] = new[] { wl.r, wl.g, wl.b };
+                d["afgInvWaveLength"] = new[] { inv.r, inv.g, inv.b };
+                d["afgObject"] = b.afg.gameObject.name + (b.afg.gameObject.activeInHierarchy ? "" : " (inactive)");
+                d["afgCount"] = b.scaledBody != null ? b.scaledBody.GetComponentsInChildren<AtmosphereFromGround>(true).Length : 0;
                 d["afgOuterRadius"] = b.afg.outerRadius;
                 d["afgExpectedOuter"] = b.Radius * b.afg.scaleToApply / 6000.0;
             }
