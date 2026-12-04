@@ -40,6 +40,7 @@ namespace ProceduralGalaxies.Compat
             public Vbid Id;
             public CloudLook Look;
             public byte[] Map;
+            public byte[] Types; // the volumetric build's cloud-type map, or null
             public int Width;
         }
 
@@ -64,6 +65,10 @@ namespace ProceduralGalaxies.Compat
         /// <summary>Generated clouds go to EVE (it is installed and nothing has failed this session).</summary>
         internal static bool Active => Present && !failed;
 
+        /// <summary>Whether a raymarched layer is written for clouds of <paramref name="kind"/> (volumetric build only; taste).</summary>
+        internal static bool WantsVolume(CloudKind kind) =>
+            Active && volumetricBuild && (kind == CloudKind.Wet || kind == CloudKind.Scattered || kind == CloudKind.Deck);
+
         internal static bool VolumetricBuild => Present && volumetricBuild;
 
         /// <summary>Layers written in the last emit, and why EVE support stopped (null while fine).</summary>
@@ -85,13 +90,13 @@ namespace ProceduralGalaxies.Compat
         }
 
         /// <summary>A slot's clouds are ready (main thread). Null <paramref name="look"/> or map withdraws the slot.</summary>
-        internal static void Set(PoolSlot slot, Vbid id, CloudLook look, byte[] map, int width)
+        internal static void Set(PoolSlot slot, Vbid id, CloudLook look, byte[] map, byte[] types, int width)
         {
             if (slot == null || !Active) return;
             if (look == null || map == null) Remove(slot);
             else
             {
-                Offers[slot.Definition.Slot] = new Offer { Id = id, Look = look, Map = map, Width = width };
+                Offers[slot.Definition.Slot] = new Offer { Id = id, Look = look, Map = map, Types = types, Width = width };
                 Touch();
             }
         }
@@ -156,8 +161,15 @@ namespace ProceduralGalaxies.Compat
                 CelestialBody b = slot?.Body;
                 if (b == null || slot.IsParked || !o.Id.Equals(slot.CurrentId) || !b.atmosphere) continue;
                 string url = TextureRoot + b.bodyName + "/cover";
-                Register(url, o.Map, o.Width);
-                nodes.Add(Layer(b, o.Look, url));
+                // The volumetric build samples the maps on the CPU too (coverage under the camera): keep them readable there.
+                Register(url, o.Map, o.Width, volumetricBuild);
+                string typesUrl = null;
+                if (o.Types != null && WantsVolume(o.Look.Kind))
+                {
+                    typesUrl = TextureRoot + b.bodyName + "/types";
+                    Register(typesUrl, o.Types, o.Width, true);
+                }
+                nodes.Add(Layer(b, o.Look, url, typesUrl));
                 keys.Add(b.bodyName + ":" + o.Id + ":" + CloudLook.Version);
             }
             keys.Sort(StringComparer.Ordinal);
@@ -171,7 +183,7 @@ namespace ProceduralGalaxies.Compat
             Retired.Clear();
         }
 
-        private static ConfigNode Layer(CelestialBody b, CloudLook look, string url)
+        private static ConfigNode Layer(CelestialBody b, CloudLook look, string url, string typesUrl)
         {
             double alt = Math.Min(look.AltitudeM, MaxAltitudeShare * b.Radius);
             double day = b.rotationPeriod > 0 ? b.rotationPeriod : 21600;
@@ -191,25 +203,80 @@ namespace ProceduralGalaxies.Compat
             ConfigNode layer = n.AddNode("layer2D");
             layer.AddNode("macroCloudMaterial");
             layer.AddNode("shadowMaterial").AddValue("_ShadowFactor", F(0.5 * look.Opacity));
+            if (typesUrl != null) n.AddNode(Volume(b, look, url, typesUrl));
             return n;
         }
 
+        /// <summary>
+        /// The volumetric build's raymarched layer (EVE 3.x <c>layerRaymarchedVolumeV5</c>, field meanings from its MIT
+        /// source): our cover and type maps, and cloud types placed as shares of the KSP atmosphere depth. First pass, taste.
+        /// </summary>
+        private static ConfigNode Volume(CelestialBody b, CloudLook look, string url, string typesUrl)
+        {
+            double d = b.atmosphereDepth > 0 ? b.atmosphereDepth : 50_000;
+            var v = new ConfigNode("layerRaymarchedVolumeV5");
+            v.AddValue("color", F(255 * look.Color.R) + "," + F(255 * look.Color.G) + "," + F(255 * look.Color.B) + ",255");
+            // From the 2D shell to the volume: start and finish of the fade, by camera altitude (stock Kerbin-like shares of R).
+            v.AddValue("scaledFadeStartAltitude", F(0.05 * b.Radius));
+            v.AddValue("scaledFadeEndAltitude", F(0.09 * b.Radius));
+            v.AddNode("raymarchingSettings");
+            v.AddNode("lightVolumeSettings");
+            v.AddNode("phaseFunctions");
+            ConfigNode noise = v.AddNode("noise");
+            noise.AddValue("erosionDepth", "0.7");
+            noise.AddNode("worley").AddValue("spherical", "0");
+            ConfigNode cover = v.AddNode("coverageMap");
+            cover.AddValue("value", url);
+            cover.AddValue("type", "AlphaMap");
+            cover.AddValue("alphaMask", "ALPHAMAP_R");
+            ConfigNode types = v.AddNode("cloudTypeMap");
+            types.AddValue("value", typesUrl);
+            types.AddValue("type", "AlphaMap");
+            types.AddValue("alphaMask", "ALPHAMAP_R");
+            ConfigNode list = v.AddNode("cloudTypes");
+            if (look.Kind == CloudKind.Deck)
+                CloudType(list, "Deck", 0.06 * d, 0.16 * d, 0.04, 4000, new[] { "0 0.9", "0.85 1", "1 0" }, new[] { "0 1", "1 1" });
+            else
+            {
+                double density = look.Kind == CloudKind.Wet ? 0.08 : 0.06;
+                CloudType(list, "Low cumulus", 0.02 * d, 0.06 * d, density, 1500, new[] { "0 1", "0.5 0.85", "1 0" }, new[] { "0 0.6", "1 1" });
+                CloudType(list, "Towering cumulus", 0.02 * d, 0.12 * d, density * 1.25, 2500, new[] { "0 1", "0.3 0.9", "1 0" }, new[] { "0 0.8", "1 1" });
+            }
+            return v;
+        }
+
+        private static void CloudType(ConfigNode list, string name, double min, double max, double density, double tiling, string[] coverage, string[] dens)
+        {
+            ConfigNode t = list.AddNode("Item");
+            t.AddValue("typeName", name);
+            t.AddValue("minAltitude", F(min));
+            t.AddValue("maxAltitude", F(max));
+            t.AddValue("interpolateCloudHeights", "True");
+            t.AddValue("density", F(density));
+            t.AddValue("baseNoiseTiling", F(tiling));
+            t.AddValue("noiseEdgeHardness", "0.2");
+            ConfigNode c = t.AddNode("coverageCurve");
+            foreach (string k in coverage) c.AddValue("key", k);
+            ConfigNode dn = t.AddNode("densityCurve");
+            foreach (string k in dens) dn.AddValue("key", k);
+        }
+
         /// <summary>The cover map under <paramref name="url"/>: registered once, its texture swapped on later loads.</summary>
-        private static void Register(string url, byte[] map, int width)
+        private static void Register(string url, byte[] map, int width, bool readable)
         {
             var tex = new Texture2D(width, width / 2, TextureFormat.R8, true, true)
             {
                 name = url, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, anisoLevel = 4,
             };
             tex.LoadRawTextureData(map);
-            tex.Apply(false, true);
+            tex.Apply(false, !readable);
             if (Registered.TryGetValue(url, out GameDatabase.TextureInfo info))
             {
                 if (info.texture != null) Retired.Add(info.texture);
                 info.texture = tex;
                 return;
             }
-            info = new GameDatabase.TextureInfo(null, tex, false, false, false) { name = url };
+            info = new GameDatabase.TextureInfo(null, tex, false, readable, false) { name = url };
             GameDatabase.Instance.databaseTexture.Add(info);
             Registered[url] = info;
         }

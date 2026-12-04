@@ -140,6 +140,34 @@ namespace ProceduralGalaxies.Core.Surface
             return SurfaceTextures.WithMips(level0, w, h);
         }
 
+        /// <summary>
+        /// The cloud-type map for EVE's volumetric layer (looks phase C3): one byte per texel, 0 = the first cloud type,
+        /// 255 = the last, in between a blend; a broad, smooth noise so neighbouring regions grow different clouds. Same
+        /// layout and mip chain as <see cref="Build"/>.
+        /// </summary>
+        public static byte[] BuildTypes(CloudLook look, int width)
+        {
+            if (look == null) throw new ArgumentNullException(nameof(look));
+            if (width < 8 || width % 8 != 0) throw new ArgumentOutOfRangeException(nameof(width), "Width must be a multiple of 8.");
+            int w = width, h = width / 2;
+            var noise = new GradientNoise3(AddressHash.Combine(look.Seed, 3));
+            var level0 = new byte[w * h];
+            Parallel.For(0, h, j =>
+            {
+                double lat = ((j + 0.5) / h - 0.5) * DetMath.Pi;
+                double sy = DetMath.Sin(lat), cy = DetMath.Cos(lat);
+                for (int i = 0; i < w; i++)
+                {
+                    double theta = (i + 0.5) / w * DetMath.TwoPi;
+                    double v = 0.5 + 0.9 * noise.Fbm(cy * DetMath.Sin(theta) * 1.4, sy * 1.4, cy * DetMath.Cos(theta) * 1.4, 3, 2, 0.5);
+                    if (v < 0) v = 0;
+                    else if (v > 1) v = 1;
+                    level0[j * w + i] = (byte)(v * 255 + 0.5);
+                }
+            });
+            return SurfaceTextures.WithMips(level0, w, h);
+        }
+
         /// <summary>Cloud "density" before the threshold: swirled noise stretched east–west, plus latitude belts and polar cover.</summary>
         private static double Value(CloudLook look, GradientNoise3 shape, GradientNoise3 warp, double x, double y, double z, double lat)
         {

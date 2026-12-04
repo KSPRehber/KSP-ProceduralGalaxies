@@ -45,6 +45,8 @@ namespace ProceduralGalaxies.Pool
             public CloudLook Clouds;
             public byte[] CloudMap;
             public int CloudWidth;
+            public bool NeedTypes;  // EVE's volumetric build gets a cloud-type map too
+            public byte[] CloudTypes;
             public Exception Error;
             public double WorkerMs;
         }
@@ -156,6 +158,7 @@ namespace ProceduralGalaxies.Pool
                 Slot = slot, Id = spec.Id, Field = field, Width = SurfaceTextures.WidthFor(spec.RadiusM), Sky = spec.Appearance?.Atmosphere,
                 Clouds = CloudLook.For(spec), // drawn by us or handed to EVE
             };
+            job.NeedTypes = job.Clouds != null && Compat.EveClouds.WantsVolume(job.Clouds.Kind);
             Run(job);
         }
 
@@ -227,6 +230,7 @@ namespace ProceduralGalaxies.Pool
                         {
                             job.CloudWidth = job.Width;
                             job.CloudMap = CloudLook.Build(job.Clouds, job.CloudWidth);
+                            if (job.NeedTypes) job.CloudTypes = CloudLook.BuildTypes(job.Clouds, job.CloudWidth);
                         }
                     }
                     else
@@ -424,7 +428,7 @@ namespace ProceduralGalaxies.Pool
             {
                 // Null without air: removed. With EVE active the layer goes to EVE instead (CloudLayerScaled.Wanted is false).
                 CloudLayerScaled.Apply(job.Slot, job.Clouds, job.CloudMap, job.CloudWidth);
-                Compat.EveClouds.Set(job.Slot, job.Id, job.Clouds, job.CloudMap, job.CloudWidth);
+                Compat.EveClouds.Set(job.Slot, job.Id, job.Clouds, job.CloudMap, job.CloudTypes, job.CloudWidth);
             }
             if (job.Sky != null && m.HasProperty("_rimColorRamp"))
             {

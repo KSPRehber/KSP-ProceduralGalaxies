@@ -100,9 +100,16 @@ if "flight" in PARTS:
     mark = ksp.mark("eve-flight")
     pg("/land-on-planet-slot", {"slot": slot, "lat": spot["lat"], "lon": spot["lon"], "height": 10})
     ksp.group("brakes", True); time.sleep(25)
-    for hdg, pitch, dist in ((0, 60, 15), (120, 30, 40)):
+    for hdg, pitch, dist in ((0, 60, 15), (120, 30, 40), (0, -6, 12), (180, -6, 12)):
         pg("/flight-camera", {"headingDeg": hdg, "pitchDeg": pitch, "distance": dist}); time.sleep(4)
         shot(f"flight-ground-h{hdg}-p{pitch}")
+    # Up among the clouds: a few seconds at 6 km while it falls, then set down again.
+    pg("/land-on-planet-slot", {"slot": slot, "lat": spot["lat"], "lon": spot["lon"], "height": 6000}); time.sleep(3)
+    for hdg, pitch, dist in ((0, -3, 20), (120, 10, 20), (240, 25, 30)):
+        pg("/flight-camera", {"headingDeg": hdg, "pitchDeg": pitch, "distance": dist}); time.sleep(2)
+        shot(f"flight-6km-h{hdg}-p{pitch}")
+    pg("/land-on-planet-slot", {"slot": slot, "lat": spot["lat"], "lon": spot["lon"], "height": 10})
+    ksp.group("brakes", True); time.sleep(15)
     v = (status() or {}).get("activeVessel") or {}
     log("flight", {"body": target.get("displayName"), "spot": spot, "situation": v.get("situation"), "errors": errors_since(mark)})
     scene("TRACKSTATION", save=True); time.sleep(5)

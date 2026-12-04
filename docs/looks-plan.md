@@ -260,6 +260,20 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
 - **Volumetric build (V6, Looks-Volumetric, the owner's 3.1.1):** the same 2D layers load there (1–4 per system,
   `Setup()` 8–77 ms, no errors through swaps). Raymarched layers for generated planets come later (C3).
 
+### C3. Volumetric clouds, first pass (2026-12-04, the owner's 3.1.1 build)
+- On the volumetric build, wet, scattered and deck skies also get a `layerRaymarchedVolumeV5` (field meanings read
+  from EVE's MIT `release-5` source): our cover map, a broad cloud-type map (`CloudLook.BuildTypes`), Worley noise,
+  default raymarching, light-volume and phase settings, and cloud types placed as shares of the KSP atmosphere depth:
+  - wet and scattered: "Low cumulus" 2–6 % and "Towering cumulus" 2–12 % of the depth, blended by the type map;
+  - deck: one stratiform "Deck" 6–16 % of the depth.
+
+  The 2D shell stays for far views; the volume takes over from 9 % of the radius down to 5 %. Maps are readable on
+  this build (it samples coverage on the CPU).
+- In game (Looks-Volumetric, PG 420.0.0-0 c): EVE builds the layer without errors (Scatterer logs "Raymarched
+  volumetric cloud mapped" for the slot); from the ground a cumulus bank on the horizon, from 6 km a cloud field with
+  shadows on the ground. Haze and wisps keep the 2D layer only.
+- Taste and tuning left: densities, heights, type mix, coverage per kind, painter tiles, droplets and lightning (none).
+
 ### C2. Scatterer, first version (2026-12-04)
 - Core `ScatterSky.For(KspBodySpec)`: Rayleigh coefficients follow the stored sky colour (0.03/km, more with thicker
   air), the scale height puts Scatterer's top at 0.76 of KSP's atmosphere depth (stock Kerbin's ratio), grey Mie haze
