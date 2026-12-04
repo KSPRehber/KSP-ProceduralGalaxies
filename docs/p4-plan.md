@@ -402,9 +402,12 @@ Dev routes in a new `Dev/TravelProbe.cs` (its own `Dispatch`, chained from `Agen
 - **P0.4 passes.** A ProtoVessel moved between Kerbol and `PGSlot00` (sit, old/reset/written rot, stale targets) flies
   in every variant with no exceptions; KSP corrects `sit` to ESCAPING in flight itself.
 - **P0.3 incomplete:** y = +orbit normal; z behaves as prograde; the test vessel was on a nearly radial escape, where
-  prograde and radial-out coincide, so x's sign is still open (rerun on a circular orbit). Stock's patched-conics
-  solver throws NaN NullReferenceExceptions on near-radial trajectories with nodes: arrival orbits and helper nodes
-  must avoid near-radial geometry.
+  prograde and radial-out coincide, so x's sign is still open (rerun on a circular orbit). **Correction (probe fix
+  agent):** the radial orbit was a probe bug: the teleport route packed a vessel still on the runway before
+  `SetShipOrbit`, which left its orbit driver idle, so every tick rebuilt a radial orbit (sma 375 km, e ≈ 1) and stock
+  patched conics threw "dT is NaN" and NullReferenceExceptions; one run made stock remove the vessel ("had a NaN
+  Orbit"). Fixed in the probe; for step 2: never pack a landed traveller before `SetShipOrbit`, and guard
+  `ExitDetector.Evaluate` against NaN states. The exception flood noted below most likely has the same cause.
 - **P0.7 passes:** arrivals at 2e11 and 5e11 m are placed exactly and show the encounter with `PGSlot00`.
 - **P0.11 mostly passes:** orbit exact (1e-13), one SOI event, star switched in the same frame, Krakensbane frame
   velocity 0, unpack after about 4.5 s and 221 ticks, no parts lost (e 1.01 to 20, and the reverse leg). **Fails:**
