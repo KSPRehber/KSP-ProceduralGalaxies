@@ -371,7 +371,7 @@ Each sequence below starts after the Travel tab's gate passes and the player pre
   scaled vertices on the worker before Engage (`TerrainPrep` runs a blocking `Parallel.ForEach` inside the apply today,
   `Swap/TerrainPrep.cs:22-70`), or apply one slot per frame. Splitting is safe only after every pool vessel is parked
   and with quicksave locked; the half-built system is visible only in map view, 1e13 m away. Parents before moons and
-  children-first hiding stay as `ApplyAll` does them (`SkinApplier.cs:105-148`).
+  children-first hiding stay as `ApplyAll` does them (`SkinApplier.cs:101-148`).
 
 ### 3.2 (B) The time skip in flight
 
@@ -393,8 +393,9 @@ Each sequence below starts after the Travel tab's gate passes and the player pre
   the same effect on the same vessels, and stock rails warp has a milder form (KSPCF `TimeWarpBodyCollision`, research
   02 Q7). P0.2 and P0.12 measure it.
 - **The traveller's own path.** Write the arrival orbit in the same frame as the skip. Otherwise the first tick places
-  the traveller on its old path at the new time; after decades of cruise (85.8 years for 3.754 ly at 0.15 c, P4 plan)
-  at 5 km/s that point is about 1.3e13 m out, possibly inside the ProxyStar's SOI.
+  the traveller on its old path at the new time. After 85.8 years (3.754 ly at 0.15 c, P4 plan) at 5 km/s that point
+  is 3.9e12 m from Kerbol; a cruise of 10 ly or more puts it past 1e13 m, inside the ProxyStar's SOI (6e12-1.4e13 m
+  from Kerbol) if it points that way.
 - **Catch-up after the skip.** Stock converters catch up in capped slices per frame (`BaseConverter.GetDeltaTime`,
   `Assembly-CSharp:BaseConverter.cs:416-451`): a loaded traveller's ISRU or fuel cells run the skipped years over the
   following frames. In the Tracking Station path the same happens when the vessel loads. Mods that integrate over the
@@ -402,7 +403,8 @@ Each sequence below starts after the Travel tab's gate passes and the player pre
 - **Alarms and contracts** behave as in the Tracking Station skip (P4 plan "Stock code read").
 - **TimeWarp-driven fast forward is too slow for cruise.** 100 000× is one Kerbin year (about 9.2e6 s) per 92 s of real
   time, and altitude limits cap it near planets (Kerbin's top rate needs 600 km, research 02 Q9). 85.8 years take
-  2.2 h. A jump's one day (21 600 s) takes 0.2 s at 100 000× but 216 s at 100× in low Kerbin orbit. Only a visible
+  2.2 h. A jump's one day (21 600 s) takes 0.2 s at 100 000× but 432 s at 50×, the top rate in an 80 km Kerbin orbit
+  (limits 0, 30, 30, 60, 120, 240, 480, 600 km, research 02 Q9). Only a visible
   "jump day" could use it (P4 O16, recommended no).
 - **Cost:** one frame for the skip itself; the catch-up is spread over the next frames.
 
@@ -478,8 +480,194 @@ per solid body, `docs/p3-results.md`) by preparing terrain before Engage, or spr
 
 ## 4. Recommendation and P4 step 0 probes
 
-(to be written)
+### 4.1 Recommendation
+
+1. **Travel in flight by default.** Every trip starts and ends in flight; the Tracking Station path becomes the fallback.
+2. **Insert trips (home → L, L → home, G → home): in scene (A1).** Pack, skip the clock, `SetShipOrbit` onto the
+   arrival hyperbola, `FrameSafety.AfterSwap`, commit save. No loading screen. The tool is stock's own Set Orbit, which
+   our tests have used for this very 1e13 m jump since M1 (§2.6); only the hyperbola and the ProxyStar as target are
+   new (P0.11).
+3. **Re-skin trips (home → G, L → G): in-flight re-skin while the traveller is outside the pool system, then a soft
+   flight reload on the traveller (C).** About 3-4.5 s with a loading screen, like stock's switch to a far vessel, one
+   scene load fewer than the Tracking Station. The flight start then does the PQS, CommNet, Scatterer and origin set-up
+   that an in-scene trip must do by hand.
+4. **Seamless re-skin trips (A2, no reload) as a setting**, off by default, once P0.9, P0.10 and P0.16 pass. Make it the
+   default only if it also holds through step 8's 20-trip repetition and the regression set.
+5. **No mid-trip record.** Both in-flight forms write one commit save (§3.5), so the `TRAVELLER` node, "Finish the trip"
+   and the resume work of P4 step 4 can be dropped for jump and cruise trips. Failure handling becomes "reload the
+   pre-trip backup".
+
+### 4.2 What stays in the Tracking Station
+
+- **Loading a system from the galaxy map** without travelling (P5 step 7c, `SystemLoader`). The same in-flight re-skin
+  could serve flight when the vessel is at home; that is an owner question (§4.6), not needed for P4.
+- **The M1 debug swap** (`/swap`) as a regression test, and the debug window's park and restore tools.
+- **The whole trip, as a fallback,** if P0.9 or P0.11 fails, or for a case the in-flight gate refuses that the
+  Tracking Station could still serve (none is known; the gate rows are the same plus the three flight rows of §3).
+
+### 4.3 What this changes in the P4 plan
+
+- **D1:** "Trips run in flight: Insert trips in scene, re-skin trips with an in-flight re-skin and a soft reload. The
+  Tracking Station path is the fallback." The physics table ("Physics at the moment of the swap") gains rows for the
+  teleport (§2.2-2.5), the in-flight skip (§3.2) and in-flight parking (§1.3).
+- **D6, the order in flight:** Engage → backup → pack → (hop out of L) → `BackupVessel` + park → skip → re-skin →
+  `ResetAndWait` (in scene only) → restore → teleport, or edit the traveller's proto and reload → commit save.
+- **D7:** the commit is the last save; the pre-trip backup is both the player's undo and the failure path.
+- **D9:** `TravelTransaction` runs in flight; it no longer needs to survive two scene loads, only the one reload of C.
+- **Step 2** builds the in-flight transaction; **step 4** shrinks to failure injection and the backup reload.
+- **Gate rows** (step 5): no target and no map focus in the pool system; above the rotating-frame altitude.
+- **Code notes:**
+  - `VesselParking.Park` in flight needs `BackupVessel()` first (§1.3);
+  - `FrameSafety.HoldVesselUnpack` must be called after any `SetShipOrbit` (§2.2);
+  - `SkinApplier.Apply` stays the one entry (P4 "Working alongside the visuals workstream"); the in-scene
+    `ResetAndWait` and CommNet reset belong in the transaction, after `Apply`;
+  - `ScattererAtmo`'s "no swap outside the Tracking Station" assumption (`Compat/ScattererAtmo.cs:22-23`) becomes
+    "no swap near a loaded slot";
+  - the `M1-VERIFY` on `HoldVesselUnpack`'s unit (`FrameSafety.cs:175`) can be closed: physics ticks (§2.2).
+
+### 4.4 New probes for step 0
+
+Numbered after the plan's P0.1-P0.8. Each runs on a copy of `pgtest` in Almost-Stock unless it says otherwise, with
+the traveller in a 150 km Kerbin orbit (above the rotating-frame altitude) unless it says otherwise.
+
+**P0.9 In-flight re-skin while the vessel is at home (decides C and A2).**
+- Set-up: L shown with an orbiting probe, a landed rover and a crewed lander.
+- Run `POST /travel/probe/reskin-inflight {star: G}` once with the apply in one frame and once split per slot; then
+  back to L. Then F5 and a main-menu reload. Then 20 trips L ↔ G for memory. One run on a career copy.
+- Read: parked and restored counts, per-step ms, frame times (`/p5/frametime`), exceptions, the traveller's orbit and
+  packed state, each shown slot's PQS state (`/status`), contracts and roster (career).
+- **Pass:** no exceptions; parked = L's count and restored = G's count; the traveller's SMA and eccentricity unchanged
+  to 1e-9 relative; main-thread apply ≤ 1 s for a 31-slot system (the P3 budget); after the reload, G with its vessels;
+  memory ≤ 0.1 MB per trip after GC (P3 measured 0.04); career: no contract changes state, parked crew stay Assigned.
+
+**P0.10 Terrain after an in-flight re-skin (decides the `ResetAndWait` step).**
+- After P0.9, `/orbit-planet-slot` onto a solid planet of G, then `/land-on-planet-slot`. Run with `pqsReset` on and off.
+- **Pass (on):** the sphere is alive with quads; no "PQS ... Restarted" in the log; the lander's height stays within
+  0.1 m of the terrain over 50 s with all parts (M1's landing criteria, `/ground-check`).
+- **Record (off):** whether the terrain comes up. If it does not, §1.2 item 4 is confirmed.
+
+**P0.11 The interstellar teleport in flight (decides A1).**
+- `POST /travel/probe/teleport {to: proxy}` from Kerbin orbit with R_entry 2e11 and 5e11 m, v∞ 2 and 5 km/s, and
+  eccentricities 1.01, 1.3, 3 and 20. Then the reverse leg `{to: kerbol}`.
+- Read: the orbit at five times against Core's `KeplerElements.StateAt`; `onVesselSOIChanged` events; `sunBody`,
+  `Sun.sun`; `worldDistance`; Krakensbane `FrameVel`; the terrain shader offset; the time until unpack; parts and
+  g-forces after unpack; map view (screenshot).
+- **Pass:** relative error below 1e-9 after the frame mapping (as P0.1); exactly one SOI event per leg (Kerbin →
+  `PGSlot00`, `PGSlot00` → Sun); the star switched in the same frame; the vessel within 20 m of the origin; `FrameVel`
+  zero; unpack after at least 2 s plus 120 ticks, no part lost, no exceptions over 60 s; the hyperbola drawn in map
+  view.
+
+**P0.12 The time skip in flight (decides B).**
+- The traveller and a second loaded vessel 100 m away; a rover landed elsewhere. `POST /travel/probe/skip {dt}` with
+  1 day, 100 years and 1e10 s, after `POST /travel/probe/pack`. Once, on a throwaway copy, without packing.
+- **Pass:** packed vessels on closed orbits keep SMA and eccentricity to 1e-9 and sit at the analytic position at the
+  new time; no exceptions; a clean unpack; alarms, contracts and spawns as in P0.2's Tracking Station run.
+- **Record (unpacked run):** how far the unpacked vessel's orbit is off, to document the refusal.
+
+**P0.13 The soft reload (decides C).**
+- After P0.9, `POST /travel/probe/reload {ut: +1 day, orbit: arrival, rot: write|reset}`. Baseline: time stock's switch
+  to an unloaded vessel.
+- **Pass:** flight starts on the traveller (same pid and persistentId); orbit equal to the plan to 1e-9; the clock equal
+  to the plan exactly; with `rot: write`, the attitude within 1° of the one saved; Engage to control ≤ 4.5 s; no
+  exceptions; slot PQS states as after any flight load.
+
+**P0.14 L → G with two hops.**
+- From a 2-radius orbit of an L planet: hop to a Kerbol holding orbit at 5e11 m, re-skin, hop into G. Then the same with
+  a loaded vessel 200 m away: the gate must refuse.
+- **Pass:** P0.9's and P0.11's criteria; L's vessels all parked, the traveller not; the gate row names the neighbour.
+
+**P0.15 Failure in flight.**
+- `POST /travel/fail {step}` at each in-flight step (after parking, half-way through the apply, after the apply, before
+  the commit). Also quit KSP through the bridge mid-transaction and relaunch.
+- **Pass:** each time the game comes back in the pre-trip state: L loaded, the same set of pids where they were, the
+  traveller at its origin, crew Assigned, nothing duplicated. F9 to quicksaves made before and after a trip behaves as
+  M1 §5.
+
+**P0.16 Visual mods and CommNet after an in-flight re-skin.**
+- On the Looks-Scatterer and Looks-EVE installs: P0.9, then a teleport to 3 radii from a G planet with air and clouds.
+- In Almost-Stock: each re-skinned slot's CommNet occluder radius, with and without `CommNetNetwork.Reset()`.
+- **Pass:** Scatterer and EVE show the G planet's radius and colours, not the previous planet's; no exceptions; after the
+  reset, occluder radius = `Radius × scaledRadiusHorizonMultiplier` (× the CommNet occlusion setting).
+
+### 4.5 Dev routes
+
+**Already there:**
+- `GET /status` (`Dev/AgentBridgeHost.cs:29`): scene, slots, each slot's PQS state (`started`, `alive`, `active`,
+  `quads`, `inPqsArray`), the active vessel's `worldDistance` and `packed`, roster, memory. P0.9, P0.10, P0.11.
+- `GET /ground-check` (`:30`): landed height, packing, far colliders. P0.10.
+- `POST /orbit-planet-slot {slot, altitude, inclinationDeg, meanAnomalyDeg}` (`:35`, `:623-633`): `SetShipOrbit` in
+  flight onto any shown slot, slot 0 included. Circular orbits only. P0.10, and the Kerbin → pool jump already done.
+- `POST /land-on-planet-slot {slot, lat, lon, height}` (`:36`, `:635-645`). P0.10.
+- `POST /materialize`, `/park`, `/restore` (`:32-34`, `:583-617`): Tracking Station only. Set-up and baselines.
+- `POST /swap {mode}` (`:37`): the M1 regression. `POST /gc` (`:38`): memory.
+- `GET /p5/frametime` (`Dev/P5Probe.cs:33`, 240 frames): the hitch. `POST /p5/mono-timing` (`:56`): GC.
+- `POST /noon-at` (`Dev/RingProbe.cs:43`, `:305-322`): a clock jump, refused in flight. `GET /orbits` (`:39`).
+- `POST /star-physics` (`AgentBridgeHost.cs:39`), `GET /p5/sky-status` (`P5Probe.cs:37`): star and sky after a switch.
+- `POST /remove-vessels` (`AgentBridgeHost.cs:41`): clean-up.
+
+**New, in `Dev/TravelProbe.cs`** (beside the plan's `GET /travel`, `/travel/plan`, `/travel/start`, `/travel/finish`,
+`/travel/fail`):
+- `GET /travel/probe/state`: per vessel `loaded`, `packed`, `REF`, situation; the dominant body and the reverse chain;
+  `overrideOrbit`; the unpack hold and its countdown (reflection); Krakensbane `FrameVel`; the floating-origin and
+  terrain-shader offsets; per slot the CommNet occluder radius (reflection) and the Scatterer entry state.
+- `POST /travel/probe/pack {hold}`: every loaded vessel on rails, then the hold.
+- `POST /travel/probe/reskin-inflight {star, split, pqsReset, commnetReset}`: refuses when the active vessel is in the
+  pool system; `BackupVessel` + park, apply, restore; returns per-step times and counts.
+- `POST /travel/probe/teleport {to, elements | rEntry, vInf, periapsisM, inclinationDeg}`: elements from Core's
+  `ArrivalAiming`, set with `SetShipOrbit`, then `FrameSafety.AfterSwap`; returns the orbit read back.
+- `POST /travel/probe/skip {dt}`.
+- `POST /travel/probe/reload {ut, orbit, rot}`: variant C.
+- `POST /travel/probe/trip {kind, star, mode: scene | reload}`: the whole sequence, for P0.14 and step 8.
+
+### 4.6 Owner questions
+
+1. **Loading screen for trips that change the loaded system.** Default to the soft reload (about 3-4.5 s with a loading
+   screen, like switching to a far vessel), with a seamless option (a 0.2-0.6 s freeze, no loading screen) once the
+   probes pass? Or seamless by default?
+2. **A short effect on Engage** (a fade or a "jump" overlay) to cover the freeze and the packed seconds after it, or
+   nothing?
+3. **Loading a system from the galaxy map in flight** while the vessel is in Kerbol's system: allow it (same code as
+   the trip), or keep it in the Tracking Station?
+4. **Side effects of an in-flight skip** are the Tracking Station's (alarms fire, contracts past their deadline fail,
+   converters catch up). Accept?
+5. **A new gate row:** the traveller must be above its body's rotating-frame altitude (Kerbin: 100 km). Accept?
+6. **KSPCommunityFixes:** recommend it on the mod page (its PQS coroutine-leak and time-warp fixes touch this work)?
 
 ## Sources
 
-(to be written)
+**Our repo** (`p5-plan` 6d41747):
+- Plans and results: `docs/p4-plan.md`, `docs/m1-results.md`, `docs/m2-results.md`, `docs/p3-results.md`,
+  `docs/p5-results.md`, `docs/HANDOFF.md`.
+- Research: `docs/research/01-body-creation.md` (§3.3, §5, §7), `02-physics-quirks.md` (Q2-Q5, Q7, Q9, Q13, §2b, §5),
+  `03-persistence.md` (§4, §6), `09-interstellar-handoff.md` (§3.1-3.4, §3.10-3.11, §4, §6, §7, §11, §14),
+  `11-m2-lights-and-active-star.md` (§0), `15-p3-terrain.md` (PQS runtime notes), `22-scatterer.md` (§5),
+  `98-CRITIQUE.md` (C5, gaps 2, 4, 5).
+- Code: `src/ProceduralGalaxies/Swap/SystemLoader.cs`, `SkinApplier.cs`, `SwapTransaction.cs`, `SwapDebugWindow.cs`,
+  `TerrainPrep.cs`; `Pool/BodyReskinner.cs`, `PoolRegistry.cs`, `PoolInjector.cs`; `Persistence/VesselParking.cs`;
+  `Physics/FrameSafety.cs`, `PreciseFloatingOrigin.cs`, `FarColliderGuard.cs`; `Stars/ActiveStar.cs`;
+  `Rendering/SkyRenderer.cs`; `Compat/ScattererAtmo.cs`, `EveClouds.cs`; `Dev/AgentBridgeHost.cs`, `P5Probe.cs`,
+  `RingProbe.cs`.
+
+**KSP 1.12.5 decompile** (`Assembly-CSharp`, `ilspycmd -p` of the Almost-Stock install):
+- `FlightGlobals.cs` (102, 320, 485-520, 1716, 2495-2690, 2793-2924, 2926-, 3273-3303, 3305-3357)
+- `OrbitDriver.cs` (151, 187, 204-238, 240-346, 448-480, 466, 728-800, 909-957)
+- `OrbitPhysicsManager.cs` (161-181, 184-266, 298, 312-389, 568-600, 842-862)
+- `Planetarium.cs` (306-336, 323, 399, 446, 542-560); `CelestialBody.cs` (760-779, 909-1060)
+- `PQS.cs` (1010-1232, 1353, 1357-1472, 2881-2888); `PQSMod_CelestialBodyTransform.cs` (450-525)
+- `PSystemSetup.cs` (2705-2755); `FlightDriver.cs` (190, 340, 534-538, 1141-1155)
+- `Game.cs` (148, 1416-1515, 2312-2316); `FlightState.cs` (33-41, 236); `GamePersistence.cs` (38)
+- `Vessel.cs` (4398-4422, 5527-5617, 7141, 8832-8860, 8966-8994); `ProtoVessel.cs` (2440-2673)
+- `Krakensbane.cs` (7, 52, 138, 191-192); `TimeWarp.cs` (1110-1117, 1204-1215, 2128)
+- `BaseConverter.cs` (416-451); `DiscoverableObjectsUtil.cs` (67-72); `ScenarioDiscoverableObjects.cs` (9-11)
+- `CommNet/CommNetBody.cs` (12-53); `CommNet/CommNetNetwork.cs` (420); `ControlTypes.cs` (20-23, 61)
+- `KSP.UI.Screens.DebugToolbar.Screens.Cheats/SetOrbit.cs` (179-199, 447), `.../HackGravity.cs` (8-112);
+  `CheatOptions.cs` (3-25); `Orbit.cs` (334-345)
+
+**Mods, behaviour only, through earlier research:** HyperEdit, KopernicusExpansion wormholes, Randomized-KSP-Systems,
+KSP Interstellar Extended, KittopiaTech (research 09 §3); KSPCommunityFixes `PQSCoroutineLeak`,
+`TimeWarpBodyCollision` and issue #166 (research 01 §3.3, 02 Q4, Q7); Blueshift, USI, ESLD and FTL Drive (P4 plan
+step 9).
+
+**Engine:** Unity's `StopCoroutine(string)` stops only coroutines started by name, which is the reading behind §1.2
+item 4 and KSPCF's coroutine-leak fix (Unity 2019.4 scripting reference, `MonoBehaviour.StopCoroutine`; not re-fetched
+for this report, UNVERIFIED here).
