@@ -574,6 +574,14 @@ per solid body, `docs/p3-results.md`) by preparing terrain before Engage, or spr
   - `ScattererAtmo`'s "no swap outside the Tracking Station" assumption (`Compat/ScattererAtmo.cs:22-23`) becomes
     "no swap near a loaded slot";
   - the `M1-VERIFY` on `HoldVesselUnpack`'s unit (`FrameSafety.cs:175`) can be closed: physics ticks (§2.2).
+- **P4 step 1 (Core) landed on `p5-plan` after this report's base** (merge 3d9e4b0; read only for this note):
+  - `TripRoute.Classify`'s `Insert` / `ParkReskinInsert` is this report's Insert / re-skin split.
+  - `ArrivalOrbit.FromPlan(plan, route).Values` (`KspOrbitValues`) feeds the in-scene teleport directly when the skip
+    puts the clock on its `EpochS`: `SetShipOrbit(REF, Eccentricity, SemiMajorAxisM, InclinationDeg, AscendingNodeDeg,
+    MeanAnomalyAtEpochRad, ArgPeriapsisDeg, 0)`, because `SetShipOrbit` takes the current time as the epoch
+    (`Assembly-CSharp:FlightGlobals.cs:2816`). Otherwise move the mean anomaly to the current time first.
+  - The `Traveller` record (format 2) can still be written at the commit as the trip's log; nothing needs to resume
+    from it in flight.
 
 ### 4.4 New probes for step 0
 
