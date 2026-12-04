@@ -44,7 +44,7 @@ namespace ProceduralGalaxies.Dev
                     return new Dictionary<string, object> { { "ok", true }, { "enabled", StockFixes.StoredQuadResync.Enabled } };
                 case "GET /home-guards": return HomeGuards();
                 case "POST /home-guards": return SetHomeGuards(body);
-                default: return TemplateProbe.Dispatch(method, path, body) ?? CodecProbe.Dispatch(method, path, body) ?? P5Probe.Dispatch(method, path, body) ?? MapProbe.Dispatch(method, path, body) ?? RingProbe.Dispatch(method, path, body) ?? GroundProbe.Dispatch(method, path, body);
+                default: return TemplateProbe.Dispatch(method, path, body) ?? CodecProbe.Dispatch(method, path, body) ?? P5Probe.Dispatch(method, path, body) ?? MapProbe.Dispatch(method, path, body) ?? RingProbe.Dispatch(method, path, body) ?? GroundProbe.Dispatch(method, path, body) ?? TravelProbe.Dispatch(method, path, body);
             }
         }
 
