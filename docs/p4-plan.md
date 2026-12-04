@@ -204,6 +204,15 @@ These are proposals. D1–D3 and O9 need the owner's agreement before step 1; th
 11. **D11. Warp drives are a soft integration** by reflection, after the core flow works (step 9). No hard dependency,
     no copied code.
 
+## Owner answers (2026-12-04)
+- **D1: "Try in-flight too".** Keep the Tracking Station path as the baseline, and research travel while flying
+  (re-skinning the pool and moving the traveller without leaving flight) before step 2 settles the transaction.
+  Research 25 covers it; step 0 gains in-flight probes.
+- **D2, D3: origin = the vessel's system** (recommended), with the trip-kind table as proposed.
+- **O9: a cruise may begin on any escape orbit from the star** (recommended); the coast out to `R_exit` is added to
+  the trip time.
+- O1–O8 keep their placeholders until step 5; O10–O19 keep the plan's defaults until the step that needs them.
+
 ## Owner decisions needed before step 1
 
 **Before step 1** (they change Core and its tests):

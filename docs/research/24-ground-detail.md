@@ -583,6 +583,10 @@ The game runs at a 144 Hz cap (P5 step 8), which hides GPU cost: lift the frame 
   sit on the displaced ground.
 
 ### 5.3 Open questions for the owner
+
+**Answered (2026-12-04):** textures are generated only (no CC0 sets shipped). The rest stay open with the defaults
+below (subtle, realistic detail; tessellation last and off by default; KSP's Terrain Detail as the switch).
+
 - **Art direction:** realistic (photo-like rock and gravel) or stylised; subtle detail or strong relief? Is the family
   list in §4.1 the right set of grounds?
 - **Performance target:** for example "no more than 1 ms more GPU than the donor look at 1080p on the owner's GPU,
