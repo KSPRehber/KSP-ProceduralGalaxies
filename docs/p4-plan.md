@@ -348,6 +348,53 @@ Dev routes in a new `Dev/TravelProbe.cs` (its own `Dispatch`, chained from `Agen
 
 **Done when** this step's "Done" lists each result, and D5 and D6 are confirmed or changed.
 
+**Probe kit (built 2026-12-04, branch `p4-step0`; not run yet).** Covers P0.1–P0.8 above and research 25's P0.9–P0.16.
+- **Code:** `src/ProceduralGalaxies/Dev/TravelProbe.cs` (agent-bridge build only, `PG_AGENT_BRIDGE`), chained last in
+  `AgentBridgeHost.AgentBridgeDispatch`; `tools/ingame/p4step0.py`. Every route logs, refuses in the wrong scene, and says
+  "busy" while a reload or a split apply runs (`POST /travel/probe/reset` clears a stuck flag).
+- **Routes** (`/kab/ext/pg/travel/probe/...`):
+  - `GET state`: vessels (loaded, packed, REF, situation, distance from where the orbit puts them), the active vessel (star,
+    origin distance, attitude, patches, warp limits, Core `ExitDetector` status), dominant body, reverse chain,
+    `overrideOrbit`, unpack hold and countdown, Krakensbane `FrameVel`, origin and terrain-shader offsets, per slot PQS state
+    and CommNet occluder radius against the expected one, Scatterer.
+  - `GET world` (clock, saved clock, alarms, contracts, space objects); `GET roster` (status, respawn time, logs, XP with and
+    without `PGSlot` entries); `GET last` (last teleport, re-skin, trip, arrival, the unpack watch, recent events);
+    `GET nodes`.
+  - `POST pack {hold}`; `POST skip {dt|ut, force}` and `GET skip-check` (each vessel against its pre-skip orbit);
+    `POST alarms {offsets}`; `POST contracts {accept}`.
+  - `POST rewrite {pid, orbit: arrival|keep, sit, rot: keep|reset|write, target, maneuver}`: Tracking Station; rewrites the
+    VESSEL node with Core's `KspOrbitValues`/`ArrivalOrbit` (D5), stamps `PG_BODY`, reloads the vessel; P0.1, P0.3, P0.4.
+  - `POST orbit-check {pid}`: KSP's orbit against Core's `KeplerElements.StateAt` at five times (frame mapping
+    `Planetarium.Zup.LocalToWorld`, as P5 step 6).
+  - `POST node {axes|dv, dtS}`: stock nodes with unit ΔV against radial, normal, prograde (P0.3).
+  - `POST teleport {to: proxy|kerbol, shape: arrival|circular, ...}`: `SetShipOrbit` + `FrameSafety.AfterSwap` (P0.7, P0.11).
+  - `POST prepare {star}`, `POST reskin-inflight {star, split, pqsReset, commnetReset, failAt}`: P0.9, P0.10, P0.16.
+  - `POST reload {to, dt, rot}` (variant C, P0.13) and `POST switch {pid}` (stock's switch, the baseline).
+  - `POST trip {star|kerbol, mode: scene|reload, dt, split, failAt, recover}`: gate, backup save `pg-before-trip`, hop out of
+    L, re-skin, insertion, commit; failures reload the backup (P0.8, P0.14, P0.15).
+  - `POST quicksave {name}`, `POST f9 {name}`: stock's F5 and F9 in flight (P0.15).
+  - `POST stash|unstash {pid}` (P0.5), `POST progress {body, action, part}`, `POST crew-log {kerbal, type, target}` (P0.6),
+    `POST rename {name}`.
+  - Arrival parameters: `to`, `aim` (planner = `TripPlanner` with the real destination bodies, or direct =
+    `ArrivalAiming.Aim`), `rEntry`, `vInf`, `periapsisM`, `ecc` (direct, sets v∞), `dir`.
+- **Set-up:** build with `PGAgentBridge=true` while KSP is closed; copy `saves/pgrings` to `saves/pgtravel` in Almost-Stock.
+  The script only loads `pgtravel` and `pgtravelcareer` (which `careersetup` creates) and refuses while `pgtest` or `pgrings`
+  is loaded. Results: `PG_TEST_OUT/p4step0.json`, `shots/`; lines `PASS`, `FAIL`, `RECORD` (for a person to judge).
+- **Run:** `python3 tools/ingame/p4step0.py <probe> ...`. Order, safest first; (R) = start from a fresh KSP:
+  1. `setupL`, `p03`, `p01`, `p04`: stock node API, Tracking Station node edits.
+  2. `p07`, `p011`: in-flight `SetShipOrbit`; `p011` goes to e = 20.
+  3. `p05`, `p012`, `p012raw`, `p013`: roster, in-flight skip (discarded afterwards), soft reload.
+  4. `p02`: Tracking Station skip up to UT 9.9e11 (discarded afterwards); restart KSP after it.
+  5. (R) `p09` (memory over 20 re-skins), then `p010`, `p016`, `p014`.
+  6. (R) `p08` (timings), then `p015` (injected failures, F9).
+  7. `careersetup`, `p02c`, `p06`, `p09c` (career; `p09c` needs a launchable craft there).
+  8. `p015quit --allow-restart` (closes and relaunches KSP); `p016looks` with `KAB_KSP_DIR` on Looks-Scatterer and
+     Looks-EVE, each with its own `pgtravel`.
+- **Found while building (decompile, not run):** a ProtoVessel built from a VESSEL node while the live vessel exists gets a
+  new persistentId (`FlightGlobals.CheckVesselpersistentId`), so variant C must edit the traveller's ProtoVessel object, not
+  rebuild it (the probe does). The bridge's save writes start scene SPACECENTER, so stock F9 of it goes to the Space Center;
+  `/travel/probe/quicksave` sets FLIGHT as stock's F5 does.
+
 ### Step 1: Core: where a vessel is, trip kinds, arrival orbit values
 All in `src/ProceduralGalaxies.Core/Travel/`, with tests. Travel math is not generation (`TravelSettings.cs:1-2`), so no
 version bump and no golden change.
