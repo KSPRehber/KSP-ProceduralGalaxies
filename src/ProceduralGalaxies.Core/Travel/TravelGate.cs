@@ -63,6 +63,12 @@ namespace ProceduralGalaxies.Core.Travel
         /// <summary>Other vessels in the current system that will be parked in the save (warning only).</summary>
         public int VesselsToParkCount { get; set; }
 
+        /// <summary>
+        /// Name of the star whose vessels are parked (the loaded system, <see cref="TripRoute.ParkedSystem"/>), for the
+        /// parking warning; null means the current star. They differ on a trip from home to a system that is not loaded.
+        /// </summary>
+        public string? ParkedSystemName { get; set; }
+
         /// <summary>Distance to the destination (ly), for the jump range check; NaN when unknown.</summary>
         public double DestinationDistanceLy { get; set; } = double.NaN;
 
@@ -253,7 +259,8 @@ namespace ProceduralGalaxies.Core.Travel
 
             // --- Warnings -----------------------------------------------------------------------------------------
             if (input.VesselsToParkCount > 0)
-                warnings.Add(Plural(input.VesselsToParkCount, "other vessel", "other vessels") + " around " + star + " will be parked in the save.");
+                warnings.Add(Plural(input.VesselsToParkCount, "other vessel", "other vessels") + " around " +
+                             (string.IsNullOrEmpty(input.ParkedSystemName) ? star : input.ParkedSystemName) + " will be parked in the save.");
             warnings.Add("Revert to launch is not available after this.");
 
             int signature = destinationOk ? 1 << 30 : 0;
