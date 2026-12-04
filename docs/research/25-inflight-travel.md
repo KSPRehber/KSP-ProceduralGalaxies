@@ -110,7 +110,7 @@ the flight-start set-up.
 | 1 | `SystemLoader.WhyNot` (`SystemLoader.cs:34-41`) | flight is refused; Tracking Station only | the refusal is a policy, not a technical need | allow flight when the active vessel's star is Kerbol and no loaded vessel is in the pool system |
 | 2 | `VesselParking` doc and guard (`VesselParking.cs:10-14`, `:28-32`) | "unloaded vessels only (Tracking Station / Space Center)" | pool vessels are all unloaded when the active vessel is 1e13 m away: load range is 2.25 km by default (research 02 Q5) | refresh each proto first (§1.3) |
 | 3 | `BodyReskinner.CheckQuiet` (`BodyReskinner.cs:396-433`) | no `Vessel` in the slot's subtree; the active vessel not in its SOI | passes once pool vessels are parked and the active vessel is outside the ProxyStar SOI | none; it is the right guard |
-| 4 | `BodyReskinner.ApplyPqs` (`BodyReskinner.cs:619-667`) | the next scene start activates the sphere | `RebuildSphere` leaves a far sphere reset, not alive (M1 bug 4, research 15 §4). Flight runs `SetPQSActive` only at flight start (`Assembly-CSharp:FlightDriver.cs:534-538`). Without it the terrain never comes up for a vessel that arrives in the same scene | call `ResetAndWait()` on each shown slot's root sphere after the apply (below) |
+| 4 | `BodyReskinner.ApplyPqs` (`BodyReskinner.cs:619-667`) | the next scene start activates the sphere | `RebuildSphere` leaves a far sphere reset, not alive (M1 bug 4, research 15 §3.3). Flight runs `SetPQSActive` only at flight start (`Assembly-CSharp:FlightDriver.cs:534-538`). Without it the terrain never comes up for a vessel that arrives in the same scene | call `ResetAndWait()` on each shown slot's root sphere after the apply (below) |
 | 5 | `ScattererAtmo` (`Compat/ScattererAtmo.cs:22-23`, `:144`, `:160`) | "In the Tracking Station the entries stay off ... Elsewhere no swap happens." | the slots' Scatterer effects are unloaded while the vessel is 1e13 m away (load distance `max(1e8, 150 R)`, `:136`). Research 22 §5: a re-skin with the effects unloaded is safe | probe that Scatterer reads the new `Atmo` node when the body loads later in the same scene (UNVERIFIED) |
 | 6 | CommNet occluders | rebuilt at the next scene load | radii stay those of the old skin (§1.5) | `CommNetNetwork.Reset()` on stock, the subclass's reset path with RealAntennas-type mods (research 09 §3.11), or a scene reload |
 | 7 | `SkinApplier.Apply` (`SkinApplier.cs:81-99`) | nothing scene-specific: it already holds unpack and clears stale `inverseRotation` with flight in mind | the apply is one main-thread call: 143 ms median, 525 ms p99, 545 ms max over 100 systems (`docs/p3-results.md` "Re-skin time") | pack every vessel first, so the long frame lands on rails (§3.1) |
@@ -193,9 +193,10 @@ renderers), warp limits (`ResetWarpLimits` needs `TimeWarp.fetch`, which flight 
 - **`Planetarium.Orbits`** holds body and vessel drivers (`OrbitDriver.cs:151`, `:187`). `Show` re-inserts a slot's
   driver by body index (`BodyReskinner.cs:940-941`); vessel drivers sort last there.
 - **`FlightGlobals.Bodies` never changes** (CLAUDE.md rule), so nothing cached by index goes wrong.
-- **The ProxyStar itself.** It keeps its placement orbit around Kerbol (`ResolveParent` returns Kerbol,
-  `BodyReskinner.cs:528-529`), so a home vessel on an escape path still sees an SOI at the same place. Its GM changes,
-  which changes any predicted encounter; the active vessel's patched conics are recomputed by stock every frame.
+- **The ProxyStar itself.** It keeps its placement orbit around Kerbol (set at injection, `PoolInjector.cs:289`; the
+  star's spec has no orbit, `ProceduralGalaxies.Core/Ksp/KspMapper.cs:90`, so `ApplyOrbit` leaves it,
+  `BodyReskinner.cs:528-529`, `:569-573`). A home vessel on an escape path still sees an SOI at the same place. Its GM
+  changes, which changes any predicted encounter; stock recomputes the active vessel's patched conics every frame.
 
 ### 1.5 CommNet, contracts and visual mods
 
@@ -446,8 +447,8 @@ Each sequence below starts after the Travel tab's gate passes and the player pre
 - **TimeWarp-driven fast forward is too slow for cruise.** 100 000× is one Kerbin year (about 9.2e6 s) per 92 s of real
   time, and altitude limits cap it near planets (Kerbin's top rate needs 600 km, research 02 Q9). 85.8 years take
   2.2 h. A jump's one day (21 600 s) takes 0.2 s at 100 000× but 432 s at 50×, the top rate in an 80 km Kerbin orbit
-  (limits 0, 30, 30, 60, 120, 240, 480, 600 km, research 02 Q9). Only a visible
-  "jump day" could use it (P4 O16, recommended no).
+  (limits 0, 30, 30, 60, 120, 240, 480, 600 km, research 02 Q9). Only a visible "jump day" could use it (P4 O16,
+  recommended no).
 - **Cost:** one frame for the skip itself; the catch-up is spread over the next frames.
 
 ### 3.3 (C) A soft scene reload instead of the Tracking Station
@@ -525,7 +526,7 @@ per solid body, `docs/p3-results.md`) by preparing terrain before Engage, or spr
 ### 4.1 Recommendation
 
 1. **Travel in flight by default.** Every trip starts and ends in flight; the Tracking Station path becomes the fallback.
-2. **Insert trips (home → L, L → home, G → home): in scene (A1).** Pack, skip the clock, `SetShipOrbit` onto the
+2. **Insert trips (home → L, L → home): in scene (A1).** Pack, skip the clock, `SetShipOrbit` onto the
    arrival hyperbola, `FrameSafety.AfterSwap`, commit save. No loading screen. The tool is stock's own Set Orbit, which
    our tests have used for this very 1e13 m jump since M1 (§2.6); only the hyperbola and the ProxyStar as target are
    new (P0.11).
@@ -553,7 +554,8 @@ per solid body, `docs/p3-results.md`) by preparing terrain before Engage, or spr
   Tracking Station path is the fallback." The physics table ("Physics at the moment of the swap") gains rows for the
   teleport (§2.2-2.5), the in-flight skip (§3.2) and in-flight parking (§1.3).
 - **D6, the order in flight:** Engage → backup → pack → (hop out of L) → `BackupVessel` + park → skip → re-skin →
-  `ResetAndWait` (in scene only) → restore → teleport, or edit the traveller's proto and reload → commit save.
+  `ResetAndWait` (in scene only) → restore → then either teleport → commit save (A), or edit the traveller's proto →
+  commit save → reload (C).
 - **D7:** the commit is the last save; the pre-trip backup is both the player's undo and the failure path.
 - **D9:** `TravelTransaction` runs in flight; it no longer needs to survive two scene loads, only the one reload of C.
 - **Step 2** builds the in-flight transaction; **step 4** shrinks to failure injection and the backup reload.
@@ -682,7 +684,7 @@ the traveller in a 150 km Kerbin orbit (above the rotating-frame altitude) unles
   `docs/p5-results.md`, `docs/HANDOFF.md`.
 - Research: `docs/research/01-body-creation.md` (§3.3, §5, §7), `02-physics-quirks.md` (Q2-Q5, Q7, Q9, Q13, §2b, §5),
   `03-persistence.md` (§4, §6), `09-interstellar-handoff.md` (§3.1-3.4, §3.10-3.11, §4, §6, §7, §11, §14),
-  `11-m2-lights-and-active-star.md` (§0), `15-p3-terrain.md` (PQS runtime notes), `22-scatterer.md` (§5),
+  `11-m2-lights-and-active-star.md` (§0), `15-p3-terrain.md` (§3.3), `22-scatterer.md` (§5),
   `98-CRITIQUE.md` (C5, gaps 2, 4, 5).
 - Code: `src/ProceduralGalaxies/Swap/SystemLoader.cs`, `SkinApplier.cs`, `SwapTransaction.cs`, `SwapDebugWindow.cs`,
   `TerrainPrep.cs`; `Pool/BodyReskinner.cs`, `PoolRegistry.cs`, `PoolInjector.cs`; `Persistence/VesselParking.cs`;
