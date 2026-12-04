@@ -561,6 +561,25 @@ The game runs at a 144 Hz cap (P5 step 8), which hides GPU cost: lift the frame 
 | **P10 Instancing** | 10 000 clump instances with `DrawMeshInstanced` within 60 m of a rover, on D3D11 and OpenGL | Near-scatter density and cost |
 | **P11 Texture build** | Time to generate and upload one 1 024² family pair on a worker under Mono | Whether to cache on disk, and the texture size |
 
+### 5.1a Step 0 results (2026-12-04, Almost-Stock, D3D11 through DXVK, RTX 4080; `tools/ingame/b5probe.py`)
+- **P1:** shader level 50, instancing, compute shaders, async readback, BC5 and BC7 all supported on this machine.
+  Baseline frame time with the frame cap off, rover landed on PG 420.0.0-2 b (767 km, sulfur plains): 5.3–6.3 ms
+  mean at 2, 20, 200 and 2 000 m with the donor material (the game is CPU-bound there).
+- **P2:** the probe shader on the slot's high and ultra materials works through `ApplyTerrainShaderSettings` and
+  `RebuildSphere`; Terrain Detail low gives the donor's "PQS Main - Optimised" back, high or ultra gives the probe.
+  Lit by the sun with shadows (the rover's shadow falls on it). Frame time with the probe: 5.6–6.6 ms, within noise of
+  the donor.
+- **P3:** KSP's float planet coordinates shimmer and fray a 25 cm checker at 2 m on a 767 km body; our wrapped
+  coordinate (UV4.yzw, written in `PGTerrainMod.OnQuadBuilt`) gives crisp edges. **The wrapped coordinate is needed.**
+  It is continuous across quads (debug view).
+- **P4:** `_PlanetOpacity` is 0 on the ground and 1 in a low orbit (767 km up); the dither fade is in the probe, its
+  hand-over check moves to step 4.
+- **Lesson:** a surface shader with too many interpolators for shader model 3.0 ("12 out of max 10" for ForwardBase)
+  ships with its lit passes missing and draws a fallback, with no error in the game. `#pragma target 4.0` fixed it;
+  the bundle build now fails on any shader error.
+- Not yet run: P5 (fog cost), P6 (tessellation), P7–P8 (Scatterer, EVE), P9 (max level + 1), P10 (instancing),
+  P11 (texture build time under Mono in game; Core timings in step 1).
+
 ### 5.2 Tests for the Core parts
 - **Tileable:** for every family, texel rows and columns at the two edges continue each other (the periodic noise wraps
   exactly), for albedo, height and normal.

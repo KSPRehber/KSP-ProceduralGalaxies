@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Diagnostics;
 using ProceduralGalaxies.Core.Surface;
 using UnityEngine;
@@ -71,10 +72,46 @@ namespace ProceduralGalaxies.Pool
 
         public override void OnQuadPreBuild(PQ quad) => quadTimer.Restart();
 
+        /// <summary>
+        /// Period of the wrapped planet coordinate (research 24 §2.3), metres: a power of two that every ground tiling
+        /// divides. Neighbouring quads then differ by whole periods, which no texture can see, and the values stay small.
+        /// </summary>
+        public const double WrapPeriodM = 4096;
+
+        // Reused per quad (main thread only): the PQS's own UV4 (glow in x) and the four-component channel we write back.
+        private static readonly List<Vector2> Uv4In = new List<Vector2>(289);
+        private static readonly List<Vector4> Uv4Out = new List<Vector4>(289);
+
         public override void OnQuadBuilt(PQ quad)
         {
+            WriteWrappedCoordinates(quad);
             QuadMicroseconds += quadTimer.Elapsed.TotalMilliseconds * 1000;
             QuadsBuilt++;
+        }
+
+        /// <summary>
+        /// UV4 = (glow, wrapped planet x, y, z): the quad's planet position wrapped to <see cref="WrapPeriodM"/> in double,
+        /// plus each quad-local vertex (quad axes are the planet's). A ground shader tiles textures on it without the
+        /// float staircase of KSP's planet-relative UVs (6 cm at 600 km, 25 cm at 3 000 km). The PQS fills its channels
+        /// before OnQuadBuilt, so this is the last write.
+        /// </summary>
+        private void WriteWrappedCoordinates(PQ quad)
+        {
+            Mesh m = quad != null ? quad.mesh : null;
+            if (m == null || Field == null) return;
+            Vector3[] v = m.vertices;
+            Vector3d qp = quad.positionPlanet;
+            double ox = qp.x - System.Math.Floor(qp.x / WrapPeriodM) * WrapPeriodM;
+            double oy = qp.y - System.Math.Floor(qp.y / WrapPeriodM) * WrapPeriodM;
+            double oz = qp.z - System.Math.Floor(qp.z / WrapPeriodM) * WrapPeriodM;
+            m.GetUVs(3, Uv4In);
+            Uv4Out.Clear();
+            for (int i = 0; i < v.Length; i++)
+            {
+                float glow = i < Uv4In.Count ? Uv4In[i].x : 0f;
+                Uv4Out.Add(new Vector4(glow, (float)(ox + v[i].x), (float)(oy + v[i].y), (float)(oz + v[i].z)));
+            }
+            m.SetUVs(3, Uv4Out);
         }
     }
 }

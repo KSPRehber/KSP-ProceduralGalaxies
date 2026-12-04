@@ -1,0 +1,160 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using ProceduralGalaxies.Pool;
+using ProceduralGalaxies.Rendering;
+using UnityEngine;
+
+namespace ProceduralGalaxies.Dev
+{
+    /// <summary>
+    /// Dev routes for the looks phase B5 step 0 probes (docs/research/24-ground-detail.md §5.1), on the agent bridge:
+    /// <list type="bullet">
+    /// <item>GET /gpu: the graphics device and the capabilities the ground-detail tiers depend on (P1, P6).</item>
+    /// <item>GET /terrain-probe: per live pool slot, its terrain material (shader, fade value KSP writes), quality, max level.</item>
+    /// <item>POST /terrain-probe {slot, on, mode, tile, fade}: puts the probe shader <c>ProceduralGalaxies/TerrainProbe</c>
+    /// into the slot's high and ultra terrain materials (P2-P4), or puts the slot's own back; mode 0 = KSP's float planet
+    /// coordinates, 1 = our wrapped coordinates (UV4.yzw); tile = checker size in metres; fade 0/1 = ignore/dither.</item>
+    /// <item>POST /terrain-quality {level}: sets KSP's Terrain Detail for this session and re-applies every pool PQS.</item>
+    /// <item>POST /frame-cap {fps, vsync}: Application.targetFrameRate (-1 = none) and the vsync count (default 0), for
+    /// timing (P1, P5); restore the values GET /gpu reported.</item>
+    /// <item>POST /max-level {slot, delta}: raises or lowers a slot's PQS max level and rebuilds it (P9).</item>
+    /// </list>
+    /// </summary>
+    internal static class GroundProbe
+    {
+        private const string ProbeShader = "ProceduralGalaxies/TerrainProbe";
+
+        // The slot's own high and ultra materials while the probe stands in for them.
+        private static readonly Dictionary<int, Material[]> Saved = new Dictionary<int, Material[]>();
+
+        public static object Dispatch(string method, string path, IDictionary<string, object> body)
+        {
+            switch (method + " " + path)
+            {
+                case "GET /gpu": return Gpu();
+                case "GET /terrain-probe": return Status();
+                case "POST /terrain-probe": return SetProbe(body);
+                case "POST /terrain-quality": return Quality(body);
+                case "POST /frame-cap": return FrameCap(body);
+                case "POST /max-level": return MaxLevel(body);
+                default: return null;
+            }
+        }
+
+        private static object Gpu() => new Dictionary<string, object>
+        {
+            { "ok", true },
+            { "device", SystemInfo.graphicsDeviceType.ToString() }, { "deviceName", SystemInfo.graphicsDeviceName },
+            { "deviceVersion", SystemInfo.graphicsDeviceVersion }, { "shaderLevel", SystemInfo.graphicsShaderLevel },
+            { "vramMB", SystemInfo.graphicsMemorySize }, { "instancing", SystemInfo.supportsInstancing },
+            { "computeShaders", SystemInfo.supportsComputeShaders }, { "asyncReadback", SystemInfo.supportsAsyncGPUReadback },
+            { "bc5", SystemInfo.SupportsTextureFormat(TextureFormat.BC5) }, { "bc7", SystemInfo.SupportsTextureFormat(TextureFormat.BC7) },
+            { "dxt5", SystemInfo.SupportsTextureFormat(TextureFormat.DXT5) }, { "r8", SystemInfo.SupportsTextureFormat(TextureFormat.R8) },
+            { "probeShader", ShaderLibrary.Get(ProbeShader) != null }, { "terrainQuality", GameSettings.TERRAIN_SHADER_QUALITY },
+            { "targetFrameRate", Application.targetFrameRate }, { "vSync", QualitySettings.vSyncCount },
+        };
+
+        private static object Status()
+        {
+            var list = new List<object>();
+            foreach (PoolSlot s in PoolRegistry.Slots)
+            {
+                PQS pqs = s.Body != null && !s.IsParked ? s.Body.pqsController : null;
+                if (pqs == null) continue;
+                Material m = pqs.surfaceMaterial;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "slot", s.Definition.Slot }, { "name", s.Definition.InternalName }, { "body", s.Body.bodyDisplayName },
+                    { "radius", s.Body.Radius }, { "shader", m != null ? m.shader.name : null },
+                    { "planetOpacity", m != null && m.HasProperty("_PlanetOpacity") ? m.GetFloat("_PlanetOpacity") : (object)null },
+                    { "probe", Saved.ContainsKey(s.Definition.Slot) }, { "maxLevel", pqs.maxLevel }, { "active", pqs.isActive },
+                });
+            }
+            return new Dictionary<string, object> { { "ok", true }, { "quality", GameSettings.TERRAIN_SHADER_QUALITY }, { "slots", list } };
+        }
+
+        private static object SetProbe(IDictionary<string, object> body)
+        {
+            PoolSlot slot = PoolRegistry.Get((int)Num(body, "slot", 1));
+            PQS pqs = slot?.Body != null && !slot.IsParked ? slot.Body.pqsController : null;
+            if (pqs == null) return Refuse("No live PQS in that slot.");
+            int key = slot.Definition.Slot;
+            bool on = Str(body, "on") != "false";
+            if (!on)
+            {
+                if (Saved.TryGetValue(key, out Material[] old))
+                {
+                    Material probe = pqs.highQualitySurfaceMaterial;
+                    pqs.highQualitySurfaceMaterial = old[0];
+                    pqs.ultraQualitySurfaceMaterial = old[1];
+                    Saved.Remove(key);
+                    Reapply(pqs);
+                    if (probe != null && probe != old[0]) UnityEngine.Object.Destroy(probe);
+                }
+                return Status();
+            }
+            Shader shader = ShaderLibrary.Get(ProbeShader);
+            if (shader == null) return Refuse("The probe shader is not in the bundle or not supported here.");
+            if (!Saved.ContainsKey(key))
+            {
+                Saved[key] = new[] { pqs.highQualitySurfaceMaterial, pqs.ultraQualitySurfaceMaterial };
+                var m = new Material(shader) { name = "PG terrain probe " + slot.Definition.InternalName };
+                pqs.highQualitySurfaceMaterial = m;
+                pqs.ultraQualitySurfaceMaterial = m;
+            }
+            foreach (Material m in new[] { pqs.highQualitySurfaceMaterial, pqs.surfaceMaterial })
+            {
+                if (m == null || m.shader != shader) continue;
+                m.SetFloat("_PGMode", (float)Num(body, "mode", m.GetFloat("_PGMode")));
+                m.SetFloat("_PGTile", (float)Num(body, "tile", m.GetFloat("_PGTile")));
+                m.SetFloat("_PGFade", (float)Num(body, "fade", m.GetFloat("_PGFade")));
+            }
+            if (pqs.surfaceMaterial == null || pqs.surfaceMaterial.shader != shader) Reapply(pqs);
+            return Status();
+        }
+
+        /// <summary>Stock's quality pick into surfaceMaterial, then every quad gets it (RebuildSphere, as the re-skinner does).</summary>
+        private static void Reapply(PQS pqs)
+        {
+            pqs.ApplyTerrainShaderSettings();
+            if (pqs.isActive) pqs.RebuildSphere();
+        }
+
+        private static object Quality(IDictionary<string, object> body)
+        {
+            GameSettings.TERRAIN_SHADER_QUALITY = (int)Num(body, "level", GameSettings.TERRAIN_SHADER_QUALITY);
+            foreach (PoolSlot s in PoolRegistry.Slots)
+            {
+                PQS pqs = s.Body != null && !s.IsParked ? s.Body.pqsController : null;
+                if (pqs != null) Reapply(pqs);
+            }
+            return Status();
+        }
+
+        private static object FrameCap(IDictionary<string, object> body)
+        {
+            QualitySettings.vSyncCount = (int)Num(body, "vsync", 0);
+            Application.targetFrameRate = (int)Num(body, "fps", -1);
+            return Gpu();
+        }
+
+        private static object MaxLevel(IDictionary<string, object> body)
+        {
+            PoolSlot slot = PoolRegistry.Get((int)Num(body, "slot", 1));
+            PQS pqs = slot?.Body != null && !slot.IsParked ? slot.Body.pqsController : null;
+            if (pqs == null) return Refuse("No live PQS in that slot.");
+            pqs.maxLevel = Math.Max(1, pqs.maxLevel + (int)Num(body, "delta", 1));
+            if (pqs.isActive) pqs.RebuildSphere();
+            return Status();
+        }
+
+        private static string Str(IDictionary<string, object> body, string key) =>
+            body != null && body.TryGetValue(key, out object v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture) : null;
+
+        private static double Num(IDictionary<string, object> body, string key, double fallback) =>
+            double.TryParse(Str(body, key), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : fallback;
+
+        private static Dictionary<string, object> Refuse(string reason) => new Dictionary<string, object> { { "ok", false }, { "reason", reason } };
+    }
+}

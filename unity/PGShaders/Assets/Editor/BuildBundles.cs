@@ -46,6 +46,10 @@ namespace PGShaders
                 Directory.CreateDirectory(outDir);
                 string[] shaders = ShaderPaths();
                 Debug.Log("PGShaders: " + shaders.Length + " shaders: " + string.Join(", ", shaders));
+                int broken = 0;
+                foreach (string path in shaders) if (Report(path)) broken++;
+                // A shader with errors ships as a fallback that draws something else (looks B5 step 0): refuse to build.
+                if (broken > 0) throw new InvalidOperationException(broken + " shader(s) have compile errors; see the PGShaders lines above.");
                 foreach (Target t in Targets) Build(t, shaders, outDir);
                 Debug.Log("PGShaders: bundles written to " + outDir);
             }
@@ -70,6 +74,25 @@ namespace PGShaders
             string target = Path.Combine(outDir, name);
             File.Copy(Path.Combine(work, name), target, true);
             Debug.Log("PGShaders: " + t.BuildTarget + " (" + string.Join(", ", t.Apis) + ") -> " + target + ", " + new FileInfo(target).Length + " bytes");
+        }
+
+        /// <summary>
+        /// Logs a shader's compile errors and warnings and its pass count; true when it has errors. Unity prints the error
+        /// text itself as "Shader error in '...'" in the log (GetShaderMessages often comes back empty).
+        /// </summary>
+        private static bool Report(string path)
+        {
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+            if (shader == null) return false;
+            ShaderMessage[] messages = ShaderUtil.GetShaderMessages(shader);
+            var mat = new Material(shader);
+            Debug.Log("PGShaders: " + shader.name + " errors=" + ShaderUtil.ShaderHasError(shader) + " supported=" + shader.isSupported +
+                      " passes=" + mat.passCount + " messages=" + messages.Length);
+            foreach (ShaderMessage m in messages)
+                Debug.Log("PGShaders:   " + m.severity + " " + m.platform + " line " + m.line + ": " + m.message);
+            UnityEngine.Object.DestroyImmediate(mat);
+            return ShaderUtil.ShaderHasError(shader);
         }
 
         private static string[] ShaderPaths()
