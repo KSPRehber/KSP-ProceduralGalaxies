@@ -289,7 +289,12 @@ namespace ProceduralGalaxies.Dev
                 { "present", Compat.EveClouds.Present }, { "active", Compat.EveClouds.Active }, { "volumetricBuild", Compat.EveClouds.VolumetricBuild },
                 { "layers", Compat.EveClouds.LayerCount }, { "setupMs", Compat.EveClouds.LastSetupMs }, { "failure", Compat.EveClouds.Failure },
             };
-            return new Dictionary<string, object> { { "ok", true }, { "wanted", CloudLayerScaled.Wanted }, { "layers", list }, { "eve", eve } };
+            var scatterer = new Dictionary<string, object>
+            {
+                { "present", Compat.ScattererAtmo.Present }, { "active", Compat.ScattererAtmo.Active }, { "atmos", Compat.ScattererAtmo.AtmoCount },
+                { "failure", Compat.ScattererAtmo.Failure },
+            };
+            return new Dictionary<string, object> { { "ok", true }, { "wanted", CloudLayerScaled.Wanted }, { "layers", list }, { "eve", eve }, { "scatterer", scatterer } };
         }
 
         /// <summary>

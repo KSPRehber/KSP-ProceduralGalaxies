@@ -149,6 +149,7 @@ namespace ProceduralGalaxies.Pool
         /// <summary>Starts building the looks of <paramref name="slot"/>, now showing <paramref name="spec"/>. Main thread.</summary>
         internal static void Request(PoolSlot slot, KspBodySpec spec, TerrainField field)
         {
+            Compat.ScattererAtmo.Set(slot, spec); // at once: Scatterer drops a body whose node is missing when it loads
             if (field == null || slot?.Body?.scaledBody == null) return;
             var job = new Job
             {
@@ -161,6 +162,7 @@ namespace ProceduralGalaxies.Pool
         /// <summary>Starts building the bands of giant slot <paramref name="slot"/>, now showing <paramref name="spec"/>. Main thread.</summary>
         internal static void RequestGiant(PoolSlot slot, KspBodySpec spec)
         {
+            Compat.ScattererAtmo.Set(slot, spec);
             if (slot?.Body?.scaledBody == null || spec.BodyKind == null) return;
             Material m = MaterialOf(slot);
             var job = new Job
@@ -312,6 +314,7 @@ namespace ProceduralGalaxies.Pool
             LavaGlowScaled.Remove(slot);
             CloudLayerScaled.Remove(slot);
             Compat.EveClouds.Remove(slot);
+            Compat.ScattererAtmo.Remove(slot);
             Material m = MaterialOf(slot);
             if (StarBaselines.TryGetValue(key, out StarBaseline sb))
             {

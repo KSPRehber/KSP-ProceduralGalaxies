@@ -257,6 +257,29 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
     map's light direction).
   - Not yet probed: V3 (formats: R8 works), V4 (editor Save), V5 (KSPCommunityFixes cache), V6 (volumetric build).
 
+- **Volumetric build (V6, Looks-Volumetric, the owner's 3.1.1):** the same 2D layers load there (1–4 per system,
+  `Setup()` 8–77 ms, no errors through swaps). Raymarched layers for generated planets come later (C3).
+
+### C2. Scatterer, first version (2026-12-04)
+- Core `ScatterSky.For(KspBodySpec)`: Rayleigh coefficients follow the stored sky colour (0.03/km, more with thicker
+  air), the scale height puts Scatterer's top at 0.76 of KSP's atmosphere depth (stock Kerbin's ratio), grey Mie haze
+  (three times more under hazy, overcast or dusty skies). Cosmetic, `ScatterSky.Version` 1, tested.
+- `Compat/ScattererAtmo` (reflection only): at the main menu every non-star slot gets a planets-list entry, switched
+  off (sun `PGSlot00`, `cloudIntegrationUsesScattererSunColors = True`, `sunsUseIntensityCurves = False`, no flat
+  scaled model, no ocean). At each re-skin the slot's `Atmo` node is written into the stub
+  `GameData/ProceduralGalaxies/Compat/Scatterer.cfg` at once, with `flattenScaledSpaceMesh = 0` and
+  `adjustScaledTexture = False` (both would put the previous planet's mesh or texture back), and the entry gets
+  load/unload distances of max(1e8 m, 150 R) and twice that, and the star's colour.
+- **Off in the Tracking Station**, where swaps re-skin slots mid-scene; on in every other scene.
+- **Probes on Looks-Scatterer (0.0878 + its stock configs), `tools/ingame/looksscat.py`:**
+  - p1, no slot configs: no Scatterer errors or exceptions; our ring keeps its shader and lighting; no Kerbol flare
+    seen from a generated system;
+  - p2: in flight Scatterer binds the slots, finds our `Atmo` node, builds the table on the first visit
+    ("Atmo generation successful") and draws the limb glow from orbit and the sky from the ground; no exceptions;
+    the expected "No light found for PGSlot00" fallback to the retargeted main light.
+- Not yet: oceans, eclipse casters, the companion star as a second sun, pre-warming tables, the cache policy
+  (open owner question), TS swaps with effects loaded (avoided by the gate).
+
 ### Probes, on the fresh installs
 - **EVE:** V1–V6 (research 21 §9).
 - **Scatterer:** research 22 §9, first the Kerbol flare and our ring's lighting.

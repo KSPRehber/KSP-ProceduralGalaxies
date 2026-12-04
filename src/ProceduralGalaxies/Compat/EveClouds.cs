@@ -256,14 +256,21 @@ namespace ProceduralGalaxies.Compat
         private static string F(double v) => v.ToString("R", CultureInfo.InvariantCulture);
     }
 
-    /// <summary>Drives <see cref="EveClouds"/>: empties the stub at the main menu, emits when offers settle.</summary>
+    /// <summary>
+    /// Drives the visual-mod emitters (<see cref="EveClouds"/>, <see cref="ScattererAtmo"/>): resets their stubs at the
+    /// main menu, switches Scatterer's slot entries per scene, emits EVE layers when offers settle.
+    /// </summary>
     [KSPAddon(KSPAddon.Startup.EveryScene, false)]
     public sealed class EveCloudsDriver : MonoBehaviour
     {
         private void Awake()
         {
-            if (HighLogic.LoadedScene == GameScenes.MAINMENU) EveClouds.ResetForMainMenu();
+            if (HighLogic.LoadedScene != GameScenes.MAINMENU) return;
+            EveClouds.ResetForMainMenu();
+            ScattererAtmo.ResetForMainMenu();
         }
+
+        private void Start() => ScattererAtmo.OnSceneStart();
 
         private void Update() => EveClouds.Tick();
     }
