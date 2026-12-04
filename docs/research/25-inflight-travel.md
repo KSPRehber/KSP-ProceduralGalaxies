@@ -323,7 +323,158 @@ Cost and risk of the reload:
 
 ## 3. In-flight trip sequences
 
-(to be written)
+Each sequence below starts after the Travel tab's gate passes and the player presses Engage. Common to all:
+- **Before Engage:** `SystemLoader.Prepare(G)` on a worker as soon as the confirm window opens (P4 step 2 item 3).
+- **First frame of Engage:** `TimeWarp.SetRate(0, true)` (verified in M1, `SwapTransaction.cs:165`); write
+  `pg-before-trip` (P4 D7); lock quicksave, quickload, warp, staging, vessel switching and the map toggle
+  (`ControlTypes`, `Assembly-CSharp:ControlTypes.cs:20-23`, `:61`); show an overlay.
+- **New gate rows for flight** (§1.3, §2.5): no target and no map focus in the pool system; above the body's
+  rotating-frame altitude.
+
+### 3.1 (A) Pack, background re-skin, teleport, unpack
+
+**A1, Insert trips (home → L, L → home).** No re-skin.
+1. Pack: `GoOnRails()` on every loaded vessel; `HoldVesselUnpack(120)`.
+2. Clear the target.
+3. Skip the clock (§3.2) and, in the same frame, teleport: `SetShipOrbit(index of PGSlot00 or 0, e, a < 0, i, Ω, M,
+   ω, 0)` with the arrival elements at the new time (D5 values; the same `SetOrbit` convention `BodyReskinner` uses for
+   bodies, `BodyReskinner.cs:566-567`).
+4. `FrameSafety.AfterSwap()` after the teleport, so its 120-tick hold is the one that counts (§2.2).
+5. Block revert; delete the traveller's alarms; save `persistent` (the commit).
+6. Unlock input; overlay off; toast "Arrived". Stock unpacks the vessel after the override window and the hold.
+
+**A2, re-skin trips, home → G.** The traveller is already outside the pool system.
+1. Pack and clear the target, as A1.
+2. For every vessel whose `REF` is a pool slot: `vesselRef.BackupVessel()`, then `VesselParking.Park` (§1.3).
+3. Skip the clock.
+4. `SkinApplier.Build` + `Apply(G)`; then `ResetAndWait()` on every shown slot's root sphere (§1.2 item 4); then
+   `VesselParking.RestoreSystem(G)`; then `CommNetNetwork.Reset()` on stock (§1.5).
+5. Teleport onto the arrival hyperbola around `PGSlot00`; `FrameSafety.AfterSwap()`.
+6. Commit save, unlock, toast, as A1. Scaled textures arrive 0.9-2.8 s later (`docs/p3-results.md`), while the
+   traveller is still 2e11-5e11 m from any planet.
+
+**A2, L → G (two hops).** The traveller is inside L, so `CheckQuiet` refuses the re-skin (§1.2 item 3).
+1. Pack, then hop out: `SetShipOrbit(0, ...)` onto a holding orbit around Kerbol, outside every planet's SOI and the
+   ProxyStar's (for example circular at 5e11 m; the ProxyStar's SOI ends 6e12 m from Kerbol).
+2. Then A2 steps 2-6. The holding orbit lasts one frame, behind the overlay. The star switches twice (L → Kerbol → G).
+3. Nearby loaded vessels would be left in L, loaded, until range checks unload them; the gate refuses the trip while
+   any are near (P4 gate), so this does not arise.
+
+**What must be probed:** P0.9 (re-skin in flight), P0.10 (terrain afterwards), P0.11 (the hyperbola teleport), P0.14
+(two hops), P0.16 (visual mods, CommNet).
+
+**Risks:**
+- The PQS race of §1.2 item 4 if `ResetAndWait` is left out (Inferred (code)).
+- Mods that cache body data at scene start see the old system until the next scene load (§1.5).
+- `onVesselDestroy` from parking reaches more listeners in flight than in the Tracking Station (§1.3).
+- The freeze is visible: one frame of the whole apply. It can be shortened two ways: build the terrain fields and
+  scaled vertices on the worker before Engage (`TerrainPrep` runs a blocking `Parallel.ForEach` inside the apply today,
+  `Swap/TerrainPrep.cs:22-70`), or apply one slot per frame. Splitting is safe only after every pool vessel is parked
+  and with quicksave locked; the half-built system is visible only in map view, 1e13 m away. Parents before moons and
+  children-first hiding stay as `ApplyAll` does them (`SkinApplier.cs:105-148`).
+
+### 3.2 (B) The time skip in flight
+
+- **How stock moves the clock.** `Planetarium.FixedUpdate` adds `fixedDeltaTime × timeScale` each tick
+  (`Assembly-CSharp:Planetarium.cs:323`). Rails warp sets `Planetarium.TimeScale` to the rate
+  (`Assembly-CSharp:TimeWarp.cs:1110-1117`) and packs the active vessel above the physics rates
+  (`OrbitPhysicsManager.cs:312-364`). At 100 000× a tick is 2 000 s.
+- **`Planetarium.SetUniversalTime(t)`** only sets the clock (`Planetarium.cs:542-560`). The next tick places every body
+  and every packed or unloaded vessel from the new time. It is one huge rails-warp step.
+- **Packed vessels** follow their orbits (`UPDATE` mode); packed landed ones ride the surface (`IDLE` mode,
+  `Assembly-CSharp:Vessel.cs:5601-5617`).
+- **Unpacked vessels do not move with the clock.** Their orbit is tracked from the rigidbody (`TRACK_Phys`,
+  `OrbitDriver.cs:240-316`). After a jump the vessel keeps its place and velocity relative to the dominant body (which
+  the reverse chain holds still), while moons and planets jump ahead, and in the rotating frame the ground turns under
+  it (Inferred (code)). This is why `/noon-at` refuses flight (`Dev/RingProbe.cs:307`). **Pack everything first**, as
+  rails warp does.
+- **SOI changes inside the skipped window are missed.** The on-rails transition looks one tick back (§1.4). A vessel
+  whose path leaves or enters an SOI during the skip is re-expressed at the wrong time. The Tracking Station skip has
+  the same effect on the same vessels, and stock rails warp has a milder form (KSPCF `TimeWarpBodyCollision`, research
+  02 Q7). P0.2 and P0.12 measure it.
+- **The traveller's own path.** Write the arrival orbit in the same frame as the skip. Otherwise the first tick places
+  the traveller on its old path at the new time; after decades of cruise (85.8 years for 3.754 ly at 0.15 c, P4 plan)
+  at 5 km/s that point is about 1.3e13 m out, possibly inside the ProxyStar's SOI.
+- **Catch-up after the skip.** Stock converters catch up in capped slices per frame (`BaseConverter.GetDeltaTime`,
+  `Assembly-CSharp:BaseConverter.cs:416-451`): a loaded traveller's ISRU or fuel cells run the skipped years over the
+  following frames. In the Tracking Station path the same happens when the vessel loads. Mods that integrate over the
+  clock (life support, Kerbalism) see one big step either way: UNVERIFIED per mod.
+- **Alarms and contracts** behave as in the Tracking Station skip (P4 plan "Stock code read").
+- **TimeWarp-driven fast forward is too slow for cruise.** 100 000× is one Kerbin year (about 9.2e6 s) per 92 s of real
+  time, and altitude limits cap it near planets (Kerbin's top rate needs 600 km, research 02 Q9). 85.8 years take
+  2.2 h. A jump's one day (21 600 s) takes 0.2 s at 100 000× but 216 s at 100× in low Kerbin orbit. Only a visible
+  "jump day" could use it (P4 O16, recommended no).
+- **Cost:** one frame for the skip itself; the catch-up is spread over the next frames.
+
+### 3.3 (C) A soft scene reload instead of the Tracking Station
+
+**Sequence:**
+1. Engage frame, pack, clear the target (as A).
+2. Re-skin trips: hop out if in L (A2 L → G step 1), `BackupVessel` + park, `Apply(G)`, restore. No `ResetAndWait` and
+   no CommNet reset: the flight start does both.
+3. `Game game = HighLogic.CurrentGame.Updated()` (`Game.cs:1450-1515`). In `game.flightState` find the traveller's
+   proto by pid. Write its `ORBIT` (D5), `REF` and `PG_BODY`, `sit`, `rot` for the new body (§2.7), and clear `TARGET`
+   and `FLIGHTPLAN`. Set `game.flightState.universalTime` to the arrival time (`FlightDriver.cs:340` applies it).
+   `RevertBlocked` must be set on the scenario before `Updated()` captures it.
+4. `GamePersistence.SaveGame(game, "persistent", ...)` (`Assembly-CSharp:GamePersistence.cs:38`): the commit.
+5. `FlightDriver.StartAndFocusVessel(game, index)` (`FlightDriver.cs:1149-1155`).
+6. Flight start: `GalaxyScenario.OnLoad` finds the skin already right; protos load; `SetPQSActive`; the precise origin on
+   the traveller. On GUI ready: `FrameSafety.AfterSwap`, `onVesselSOIChanged` from == to, revert block, toast
+   (the existing `SwapTransaction` arrival code, `SwapTransaction.cs:293-315`).
+
+Insert trips skip step 2. This is stock's vessel switch (§2.7) with our edits in between.
+
+**Compared with the Tracking Station path (P4 D1):**
+
+| | In scene (A) | Soft reload (C) | Tracking Station (D1) |
+|---|---|---|---|
+| Scene loads | 0 | 1 flight | 2 (Tracking Station, flight) |
+| Saves written | backup + commit | backup + commit | backup + commit + parking save + arrival save |
+| Parking runs in | flight (`BackupVessel` first) | flight (`BackupVessel` first) | Tracking Station |
+| PQS, CommNet, Scatterer after the re-skin | by hand (§1.2) | flight start | flight start |
+| Traveller's attitude | live, unchanged | written `rot` (P0.4) | written `rot` (P0.4) |
+| Mods that cache at scene start | see the old system | fresh | fresh |
+| Mid-trip record and resume (P4 step 4) | not needed (§3.5) | not needed (§3.5) | needed |
+| Verified pieces | `SetShipOrbit` across 1e13 m (M1) | F9 across a pool change (M1 §5), stock vessel switch | the M1 swap, 25 runs |
+
+**What must be probed:** P0.13 (the reload), P0.4 (`rot`), P0.9 (the in-flight re-skin before it).
+
+### 3.4 (D) The trip home
+
+- **L → home and G → home are Insert trips** (P4 D2: L stays loaded). In flight: A1 with `REF` 0 (Kerbol), or C.
+- **What changes:** the star switches back to Kerbol on the SOI event; M2 restores Kerbol's captured light values
+  exactly (`docs/m2-results.md` "Star light"); the sky follows the vessel's star.
+- **What stays:** L's vessels stay in the flight state as unloaded vessels 1e13 m away. Nothing is parked.
+- **The arrival point.** R_entry 2e11-5e11 m from Kerbol is beyond Eeloo's apoapsis (1.135e11 m, the solar extent in
+  `docs/m2-results.md` "Home guards"). The clearance check of P4 problem 5 still applies to the path inward.
+- **A later trip to G** starts at home, so it needs no hop (A2 home → G).
+- **Probes:** P0.11's reverse leg; P0.12 for the skip.
+
+### 3.5 Commit, failure and resume
+
+- **A writes nothing between the backup and the commit.** If any step throws, the transaction reloads the pre-trip
+  backup with `StartAndFocusVessel` on it; the half-changed state in memory is dropped. F9 across a pool change works
+  both ways (`docs/m1-results.md` §5), and `EnsureApplied` puts the old skin back during that load. If KSP crashes, the
+  disk still holds the pre-trip game.
+- **C's commit save already holds the arrived state.** A crash during the reload loads the arrived game next time.
+- **So neither needs the P4 plan's `TRAVELLER` record, "Finish the trip" or the resume logic of step 4** for jump and
+  cruise trips. The record may still be useful for warp-drive cruises (P4 step 9), which is a separate question.
+- **Still needed:** the ParkAll rollback on a failed apply (P4 problem 4) must be followed by the backup reload, so the
+  traveller is never left with no system to arrive in.
+
+### 3.6 Estimated wall time and hitch
+
+| Sequence | Freeze on the main thread | Until the player flies | Wall time |
+|---|---|---|---|
+| A1 Insert, in scene | teleport, SOI event and star switch: tens of ms (UNVERIFIED) + backup and commit saves (22 ms each in M1's small save; more for big saves, UNVERIFIED) | ≥ 2 s packed (override window) and 120 ticks (2.4 s) of hold | about 2.5 s, no loading screen |
+| A2 home → G, in scene | re-skin 143 ms median, 525 ms p99 (`docs/p3-results.md`) + park and restore about 20 ms (M1) + saves | as A1 | about 3 s; textures 1-3 s later, out of view |
+| A2 L → G, in scene | as above + one teleport | as A1 | about 3 s |
+| B, the skip | one frame | — | part of A or C |
+| C, soft reload | the A2 freeze, then the loading mask | one flight load (1.6 s in M1) + hold | about 3-4.5 s with a loading screen |
+| Tracking Station (D1) | hidden in two loads | two loads + transaction | 3.8 s in M1 (two slots, two re-skins); P4 budget ≤ 6 s |
+
+The freeze can be cut to the main-thread part of the apply (RebuildSphere about 4 ms and normals and tangents 4-15 ms
+per solid body, `docs/p3-results.md`) by preparing terrain before Engage, or spread to one slot per frame (§3.1).
 
 ## 4. Recommendation and P4 step 0 probes
 
