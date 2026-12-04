@@ -153,7 +153,7 @@ namespace ProceduralGalaxies.Pool
             var job = new Job
             {
                 Slot = slot, Id = spec.Id, Field = field, Width = SurfaceTextures.WidthFor(spec.RadiusM), Sky = spec.Appearance?.Atmosphere,
-                Clouds = CloudLayerScaled.Wanted ? CloudLook.For(spec) : null,
+                Clouds = CloudLook.For(spec), // drawn by us or handed to EVE
             };
             Run(job);
         }
@@ -311,6 +311,7 @@ namespace ProceduralGalaxies.Pool
             if (key == closeUpSlot || key == closeUpPendingSlot) DropCloseUp(false); // the baseline below covers its properties
             LavaGlowScaled.Remove(slot);
             CloudLayerScaled.Remove(slot);
+            Compat.EveClouds.Remove(slot);
             Material m = MaterialOf(slot);
             if (StarBaselines.TryGetValue(key, out StarBaseline sb))
             {
@@ -416,7 +417,12 @@ namespace ProceduralGalaxies.Pool
                 }
             }
             if (!job.Giant) LavaGlowScaled.Apply(job.Slot, job.GlowMap, job.GlowWidth); // null for other kinds: removed
-            if (!job.Giant) CloudLayerScaled.Apply(job.Slot, job.Clouds, job.CloudMap, job.CloudWidth); // null without air: removed
+            if (!job.Giant)
+            {
+                // Null without air: removed. With EVE active the layer goes to EVE instead (CloudLayerScaled.Wanted is false).
+                CloudLayerScaled.Apply(job.Slot, job.Clouds, job.CloudMap, job.CloudWidth);
+                Compat.EveClouds.Set(job.Slot, job.Id, job.Clouds, job.CloudMap, job.CloudWidth);
+            }
             if (job.Sky != null && m.HasProperty("_rimColorRamp"))
             {
                 Texture2D rim = RimRamp(job.Sky.SkyColor, name);

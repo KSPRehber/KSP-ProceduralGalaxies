@@ -284,7 +284,12 @@ namespace ProceduralGalaxies.Dev
                     { "altitude", c.Look.AltitudeM }, { "opacity", c.Look.Opacity }, { "shown", c.Shown }, { "fade", c.Opacity },
                 });
             }
-            return new Dictionary<string, object> { { "ok", true }, { "wanted", CloudLayerScaled.Wanted }, { "layers", list } };
+            var eve = new Dictionary<string, object>
+            {
+                { "present", Compat.EveClouds.Present }, { "active", Compat.EveClouds.Active }, { "volumetricBuild", Compat.EveClouds.VolumetricBuild },
+                { "layers", Compat.EveClouds.LayerCount }, { "setupMs", Compat.EveClouds.LastSetupMs }, { "failure", Compat.EveClouds.Failure },
+            };
+            return new Dictionary<string, object> { { "ok", true }, { "wanted", CloudLayerScaled.Wanted }, { "layers", list }, { "eve", eve } };
         }
 
         /// <summary>

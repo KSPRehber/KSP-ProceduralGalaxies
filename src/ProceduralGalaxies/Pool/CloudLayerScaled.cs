@@ -18,11 +18,8 @@ namespace ProceduralGalaxies.Pool
         /// <summary>Highest the shell is drawn above the scaled surface, as a share of the radius (taste).</summary>
         private const double MaxShellHeight = 0.005;
 
-        /// <summary>
-        /// Whether the mod draws its own clouds. Always for now; the EVE emitter (looks phase C) turns this off for the
-        /// bodies it gives EVE layers.
-        /// </summary>
-        internal static bool Wanted => true;
+        /// <summary>Whether the mod draws its own clouds: not while EVE Redux gets the generated layers (<see cref="Compat.EveClouds"/>).</summary>
+        internal static bool Wanted => !Compat.EveClouds.Active;
 
         internal static CloudOverlay Of(PoolSlot slot) => slot != null && Layers.TryGetValue(slot.Definition.Slot, out CloudOverlay c) && c != null ? c : null;
 

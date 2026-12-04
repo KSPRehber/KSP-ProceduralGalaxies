@@ -243,6 +243,20 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
   - EVE: flat cloud layers on planets with air only; no particle volumes, city lights, eclipse shadows or giants.
   - Scatterer: atmospheres for planets with air; oceans later.
 
+### C1. EVE Redux, first version (2026-12-04)
+- `Compat/EveClouds` (reflection only): each slot with air offers its `CloudLook` and cover map; once offers settle,
+  the stub `GameData/ProceduralGalaxies/Compat/EVE.cfg` gets one `EVE_CLOUDS` `OBJECT` per live slot (2D layer,
+  `AlphaMap` R8 cover under a stable GameDatabase name per slot, colour 0–255, altitude capped at 1.2 % of the radius,
+  a cloud shadow) and EVE's clouds manager runs `Setup()`. The stub is emptied at every main menu. Any failure turns
+  EVE support off for the session. While EVE is active our own layer is not drawn.
+- **Probes on Looks-EVE (1.11.7.2, no config pack), `tools/ingame/lookseve.py`:**
+  - V1: 1–4 layers per system, `Setup()` 10–78 ms, no errors; our own layers off;
+  - V2: swaps 643 → 0 → 643, no exceptions;
+  - flight: from orbit the layer sits over the terrain, lit correctly; from the ground EVE's clouds show in the sky.
+  - In the Tracking Station, deck worlds show a bright vertical band (EVE lighting there, to check: probably the
+    map's light direction).
+  - Not yet probed: V3 (formats: R8 works), V4 (editor Save), V5 (KSPCommunityFixes cache), V6 (volumetric build).
+
 ### Probes, on the fresh installs
 - **EVE:** V1–V6 (research 21 §9).
 - **Scatterer:** research 22 §9, first the Kerbol flare and our ring's lighting.
