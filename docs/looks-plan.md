@@ -253,8 +253,9 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
   - V1: 1–4 layers per system, `Setup()` 10–78 ms, no errors; our own layers off;
   - V2: swaps 643 → 0 → 643, no exceptions;
   - flight: from orbit the layer sits over the terrain, lit correctly; from the ground EVE's clouds show in the sky.
-  - In the Tracking Station, deck worlds show a bright vertical band (EVE lighting there, to check: probably the
-    map's light direction).
+  - In the Tracking Station, deck worlds show a bright vertical band. Checked at four sun angles (2026-12-04): it
+    moves with the terminator, so the light direction is right; it is EVE's 2D cloud lighting (light × 2, then a hard
+    cut past the terminator) or KSP's atmosphere glow over the layer. Cosmetic; left for the taste pass.
   - Not yet probed: V3 (formats: R8 works), V4 (editor Save), V5 (KSPCommunityFixes cache), V6 (volumetric build).
 
 - **Volumetric build (V6, Looks-Volumetric, the owner's 3.1.1):** the same 2D layers load there (1–4 per system,
