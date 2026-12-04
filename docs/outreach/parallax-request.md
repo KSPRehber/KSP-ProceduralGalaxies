@@ -1,6 +1,7 @@
 # Draft: request to Parallax Continued (not posted)
 
-Target: a new issue on `github.com/Gameslinx/Parallax-Continued`. Status: **draft, for the owner to post or approve**.
+Target: a new issue on `github.com/Gameslinx/Parallax-Continued`. Status: **not sent. Owner, 2026-12-04: "We'll not be
+requesting support from parallax at the moment."** Kept for reference; our own ground detail is looks step B5.
 It names the project and links nothing private; the owner decides whether to post it and from which account.
 
 ---
