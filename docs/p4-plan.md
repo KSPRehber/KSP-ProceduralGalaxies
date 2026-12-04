@@ -213,6 +213,15 @@ These are proposals. D1–D3 and O9 need the owner's agreement before step 1; th
   the trip time.
 - O1–O8 keep their placeholders until step 5; O10–O19 keep the plan's defaults until the step that needs them.
 
+## Owner answers on research 25 (2026-12-04)
+- **In-flight trips that change the loaded system:** the quick reload first (one flight-scene reload on the vessel,
+  about 3–4.5 s); the seamless swap later, "when everything is smooth".
+- **Loading a system from the galaxy map in flight** while the vessel is in Kerbol's system: yes.
+- **Time skip side effects** (alarms fire, contracts past their deadline fail, converters catch up): accepted, with
+  a warning in the confirm window.
+- **Gate row: the traveller must be above its body's rotating-frame altitude** to start a trip: yes for now; having
+  the mod handle low starts itself may come later.
+
 ## Owner decisions needed before step 1
 
 **Before step 1** (they change Core and its tests):
