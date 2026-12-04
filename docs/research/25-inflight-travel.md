@@ -185,3 +185,150 @@ renderers), warp limits (`ResetWarpLimits` needs `TimeWarp.fetch`, which flight 
   5. a CommNet reset, or a scene reload before the vessel needs links there.
 - The active vessel must not be in the pool system during the apply: `CheckQuiet` refuses it, and the reverse chain
   would run through the slots.
+
+## 2. Moving the active vessel between stars in flight
+
+The question: can the traveller itself be moved from one star to the other without leaving flight? Short answer: yes,
+stock has a supported tool for it, and our tests have used it for a 1e13 m jump since M1. What is new for travel is a
+hyperbolic arrival orbit, the ProxyStar as the target body, and the order of calls around it.
+
+### 2.1 Stock ways to set a vessel's orbit or position
+
+| Tool | What it does | Notes |
+|---|---|---|
+| `FlightGlobals.fetch.SetShipOrbit(body, ecc, sma, inc, LAN, mna, argPe, ObT)` (`Assembly-CSharp:FlightGlobals.cs:2793-2818`) | ends ease-in, sets `currentMainBody`, `PrepForOrbitSet`, clamps `sma` to 0.99 SOI, `ActiveVessel.orbit.SetOrbit(inc, ecc, sma, LAN, argPe, mna, now, body)`, `PostOrbitSet` | the epoch is "now"; `ObT` is ignored; a negative `sma` passes the clamp, so a hyperbola can be set (UNVERIFIED in game). Our `PutInSlotOrbit` calls it (`Swap/SwapDebugWindow.cs:166-175`) |
+| `SetShipOrbitRendezvous(target, relPos, relVel)` (`:2820-2849`) | `UpdateFromStateVectors` beside a target vessel's orbit, same prep and post | needs a target vessel |
+| `SetVesselPosition(body, lat, lon, alt, ...)` (`:2926-`) | surface placement, optional ease-down | our `/land-on-planet-slot` (`SwapDebugWindow.cs:183-188`) |
+| Alt+F12 → Cheats → Set Orbit: `KSP.UI.Screens.DebugToolbar.Screens.Cheats.SetOrbit` | `OnSetOrbitClick` calls `SetShipOrbit`, then `FloatingOrigin.ResetTerrainShaderOffset()` (`Assembly-CSharp:KSP.UI.Screens.DebugToolbar.Screens.Cheats/SetOrbit.cs:179-199`); rendezvous at `:447` | this is the class the brief asked for. `HackGravity` is the gravity-multiplier cheat (`.../Cheats/HackGravity.cs:8-112`) and `CheatOptions` is a set of static flags (`Assembly-CSharp:CheatOptions.cs:3-25`); neither moves vessels |
+| `Orbit.SetOrbit` / `UpdateFromStateVectors` on a packed vessel's orbit (`Assembly-CSharp:Orbit.cs:334-345`) | the elements only; everything else is the caller's job | KSPIE, ESLD and FTL Drive do this (research 09 §3.1, P4 plan step 9 table) |
+| `Vessel.SetPosition` or `FloatingOrigin.SetOutOfFrameOffset` per frame | moves the ship through space each frame | Blueshift and USI warp (P4 plan step 9); useless for 1e13 m |
+
+Mods studied for behaviour only (GPL; research 09 §3.2-3.3, research 02 Q13):
+- **HyperEdit** `SetOrbit`: hold unpack 60, every vessel on rails, hard-set the elements with `Init` and `UpdateFromUT`,
+  copy position and velocity into the driver, fire `onVesselSOIChanged` by hand, reset the terrain shader offset.
+- **KopernicusExpansion wormholes** `MakeOrbit`: the same sequence as stock's `PrepForOrbitSet` + `PostOrbitSet`
+  (below), step for step.
+- Both re-implement what `SetShipOrbit` already does. We need neither.
+
+### 2.2 What `PrepForOrbitSet` and `PostOrbitSet` do
+
+`PrepForOrbitSet` (`Assembly-CSharp:FlightGlobals.cs:2853-2896`):
+- `overrideOrbit = true`, and `Invoke("disableOverride", 2f)`. `disableOverride` clears `overrideOrbit` and
+  `CollisionEnhancer.bypass` (`:3299-3303`).
+- `Landed = Splashed = false`, `SetLandedAt("")`, `KillPermanentGroundContact()`, `ResetGroundContact()`.
+- `GoOnRails()` on every unpacked vessel (`:2883`).
+- `clearInverseRotation()`: `inverseRotation = false` on every body (`:3273-3292`).
+- `OrbitPhysicsManager.SetDominantBody(currentMainBody)` (`:2893`), which moves the reverse chain to the new body (§1.4).
+
+`PostOrbitSet` (`:2898-2924`):
+- `orbitDriver.updateFromParameters()`.
+- `CollisionEnhancer.bypass = true`.
+- `FloatingOrigin.SetOffset(ActiveVessel.transform.position)` (`:2902`). Our transpiler points this at the double
+  position from the orbit driver (`Physics/PreciseFloatingOrigin.cs:150-188`, `:279-287`; M1 bug 5): 2-13 m from the
+  origin afterwards, measured.
+- `CheckReferenceFrame()`, `HoldVesselUnpack(10)` (`:2904`).
+- `onVesselSOIChanged(old, new)` when the main body changed (`:2905-2920`).
+- `IgnoreGForces(20)`, `IgnoreSpeed(20)` (`:2922-2923`).
+
+What `overrideOrbit` does (research 09 §14 Q2, now answered from code):
+- `OrbitDriver.CheckDominantBody` re-references no vessel while it is set (`Assembly-CSharp:OrbitDriver.cs:466`).
+- `OrbitPhysicsManager.FixedUpdate` and `LateUpdate` return early while it is set
+  (`Assembly-CSharp:OrbitPhysicsManager.cs:212`, `:298`): no reference-frame check, no unpack, and the unpack hold does
+  not count down.
+
+The unit of `HoldVesselUnpack` (research 02 Q5, `FrameSafety.cs:175` M1-VERIFY), now answered from code:
+- It sets `releaseUnpackIn = releaseAfter` (`OrbitPhysicsManager.cs:161-181`). `FixedUpdate` counts it down by one per
+  physics tick (`:238-263`). So the unit is physics ticks.
+- **A later call overwrites an earlier one.** `PostOrbitSet`'s 10 replaces a 120 set before it. Call
+  `FrameSafety.AfterSwap` (120) after the teleport, not before.
+- After a teleport the vessel therefore stays packed for at least 2 s (the override window) plus the hold.
+
+### 2.3 Krakensbane and the floating origin
+
+- **Krakensbane cannot carry a frame velocity across a teleport.** `MaxV` is 5 m/s and `Awake` sets `MaxVSqr` from it
+  (`Assembly-CSharp:Krakensbane.cs:7`, `:52`); research 02 Q3 had only the field initialiser. While the active vessel
+  is packed, `FixedUpdate` zeroes `FrameVel` and the excess every tick (`:138`, `:191-192`). `SetShipOrbit` packs the
+  vessel first, so the frame velocity is zero when it is placed. `FrameSafety.ResetKrakensbane` stays as a guard.
+- **The floating origin** jumps 1e13 m in one `SetOffset`. M1 measured the result (bug 5 above). The terrain shader
+  offset is reset for shifts over 100 km (`PreciseFloatingOrigin.cs:198-213`); the cheat menu does the same.
+  `FarColliderGuard` re-checks colliders on `onFloatingOriginShift` (`Physics/FarColliderGuard.cs:149`).
+- **Precision at the arrival point.** R_entry 2e11-5e11 m from a ProxyStar 1e13 m from Kerbol keeps every double
+  under 1e14 m: millimetre steps (research 02 §1). The M2 sweep flew and landed at 1e12, 1e13 and 1e14 m
+  (`docs/m2-results.md` "Distance sweep").
+
+### 2.4 SOI change events and `OrbitPhysicsManager`
+
+- `PostOrbitSet` fires `onVesselSOIChanged` once, from the old main body to the new one, only if they differ.
+- Our listeners: `ActiveStarAddon` re-points the light, flux, heat and panels (`Stars/ActiveStar.cs:172-174`, verified
+  in M2 after teleports). `FarColliderGuard` listens to vessel changes and origin shifts.
+- Stock listeners record progress (a flyby of `PGSlot00`), update CommNet and contracts. The Tracking Station path
+  fires the same event (from == to, `SwapTransaction.cs:310-315`).
+- `SetDominantBody` moves the reverse chain and `inverseRotation` state to the new body (§1.4), so the body tree is
+  consistent before the first tick after the teleport.
+
+### 2.5 What goes stale after an in-scene teleport
+
+| State | Stale? | Handling |
+|---|---|---|
+| `FlightIntegrator`'s cached main body | yes for one tick; it threw in `GetAtmoThermalStats` in M2 (`docs/m2-results.md` bug 1) | fixed: `ActiveStar.ForIntegrator` reads the integrator's own body (`ActiveStar.cs:58-70`) |
+| `Sun.sun`, lights, flux, panel tracking | until the SOI event | `ActiveStarAddon` on `onVesselSOIChanged` (M2) |
+| The sky | no | `SkyRenderer.ViewStar` reads the vessel's star every frame (`Rendering/SkyRenderer.cs:438-445`) |
+| Stored rotation `rot` (KSPCF #166) | **not for the loaded traveller.** Only a proto's `rot` is applied, once, as `referenceBody.bodyTransform.rotation × rot` (`Assembly-CSharp:ProtoVessel.cs:2672-2673`). A loaded vessel keeps its world attitude and recomputes `srfRelRotation` every frame (`Vessel.cs:7141`) | matters only when the traveller arrives through a save (§2.7, §3.3) |
+| `inverseRotation` | cleared on every body by `PrepForOrbitSet` | a traveller below its body's rotating-frame altitude (Kerbin: 100 km, above its 70 km air) sees its frame change under it. Add a gate row "above the rotating-frame altitude" (research 02 Q4) |
+| Target, maneuver nodes | point into the old system | clear the target; the gate already requires no nodes |
+| Alarms on the traveller | fire on time | the P4 plan deletes them at the commit (step 3) |
+| Patched conics, encounters, warp limits | no | stock recomputes them each frame |
+| `CollisionEnhancer.bypass` | on for 2 s | stock clears it |
+| CommNet link | the vessel is now 1e13 m from the DSN | P4 O15, unchanged by the path chosen |
+| Revert snapshots | still point before the trip | block revert (§1.2 item 9) |
+
+### 2.6 Already exercised in our tests
+
+- **M1** `/orbit-planet-slot` = `SetShipOrbit` from Kerbin orbit onto the pool planet, 1e13 m away: "works, no Kraken"
+  over orbit tests and 25+ swaps (`docs/m1-results.md` "M1-VERIFY notes", `SwapDebugWindow.cs:161-175`).
+- **M1 bug 5** found and fixed the origin error of that jump; **M2 bug 1** the integrator crash after it.
+- **P3 and P5** used `/orbit-planet-slot` and `/land-on-planet-slot` for every landing test (`docs/p3-results.md` and
+  `docs/p5-results.md`, dev routes).
+- **Not yet done:** a hyperbolic orbit set this way; the ProxyStar itself as the target body; a jump straight after an
+  in-flight re-skin; a jump back to Kerbol. Probes P0.11 and P0.14.
+
+### 2.7 A scene reload as the middle ground
+
+Stock's own answer to "fly a vessel that is far away" is a flight-to-flight reload:
+- Switching to an unloaded vessel saves `persistent` and calls
+  `FlightDriver.StartAndFocusVessel(HighLogic.CurrentGame.Updated(), index)` (`Assembly-CSharp:FlightGlobals.cs:2649-2654`).
+  The player sees a short loading screen and stays "in flight".
+- `StartAndFocusVessel(Game, index)` keeps the game in memory (`RESUME_SAVED_CACHE`, no disk read,
+  `Assembly-CSharp:FlightDriver.cs:1149-1155`). The string overload reads the save from disk (`:1141-1147`); our swap
+  uses that one (`SwapTransaction.cs:287`).
+- `Game.Updated()` rebuilds the flight state from the live vessels, runs `ValidateAssignments` and captures every
+  scenario module, ours included (`Game.cs:1450-1515`).
+- Flight start sets the clock from the cached game's `flightState.universalTime` (`FlightDriver.cs:340`, `Game.cs:148`),
+  so a time skip can ride on the reload (the fallback the P4 plan names in P0.2).
+- Flight start also does everything an in-scene trip must do by hand: `SetPQSActive` (`FlightDriver.cs:534-538`), the
+  precise origin on the focus vessel (`PreciseFloatingOrigin.cs:105-148`), a fresh CommNet, Scatterer's scene start,
+  `FlightIntegrator` set-up, and `GalaxyScenario.OnLoad` before any vessel is built (M1 event order). `OnLoad`
+  re-skins if the stored system differs (`SkinApplier.EnsureApplied`; F9 across a pool change, `docs/m1-results.md` §5).
+
+Cost and risk of the reload:
+- **Time:** one flight load, 1.6 s in M1 for a small save (`docs/m1-results.md` §4), behind stock's loading mask
+  (`FlightDriver.cs:190`). The Tracking Station path has two loads (3.8 s in total in M1).
+- **Orientation:** the traveller arrives through its proto, so a changed `REF` makes `rot` meaningless (KSPCF #166,
+  `ProtoVessel.cs:2672-2673`). Write `rot` for the new body (`Inverse(newBody.bodyTransform.rotation) ×` the world
+  attitude) or reset it; P0.4 tests both.
+- **Stock's reload costs:** about 1.2 cm of SMA per reload (`docs/m1-results.md` "Orbit drift") and the scene-change
+  memory leak of about 18-21 MB (`docs/m1-results.md` §6). One reload instead of two halves both, against the Tracking
+  Station path.
+- **It writes a save.** That is the commit. Revert to launch is blocked afterwards, as for any trip (P4 D8).
+
+## 3. In-flight trip sequences
+
+(to be written)
+
+## 4. Recommendation and P4 step 0 probes
+
+(to be written)
+
+## Sources
+
+(to be written)
