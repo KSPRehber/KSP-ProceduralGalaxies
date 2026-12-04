@@ -69,6 +69,9 @@ namespace ProceduralGalaxies.Dev
     /// <item>POST /travel/probe/crew-log {kerbal, type, target, archive}: a flight-log entry, archived (P0.6).</item>
     /// <item>POST /travel/probe/rename {pid, name}: names a test vessel, so /remove-vessels can find it later.</item>
     /// <item>POST /travel/probe/reset: clears a stuck busy flag or pending arrival.</item>
+    /// <item>POST /travel/probe/contracts {accept}: accepts the first offered contracts (career, P0.2's contract check).</item>
+    /// <item>POST /travel/probe/quicksave {name}: stock's quicksave (F5) in flight, start scene FLIGHT (P0.9, P0.15).</item>
+    /// <item>POST /travel/probe/f9 {name}: stock's quickload into flight (F9) of a quicksave made in flight (P0.15).</item>
     /// </list>
     /// Arrival parameters (rewrite, teleport, reload, trip): <c>to</c> (proxy | kerbol; default the other star),
     /// <c>aim</c> (planner | direct; direct when <c>ecc</c> is given), <c>rEntry</c> (m, 5e11), <c>vInf</c> (m/s, 5000),
@@ -114,6 +117,9 @@ namespace ProceduralGalaxies.Dev
                     case "POST /travel/probe/crew-log": return CrewLog(body);
                     case "POST /travel/probe/rename": return Rename(body);
                     case "POST /travel/probe/reset": return Reset();
+                    case "POST /travel/probe/contracts": return AcceptContracts(body);
+                    case "POST /travel/probe/f9": return QuickLoad(body);
+                    case "POST /travel/probe/quicksave": return QuickSave(body);
                     default: return null;
                 }
             }
@@ -1049,6 +1055,46 @@ namespace ProceduralGalaxies.Dev
         }
 
         /// <summary>
+        /// The same edits as <see cref="EditVesselNode"/>, on a ProtoVessel object (variant C: the traveller's proto from
+        /// <c>Game.Updated()</c>): orbit snapshot and REF, situation, landed flags, rotation, no target, an empty flight plan.
+        /// </summary>
+        private static Dictionary<string, object> EditProto(ProtoVessel pv, NodeEdit e, out Quaternion? writtenRot)
+        {
+            writtenRot = null;
+            var d = new Dictionary<string, object>();
+            CelestialBody newBody = e.OldBody;
+            if (e.Arrival != null)
+            {
+                KspOrbitValues v = e.Arrival.Values;
+                OrbitSnapshot o = pv.orbitSnapShot;
+                o.semiMajorAxis = v.SemiMajorAxisM;
+                o.eccentricity = v.Eccentricity;
+                o.inclination = v.InclinationDeg;
+                o.argOfPeriapsis = v.ArgPeriapsisDeg;
+                o.LAN = v.AscendingNodeDeg;
+                o.meanAnomalyAtEpoch = v.MeanAnomalyAtEpochRad;
+                o.epoch = v.EpochS;
+                o.ReferenceBodyIndex = e.Arrival.RefIndex;
+                pv.situation = v.IsHyperbolic ? Vessel.Situations.ESCAPING : Vessel.Situations.ORBITING;
+                pv.landed = false;
+                pv.splashed = false;
+                pv.landedAt = "";
+                d["sit"] = pv.situation.ToString();
+                d["ref"] = e.Arrival.RefIndex;
+                newBody = e.Arrival.Star;
+            }
+            if (e.Rot == "reset") writtenRot = Quaternion.identity;
+            else if (e.Rot == "write") writtenRot = Quaternion.Inverse(BodyRotationAt(newBody, e.NewUt)) * (e.WorldAttitude ?? pv.rotation);
+            if (writtenRot.HasValue) pv.rotation = writtenRot.Value;
+            d["rot"] = e.Rot;
+            if (e.Target == "clear") pv.targetInfo = new ProtoTargetInfo();
+            d["target"] = e.Target;
+            if (e.Maneuver == "clear") pv.flightPlan = new ConfigNode("FLIGHTPLAN");
+            d["maneuver"] = e.Maneuver;
+            return d;
+        }
+
+        /// <summary>
         /// A body's transform rotation at <paramref name="ut"/>, as <c>CelestialBody.CBUpdate</c> sets it outside the rotating
         /// frame. M1-VERIFY: copied from the decompile (rotationAngle from initialRotation and the period,
         /// <c>PlanetaryFrame(0, 90, angle - InverseRotAngle).Rotation.swizzle</c>); assumes the body is not the rotating frame.
@@ -1125,8 +1171,15 @@ namespace ProceduralGalaxies.Dev
             d["edit"] = EditVesselNode(node, e, label, out Quaternion? rot);
             if (e.Arrival != null) d["arrival"] = e.Arrival.Describe();
 
+            var partIds = new List<string>();
+            foreach (ConfigNode part in node.GetNodes("PART")) partIds.Add(part.GetValue("persistentId"));
             ProtoVessel fresh = Replace(pv, node, e.Arrival != null ? e.Arrival.RefIndex : -1, out string problem);
             if (fresh == null) return Refuse(problem);
+            int partIdsKept = 0;
+            for (int i = 0; i < fresh.protoPartSnapshots.Count && i < partIds.Count; i++)
+                if (fresh.protoPartSnapshots[i].persistentId.ToString(CultureInfo.InvariantCulture) == partIds[i]) partIdsKept++;
+            // M1-VERIFY: part persistentIds of a vessel removed and loaded again in the same frame (collision checks).
+            d["partIdsKept"] = partIdsKept + " of " + partIds.Count;
             Vessel v = fresh.vesselRef;
             d["pidKept"] = fresh.vesselID == pid;
             d["persistentIdKept"] = problem == null;
@@ -1968,18 +2021,14 @@ namespace ProceduralGalaxies.Dev
             Game game = HighLogic.CurrentGame.Updated();
             int index = game.flightState.protoVessels.FindIndex(p => p.vesselID == pid);
             if (index < 0) throw new InvalidOperationException("The traveller is not in the updated flight state.");
-            ProtoVessel old = game.flightState.protoVessels[index];
-            var node = new ConfigNode("VESSEL");
-            // M1-VERIFY: Save on the fresh proto of the loaded traveller is what every save does (Game.Save → FlightState.Save).
-            old.Save(node);
+            // The proto itself is edited, not rebuilt from a VESSEL node: a ProtoVessel built from a node while the live vessel
+            // still exists gets a new persistentId (FlightGlobals.CheckVesselpersistentId finds the live one, decompile). The
+            // save's onProtoVesselSave hook writes PG_BODY from the new REF (VbidStamping).
+            ProtoVessel pv = game.flightState.protoVessels[index];
             string label = "'" + Shown(v.vesselName) + "' (pid " + pid.ToString("N") + ")";
             var e = new NodeEdit { Arrival = a, Sit = "auto", Rot = rot, OldBody = oldBody, OldRot = oldRot, WorldAttitude = world, NewUt = newUt, Target = "clear", Maneuver = "clear" };
             var d = Ok("Reloading onto " + label);
-            d["edit"] = EditVesselNode(node, e, label, out Quaternion? writtenRot);
-            var fresh = new ProtoVessel(node, game);
-            VbidStamping.Forget(pid);
-            if (a != null && fresh.orbitSnapShot != null) fresh.orbitSnapShot.ReferenceBodyIndex = a.RefIndex;
-            game.flightState.protoVessels[index] = fresh;
+            d["edit"] = EditProto(pv, e, out Quaternion? writtenRot);
             // M1-VERIFY: flight start sets the clock from the cached game's flightState.universalTime (Assembly-CSharp:FlightDriver.cs:340).
             game.flightState.universalTime = newUt;
             string saved = GamePersistence.SaveGame(game, "persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
@@ -2060,6 +2109,75 @@ namespace ProceduralGalaxies.Dev
             d["slots"] = SlotsSummary();
             d["currentSystem"] = GalaxyScenario.Instance?.CurrentSystem?.ToString();
             Log.Info("Travel probe: " + p.Kind + " arrived on " + (v != null ? Shown(v.vesselName) : "nothing") + " after " + p.Clock.ElapsedMilliseconds + " ms");
+            return d;
+        }
+
+        /// <summary>
+        /// F5 as stock's <c>QuickSaveLoad.doSave</c> does it (decompile): <c>Updated()</c>, start scene FLIGHT, save, start scene
+        /// back. Without the FLIGHT start scene, F9 of the file goes to the Space Center (the bridge's own save does not set it).
+        /// </summary>
+        private static object QuickSave(IDictionary<string, object> body)
+        {
+            if (!HighLogic.LoadedSceneIsFlight) return Refuse("Only in flight (F5).");
+            if (busy != null) return Refuse("Busy: " + busy);
+            string name = Str(body, "name") ?? "quicksave";
+            if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name == "persistent") return Refuse("Give a plain file name other than persistent.");
+            ClearToSaveStatus clear = FlightGlobals.ClearToSave();
+            if (clear != ClearToSaveStatus.CLEAR) return Refuse("Not clear to save: " + clear);
+            GameEvents.onGameAboutToQuicksave.Fire();
+            Game game = HighLogic.CurrentGame.Updated();
+            game.startScene = GameScenes.FLIGHT;
+            string saved = GamePersistence.SaveGame(game, name, HighLogic.SaveFolder, SaveMode.OVERWRITE);
+            game.startScene = GameScenes.SPACECENTER;
+            Log.Info("Travel probe: quicksaved '" + saved + "' in flight");
+            var d = Ok("Quicksaved '" + saved + "'");
+            d["file"] = saved;
+            d["ut"] = Now;
+            return d;
+        }
+
+        /// <summary>
+        /// F9 as stock's <c>QuickSaveLoad.onQuickloadPipelineFinished</c> does it (decompile): load the file, update the scenario
+        /// modules, fire onGameStatePostLoad, then <c>StartAndFocusVessel(game, activeVesselIdx)</c>. M1-VERIFY: the upgrade
+        /// pipeline stock runs first is skipped (same-version saves only).
+        /// </summary>
+        private static object QuickLoad(IDictionary<string, object> body)
+        {
+            if (!HighLogic.LoadedSceneIsFlight) return Refuse("Only in flight (F9).");
+            if (busy != null) return Refuse("Busy: " + busy);
+            string name = Str(body, "name") ?? "quicksave";
+            ConfigNode node = GamePersistence.LoadSFSFile(name, HighLogic.SaveFolder);
+            if (node == null) return Refuse("No save file '" + name + "' in " + HighLogic.SaveFolder + ".");
+            Game game = GamePersistence.LoadGameCfg(node, name, true, false);
+            if (game == null || game.flightState == null || !game.compatible) return Refuse("'" + name + "' did not load as a compatible game.");
+            if (game.startScene != GameScenes.FLIGHT) return Refuse("'" + name + "' was not saved in flight (start scene " + game.startScene + ").");
+            GamePersistence.UpdateScenarioModules(game);
+            GameEvents.onGameStatePostLoad.Fire(node);
+            int index = game.flightState.activeVesselIdx;
+            ProtoVessel pv = index >= 0 && index < game.flightState.protoVessels.Count ? game.flightState.protoVessels[index] : null;
+            TravelProbeHost.Instance.Pending = new PendingArrival
+            {
+                Kind = "f9", Pid = pv != null ? pv.vesselID : Guid.Empty, PersistentId = pv != null ? pv.persistentId : 0, NewUt = double.NaN, Clock = Stopwatch.StartNew(),
+            };
+            busy = "f9";
+            Log.Info("Travel probe: F9 of '" + name + "' onto vessel index " + index);
+            FlightDriver.StartAndFocusVessel(game, index);
+            var d = Ok("Quickloading '" + name + "'; poll /travel/probe/last");
+            d["index"] = index;
+            d["vessel"] = pv != null ? Shown(pv.vesselName) : null;
+            return d;
+        }
+
+        private static object AcceptContracts(IDictionary<string, object> body)
+        {
+            if (Contracts.ContractSystem.Instance == null) return Refuse("No contract system here (career games, after a save is loaded).");
+            int want = (int)Num(body, "accept", 1), accepted = 0;
+            foreach (Contracts.Contract c in Contracts.ContractSystem.Instance.Contracts.ToArray())
+                if (accepted < want && c.ContractState == Contracts.Contract.State.Offered && c.Accept()) accepted++;
+            Log.Info("Travel probe: accepted " + accepted + " contracts");
+            var d = (Dictionary<string, object>)World();
+            d["message"] = "Accepted " + accepted + " contracts";
+            d["accepted"] = accepted;
             return d;
         }
 
