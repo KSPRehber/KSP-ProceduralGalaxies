@@ -71,7 +71,7 @@ the flight-start set-up.
 | 2 | `VesselParking` doc and guard (`VesselParking.cs:10-14`, `:28-32`) | "unloaded vessels only (Tracking Station / Space Center)" | pool vessels are all unloaded when the active vessel is 1e13 m away: load range is 2.25 km by default (research 02 Q5) | refresh each proto first (§1.3) |
 | 3 | `BodyReskinner.CheckQuiet` (`BodyReskinner.cs:396-433`) | no `Vessel` in the slot's subtree; the active vessel not in its SOI | passes once pool vessels are parked and the active vessel is outside the ProxyStar SOI | none; it is the right guard |
 | 4 | `BodyReskinner.ApplyPqs` (`BodyReskinner.cs:619-667`) | the next scene start activates the sphere | `RebuildSphere` leaves a far sphere reset, not alive (M1 bug 4, research 15 §4). Flight runs `SetPQSActive` only at flight start (`Assembly-CSharp:FlightDriver.cs:534-538`). Without it the terrain never comes up for a vessel that arrives in the same scene | call `ResetAndWait()` on each shown slot's root sphere after the apply (below) |
-| 5 | `ScattererAtmo` (`Compat/ScattererAtmo.cs:20-24`, `:144`, `:160`) | "In the Tracking Station the entries stay off ... Elsewhere no swap happens." | the slots' Scatterer effects are unloaded while the vessel is 1e13 m away (load distance `max(1e8, 150 R)`, `:136`). Research 22 §5: a re-skin with the effects unloaded is safe | probe that Scatterer reads the new `Atmo` node when the body loads later in the same scene (UNVERIFIED) |
+| 5 | `ScattererAtmo` (`Compat/ScattererAtmo.cs:22-23`, `:144`, `:160`) | "In the Tracking Station the entries stay off ... Elsewhere no swap happens." | the slots' Scatterer effects are unloaded while the vessel is 1e13 m away (load distance `max(1e8, 150 R)`, `:136`). Research 22 §5: a re-skin with the effects unloaded is safe | probe that Scatterer reads the new `Atmo` node when the body loads later in the same scene (UNVERIFIED) |
 | 6 | CommNet occluders | rebuilt at the next scene load | radii stay those of the old skin (§1.5) | `CommNetNetwork.Reset()` on stock, the subclass's reset path with RealAntennas-type mods (research 09 §3.11), or a scene reload |
 | 7 | `SkinApplier.Apply` (`SkinApplier.cs:81-99`) | nothing scene-specific: it already holds unpack and clears stale `inverseRotation` with flight in mind | the apply is one main-thread call: 143 ms median, 525 ms p99, 545 ms max over 100 systems (`docs/p3-results.md` "Re-skin time") | pack every vessel first, so the long frame lands on rails (§3.1) |
 | 8 | `SkinApplier.EnsureApplied` (`SkinApplier.cs:209-211`) | re-skin during a FLIGHT load is marked M1-VERIFY | it ran in M1 for F9 across a pool change, both ways (`docs/m1-results.md` §5) | none; this is the path variant C reuses |
@@ -176,7 +176,7 @@ renderers), warp limits (`ResetWarpLimits` needs `TimeWarp.fetch`, which flight 
 
 - An in-flight re-skin is possible while the active vessel is outside the pool system. No per-frame stock code needs
   the Tracking Station. The prior art agrees: Randomized-KSP-Systems re-skins stock bodies in flight from a part
-  (research 09 §3.4), and KittopiaTech edits bodies live in any scene (research 98 gap 4).
+  (research 09 §3.4), and KittopiaTech edits bodies live in any scene (research 98 gap 5).
 - It needs five additions to the Tracking Station recipe:
   1. `BackupVessel()` before parking each unloaded pool vessel;
   2. clear the active vessel's target (and map focus) if it points into the pool system;
