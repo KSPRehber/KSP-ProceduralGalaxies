@@ -324,6 +324,19 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
   - detail textures shipped as files, or generated.
 - **Scatterer's cache** (above).
 
+### Open: Mono heap size (found 2026-12-04 during P4's probes)
+- In a long test session (Almost-Stock, `pgtravel`, hours of probes), Mono's used heap after a full GC was about
+  4 GB; P5 measured 1.3–1.4 GB. A heap that size makes every collection slow, which fits the owner's report of low
+  FPS with spikes.
+- Swapping two systems in the Tracking Station: +13 MB per swap over the first 20, then flat over the next 20. After a
+  scene change, 20 swaps added 14.7 MB per swap with our ground on and 7.6 MB with it off; the scene change gave some
+  back. Over four rounds the heap moved between 3.86 and 4.25 GB: it rises, then levels off, not a steady climb. In-flight
+  re-skins behave the same (5.2, then 1.2 MB per trip). P3 measured +0.04 MB over 20 swaps, before the looks work.
+- Suspects: the looks jobs' large per-swap arrays (ground families, cloud and scaled textures), held by caches or kept
+  alive by Mono's conservative collector. Not yet known: whether it is a leak or a high-water mark.
+- Next: a fresh KSP; Mono after load, after 20 and 40 swaps, and after scene changes; then each looks job on its own.
+  Likely fix: reuse buffers instead of allocating per swap, and check every static cache's lifetime.
+
 ## D. Test installs
 - Fresh copies of the Almost-Stock install, one per visual mod: "Looks-EVE", "Looks-Scatterer", "Looks-Volumetric"
   (with the owner's files), each with the mod's own dependencies only.

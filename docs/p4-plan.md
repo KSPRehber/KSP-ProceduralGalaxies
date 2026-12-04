@@ -395,41 +395,63 @@ Dev routes in a new `Dev/TravelProbe.cs` (its own `Dispatch`, chained from `Agen
   rebuild it (the probe does). The bridge's save writes start scene SPACECENTER, so stock F9 of it goes to the Space Center;
   `/travel/probe/quicksave` sets FLIGHT as stock's F5 does.
 
-**Step 0 results, first runs (2026-12-04, Almost-Stock, save `pgtravel`):**
+**Step 0 results (2026-12-04, Almost-Stock, save `pgtravel`; first runs, then reruns after the probe fixes):**
 - **P0.1 passes.** A hyperbolic ORBIT written from Core's `KspOrbitValues` (e 1.01, 1.3, 3, the planner's case),
   around Kerbol and around `PGSlot00`, reads back with position and velocity errors near 1e-14 in the Tracking Station
   and after a flight load; `PG_BODY` stamps and persistentIds survive.
+- **P0.3 passes** on a circular orbit: a stock node's ΔV (x, y, z) is (radial-out, orbit normal, prograde) to 1e-12 m/s;
+  stock `GetBurnVector` agrees to 1e-6°; a `FLIGHTPLAN/MANEUVER` written in the Tracking Station is there in flight.
+  (The first run's radial orbit was a probe bug: the teleport route packed a vessel still on the runway before
+  `SetShipOrbit`, which left its orbit driver idle, so every tick rebuilt a radial orbit and stock threw "dT is NaN" and
+  NullReferenceExceptions. For step 2: never pack a landed traveller before `SetShipOrbit`, and guard
+  `ExitDetector.Evaluate` against NaN states.)
 - **P0.4 passes.** A ProtoVessel moved between Kerbol and `PGSlot00` (sit, old/reset/written rot, stale targets) flies
   in every variant with no exceptions; KSP corrects `sit` to ESCAPING in flight itself.
-- **P0.3 incomplete:** y = +orbit normal; z behaves as prograde; the test vessel was on a nearly radial escape, where
-  prograde and radial-out coincide, so x's sign is still open (rerun on a circular orbit). **Correction (probe fix
-  agent):** the radial orbit was a probe bug: the teleport route packed a vessel still on the runway before
-  `SetShipOrbit`, which left its orbit driver idle, so every tick rebuilt a radial orbit (sma 375 km, e ≈ 1) and stock
-  patched conics threw "dT is NaN" and NullReferenceExceptions; one run made stock remove the vessel ("had a NaN
-  Orbit"). Fixed in the probe; for step 2: never pack a landed traveller before `SetShipOrbit`, and guard
-  `ExitDetector.Evaluate` against NaN states. The exception flood noted below most likely has the same cause.
-- **P0.7 passes:** arrivals at 2e11 and 5e11 m are placed exactly and show the encounter with `PGSlot00`.
-- **P0.11 mostly passes:** orbit exact (1e-13), one SOI event, star switched in the same frame, Krakensbane frame
-  velocity 0, unpack after about 4.5 s and 221 ticks, no parts lost (e 1.01 to 20, and the reverse leg). **Fails:**
-  the vessel is 34–290 km from the floating origin right after the teleport (criterion 20 m): step 2 must recentre
-  the origin on the traveller.
 - **P0.5 confirms problem 2:** a crewed vessel kept outside PARKED has its crew marked Missing at the next save
   (respawn time set); putting it back makes them Assigned. The traveller must be covered by `AwayCrew`.
-- **P0.12:** 1-day skip in flight with everything packed: loaded vessels exact. At 1e10 s a loaded vessel is 760 m off
-  its orbit (UT precision); the all-vessels check failed at 100 years and 1e10 s (details to read). P0.12raw needs a
-  free crew member in the save (setup).
-- **P0.13 not run:** the soft reload was refused, "Cannot save while flying in atmosphere": the test vessel was still
-  in Kerbin's air (the altitude gate's case). Rerun from orbit.
-- **P0.9 core passes:** with the traveller at Kerbin, the pool re-skins in flight in one frame (409 ms) or one slot per
-  frame, and back (183–216 ms); the traveller's orbit is unchanged (packed, same body); L's 11 vessels are all parked.
-  A later swap back raised NullReferenceExceptions; the main-menu reload step lost the traveller's pid (setup).
+- **P0.7 passes:** arrivals at 2e11 and 5e11 m are placed exactly and show the encounter with `PGSlot00`.
+- **P0.9 passes:** with the traveller at Kerbin, the pool re-skins in flight in one frame or one slot per frame, and
+  back, in 108–801 ms; the traveller's orbit is unchanged (packed, same body); L's 8 vessels are all parked, and an F5
+  plus a main-menu reload brings back L with all 8. **Memory:** Unity's native memory grows 0.01 MB per trip, but
+  Mono's heap after a full GC grew 6.2 MB per trip over 20 trips; the first verdict read only Unity's number. The probe
+  now runs 40 trips and judges the second 20: 5.2 MB per trip, then 1.2 (fails its 0.5 MB budget). Tracking Station
+  swaps now do the same (13 MB per swap, then flat), so it is not the travel path: it is the looks phase's large
+  buffers, tracked in `docs/looks-plan.md` ("Open: Mono heap size").
+- **P0.10: `ResetAndWait` is required.** With `PQS.ResetAndWait` on the shown slots after the apply, a rover put down
+  on a planet of G right after sat still (ground ray spread 2e-5 m over 50 s), with no PQS restart and no exceptions.
+  Without it the sphere has no quads: the rover falls through and is destroyed ("crashed into PG 420.0.0-2 b"). That
+  was the rover the owner saw explode. Step 2 always resets.
+- **P0.11: the teleport is exact** (orbit to 1e-13, one SOI event, the star switch in the same frame, Krakensbane
+  frame velocity 0, unpack after 4.5 s, 26 of 26 parts, e 1.01 to 20 and the reverse leg). Right after `SetShipOrbit`
+  the vessel is 89–272 km from the floating origin. **`orbitDriver.updateFromParameters()` puts it back on the origin
+  in the same frame** (3e-7 m): step 2 calls it. `FloatingOrigin.SetOffset` moved the origin but left the orbit state
+  207 km off; the "precise" variant changed nothing. While packed, the transform drifts up to about 500 m from the
+  orbit state between ticks, as stock does for any packed vessel, so the criterion is now "on the origin at the
+  unpack", not 20 m on every tick.
+- **P0.12: a skip in flight is exact when everything is packed:** 1 day, 100 years and 1e10 s, worst drift 5 cm at
+  1e10 s against a 5.8 km budget from UT precision. **Vessels left unpacked are not propagated:** P0.12raw's test
+  vessel came out 251 km off after a 1-day skip. Step 3 packs every loaded vessel before the skip. One EVA kerbal
+  loaded before the skips did not unpack cleanly after them (record; check in step 3).
+- **P0.13 passes from orbit:** the soft reload (`FlightDriver.StartAndFocusVessel` on the edited ProtoVessel) keeps pid
+  and persistentId, the orbit (1e-13), the clock (0.04 s) and the attitude. Control comes back after 7.1–7.3 s;
+  stock's vessel switch on the same machine takes 6.6 s. So the quick reload costs about stock's switch plus 0.5 s,
+  not the 3–4.5 s research 25 estimated. The first run's refusal ("Cannot save while flying in atmosphere") is the
+  altitude gate's case.
 - **P0.14 passes:** L → G with the hop: SOI events PGSlot01 → Sun, then Sun → PGSlot00; L fully parked except the
-  traveller; arrival orbit exact (2e-15); no exceptions. The gate-refusal part hit a script error.
-- **Exception flood to explain before step 2:** after these runs the log holds thousands of stock
-  NullReferenceExceptions in `Vessel.Update`, `OrbitPhysicsManager.LateUpdate/FixedUpdate`, the navball and
-  `FlightGlobals.GetFoR` (a destroyed transform still referenced): the research 25 hazard of targets, map focus or the
-  reference frame pointing into the swapped system. Which probe step starts it is open.
-- **Not run usefully yet:** P0.10 (no active vessel at its start), P0.16 (CommNet is off in `pgtravel`; enable it).
+  traveller; arrival orbit exact (2e-15); no exceptions. The gate refuses while another vessel is loaded within
+  2.5 km ("1 other vessel is loaded within 2.5 km. Move away or dock first.").
+- **The exception flood** of the first runs came from the pre-packing bug above. After the fix, every rerun (p03,
+  p09, p010, p011, p012, p013, p014, p07) logged no exceptions.
+- **Map view after a crash in another system** (owner's video, 22:05; reproduced): when the only vessel is destroyed
+  in G, map view of Kerbin shows its satellites jumping about and the CommNet links between them changing every frame.
+  It was not seen with a live vessel in G or near home. It only affects what is drawn: orbits are kept in doubles
+  (P0.12). Likely cause: 32-bit positions about 1e13 m (the proxy distance) from the floating origin. Not fixed. Step
+  7 (O15) decides links between systems anyway; hiding the other system's links belongs there.
+- **Not run usefully yet:** P0.16 (CommNet was off in `pgtravel`; it is on now, rerun), P0.2/P0.2c, P0.6, P0.8, P0.15,
+  `p015quit`, `p016looks`, the career probes.
+- **For step 2, from these results:** teleport with `SetShipOrbit`, then `orbitDriver.updateFromParameters()`; never
+  pre-pack a landed traveller; `ResetAndWait` on every shown slot after an in-flight apply; reset CommNet; cover the
+  traveller with `AwayCrew`; guard the `ExitDetector` callers against NaN; pack every loaded vessel before a skip.
 
 ### Step 1: Core: where a vessel is, trip kinds, arrival orbit values
 All in `src/ProceduralGalaxies.Core/Travel/`, with tests. Travel math is not generation (`TravelSettings.cs:1-2`), so no

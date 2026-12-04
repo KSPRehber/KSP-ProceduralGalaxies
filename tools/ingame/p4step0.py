@@ -833,7 +833,7 @@ def p08():
 
 def p09(career=False):
     """In-flight re-skin while the vessel is at home (decides C and A2): one frame, split per slot, back to L each time;
-    F5 and a main-menu reload; 20 re-skins L ↔ G for memory."""
+    F5 and a main-menu reload; 40 re-skins L ↔ G for memory (the second 20 judged)."""
     name, tag = (CAREER, "p09c") if career else (SAVE, "p09")
     ensure_save(name)
     if career:
@@ -901,21 +901,27 @@ def p09(career=False):
     verdict(tag + ".reload", current() == home_sys and len(after) == len(in_home), "current %s, %d vessels (had %d)" % (current(), len(after), len(in_home)))
     if career:
         return
-    # 20 re-skins for memory.
+    # 40 re-skins for memory, measured after a full GC at 0, 20 and 40: the first 20 may fill caches (P5 saw Mono rise
+    # over its first 30 systems, then stay flat), so the verdict reads the second 20, for both Mono and Unity.
     ksp.fly_vessel(trav); time.sleep(6)
     until_ready("reskin-inflight", {"star": other}); until_ready("reskin-inflight", {"star": home_sys})
-    m0 = mem()
-    for i in range(20):
+    marks = [mem()]
+    for i in range(40):
         r = until_ready("reskin-inflight", {"star": other if i % 2 == 0 else home_sys})
         if not r.get("ok"):
             verdict(tag + ".memoryLoop", False, "run %d: %s" % (i, r.get("reason") or r.get("failed")))
             break
         time.sleep(1)
-    time.sleep(2)
-    m1 = mem()
-    per = (m1["unityAllocated"] - m0["unityAllocated"]) / 2**20 / 20
-    log(tag + ".memory", {"start": m0, "end": m1, "unityMbPerTrip": per, "monoMbPerTrip": (m1["monoUsed"] - m0["monoUsed"]) / 2**20 / 20})
-    verdict(tag + ".memory", per <= 0.1, "%.3f MB per trip" % per)
+        if i in (19, 39):
+            time.sleep(2)
+            marks.append(mem())
+    per = lambda a, b, k: (b[k] - a[k]) / 2**20 / 20
+    halves = [{"unityMbPerTrip": per(a, b, "unityAllocated"), "monoMbPerTrip": per(a, b, "monoUsed")} for a, b in zip(marks, marks[1:])]
+    log(tag + ".memory", {"marks": marks, "halves": halves})
+    last = halves[-1] if halves else {"unityMbPerTrip": float("nan"), "monoMbPerTrip": float("nan")}
+    verdict(tag + ".memory", len(halves) == 2 and last["unityMbPerTrip"] <= 0.1 and last["monoMbPerTrip"] <= 0.5,
+            "; ".join("trips %d-%d: Unity %.3f MB, Mono %.3f MB per trip" % (20 * n + 1, 20 * n + 20, h["unityMbPerTrip"], h["monoMbPerTrip"])
+                      for n, h in enumerate(halves)))
     log(tag + ".errors", errors_since(mark))
     to_ts(save=True)
 
