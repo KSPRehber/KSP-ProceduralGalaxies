@@ -417,6 +417,16 @@ Dev routes in a new `Dev/TravelProbe.cs` (its own `Dispatch`, chained from `Agen
   free crew member in the save (setup).
 - **P0.13 not run:** the soft reload was refused, "Cannot save while flying in atmosphere": the test vessel was still
   in Kerbin's air (the altitude gate's case). Rerun from orbit.
+- **P0.9 core passes:** with the traveller at Kerbin, the pool re-skins in flight in one frame (409 ms) or one slot per
+  frame, and back (183–216 ms); the traveller's orbit is unchanged (packed, same body); L's 11 vessels are all parked.
+  A later swap back raised NullReferenceExceptions; the main-menu reload step lost the traveller's pid (setup).
+- **P0.14 passes:** L → G with the hop: SOI events PGSlot01 → Sun, then Sun → PGSlot00; L fully parked except the
+  traveller; arrival orbit exact (2e-15); no exceptions. The gate-refusal part hit a script error.
+- **Exception flood to explain before step 2:** after these runs the log holds thousands of stock
+  NullReferenceExceptions in `Vessel.Update`, `OrbitPhysicsManager.LateUpdate/FixedUpdate`, the navball and
+  `FlightGlobals.GetFoR` (a destroyed transform still referenced): the research 25 hazard of targets, map focus or the
+  reference frame pointing into the swapped system. Which probe step starts it is open.
+- **Not run usefully yet:** P0.10 (no active vessel at its start), P0.16 (CommNet is off in `pgtravel`; enable it).
 
 ### Step 1: Core: where a vessel is, trip kinds, arrival orbit values
 All in `src/ProceduralGalaxies.Core/Travel/`, with tests. Travel math is not generation (`TravelSettings.cs:1-2`), so no
