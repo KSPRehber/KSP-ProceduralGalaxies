@@ -158,6 +158,9 @@ renderers), warp limits (`ResetWarpLimits` needs `TimeWarp.fetch`, which flight 
   - `VesselParking.Park` serialises the proto (`pv.Save(node)`, `VesselParking.cs:36-37`).
   - **In flight, call `pv.vesselRef.BackupVessel()` before parking.** In the Tracking Station path the protos are
     fresh from the save the scene was loaded from.
+  - This answers research 03 §8 Q5 ("`protoVessel.Save` or `BackupVessel()`?") for flight: `BackupVessel()` first,
+    then `Save`. For a loaded vessel `BackupVessel` builds a new proto from its parts (`Vessel.cs:4401-4416`), which is
+    what every save does; parking never needs it, because the traveller is moved, not parked.
 - **Which pool vessels can be loaded.** None while the active vessel is outside the pool system: 1e13 m is beyond any
   load range, including PhysicsRangeExtender's. In an L → G trip the traveller's neighbours inside the load range are
   loaded; the P4 gate already refuses a trip with other loaded vessels nearby (`p4-plan.md` "What travel means", item 3).
@@ -314,7 +317,7 @@ The unit of `HoldVesselUnpack` (research 02 Q5, `FrameSafety.cs:175` M1-VERIFY),
 | State | Stale? | Handling |
 |---|---|---|
 | `FlightIntegrator`'s cached main body | yes for one tick; it threw in `GetAtmoThermalStats` in M2 (`docs/m2-results.md` bug 1) | fixed: `ActiveStar.ForIntegrator` reads the integrator's own body (`ActiveStar.cs:58-70`) |
-| `Sun.sun`, lights, flux, panel tracking | until the SOI event | `ActiveStarAddon` on `onVesselSOIChanged` (M2) |
+| `Sun.sun`, lights, flux, panel tracking | until the SOI event | `ActiveStarAddon` on `onVesselSOIChanged` (M2); lighting needs no scene reload (research 11 §0 item 6) |
 | The sky | no | `SkyRenderer.ViewStar` reads the vessel's star every frame (`Rendering/SkyRenderer.cs:438-445`) |
 | Stored rotation `rot` (KSPCF #166) | **not for the loaded traveller.** Only a proto's `rot` is applied, once, as `referenceBody.bodyTransform.rotation × rot` (`Assembly-CSharp:ProtoVessel.cs:2672-2673`). A loaded vessel keeps its world attitude and recomputes `srfRelRotation` every frame (`Vessel.cs:7141`) | matters only when the traveller arrives through a save (§2.7, §3.3) |
 | `inverseRotation` | cleared on every body by `PrepForOrbitSet` | a traveller below its body's rotating-frame altitude (Kerbin: about 100 km, research 02 Q4, above its 70 km air) sees its frame change under it. Add a gate row "above the rotating-frame altitude" (research 02 Q4) |
@@ -444,11 +447,11 @@ Each sequence below starts after the Travel tab's gate passes and the player pre
   following frames. In the Tracking Station path the same happens when the vessel loads. Mods that integrate over the
   clock (life support, Kerbalism) see one big step either way: UNVERIFIED per mod.
 - **Alarms and contracts** behave as in the Tracking Station skip (P4 plan "Stock code read").
-- **TimeWarp-driven fast forward is too slow for cruise.** 100 000× is one Kerbin year (about 9.2e6 s) per 92 s of real
-  time, and altitude limits cap it near planets (Kerbin's top rate needs 600 km, research 02 Q9). 85.8 years take
-  2.2 h. A jump's one day (21 600 s) takes 0.2 s at 100 000× but 432 s at 50×, the top rate in an 80 km Kerbin orbit
-  (limits 0, 30, 30, 60, 120, 240, 480, 600 km, research 02 Q9). Only a visible "jump day" could use it (P4 O16,
-  recommended no).
+- **TimeWarp-driven fast forward is too slow for cruise** (`TimeWarp.fetch.WarpTo`, `TimeWarp.cs:2128`). 100 000× is
+  one Kerbin year (about 9.2e6 s) per 92 s of real time, and altitude limits cap it near planets (Kerbin's top rate
+  needs 600 km, research 02 Q9). 85.8 years take 2.2 h. A jump's one day (21 600 s) takes 0.2 s at 100 000× but 432 s
+  at 50×, the top rate in an 80 km Kerbin orbit (limits 0, 30, 30, 60, 120, 240, 480, 600 km, research 02 Q9). Only a
+  visible "jump day" could use it (P4 O16, recommended no).
 - **Cost:** one frame for the skip itself; the catch-up is spread over the next frames.
 
 ### 3.3 (C) A soft scene reload instead of the Tracking Station
@@ -644,7 +647,7 @@ the traveller in a 150 km Kerbin orbit (above the rotating-frame altitude) unles
 - `POST /land-on-planet-slot {slot, lat, lon, height}` (`:36`, `:635-645`). P0.10.
 - `POST /materialize`, `/park`, `/restore` (`:32-34`, `:583-617`): Tracking Station only. Set-up and baselines.
 - `POST /swap {mode}` (`:37`): the M1 regression. `POST /gc` (`:38`): memory.
-- `GET /p5/frametime` (`Dev/P5Probe.cs:33`, 240 frames): the hitch. `POST /p5/mono-timing` (`:56`): GC.
+- `GET /p5/frametime` (`Dev/P5Probe.cs:33`, the last 240 frame times, `:781-783`): the hitch.
 - `POST /noon-at` (`Dev/RingProbe.cs:43`, `:305-322`): a clock jump, refused in flight. `GET /orbits` (`:39`).
 - `POST /star-physics` (`AgentBridgeHost.cs:39`), `GET /p5/sky-status` (`P5Probe.cs:37`): star and sky after a switch.
 - `POST /remove-vessels` (`AgentBridgeHost.cs:41`): clean-up.
