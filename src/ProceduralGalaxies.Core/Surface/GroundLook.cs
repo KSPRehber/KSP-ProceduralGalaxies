@@ -102,6 +102,15 @@ namespace ProceduralGalaxies.Core.Surface
         {
             if (spec == null) throw new ArgumentNullException(nameof(spec));
             Pick(spec, out GroundFamily low, out GroundFamily mid, out GroundFamily high, out GroundFamily steep);
+            // Whatever the style says: the low band of an ocean world starts at the waterline (shores), and icy kinds
+            // have no soil.
+            if (spec.HasOcean) low = GroundFamily.Sand;
+            if (spec.Kind == BodyKind.Ice || spec.Kind == BodyKind.IcyMoon)
+            {
+                if (low == GroundFamily.Soil) low = GroundFamily.WaterIce;
+                if (mid == GroundFamily.Soil) mid = GroundFamily.WaterIce;
+                if (high == GroundFamily.Soil) high = GroundFamily.Snow;
+            }
             // Fixed draw order; append new draws at the end.
             var d = new Draw(AddressHash.Combine(spec.Seed, GroundStream));
             double tile = MinTileM + (MaxTileM - MinTileM) * d.Uniform();

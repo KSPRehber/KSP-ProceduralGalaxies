@@ -93,8 +93,9 @@ internal static class GroundSheets
             double l = (img.AlbedoHeight[p * 4] + img.AlbedoHeight[p * 4 + 1] + img.AlbedoHeight[p * 4 + 2]) / 3.0 - mean;
             sd += l * l;
         }
-        return $"mean RGB {r / n:0.0} {g / n:0.0} {b / n:0.0}, albedo sd {Math.Sqrt(sd / n):0.0}, height 5-95% " +
-               $"{Percentile(heights, n, 0.05)}-{Percentile(heights, n, 0.95)}";
+        return $"mean RGB {r / n:0.0} {g / n:0.0} {b / n:0.0}, albedo sd {Math.Sqrt(sd / n):0.0}, height 1/10/50/90/99% " +
+               $"{Percentile(heights, n, 0.01)}/{Percentile(heights, n, 0.1)}/{Percentile(heights, n, 0.5)}/" +
+               $"{Percentile(heights, n, 0.9)}/{Percentile(heights, n, 0.99)}";
     }
 
     private static int Percentile(int[] hist, int n, double q)

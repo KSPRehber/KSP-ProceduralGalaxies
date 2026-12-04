@@ -139,10 +139,10 @@ namespace ProceduralGalaxies.Core.Surface
             Range(h, out double hLo, out double hHi);
             double relief = Math.Max(hHi - hLo, 1e-9);
 
-            // Height in alpha: the 0.2–99.8 % range spread over 0–1.
+            // Height in alpha: the 1–99 % range spread over 0–1 (the rarest pits and peaks clip).
             double[] sorted = Subsample(h, 7);
             Array.Sort(sorted);
-            double lo = sorted[(int)(0.002 * (sorted.Length - 1))], hi = sorted[(int)(0.998 * (sorted.Length - 1))];
+            double lo = sorted[(int)(0.01 * (sorted.Length - 1))], hi = sorted[(int)(0.99 * (sorted.Length - 1))];
             if (hi <= lo) hi = lo + 1e-9;
 
             // Albedo: lum = 1 + A + occlusion; channel = lum × (1 + tint); each channel's mean then scaled to Neutral.
