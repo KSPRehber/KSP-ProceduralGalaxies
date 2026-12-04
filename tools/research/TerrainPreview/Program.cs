@@ -45,6 +45,9 @@ internal static class Program
         public List<BodyKind> Kinds = new List<BodyKind>(SolidKinds);
         /// <summary>Above 0: draw this many bodies per surface style (looks phase B2) instead of per kind.</summary>
         public int PerStyle;
+        /// <summary>Looks phase B5: ground detail sheets per family and per style instead of planets.</summary>
+        public bool Ground;
+        public int GroundSize = GroundTextures.DefaultSize;
     }
 
     private sealed class Candidate
@@ -84,6 +87,7 @@ internal static class Program
             Console.Error.WriteLine(e.Message);
             Console.Error.WriteLine("usage: TerrainPreview <outDir> [--per-kind 8] [--exaggeration 8] [--map-width 1024] [--globe-size 384]");
             Console.Error.WriteLine("                      [--seed 0x92678FBC1719A9CB] [--sector 420,0,0] [--max-stars 20000] [--kinds Ocean,Lava] [--per-style 4]");
+            Console.Error.WriteLine("                      [--ground] [--ground-size 1024]");
             return 2;
         }
         Directory.CreateDirectory(o.OutDir);
@@ -104,6 +108,17 @@ internal static class Program
         index.AppendLine("is the body number below. \"At clamp\" is the share of the map at the spec's height bounds (flattened peaks/pits).");
         index.AppendLine("Biome map colours: " + string.Join(", ", BiomeColors.Select(kv => kv.Key + " " + Hex(kv.Value))));
         index.AppendLine();
+
+        if (o.Ground)
+        {
+            var all = found.Values.SelectMany(l => l).ToList();
+            var specs = new SurfaceSpec?[all.Count];
+            Parallel.For(0, all.Count, i => specs[i] = SurfaceGenerator.Generate(all[i].Body, all[i].Ksp));
+            GroundSheets.Write(o.OutDir, o.GroundSize, specs.Where(s => s != null).Select(s => s!).ToList(), index);
+            File.WriteAllText(Path.Combine(o.OutDir, "index.txt"), index.ToString());
+            Console.WriteLine("wrote " + Path.GetFullPath(o.OutDir));
+            return 0;
+        }
 
         if (o.PerStyle > 0)
         {
@@ -606,6 +621,11 @@ internal static class Program
                 o.OutDir = a;
                 continue;
             }
+            if (a == "--ground")
+            {
+                o.Ground = true;
+                continue;
+            }
             if (i + 1 >= args.Length) throw new ArgumentException(a + " needs a value");
             string v = args[++i];
             switch (a)
@@ -616,6 +636,7 @@ internal static class Program
                 case "--globe-size": o.GlobeSize = int.Parse(v, Inv); break;
                 case "--max-stars": o.MaxStars = int.Parse(v, Inv); break;
                 case "--per-style": o.PerStyle = int.Parse(v, Inv); break;
+                case "--ground-size": o.GroundSize = int.Parse(v, Inv); break;
                 case "--seed":
                     o.Seed = v.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
                         ? ulong.Parse(v.Substring(2), NumberStyles.HexNumber, Inv)

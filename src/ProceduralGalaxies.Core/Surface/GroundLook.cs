@@ -1,0 +1,190 @@
+using System;
+using ProceduralGalaxies.Core.Determinism;
+using ProceduralGalaxies.Core.Systems;
+
+namespace ProceduralGalaxies.Core.Surface
+{
+    /// <summary>
+    /// A kind of ground seen from a few metres (looks phase B5, research 24 §4.1): one tileable detail texture pair each
+    /// (<see cref="GroundTextures"/>). The textures are near-neutral grey; the terrain's vertex colour gives the hue.
+    /// </summary>
+    public enum GroundFamily
+    {
+        /// <summary>Grey dust with pebbles and small craterlets (Moon-like).</summary>
+        Regolith = 0,
+        /// <summary>Dark fractured rock: jointed plates with vesicles.</summary>
+        Basalt = 1,
+        /// <summary>Fine dust with faint ripples and a few dark rocks (Mars-like plains).</summary>
+        RustDust = 2,
+        /// <summary>Wind ripples in sand.</summary>
+        Sand = 3,
+        /// <summary>Fine, clumpy dark dust.</summary>
+        CarbonSoot = 4,
+        /// <summary>Crust of curled plates with cracks between them.</summary>
+        SulfurCrust = 5,
+        /// <summary>Smooth ice with a network of fractures.</summary>
+        WaterIce = 6,
+        /// <summary>Granular frost in pillowed cells.</summary>
+        NitrogenFrost = 7,
+        /// <summary>Soft snow with wind-cut ridges.</summary>
+        Snow = 8,
+        /// <summary>Fine earth with clods, small stones and dark tufts (plants as texture only).</summary>
+        Soil = 9,
+        /// <summary>Angular gravel and stones, for slopes.</summary>
+        Scree = 10,
+        /// <summary>Layered rock with joints, for steep faces.</summary>
+        Cliff = 11,
+    }
+
+    /// <summary>
+    /// The close-up ground of a solid body (looks phase B5, research 24 §4.1): which <see cref="GroundFamily"/> the ground
+    /// shader draws in the low, mid and high height bands (vertex alpha) and on steep slopes, and how this body varies
+    /// them (tile size, orientation, contrast, relief). Derived from the stored <see cref="SurfaceSpec"/>, so nothing new
+    /// is saved; cosmetic, so it is versioned here (<see cref="Version"/>) and not in the golden file.
+    /// <para>Families follow the style first, then the kind for <see cref="SurfaceStyle.Classic"/>; every style and kind
+    /// gives four valid families, whatever the combination. Taste.</para>
+    /// </summary>
+    public sealed class GroundLook
+    {
+        /// <summary>Bump when the families or the variation of an existing body change.</summary>
+        public const int Version = 1;
+
+        private const ulong GroundStream = 40;
+
+        /// <summary>Range of the finest tile, metres (the textures are drawn for about 2 m). Taste.</summary>
+        public const double MinTileM = 1.6, MaxTileM = 2.6;
+
+        private GroundLook(GroundFamily low, GroundFamily mid, GroundFamily high, GroundFamily steep, double tileM, int quarterTurns,
+            bool mirrored, double contrast, double grain)
+        {
+            Low = low;
+            Mid = mid;
+            High = high;
+            Steep = steep;
+            TileM = tileM;
+            PeriodM = WrappedCoords.PeriodFor(tileM);
+            QuarterTurns = quarterTurns;
+            Mirrored = mirrored;
+            Contrast = contrast;
+            Grain = grain;
+        }
+
+        /// <summary>Family of the low band (vertex alpha near 0): plains, basins, shores on ocean worlds.</summary>
+        public GroundFamily Low { get; }
+        /// <summary>Family of the middle band.</summary>
+        public GroundFamily Mid { get; }
+        /// <summary>Family of the high band (vertex alpha near 1).</summary>
+        public GroundFamily High { get; }
+        /// <summary>Family on steep slopes, in every band.</summary>
+        public GroundFamily Steep { get; }
+
+        /// <summary>Size of the finest detail tile on the ground, metres; coarser scales are doublings of it.</summary>
+        public double TileM { get; }
+        /// <summary>The wrap period of this body's texture coordinate (<see cref="WrappedCoords.PeriodFor"/>).</summary>
+        public double PeriodM { get; }
+        /// <summary>
+        /// Quarter turns (0–3) of the textures in their projection planes. Quarter turns and mirroring keep the period
+        /// lattice, so the quad seams stay hidden; other angles would not.
+        /// </summary>
+        public int QuarterTurns { get; }
+        /// <summary>Whether the textures are mirrored (u flipped) before turning.</summary>
+        public bool Mirrored { get; }
+        /// <summary>Multiplier on the albedo's departure from neutral, about 0.8–1.2.</summary>
+        public double Contrast { get; }
+        /// <summary>Multiplier on the normal maps' strength (how hard the small relief shades), about 0.75–1.25.</summary>
+        public double Grain { get; }
+
+        /// <summary>The four families in band order: low, mid, high, steep.</summary>
+        public GroundFamily[] Families => new[] { Low, Mid, High, Steep };
+
+        /// <summary>The ground of <paramref name="spec"/>. Pure: the same spec always gives the same look.</summary>
+        public static GroundLook For(SurfaceSpec spec)
+        {
+            if (spec == null) throw new ArgumentNullException(nameof(spec));
+            Pick(spec, out GroundFamily low, out GroundFamily mid, out GroundFamily high, out GroundFamily steep);
+            // Fixed draw order; append new draws at the end.
+            var d = new Draw(AddressHash.Combine(spec.Seed, GroundStream));
+            double tile = MinTileM + (MaxTileM - MinTileM) * d.Uniform();
+            int turns = d.Int(0, 3);
+            bool mirrored = d.Uniform() < 0.5;
+            double contrast = d.Range(0.8, 1.2);
+            double grain = d.Range(0.75, 1.25);
+            return new GroundLook(low, mid, high, steep, tile, turns, mirrored, contrast, grain);
+        }
+
+        /// <summary>
+        /// Low, mid, high and steep families. Steep faces are layered cliffs where the body has mountain ranges or canyons
+        /// and scree (talus) elsewhere, with style exceptions. Taste.
+        /// </summary>
+        private static void Pick(SurfaceSpec s, out GroundFamily low, out GroundFamily mid, out GroundFamily high, out GroundFamily steep)
+        {
+            bool walls = s.HasMountains || s.Features.CanyonCount > 0;
+            GroundFamily rockFace = walls ? GroundFamily.Cliff : GroundFamily.Scree;
+            switch (s.Style)
+            {
+                case SurfaceStyle.IronRed: // dust plains, rock-strewn midlands, dark basalt heights
+                    Set(GroundFamily.RustDust, GroundFamily.Regolith, GroundFamily.Basalt, rockFace, out low, out mid, out high, out steep);
+                    return;
+                case SurfaceStyle.Desert: // dune seas, dark rocky uplands, layered mesas
+                    Set(GroundFamily.Sand, GroundFamily.Sand, GroundFamily.Basalt, GroundFamily.Cliff, out low, out mid, out high, out steep);
+                    return;
+                case SurfaceStyle.Carbon:
+                    Set(GroundFamily.CarbonSoot, GroundFamily.CarbonSoot, GroundFamily.Basalt, rockFace, out low, out mid, out high, out steep);
+                    return;
+                case SurfaceStyle.Sulfur: // crusted plains, frost on the heights, lava scarps
+                    Set(GroundFamily.SulfurCrust, GroundFamily.SulfurCrust, GroundFamily.NitrogenFrost, walls ? GroundFamily.Cliff : GroundFamily.Basalt,
+                        out low, out mid, out high, out steep);
+                    return;
+                case SurfaceStyle.Nitrogen: // nitrogen plains, water-ice bedrock, frost-capped peaks (Pluto)
+                    Set(GroundFamily.NitrogenFrost, GroundFamily.WaterIce, GroundFamily.Snow, rockFace, out low, out mid, out high, out steep);
+                    return;
+                case SurfaceStyle.TigerStripes: // fresh plume snow over cracked ice
+                    Set(GroundFamily.WaterIce, GroundFamily.Snow, GroundFamily.Snow, rockFace, out low, out mid, out high, out steep);
+                    return;
+                case SurfaceStyle.Archipelago: // beaches, soil, volcanic heights, sea cliffs
+                    Set(GroundFamily.Sand, GroundFamily.Soil, GroundFamily.Basalt, GroundFamily.Cliff, out low, out mid, out high, out steep);
+                    return;
+                case SurfaceStyle.DarkRubble:
+                    Set(GroundFamily.Regolith, GroundFamily.Scree, GroundFamily.Basalt, GroundFamily.Scree, out low, out mid, out high, out steep);
+                    return;
+            }
+            // Classic (and any style this build does not know): the kind's ground.
+            switch (s.Kind)
+            {
+                case BodyKind.Lava:
+                    Set(GroundFamily.Basalt, GroundFamily.Basalt, GroundFamily.Scree, walls ? GroundFamily.Cliff : GroundFamily.Basalt,
+                        out low, out mid, out high, out steep);
+                    return;
+                case BodyKind.Ocean: // shores at the low band (it starts at sea level), soil inland, snow on cold heights
+                    Set(GroundFamily.Sand, GroundFamily.Soil, s.HasPolarCaps ? GroundFamily.Snow : GroundFamily.Regolith, rockFace,
+                        out low, out mid, out high, out steep);
+                    return;
+                case BodyKind.Ice:
+                case BodyKind.IcyMoon:
+                    Set(GroundFamily.WaterIce, GroundFamily.WaterIce, GroundFamily.Snow, rockFace, out low, out mid, out high, out steep);
+                    return;
+                case BodyKind.Moon:
+                    Set(GroundFamily.Regolith, GroundFamily.Regolith, GroundFamily.Scree, rockFace, out low, out mid, out high, out steep);
+                    return;
+                default: // Rocky, and anything else with a surface: dust (rusty where the lowland colour is), rock heights
+                    bool rusty = s.LowColor.R - s.LowColor.B > 0.15;
+                    Set(rusty ? GroundFamily.RustDust : GroundFamily.Regolith, GroundFamily.Regolith, GroundFamily.Basalt, rockFace,
+                        out low, out mid, out high, out steep);
+                    return;
+            }
+        }
+
+        private static void Set(GroundFamily a, GroundFamily b, GroundFamily c, GroundFamily d,
+            out GroundFamily low, out GroundFamily mid, out GroundFamily high, out GroundFamily steep)
+        {
+            low = a;
+            mid = b;
+            high = c;
+            steep = d;
+        }
+
+        public override string ToString() =>
+            Low + " / " + Mid + " / " + High + " / steep " + Steep + ", tile " +
+            TileM.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " m";
+    }
+}
