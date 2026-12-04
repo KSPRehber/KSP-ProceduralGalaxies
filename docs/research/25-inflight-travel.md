@@ -133,15 +133,17 @@ renderers), warp limits (`ResetWarpLimits` needs `TimeWarp.fetch`, which flight 
 - At flight start stock leaves every other sphere in `ResetAndWait`: `ResetSphere`, then a coroutine that calls
   `Mod_OnSphereStart` each frame until the sphere is alive, then `StartSphere(false)` (`PQS.cs:1391-1472`,
   `Assembly-CSharp:PSystemSetup.cs:2705-2755`).
-- `ResetSphere` stops that coroutine by name (`PQS.cs:1353`), but it was started from an `IEnumerator`
-  (`PQS.cs:1409`). Unity does not stop such a coroutine by name, which is the leak KSPCF's `PQSCoroutineLeak` fixes
-  (research 01 §3.3). So an old coroutine can outlive our `RebuildSphere`.
-- If it does, when the vessel later makes the body its main body, the old coroutine sets `isAlive` through the CBT and
-  then calls `StartSphere(false)`, which returns at once because the sphere is already started (`PQS.cs:1012`). The
-  sphere is alive with no quads: no terrain, the M1 bug 4 symptom.
+- Two cases after an in-flight `RebuildSphere`, both ending without terrain:
+  - **A slot newly shown** (hidden before): deactivating a GameObject stops its coroutines (Unity), so nothing polls the
+    sphere. It stays started and never becomes alive, the M1 bug 4 symptom.
+  - **A slot shown before and after:** `ResetSphere` stops the wait coroutine by name (`PQS.cs:1353`), but it was
+    started from an `IEnumerator` (`PQS.cs:1409`). Unity's documentation says such a coroutine is not stopped by name
+    (UNVERIFIED here); that is the leak KSPCF's `PQSCoroutineLeak` fixes (research 01 §3.3). When the vessel later
+    makes the body its main body, the old coroutine sets `isAlive` through the CBT and then calls `StartSphere(false)`,
+    which returns at once because the sphere is already started (`PQS.cs:1012`). The sphere is alive with no quads.
 - Calling `ResetAndWait()` after the apply clears `isStarted` and starts a fresh wait, as stock does at every flight
   start. A second, leaked coroutine is then harmless (its `StartSphere(false)` finds the sphere started and returns).
-- In the Tracking Station path this is covered by the flight start that follows every swap.
+- In the Tracking Station path the flight start that follows every swap does this.
 
 ### 1.3 Vessels in flight: parked, unloaded and loaded
 
@@ -314,7 +316,7 @@ The unit of `HoldVesselUnpack` (research 02 Q5, `FrameSafety.cs:175` M1-VERIFY),
 | `Sun.sun`, lights, flux, panel tracking | until the SOI event | `ActiveStarAddon` on `onVesselSOIChanged` (M2) |
 | The sky | no | `SkyRenderer.ViewStar` reads the vessel's star every frame (`Rendering/SkyRenderer.cs:438-445`) |
 | Stored rotation `rot` (KSPCF #166) | **not for the loaded traveller.** Only a proto's `rot` is applied, once, as `referenceBody.bodyTransform.rotation × rot` (`Assembly-CSharp:ProtoVessel.cs:2672-2673`). A loaded vessel keeps its world attitude and recomputes `srfRelRotation` every frame (`Vessel.cs:7141`) | matters only when the traveller arrives through a save (§2.7, §3.3) |
-| `inverseRotation` | cleared on every body by `PrepForOrbitSet` | a traveller below its body's rotating-frame altitude (Kerbin: 100 km, above its 70 km air) sees its frame change under it. Add a gate row "above the rotating-frame altitude" (research 02 Q4) |
+| `inverseRotation` | cleared on every body by `PrepForOrbitSet` | a traveller below its body's rotating-frame altitude (Kerbin: about 100 km, research 02 Q4, above its 70 km air) sees its frame change under it. Add a gate row "above the rotating-frame altitude" (research 02 Q4) |
 | Target, maneuver nodes | point into the old system | clear the target; the gate already requires no nodes |
 | Alarms on the traveller | fire on time | the P4 plan deletes them at the commit (step 3) |
 | Patched conics, encounters, warp limits | no | stock recomputes them each frame |
@@ -670,7 +672,7 @@ the traveller in a 150 km Kerbin orbit (above the rotating-frame altitude) unles
    the trip), or keep it in the Tracking Station?
 4. **Side effects of an in-flight skip** are the Tracking Station's (alarms fire, contracts past their deadline fail,
    converters catch up). Accept?
-5. **A new gate row:** the traveller must be above its body's rotating-frame altitude (Kerbin: 100 km). Accept?
+5. **A new gate row:** the traveller must be above its body's rotating-frame altitude (Kerbin: about 100 km). Accept?
 6. **KSPCommunityFixes:** recommend it on the mod page (its PQS coroutine-leak and time-warp fixes touch this work)?
 
 ## Sources
