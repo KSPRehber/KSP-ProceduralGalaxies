@@ -395,6 +395,29 @@ Dev routes in a new `Dev/TravelProbe.cs` (its own `Dispatch`, chained from `Agen
   rebuild it (the probe does). The bridge's save writes start scene SPACECENTER, so stock F9 of it goes to the Space Center;
   `/travel/probe/quicksave` sets FLIGHT as stock's F5 does.
 
+**Step 0 results, first runs (2026-12-04, Almost-Stock, save `pgtravel`):**
+- **P0.1 passes.** A hyperbolic ORBIT written from Core's `KspOrbitValues` (e 1.01, 1.3, 3, the planner's case),
+  around Kerbol and around `PGSlot00`, reads back with position and velocity errors near 1e-14 in the Tracking Station
+  and after a flight load; `PG_BODY` stamps and persistentIds survive.
+- **P0.4 passes.** A ProtoVessel moved between Kerbol and `PGSlot00` (sit, old/reset/written rot, stale targets) flies
+  in every variant with no exceptions; KSP corrects `sit` to ESCAPING in flight itself.
+- **P0.3 incomplete:** y = +orbit normal; z behaves as prograde; the test vessel was on a nearly radial escape, where
+  prograde and radial-out coincide, so x's sign is still open (rerun on a circular orbit). Stock's patched-conics
+  solver throws NaN NullReferenceExceptions on near-radial trajectories with nodes: arrival orbits and helper nodes
+  must avoid near-radial geometry.
+- **P0.7 passes:** arrivals at 2e11 and 5e11 m are placed exactly and show the encounter with `PGSlot00`.
+- **P0.11 mostly passes:** orbit exact (1e-13), one SOI event, star switched in the same frame, Krakensbane frame
+  velocity 0, unpack after about 4.5 s and 221 ticks, no parts lost (e 1.01 to 20, and the reverse leg). **Fails:**
+  the vessel is 34–290 km from the floating origin right after the teleport (criterion 20 m): step 2 must recentre
+  the origin on the traveller.
+- **P0.5 confirms problem 2:** a crewed vessel kept outside PARKED has its crew marked Missing at the next save
+  (respawn time set); putting it back makes them Assigned. The traveller must be covered by `AwayCrew`.
+- **P0.12:** 1-day skip in flight with everything packed: loaded vessels exact. At 1e10 s a loaded vessel is 760 m off
+  its orbit (UT precision); the all-vessels check failed at 100 years and 1e10 s (details to read). P0.12raw needs a
+  free crew member in the save (setup).
+- **P0.13 not run:** the soft reload was refused, "Cannot save while flying in atmosphere": the test vessel was still
+  in Kerbin's air (the altitude gate's case). Rerun from orbit.
+
 ### Step 1: Core: where a vessel is, trip kinds, arrival orbit values
 All in `src/ProceduralGalaxies.Core/Travel/`, with tests. Travel math is not generation (`TravelSettings.cs:1-2`), so no
 version bump and no golden change.
