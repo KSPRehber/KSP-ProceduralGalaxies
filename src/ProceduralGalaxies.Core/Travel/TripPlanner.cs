@@ -73,9 +73,12 @@ namespace ProceduralGalaxies.Core.Travel
     public sealed class TripPlan
     {
         internal TripPlan(TravelMode mode, Vbid origin, TripStar destination, double distanceLy, double travelDistanceM, double cruiseSpeedMps,
-            double durationS, double departureUt, double departureDeltaVMps, double arrivalDeltaVMps, ArrivalPlan? arrival,
-            IReadOnlyList<string> issues, IReadOnlyList<string> warnings)
+            double exitCoastS, double interstellarDurationS, double departureUt, double departureDeltaVMps, double arrivalDeltaVMps,
+            ArrivalPlan? arrival, IReadOnlyList<string> issues, IReadOnlyList<string> warnings)
         {
+            ExitCoastS = exitCoastS;
+            InterstellarDurationS = interstellarDurationS;
+            double durationS = exitCoastS + interstellarDurationS;
             Mode = mode;
             Origin = origin;
             Destination = destination;
@@ -104,8 +107,20 @@ namespace ProceduralGalaxies.Core.Travel
         /// <summary>Cruise speed (m/s); NaN for a jump.</summary>
         public double CruiseSpeedMps { get; }
 
-        /// <summary>UT skipped by the trip (s): "Travel time" for a cruise, "Time skipped" for a jump.</summary>
+        /// <summary>
+        /// UT skipped by the trip (s): "Travel time" for a cruise, "Time skipped" for a jump. For a cruise it is
+        /// <see cref="ExitCoastS"/> + <see cref="InterstellarDurationS"/>.
+        /// </summary>
         public double DurationS { get; }
+
+        /// <summary>
+        /// The coast from the vessel's position out to the exit radius that a cruise adds (s, O9): 0 when it starts beyond
+        /// the exit radius, and always 0 for a jump.
+        /// </summary>
+        public double ExitCoastS { get; }
+
+        /// <summary>The star-to-star part of <see cref="DurationS"/> (s): distance / cruise speed, or the jump's fixed time.</summary>
+        public double InterstellarDurationS { get; }
 
         public double DepartureUt { get; }
         public double ArrivalUt => DepartureUt + DurationS;
@@ -151,10 +166,13 @@ namespace ProceduralGalaxies.Core.Travel
         /// <summary>
         /// Plans a trip from the star at <paramref name="originPosition"/> to <paramref name="destination"/>, leaving at
         /// <paramref name="departureUt"/> (the UT of the swap). <paramref name="requestedPeriapsisM"/> overrides the
-        /// preferred arrival periapsis (still clamped to the safe range).
+        /// preferred arrival periapsis (still clamped to the safe range). <paramref name="exitCoastS"/> is a cruise's coast
+        /// from the vessel's position out to the exit radius (O9: <see cref="TravelGateResult.ExitCoastS"/> or
+        /// <see cref="ExitDetector.CruiseCoastS(ExitStatus, TravelSettings)"/>); it is added to the trip time and the UT
+        /// checks. NaN, negative or infinite blocks a cruise. Jumps ignore it.
         /// </summary>
         public TripPlan Plan(TravelMode mode, Vbid origin, GalaxyPosition originPosition, TripStar destination, double departureUt,
-            double? requestedPeriapsisM = null)
+            double? requestedPeriapsisM = null, double exitCoastS = 0)
         {
             if (origin == null) throw new ArgumentNullException(nameof(origin));
             if (destination == null) throw new ArgumentNullException(nameof(destination));
@@ -178,7 +196,18 @@ namespace ProceduralGalaxies.Core.Travel
                            TravelFormat.LightYears(s.JumpMaxRangeLy) + ".");
 
             double travelM = distanceLy * s.InterstellarDistanceScale * Units.LightYear;
-            double duration = DurationFor(mode, distanceLy);
+            double coast = 0;
+            if (mode == TravelMode.Cruise)
+            {
+                if (double.IsNaN(exitCoastS) || exitCoastS < 0)
+                    issues.Add("The time to reach the exit radius is not known.");
+                else if (double.IsInfinity(exitCoastS))
+                    issues.Add("The vessel's orbit never reaches the exit radius.");
+                else
+                    coast = exitCoastS;
+            }
+            double interstellar = DurationFor(mode, distanceLy);
+            double duration = coast + interstellar;
             double cruise = mode == TravelMode.Cruise ? s.CruiseSpeedMps : double.NaN;
             if (duration > s.MaxTripDurationS)
                 issues.Add("The trip would skip " + TravelFormat.Duration(duration) + "; the limit is " + TravelFormat.Duration(s.MaxTripDurationS) + ".");
@@ -222,7 +251,7 @@ namespace ProceduralGalaxies.Core.Travel
                     warnings.Add("Periapsis is after the game's time limit; you would coast for " + TravelFormat.Duration(arrival.TimeToPeriapsisS) + ".");
             }
 
-            return new TripPlan(mode, origin, destination, distanceLy, travelM, cruise, duration, departureUt,
+            return new TripPlan(mode, origin, destination, distanceLy, travelM, cruise, coast, interstellar, departureUt,
                 s.DepartureDeltaVCostMps, s.ArrivalDeltaVCostMps, arrival, issues, warnings);
         }
     }

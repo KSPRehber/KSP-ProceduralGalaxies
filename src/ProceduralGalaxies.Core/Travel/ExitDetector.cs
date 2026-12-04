@@ -96,5 +96,24 @@ namespace ProceduralGalaxies.Core.Travel
             else t = double.PositiveInfinity;                               // open and past it: unreachable since radial < 0 here
             return new ExitStatus(ExitState.WillExit, r, radial, escaping, Math.Max(0, t), apo);
         }
+
+        /// <summary>
+        /// The coast a cruise adds to the trip time under the exit rule (O9, <see cref="TravelSettings.CruiseFromEscapeOrbit"/>):
+        /// 0 at or beyond the exit radius; inside it, on an escape orbit and with the rule on, the time until the outbound
+        /// crossing; NaN when a cruise cannot start from this state (a closed orbit inside the exit radius, the rule off, or
+        /// the crossing time unknown).
+        /// </summary>
+        public static double CruiseCoastS(ExitStatus status, TravelSettings settings)
+        {
+            if (settings == null) throw new ArgumentNullException(nameof(settings));
+            return CruiseCoastS(status.DistanceM, status.IsEscaping, status.TimeToExitS, settings);
+        }
+
+        internal static double CruiseCoastS(double distanceM, bool isEscaping, double timeToExitS, TravelSettings settings)
+        {
+            if (distanceM >= settings.ExitRadiusM) return 0;
+            if (!settings.CruiseFromEscapeOrbit || !isEscaping) return double.NaN;
+            return timeToExitS >= 0 && !double.IsInfinity(timeToExitS) ? timeToExitS : double.NaN;
+        }
     }
 }
