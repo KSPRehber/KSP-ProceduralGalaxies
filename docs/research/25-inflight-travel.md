@@ -6,7 +6,47 @@ of the Almost-Stock KSP 1.12.5 `Assembly-CSharp.dll`, the repo at `p5-plan` 6d41
 
 ## Summary
 
-(to be written)
+### Findings
+1. **No per-frame stock code needs the Tracking Station for a re-skin.** Bodies are placed from the clock by `CBUpdate`
+   every physics tick, and every vessel re-checks its SOI every tick (§1.1). What the Tracking Station path gets for
+   free is the set-up of the *next* scene start: PQS activation, a fresh CommNet, Scatterer's planet list, the precise
+   origin (§1.2).
+2. **In flight the pool can be re-skinned while the active vessel is outside the pool system,** with five additions:
+   `BackupVessel()` before parking (protos go stale between saves), clear a target or map focus in the pool system,
+   pack every vessel, `ResetAndWait()` on the shown slots' spheres (otherwise a leaked coroutine can leave a sphere
+   alive with no terrain), and a CommNet reset or a scene reload (§1.6). It cannot run with the traveller inside the
+   pool system: `CheckQuiet` refuses it, so an L → G trip first hops the traveller out (§3.1).
+3. **Moving the traveller between stars in flight is a stock tool.** `FlightGlobals.SetShipOrbit`, the Alt+F12 Set
+   Orbit cheat (`KSP.UI.Screens.DebugToolbar.Screens.Cheats.SetOrbit`), packs every vessel, clears inverse rotation,
+   moves the dominant body and the reverse chain, sets the orbit, shifts the origin, holds unpacking and fires the SOI
+   event (§2.2). Our tests have used it for the same 1e13 m jump since M1; M1 and M2 fixed the two bugs it showed
+   (§2.6). New for travel: a hyperbola, and the ProxyStar as target (P0.11).
+4. **Answers to open questions from the code:** Krakensbane zeroes its frame velocity while the vessel is packed;
+   `HoldVesselUnpack` counts physics ticks and a later call overwrites an earlier one; `overrideOrbit` freezes SOI
+   re-referencing and unpacking for 2 s; stock moves `OrbitDriver.reverse` onto the dominant body in flight
+   (research 09 §14 Q2-Q3, research 02 Q3 and Q5; §1.4, §2.2-2.3).
+5. **The in-flight time skip is `Planetarium.SetUniversalTime` with every vessel packed:** one big rails-warp step, with
+   the Tracking Station skip's side effects and no new ones. Unpacked vessels would not move with the clock. Rails
+   warp itself is far too slow for cruises (2.2 h of real time for 85.8 KSP years) (§3.2).
+6. **A soft reload is stock's own vessel switch:** `Game.Updated()` and `FlightDriver.StartAndFocusVessel(Game, index)`.
+   One flight load (1.6 s in M1) gives all the scene-start set-up; the skip can ride on `flightState.universalTime`;
+   the traveller's stored `rot` must be rewritten for its new body (KSPCF #166) (§2.7, §3.3).
+7. **In-flight trips need no mid-trip record.** Each writes one commit save; a failure reloads the pre-trip backup,
+   the F9-across-a-pool-change path M1 verified. The P4 plan's `TRAVELLER` node and "Finish the trip" become optional
+   for jump and cruise (§3.5).
+8. **Estimated cost** (§3.6): an Insert trip in scene about 2.5 s with no loading screen and a freeze of tens of ms; a
+   re-skin trip in scene about 3 s with a 0.2-0.6 s freeze; with a soft reload about 3-4.5 s behind a loading screen;
+   the Tracking Station path 3.8 s in M1, budget 6 s.
+
+### Recommendation
+- **Default to in-flight travel.** Insert trips (home ↔ the loaded system) in scene: pack, skip, `SetShipOrbit` onto
+  the arrival hyperbola, commit save. Re-skin trips: re-skin in flight while the traveller is outside the pool system,
+  then a soft flight reload on the traveller.
+- **Seamless re-skin trips** (no reload) as a setting once P0.9, P0.10 and P0.16 pass; the default later if they hold
+  through step 8's repetition test.
+- **Tracking Station:** loading a system from the galaxy map without travelling, the M1 debug swap, recovery tools, and
+  the whole trip as a fallback if P0.9 or P0.11 fails.
+- **Step 0 gains P0.9-P0.16** (§4.4) and `Dev/TravelProbe.cs` gains seven probe routes (§4.5). Owner questions: §4.6.
 
 ## Sources and method
 
