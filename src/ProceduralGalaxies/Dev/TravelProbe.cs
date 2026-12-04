@@ -1654,13 +1654,24 @@ namespace ProceduralGalaxies.Dev
                     ReferenceBodyName = b != null && !b.isStar ? b.bodyName : null,
                 };
                 TravelGateResult r = TravelGate.Evaluate(input, settings);
-                canTravel = r.CanTravel;
                 var rows = new List<object>();
                 foreach (TravelCheck c in r.Checks)
                     rows.Add(new Dictionary<string, object> { { "id", c.Id.ToString() }, { "label", c.Label }, { "passed", c.Passed }, { "detail", c.Detail } });
+                var blocking = new List<object>(r.BlockingReasons);
+                // Owner answer 2026-12-04 (research 25 §4.6 q5): the traveller must be above its body's rotating-frame altitude.
+                // Not in Core's gate yet; checked here so the probes start trips the way the gate will allow them.
+                double rotAlt = b != null && b.rotates ? b.inverseRotThresholdAltitude : 0;
+                bool above = b == null || !b.rotates || traveller.altitude > rotAlt;
+                rows.Add(new Dictionary<string, object>
+                {
+                    { "id", "AboveRotatingFrame" }, { "label", "Above " + (b != null ? b.bodyName : "?") + "'s rotating-frame altitude" }, { "passed", above },
+                    { "detail", "altitude " + traveller.altitude.ToString("0", CultureInfo.InvariantCulture) + " m, threshold " + rotAlt.ToString("0", CultureInfo.InvariantCulture) + " m" },
+                });
+                if (!above) blocking.Add("Climb above " + rotAlt.ToString("0", CultureInfo.InvariantCulture) + " m first.");
+                canTravel = r.CanTravel && above;
                 return new Dictionary<string, object>
                 {
-                    { "canTravel", r.CanTravel }, { "rows", rows }, { "blocking", new List<object>(r.BlockingReasons) }, { "nearbyVessels", near },
+                    { "canTravel", canTravel }, { "rows", rows }, { "blocking", blocking }, { "nearbyVessels", near },
                 };
             }
 

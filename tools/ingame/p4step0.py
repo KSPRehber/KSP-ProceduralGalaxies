@@ -258,6 +258,10 @@ def mem():
     m = ksp.memory(True)
     return {k: m.get(k) for k in ("monoUsed", "unityAllocated")}
 
+def nz(x, default):
+    """x, or default when x is missing (0 and 0.0 stay as they are)."""
+    return default if x is None else x
+
 def vessel_row(st, pid):
     return next((v for v in st.get("vessels", []) if v.get("pid") == pid), None)
 
@@ -275,7 +279,7 @@ def calm_landed(timeout=120):
     for _ in range(timeout // 2):
         time.sleep(2)
         v = (status() or {}).get("activeVessel") or {}
-        calm = calm + 1 if v.get("situation") == "LANDED" and v.get("packed") is False and (v.get("srfSpeed") or 1) < 0.2 else 0
+        calm = calm + 1 if v.get("situation") == "LANDED" and v.get("packed") is False and nz(v.get("srfSpeed"), 1) < 0.2 else 0
         if calm >= 3:
             return v
     return (status() or {}).get("activeVessel")
@@ -510,7 +514,8 @@ def p04():
     to_ts(save=True)
     cases = [("toProxy-ORBITING-oldRot-staleTarget", {"to": "proxy", "sit": "ORBITING", "rot": "keep", "target": "Mun"}),
              ("toKerbol-ESCAPING-oldRot", {"to": "kerbol", "sit": "ESCAPING", "rot": "keep"}),
-             ("toProxy-ESCAPING-rotReset", {"to": "proxy", "sit": "ESCAPING", "rot": "reset", "target": "clear"}),
+             ("toProxy-ESCAPING-rotReset-hiddenTarget", {"to": "proxy", "sit": "ESCAPING", "rot": "reset", "target": "PGSlot39"}),
+             ("toKerbol-ESCAPING-rotReset-noTarget", {"to": "kerbol", "sit": "ESCAPING", "rot": "reset", "target": "clear"}),
              ("toKerbol-ORBITING-rotReset", {"to": "kerbol", "sit": "ORBITING", "rot": "reset"}),
              ("toProxy-auto-rotWrite", {"to": "proxy", "sit": "auto", "rot": "write"}),
              ("toKerbol-auto-rotWrite", {"to": "kerbol", "sit": "auto", "rot": "write"})]
@@ -705,7 +710,7 @@ def p08():
     verdict("p08.applyUnder1s", apply_ms and max(apply_ms) <= 1000, apply_ms)
     verdict("p08.tripSceneUnder6s", r1.get("ok") and (r1.get("ms") or {}).get("total", 1e9) + (w1.get("unpackMs") or 0) <= 6000,
             "total %s ms + unpack %s ms" % ((r1.get("ms") or {}).get("total"), w1.get("unpackMs")))
-    verdict("p08.tripReloadUnder6s", r2.get("ok") and (w2.get("unpackMs") or 1e9) <= 6000, "engage to control %s ms" % w2.get("unpackMs"))
+    verdict("p08.tripReloadUnder6s", r2.get("ok") and nz(w2.get("unpackMs"), 1e9) <= 6000, "engage to control %s ms" % w2.get("unpackMs"))
     record("p08", "M1 swap %s ms; TS load %s s; flight load %s s" % (rec["m1Swap"]["totalMs"], rec["trackingStationLoadS"], rec["flightLoadS"]))
     discard()
 
@@ -759,7 +764,7 @@ def p09(career=False):
         ta = r.get("travellerAfterReskin") or {}
         verdict("%s.%s.ok" % (tag, label), r.get("ok"), r.get("reason") or r.get("failed") or "")
         verdict("%s.%s.noExceptions" % (tag, label), not exceptions(errs), exceptions(errs)[:3])
-        verdict("%s.%s.travellerOrbit" % (tag, label), (ta.get("smaRel") or 1) < 1e-9 and (ta.get("ecc") or 1) < 1e-9 and ta.get("sameBody"), json.dumps(ta))
+        verdict("%s.%s.travellerOrbit" % (tag, label), nz(ta.get("smaRel"), 1) < 1e-9 and nz(ta.get("ecc"), 1) < 1e-9 and ta.get("sameBody"), json.dumps(ta))
         apply = (r.get("ms") or {}).get("apply")
         if apply is not None:
             verdict("%s.%s.applyUnder1s" % (tag, label), apply <= 1000, "%s ms" % apply)
@@ -877,7 +882,7 @@ def p011():
         verdict("p011.%s.oneSoiEvent" % name, same.get("soiEvents") == 1 and soi and soi[0].endswith("Kerbin -> PGSlot00"), soi)
         verdict("p011.%s.starSameFrame" % name, same.get("sunLightTarget") == "PGSlot00" and same.get("vesselStar") == "PGSlot00",
                 "%s / %s" % (same.get("sunLightTarget"), same.get("vesselStar")))
-        verdict("p011.%s.origin" % name, (after.get("worldDistance") or 1e9) <= 20, after.get("worldDistance"))
+        verdict("p011.%s.origin" % name, nz(after.get("worldDistance"), 1e9) <= 20, after.get("worldDistance"))
         verdict("p011.%s.frameVel" % name, after.get("frameVel") in (0, 0.0), after.get("frameVel"))
         verdict("p011.%s.unpack" % name, (w.get("unpackMs") or 0) >= 2000 and (w.get("unpackTicks") or 0) >= 120,
                 "%s ms, %s ticks" % (w.get("unpackMs"), w.get("unpackTicks")))
@@ -982,7 +987,7 @@ def p013():
         if rot == "write":
             verdict("p013.write.attitude", (arr.get("attitudeErrDeg") is not None and arr["attitudeErrDeg"] <= 1) and (arr.get("rotErrDeg") or 0) <= 1,
                     "world %s deg, rot %s deg" % (arr.get("attitudeErrDeg"), arr.get("rotErrDeg")))
-        verdict("p013.%s.engageToControl" % rot, (w.get("unpackMs") or 1e9) <= 4500, "%s ms" % w.get("unpackMs"))
+        verdict("p013.%s.engageToControl" % rot, nz(w.get("unpackMs"), 1e9) <= 4500, "%s ms" % w.get("unpackMs"))
         verdict("p013.%s.noExceptions" % rot, not exceptions(errs), exceptions(errs)[:3])
         shot("p013-" + rot)
     to_ts(save=True)
