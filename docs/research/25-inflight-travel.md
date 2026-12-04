@@ -62,10 +62,10 @@ of the Almost-Stock KSP 1.12.5 `Assembly-CSharp.dll`, the repo at `p5-plan` 6d41
   - **Verified (game):** measured in an earlier phase (M1, M2, P3, P5), with the document cited.
   - **Inferred (code):** follows from the code with no other reading, but not seen in game.
   - **UNVERIFIED:** neither. Each one has a probe in §4.4.
-- **Words.** As in the P4 plan: the *loaded system* is the generated system the pool shows (`GalaxyScenario.CurrentSystem`);
-  the *vessel's system* is the system of the vessel's star; the *traveller* is the vessel making the trip. *L* is the
-  loaded system, *G* another generated system, *home* is Kerbol's. *Insert* trips do not re-skin the pool (home → L,
-  L → home); *re-skin* trips do (home → G, L → G). *Packed* means on rails.
+- **Words.** As in the P4 plan: the *loaded system* is the generated system the pool shows
+  (`GalaxyScenario.CurrentSystem`); the *vessel's system* is the system of the vessel's star; the *traveller* is the
+  vessel making the trip. *L* is the loaded system, *G* another generated system, *home* is Kerbol's. *Insert* trips do
+  not re-skin the pool (home → L, L → home); *re-skin* trips do (home → G, L → G). *Packed* means on rails.
 
 ## 1. Re-skinning the pool in flight while the active vessel is elsewhere
 
@@ -94,7 +94,8 @@ Station. Five things are set up only at scene start and need care, and parking n
   `BodyReskinner.cs:124-127`).
 - **CommNet** moves each body's occluder every network update but keeps the radius it was built with (§1.5).
 - **Every vessel's orbit driver, loaded or not, checks its SOI every tick.** In `UPDATE` mode (packed or unloaded)
-  `UpdateOrbit` places the vessel from its orbit and calls `CheckDominantBody` (`Assembly-CSharp:OrbitDriver.cs:240-346`).
+  `UpdateOrbit` places the vessel from its orbit and calls `CheckDominantBody`
+  (`Assembly-CSharp:OrbitDriver.cs:240-346`).
   `FlightGlobals.getMainBody` walks `orbitingBodies` down from `Bodies[0]` and returns the deepest body whose SOI holds
   the point (`Assembly-CSharp:FlightGlobals.cs:3305-3357`). A different answer triggers `RecalculateOrbit`
   (`OrbitDriver.cs:448-480`, `:728-800`).
@@ -122,7 +123,8 @@ Everything else in `BodyReskinner.Apply` (`BodyReskinner.cs:159-316`) works on l
 radius and gravity, thresholds, atmosphere and AFG, orbit (`SetOrbit`, `Init`, `UpdateFromUT`), `CBUpdate`, explicit
 SOI, `Show` (lists, `pqsArray`, `Planetarium.Orbits`), scaled mesh, names, map caches (`RendererOf` finds flight's map
 renderers), warp limits (`ResetWarpLimits` needs `TimeWarp.fetch`, which flight has), and the collider guard.
-`ScaledLooks` and `MapStarLight` already handle flight map view (`ScaledLooks.cs:475-479`, `Stars/MapStarLight.cs:25-28`).
+`ScaledLooks` and `MapStarLight` already handle flight map view (`ScaledLooks.cs:475-479`,
+`Stars/MapStarLight.cs:25-28`).
 `EveClouds.Tick` already emits in flight (`Compat/EveClouds.cs:135`). The sky follows `Materialized` every frame
 (`Rendering/SkyRenderer.cs:103-115`).
 
@@ -342,7 +344,8 @@ The unit of `HoldVesselUnpack` (research 02 Q5, `FrameSafety.cs:175` M1-VERIFY),
 
 Stock's own answer to "fly a vessel that is far away" is a flight-to-flight reload:
 - Switching to an unloaded vessel saves `persistent` and calls
-  `FlightDriver.StartAndFocusVessel(HighLogic.CurrentGame.Updated(), index)` (`Assembly-CSharp:FlightGlobals.cs:2649-2654`).
+  `FlightDriver.StartAndFocusVessel(HighLogic.CurrentGame.Updated(), index)`
+  (`Assembly-CSharp:FlightGlobals.cs:2649-2654`).
   The player sees a short loading screen and stays "in flight".
 - `StartAndFocusVessel(Game, index)` keeps the game in memory (`RESUME_SAVED_CACHE`, no disk read,
   `Assembly-CSharp:FlightDriver.cs:1149-1155`). The string overload reads the save from disk (`:1141-1147`); our swap
