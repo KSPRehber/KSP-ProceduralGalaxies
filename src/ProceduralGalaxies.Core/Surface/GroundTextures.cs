@@ -662,7 +662,7 @@ namespace ProceduralGalaxies.Core.Surface
                 uint id = 0;
                 for (int k = 0; k < Sizes.Length; k++)
                 {
-                    double s = Rocks(u, v, Sizes[k], (uint)(3 + k), Presence[k], 0.45, 0.75, 0.5, 0.3, out uint sid, out double sin);
+                    double s = Rocks(u, v, Sizes[k], (uint)(3 + k), Presence[k], 0.45, 0.75, 0.5, 0.14, out uint sid, out double sin);
                     if (s > best)
                     {
                         best = s;

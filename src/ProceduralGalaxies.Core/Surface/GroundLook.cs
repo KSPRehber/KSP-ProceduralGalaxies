@@ -123,7 +123,9 @@ namespace ProceduralGalaxies.Core.Surface
 
         /// <summary>
         /// Low, mid, high and steep families. Steep faces are layered cliffs where the body has mountain ranges or canyons
-        /// and scree (talus) elsewhere, with style exceptions. Taste.
+        /// and scree (talus) elsewhere, with style exceptions. Snow goes only on icy kinds and styles, whose heights are
+        /// frosted anyway: polar caps follow latitude, which the shader does not see, so snow in the high band of a
+        /// capped rocky or ocean world would lie on grey equatorial peaks. Taste.
         /// </summary>
         private static void Pick(SurfaceSpec s, out GroundFamily low, out GroundFamily mid, out GroundFamily high, out GroundFamily steep)
         {
@@ -164,8 +166,8 @@ namespace ProceduralGalaxies.Core.Surface
                     Set(GroundFamily.Basalt, GroundFamily.Basalt, GroundFamily.Scree, walls ? GroundFamily.Cliff : GroundFamily.Basalt,
                         out low, out mid, out high, out steep);
                     return;
-                case BodyKind.Ocean: // shores at the low band (it starts at sea level), soil inland, snow on cold heights
-                    Set(GroundFamily.Sand, GroundFamily.Soil, s.HasPolarCaps ? GroundFamily.Snow : GroundFamily.Regolith, rockFace,
+                case BodyKind.Ocean: // shores at the low band (it starts at sea level), soil inland, stony heights
+                    Set(GroundFamily.Sand, GroundFamily.Soil, GroundFamily.Regolith, rockFace,
                         out low, out mid, out high, out steep);
                     return;
                 case BodyKind.Ice:

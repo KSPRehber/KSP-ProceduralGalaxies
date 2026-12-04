@@ -43,6 +43,18 @@ applies at a 600 km radius and scales with the radius, so every body size shows 
 it never goes below true slopes. Without that, a 30 km moon with 3 km of relief turns black at the setting a 700 km
 planet needs.
 
+`--ground` (looks phase B5, research 24 step 1) draws the close-up ground families instead of planets:
+
+- `ground-<family>.png`, 2048 × 2048: the albedo tiled 2 × 2 at half resolution (look for seams), the same lit by its
+  normal map, one tile at full resolution under a low sun, and the height (alpha). All from the decoded DXT level 0.
+- `ground-style-<style>-<kind>.png`, 2048 × 1024: one scanned body per style and kind, its low, mid, high and steep
+  families multiplied by its palette colours and lit; top row half a tile (about 1 m), bottom row 4 × 4 tiles (8 m).
+- `index.txt`: per family the render and DXT times, sizes, mean colour and height percentiles; per style sheet the
+  body's `GroundLook`.
+
+`--ground-size 1024` sets the texture size. `--max-stars 0` skips the planet scan (a minute) and writes the family
+sheets only.
+
 ## unity-assets (research 16)
 
 A minimal reader for Unity serialized files (format 21, no type tree), used to read stock prefab values out of
