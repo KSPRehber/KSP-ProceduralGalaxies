@@ -110,6 +110,15 @@ namespace ProceduralGalaxies.Pool
             pqs.highQualitySurfaceMaterial = Copy(donor.highQualitySurfaceMaterial);
             pqs.ultraQualitySurfaceMaterial = Copy(donor.ultraQualitySurfaceMaterial);
             pqs.fallbackMaterial = Copy(donor.fallbackMaterial);
+            // Looks B5: our ground shader in high and ultra when it is available; the donor stays in low and medium.
+            Material ground = GroundMaterials.Create(spec.Appearance?.Surface, slotName);
+            if (ground != null)
+            {
+                pqs.highQualitySurfaceMaterial = ground;
+                pqs.ultraQualitySurfaceMaterial = ground;
+                made.Add(ground);
+            }
+            GroundMaterials.Track(pqs, ground != null ? spec.Appearance?.Surface : null);
             pqs.ApplyTerrainShaderSettings(); // clones the pick for this graphics setting into surfaceMaterial
             DestroyReplaced(replaced, pqs, st);
             foreach (Object o in st.Ours) if (o != null) Object.Destroy(o);
@@ -122,6 +131,7 @@ namespace ProceduralGalaxies.Pool
         /// <summary>Puts the template's materials back and destroys ours (slot parked, or no surface). Main thread.</summary>
         internal static void Restore(PQS pqs, State st)
         {
+            GroundMaterials.Track(pqs, null);
             if (!st.Captured || st.Donor == null) return;
             Material replaced = pqs.surfaceMaterial;
             pqs.lowQualitySurfaceMaterial = st.Low;

@@ -72,11 +72,26 @@ namespace ProceduralGalaxies.Pool
 
         public override void OnQuadPreBuild(PQ quad) => quadTimer.Restart();
 
+        // The body's wrap period (GroundLook.PeriodM: its finest tile × 2^10), cached per field.
+        private TerrainField periodFor;
+        private double periodM = 4096;
+
         /// <summary>
-        /// Period of the wrapped planet coordinate (research 24 §2.3), metres: a power of two that every ground tiling
-        /// divides. Neighbouring quads then differ by whole periods, which no texture can see, and the values stay small.
+        /// Period of the wrapped planet coordinate (research 24 §2.3), metres: every ground tiling of this body divides
+        /// it, so neighbouring quads differ by whole periods, which no texture can see, and the values stay small.
         /// </summary>
-        public const double WrapPeriodM = 4096;
+        public double WrapPeriodM
+        {
+            get
+            {
+                if (Field != null && !ReferenceEquals(Field, periodFor))
+                {
+                    periodM = GroundLook.For(Field.Spec).PeriodM;
+                    periodFor = Field;
+                }
+                return periodM;
+            }
+        }
 
         // Reused per quad (main thread only): the PQS's own UV4 (glow in x) and the four-component channel we write back.
         private static readonly List<Vector2> Uv4In = new List<Vector2>(289);
@@ -101,9 +116,8 @@ namespace ProceduralGalaxies.Pool
             if (m == null || Field == null) return;
             Vector3[] v = m.vertices;
             Vector3d qp = quad.positionPlanet;
-            double ox = qp.x - System.Math.Floor(qp.x / WrapPeriodM) * WrapPeriodM;
-            double oy = qp.y - System.Math.Floor(qp.y / WrapPeriodM) * WrapPeriodM;
-            double oz = qp.z - System.Math.Floor(qp.z / WrapPeriodM) * WrapPeriodM;
+            double period = WrapPeriodM;
+            double ox = WrappedCoords.Wrap(qp.x, period), oy = WrappedCoords.Wrap(qp.y, period), oz = WrappedCoords.Wrap(qp.z, period);
             m.GetUVs(3, Uv4In);
             Uv4Out.Clear();
             for (int i = 0; i < v.Length; i++)

@@ -580,6 +580,28 @@ The game runs at a 144 Hz cap (P5 step 8), which hides GPU cost: lift the frame 
 - Not yet run: P5 (fog cost), P6 (tessellation), P7–P8 (Scatterer, EVE), P9 (max level + 1), P10 (instancing),
   P11 (texture build time under Mono in game; Core timings in step 1).
 
+### 5.1b Steps 1–3 done (2026-12-04)
+- **Step 1 (Core, by a worktree agent):** `GroundLook` (12 families, style → low/mid/high/steep, per-body tile 1.6–2.6 m,
+  quarter turns, mirror, contrast, grain), `GroundTextures` (tileable 1024² DXT5 albedo+height and DXT5nm normals,
+  mean albedo 0.5, 0.2–0.7 s per family, identical bytes under .NET and Mono), `WrappedCoords`, `TileNoise`; 20 tests;
+  TerrainPreview `--ground` sheets. Departures from §4.1: the period is the body's tile × 2¹⁰ (not a fixed 4 096 m);
+  rotations are quarter turns and mirroring only; no snow on capped rocky or ocean worlds.
+- **Step 2 (plugin):** `Pool/GroundMaterials` builds or loads (disk cache `PluginData/Ground/v1`) each family on a
+  worker and uploads it on the main thread; `SlotTerrainMaterials` puts our material in high and ultra (the donor
+  stays in low, medium and fallback); textures that arrive later are set on the live materials without a rebuild.
+  `PGTerrainMod` wraps by the body's own period. Dev route `POST /ground {on}`.
+- **Step 3 (shader `ProceduralGalaxies/TerrainPQS`, SM 4.0):** four families by band and slope, biplanar in planet
+  axes on the wrapped coordinate, two tilings by distance (tile × 2^k blended), height blending, DXT5nm normals
+  turned back with the body's quarter turns, detail fading out by 9 km, dithered fade, Lambert with shadows; PQS
+  meshes have no tangents, so the vertex stage builds them.
+- **In game (`tools/ingame/b5ground.py`, six styles):** sulfur crust, iron-red cracked ground, desert sand ripples,
+  nitrogen frost cells, carbon crust, cratered regolith on a classic world, all with the rover's shadow; the donor
+  beside them is a flat smear. Frame time with ours 6.9 ms against the donor's 7.0–7.2 ms at 15 m. Terrain Detail
+  medium still gives the donor.
+- **Taste notes:** several families share a polygon-crack pattern (basalt, sulfur, frost, carbon); not yet done: fog
+  (`AERIAL_ON`), glow as emission (step 5), the fade hand-over check, Scatterer and EVE interplay (step 4), near
+  scatter (step 6).
+
 ### 5.2 Tests for the Core parts
 - **Tileable:** for every family, texel rows and columns at the two edges continue each other (the periodic noise wraps
   exactly), for albedo, height and normal.

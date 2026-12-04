@@ -38,6 +38,7 @@ namespace ProceduralGalaxies.Dev
                 case "POST /terrain-quality": return Quality(body);
                 case "POST /frame-cap": return FrameCap(body);
                 case "POST /max-level": return MaxLevel(body);
+                case "POST /ground": return Ground(body);
                 default: return null;
             }
         }
@@ -137,6 +138,14 @@ namespace ProceduralGalaxies.Dev
             QualitySettings.vSyncCount = (int)Num(body, "vsync", 0);
             Application.targetFrameRate = (int)Num(body, "fps", -1);
             return Gpu();
+        }
+
+        /// <summary>Our ground shader on or off for slots re-skinned from now on (the donor otherwise); reports the loaded families.</summary>
+        private static object Ground(IDictionary<string, object> body)
+        {
+            if (Str(body, "on") != null) GroundMaterials.Enabled = Str(body, "on") != "false";
+            return new Dictionary<string, object> { { "ok", true }, { "enabled", GroundMaterials.Enabled }, { "available", GroundMaterials.Available },
+                { "loadedFamilies", GroundMaterials.LoadedFamilies } };
         }
 
         private static object MaxLevel(IDictionary<string, object> body)
