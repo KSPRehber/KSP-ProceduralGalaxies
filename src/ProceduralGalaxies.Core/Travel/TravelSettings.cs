@@ -52,7 +52,10 @@ namespace ProceduralGalaxies.Core.Travel
             double preferredPeriapsisM = KspMapper.ReferenceDistanceM,
             double maxTripDurationS = 1e11,
             double maxUniversalTimeS = KspUniversalTimeLimitS,
-            double nearbyVesselRangeM = 2_500)
+            double nearbyVesselRangeM = 2_500,
+            bool cruiseFromEscapeOrbit = true,
+            double arrivalClearanceS = 30 * KspDayS,
+            double arrivalClearanceMarginFraction = 0.2)
         {
             Require(cruiseSpeedFractionOfC > 0 && cruiseSpeedFractionOfC < 1, nameof(cruiseSpeedFractionOfC), "must be in (0, 1)");
             Require(jumpDurationS >= 0 && !double.IsInfinity(jumpDurationS), nameof(jumpDurationS), "must be finite and >= 0");
@@ -70,6 +73,9 @@ namespace ProceduralGalaxies.Core.Travel
             Require(maxTripDurationS > 0, nameof(maxTripDurationS), "must be > 0");
             Require(maxUniversalTimeS > 0 && maxUniversalTimeS <= KspUniversalTimeLimitS, nameof(maxUniversalTimeS), "must be in (0, 1e12]");
             Require(nearbyVesselRangeM >= 0, nameof(nearbyVesselRangeM), "must be >= 0");
+            Require(arrivalClearanceS >= 0 && !double.IsInfinity(arrivalClearanceS), nameof(arrivalClearanceS), "must be finite and >= 0");
+            Require(arrivalClearanceMarginFraction >= 0 && !double.IsInfinity(arrivalClearanceMarginFraction), nameof(arrivalClearanceMarginFraction),
+                "must be finite and >= 0");
 
             CruiseSpeedFractionOfC = cruiseSpeedFractionOfC;
             JumpDurationS = jumpDurationS;
@@ -86,6 +92,9 @@ namespace ProceduralGalaxies.Core.Travel
             MaxTripDurationS = maxTripDurationS;
             MaxUniversalTimeS = maxUniversalTimeS;
             NearbyVesselRangeM = nearbyVesselRangeM;
+            CruiseFromEscapeOrbit = cruiseFromEscapeOrbit;
+            ArrivalClearanceS = arrivalClearanceS;
+            ArrivalClearanceMarginFraction = arrivalClearanceMarginFraction;
         }
 
         /// <summary>The placeholder defaults.</summary>
@@ -121,7 +130,10 @@ namespace ProceduralGalaxies.Core.Travel
         /// </summary>
         public double InterstellarDistanceScale { get; }
 
-        /// <summary>R_exit (m): distance from the current star beyond which a cruise may start. Must be inside the ProxyStar SOI.</summary>
+        /// <summary>
+        /// R_exit (m): distance from the current star beyond which a cruise may start. Must be inside the ProxyStar SOI. With
+        /// <see cref="CruiseFromEscapeOrbit"/>, a cruise may also start inside it on an escape orbit.
+        /// </summary>
         public double ExitRadiusM { get; }
 
         /// <summary>R_entry (m): distance from the target star where the traveller is re-inserted (research 09: 1e11-1e12 m).</summary>
@@ -144,6 +156,23 @@ namespace ProceduralGalaxies.Core.Travel
 
         /// <summary>Range for the "no other loaded vessels" check (m); stock orbit unload range is 2.5 km (research 09 §10).</summary>
         public double NearbyVesselRangeM { get; }
+
+        /// <summary>
+        /// The cruise exit rule (O9, owner answer 2026-12-04): a cruise may begin anywhere on an escape orbit from the star,
+        /// and the coast out to <see cref="ExitRadiusM"/> (<see cref="ExitDetector"/>'s <c>TimeToExitS</c>) is added to the
+        /// trip time. Beyond the exit radius a cruise may begin whatever the orbit. When false, only the exit radius counts.
+        /// </summary>
+        public bool CruiseFromEscapeOrbit { get; }
+
+        /// <summary>
+        /// How long after entry the arrival path must stay clear of every planet, moon and companion sphere of influence (s;
+        /// docs/p4-plan.md problem 5). The check stops at periapsis if that comes sooner. Placeholder: 30 KSP days (about
+        /// 3.5 Gm of path at the placeholder entry radius and v∞).
+        /// </summary>
+        public double ArrivalClearanceS { get; }
+
+        /// <summary>Room kept around each sphere of influence by the clearance check, as a fraction of its radius.</summary>
+        public double ArrivalClearanceMarginFraction { get; }
 
         /// <summary>
         /// Checks the radii against the pool layout: R_exit and R_entry must sit inside the ProxyStar SOI with margin,

@@ -361,6 +361,66 @@ version bump and no golden change.
 
 **Done when** the new tests pass under .NET and Mono and the old 37 still do.
 
+**Done (Core), 2026-12-04, branch `p4-step1`.** Core and its tests only; no plugin file changed. 63 new test methods
+(84 cases) in `tests/.../Travel/`; the 37 old methods pass, 538 Core tests in all, `GoldenTests` unchanged. Nothing here
+depends on D1: the types say what a trip does, not how it runs.
+- **What was built** (`src/ProceduralGalaxies.Core/Travel/`):
+  - `TripKind.cs`: `TripKind` (Refused / Insert / ParkReskinInsert) and `TripRoute.Classify(origin, destination,
+    loadedSystem)` with the D2 table, the refusal texts, `ParkedSystem`, `RestoredSystem`, `LoadedAfter` and
+    `ArrivalReference` (HomeStar for a trip home, ProxyStar otherwise). Refused: same system, a body as destination, another
+    seed, and an origin that is a generated star other than the loaded one.
+  - `ArrivalOrbit.cs`: `KspOrbitValues` (`SMA ECC INC LPE LAN MNA EPH` in KSP units, canonical angles, hyperbolic MNA never
+    wrapped, e = 1 refused; `ToValues(refIndex)` in stock's order with `REF`, as "G17" invariant text, and `TryFromValues`
+    back) and `ArrivalOrbit.FromPlan(plan, route)` with `Reference`, `ReferenceBody` and `SituationName` (`ESCAPING`). The
+    convention is `BodyReskinner`'s: a test checks it gives the same elements as `BodyOrbit.From(KspOrbitSpec)`.
+  - O9: `TravelSettings.CruiseFromEscapeOrbit` (true), `TravelGateInput.IsEscaping`, `TimeToExitS` and
+    `ApplyExitStatus(ExitStatus)`, `ExitDetector.CruiseCoastS`, `TravelGateResult.ExitCoastS`. `TripPlanner.Plan` takes
+    `exitCoastS` and reports `TripPlan.ExitCoastS` and `InterstellarDurationS`; `DurationS` and every UT check include the
+    coast. A cruise with an unknown or infinite coast is refused; a jump ignores it.
+  - Problem 5: `ArrivalClearance.cs`. `ArrivalBody` (`FromSpecs` from mapped specs, `FromKsp` from KSP's own orbit values,
+    parents first, the parent's μ as KSP propagates). `TripStar` carries `Bodies` (`TripStar.FromSpecs` fills them).
+    `TripPlanner` aims through `ArrivalClearance.AimClear` and reports `TripPlan.Clearance`. New settings
+    `ArrivalClearanceS` (30 KSP days; the check stops at periapsis if sooner) and `ArrivalClearanceMarginFraction` (0.2).
+    The plane turns in 15° steps (+15, −15, … 180, 24 planes); the step that walks the path cannot skip a sphere. About
+    0.4 ms per plan for 40 generated systems.
+  - Traveller format 2: `vesselName` (always written), `kind` and `loadedAtDeparture` (written when known), in the D4 key
+    order; `Traveller.Start(pid, name, plan, route)`. Format 1 records read with no name, an unknown kind and no loaded
+    system.
+  - `TripConfirm.cs`: `Title(mode)`, `CountInSkip(times, departureUt, arrivalUt)` (the skip is (departure, arrival]; 0 =
+    no deadline), and `Warnings(plan, route, TripWarningCounts, parkedSystemName)`: the plan's warnings, contracts that
+    will fail, alarms that will go off, vessels to park and the suborbital ones (re-skins only), then the revert line.
+    `TravelGateInput.ParkedSystemName` names the parked system in the gate's warning.
+- **Choices made where the plan left room:**
+  - The cruise row keeps its id (`BeyondExitRadius`) and texts; with the rule on its label is "On an escape orbit or
+    beyond the exit radius", and an escape inside `R_exit` reads "On an escape orbit, … Reaching the exit radius takes
+    19y 200d, added to the travel time." "Beyond" is still distance only, as before (the plan's "and moving outward" is
+    `ExitDetector`'s rule, not the gate's). A closed orbit that reaches `R_exit` later does not count until it does.
+  - When no plane is clear the default plane is kept (or the one clear longest) and the plan gets a warning ("You arrive
+    inside X's sphere of influence." / "You enter X's sphere of influence 5d 1h 0m after you arrive."), not a block.
+  - The "What happens" list of the confirm window is not built: it depends on D1.
+  - O1–O8 and O10 (`EntryRadiusM` 5e11 m) are unchanged.
+  - The old `TravellerTests` bad-input cases name version 2 instead of 1 (three `InlineData` strings).
+- **Mono.** The test project targets .NET 8 only. A scratch net48 program (plan with a re-aim, traveller text, ORBIT
+  values, warnings) printed bit-identical output under Mono and .NET 8.
+- **For step 2 (plugin):**
+  1. Origin (D3): the vessel's star, `HomeSystem.Id(seed)` for Kerbol or `sc.CurrentSystem` for `PGSlot00`; then
+     `TripRoute.Classify(origin, destination, sc.CurrentSystem)`. A refused route sets `TravelGateInput.DestinationValid =
+     false` with `DestinationProblem = RefusalReason`. `Navigation.CannotTarget` still uses the loaded system (problem 1).
+  2. Gate, every tick: `ExitDetector.Evaluate` on the vessel's state about its star, then `input.ApplyExitStatus`; pass
+     `TravelGateResult.ExitCoastS` to `TripPlanner.Plan(..., exitCoastS)`.
+  3. Destination: `TripStar.FromSpecs(spec.Bodies[0], pos, spec.Bodies, PoolLayout.ProxySphereOfInfluenceM)`; for home,
+     `new TripStar(..., +∞, ..., bodies)` with `ArrivalBody.FromKsp` per stock body from `CelestialBody.orbit`, parents
+     first.
+  4. At the commit: `Traveller.Start(pid.ToString("N"), vessel.vesselName, plan, route)`; write `ToValues()` with
+     `AddValue` into `TRAVELLER` beside the `VESSEL` node; read with `TryFromValues(node.values)`. The transaction `step`
+     can be an extra key: unknown keys are ignored.
+  5. Insertion: re-plan at the real arrival UT from the live star; `ArrivalOrbit.FromPlan(plan.Arrival, route)`; `REF` =
+     0 for `HomeStar`, `PGSlot00`'s `flightGlobalsIndex` for `ProxyStar`; `SetValue` each of `Values.ToValues(REF)`; then
+     `VbidStamping.Stamp` and check `PG_BODY` equals `ReferenceBody` for the ProxyStar; `sit = SituationName`. Probe P0.1
+     confirms KSP reads the hyperbolic MNA as Core writes it (marked M1-VERIFY).
+  6. Confirm window: `TripConfirm.Title`, `CountInSkip` over contract `DateDeadline`s and alarm times, the parked counts
+     for `route.ParkedSystem`, then `TripConfirm.Warnings`.
+
 ### Step 2: the travel transaction, jump only
 - **`Swap/TravelTransaction`** (D9), a `DontDestroyOnLoad` state machine like `SwapTransaction`, with its steps in the
   `TRAVELLER` node:

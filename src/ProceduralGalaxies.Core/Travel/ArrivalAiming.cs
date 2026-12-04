@@ -7,7 +7,9 @@ namespace ProceduralGalaxies.Core.Travel
     /// The pre-aimed arrival hyperbola (research 09 §6 step 3, §7): the traveller is re-inserted at the entry radius
     /// inside the target star's SOI on a hyperbola whose periapsis and excess velocity are chosen, so stock KSP never
     /// has to predict across interstellar range. Frame: the Core orbit frame of <see cref="KeplerElements"/> centred on
-    /// the target star (right-handed, +z north); the plugin converts with <c>.xzy</c> at the boundary.
+    /// the target star (right-handed, +z north). The plugin writes the arrival as orbital elements
+    /// (<see cref="ArrivalOrbit"/>, decision D5), whose angles need no conversion; state vectors would need <c>.xzy</c> and
+    /// the frame's rotation (<c>Planetarium.Zup</c>).
     /// </summary>
     public sealed class ArrivalPlan
     {
@@ -25,7 +27,10 @@ namespace ProceduralGalaxies.Core.Travel
             CaptureDeltaVMps = captureDeltaVMps;
         }
 
-        /// <summary>State relative to the target star at <see cref="EntryUt"/>; hand this to <c>Orbit.UpdateFromStateVectors</c>.</summary>
+        /// <summary>
+        /// State relative to the target star at <see cref="EntryUt"/> (Core frame). Stored in the traveller record; the
+        /// plugin inserts the vessel from <see cref="Elements"/> through <see cref="ArrivalOrbit"/>.
+        /// </summary>
         public StateVector Entry { get; }
 
         /// <summary>UT of the entry state (= the trip's arrival UT). The orbit is epoched here: this is the re-epoch.</summary>

@@ -12,7 +12,7 @@ namespace ProceduralGalaxies.Core.Travel
     public sealed class TripStar
     {
         public TripStar(Vbid id, GalaxyPosition position, double gravParameter, double radiusM, double sphereOfInfluenceM,
-            double planetZoneInnerM = 0, double planetZoneOuterM = 0, string? name = null)
+            double planetZoneInnerM = 0, double planetZoneOuterM = 0, string? name = null, IReadOnlyList<ArrivalBody>? bodies = null)
         {
             if (!(gravParameter > 0) || double.IsInfinity(gravParameter)) throw new ArgumentOutOfRangeException(nameof(gravParameter));
             if (!(radiusM > 0) || double.IsInfinity(radiusM)) throw new ArgumentOutOfRangeException(nameof(radiusM));
@@ -27,12 +27,13 @@ namespace ProceduralGalaxies.Core.Travel
             PlanetZoneInnerM = planetZoneInnerM;
             PlanetZoneOuterM = planetZoneOuterM;
             Name = name;
+            Bodies = bodies ?? Array.Empty<ArrivalBody>();
         }
 
         /// <summary>
         /// From the materialized star spec and its planets: the planet zone spans the lowest planet periapsis to the highest
-        /// planet apoapsis. <paramref name="sphereOfInfluenceM"/> overrides the spec's SOI (pass the ProxyStar SOI, or +∞ for
-        /// the root star).
+        /// planet apoapsis, and every orbiting body becomes an <see cref="ArrivalBody"/> for the clearance check.
+        /// <paramref name="sphereOfInfluenceM"/> overrides the spec's SOI (pass the ProxyStar SOI, or +∞ for the root star).
         /// </summary>
         public static TripStar FromSpecs(KspBodySpec star, GalaxyPosition position, IEnumerable<KspBodySpec>? bodies = null,
             double? sphereOfInfluenceM = null)
@@ -48,7 +49,7 @@ namespace ProceduralGalaxies.Core.Travel
                 }
             if (double.IsPositiveInfinity(inner)) inner = 0;
             return new TripStar(star.Id, position, star.GravParameter, star.RadiusM, sphereOfInfluenceM ?? star.SphereOfInfluenceM,
-                inner, outer, star.DisplayName);
+                inner, outer, star.DisplayName, ArrivalBody.FromSpecs(star, bodies));
         }
 
         public Vbid Id { get; }
@@ -67,15 +68,25 @@ namespace ProceduralGalaxies.Core.Travel
 
         public bool HasPlanetZone => PlanetZoneOuterM > 0;
         public string? Name { get; }
+
+        /// <summary>
+        /// The bodies the arrival must keep clear of (parents first; empty when unknown). For home the plugin builds them from
+        /// KSP's own orbits with <see cref="ArrivalBody.FromKsp"/>.
+        /// </summary>
+        public IReadOnlyList<ArrivalBody> Bodies { get; }
     }
 
     /// <summary>Everything the Travel screen and the swap need for one trip.</summary>
     public sealed class TripPlan
     {
         internal TripPlan(TravelMode mode, Vbid origin, TripStar destination, double distanceLy, double travelDistanceM, double cruiseSpeedMps,
-            double durationS, double departureUt, double departureDeltaVMps, double arrivalDeltaVMps, ArrivalPlan? arrival,
-            IReadOnlyList<string> issues, IReadOnlyList<string> warnings)
+            double exitCoastS, double interstellarDurationS, double departureUt, double departureDeltaVMps, double arrivalDeltaVMps,
+            ArrivalPlan? arrival, ArrivalClearanceReport clearance, IReadOnlyList<string> issues, IReadOnlyList<string> warnings)
         {
+            Clearance = clearance;
+            ExitCoastS = exitCoastS;
+            InterstellarDurationS = interstellarDurationS;
+            double durationS = exitCoastS + interstellarDurationS;
             Mode = mode;
             Origin = origin;
             Destination = destination;
@@ -104,8 +115,20 @@ namespace ProceduralGalaxies.Core.Travel
         /// <summary>Cruise speed (m/s); NaN for a jump.</summary>
         public double CruiseSpeedMps { get; }
 
-        /// <summary>UT skipped by the trip (s): "Travel time" for a cruise, "Time skipped" for a jump.</summary>
+        /// <summary>
+        /// UT skipped by the trip (s): "Travel time" for a cruise, "Time skipped" for a jump. For a cruise it is
+        /// <see cref="ExitCoastS"/> + <see cref="InterstellarDurationS"/>.
+        /// </summary>
         public double DurationS { get; }
+
+        /// <summary>
+        /// The coast from the vessel's position out to the exit radius that a cruise adds (s, O9): 0 when it starts beyond
+        /// the exit radius, and always 0 for a jump.
+        /// </summary>
+        public double ExitCoastS { get; }
+
+        /// <summary>The star-to-star part of <see cref="DurationS"/> (s): distance / cruise speed, or the jump's fixed time.</summary>
+        public double InterstellarDurationS { get; }
 
         public double DepartureUt { get; }
         public double ArrivalUt => DepartureUt + DurationS;
@@ -114,6 +137,9 @@ namespace ProceduralGalaxies.Core.Travel
 
         /// <summary>The pre-aimed arrival; null only when the plan failed before aiming.</summary>
         public ArrivalPlan? Arrival { get; }
+
+        /// <summary>What the clearance check found (<see cref="ArrivalClearanceReport.NotChecked"/> without destination bodies).</summary>
+        public ArrivalClearanceReport Clearance { get; }
 
         /// <summary>Blocking problems (user-facing). Empty when the trip can be taken.</summary>
         public IReadOnlyList<string> Issues { get; }
@@ -151,10 +177,13 @@ namespace ProceduralGalaxies.Core.Travel
         /// <summary>
         /// Plans a trip from the star at <paramref name="originPosition"/> to <paramref name="destination"/>, leaving at
         /// <paramref name="departureUt"/> (the UT of the swap). <paramref name="requestedPeriapsisM"/> overrides the
-        /// preferred arrival periapsis (still clamped to the safe range).
+        /// preferred arrival periapsis (still clamped to the safe range). <paramref name="exitCoastS"/> is a cruise's coast
+        /// from the vessel's position out to the exit radius (O9: <see cref="TravelGateResult.ExitCoastS"/> or
+        /// <see cref="ExitDetector.CruiseCoastS(ExitStatus, TravelSettings)"/>); it is added to the trip time and the UT
+        /// checks. NaN, negative or infinite blocks a cruise. Jumps ignore it.
         /// </summary>
         public TripPlan Plan(TravelMode mode, Vbid origin, GalaxyPosition originPosition, TripStar destination, double departureUt,
-            double? requestedPeriapsisM = null)
+            double? requestedPeriapsisM = null, double exitCoastS = 0)
         {
             if (origin == null) throw new ArgumentNullException(nameof(origin));
             if (destination == null) throw new ArgumentNullException(nameof(destination));
@@ -178,7 +207,18 @@ namespace ProceduralGalaxies.Core.Travel
                            TravelFormat.LightYears(s.JumpMaxRangeLy) + ".");
 
             double travelM = distanceLy * s.InterstellarDistanceScale * Units.LightYear;
-            double duration = DurationFor(mode, distanceLy);
+            double coast = 0;
+            if (mode == TravelMode.Cruise)
+            {
+                if (double.IsNaN(exitCoastS) || exitCoastS < 0)
+                    issues.Add("The time to reach the exit radius is not known.");
+                else if (double.IsInfinity(exitCoastS))
+                    issues.Add("The vessel's orbit never reaches the exit radius.");
+                else
+                    coast = exitCoastS;
+            }
+            double interstellar = DurationFor(mode, distanceLy);
+            double duration = coast + interstellar;
             double cruise = mode == TravelMode.Cruise ? s.CruiseSpeedMps : double.NaN;
             if (duration > s.MaxTripDurationS)
                 issues.Add("The trip would skip " + TravelFormat.Duration(duration) + "; the limit is " + TravelFormat.Duration(s.MaxTripDurationS) + ".");
@@ -214,16 +254,20 @@ namespace ProceduralGalaxies.Core.Travel
             double excess = Math.Max(TravelSettings.MinimumExcessSpeedMps, s.ArrivalExcessSpeedMps);
 
             ArrivalPlan? arrival = null;
+            ArrivalClearanceReport clearance = ArrivalClearanceReport.NotChecked;
             if (distanceLy > 0 && !double.IsNaN(arrivalUt) && !double.IsInfinity(arrivalUt) && entryR > q)
             {
                 Double3 incoming = Sky.SkyFrame.GalacticToSystem(delta / distanceLy, Sky.SkyFrame.ForSystem(destination.Id));
-                arrival = ArrivalAiming.Aim(destination.GravParameter, excess, incoming, q, entryR, arrivalUt);
+                // Problem 5: keep the entry point and the first part of the hyperbola clear of every sphere of influence.
+                arrival = ArrivalClearance.AimClear(destination.GravParameter, excess, incoming, q, entryR, arrivalUt, destination.Bodies, s,
+                    out clearance);
+                if (clearance.Warning != null) warnings.Add(clearance.Warning);
                 if (arrival.PeriapsisUt > s.MaxUniversalTimeS)
                     warnings.Add("Periapsis is after the game's time limit; you would coast for " + TravelFormat.Duration(arrival.TimeToPeriapsisS) + ".");
             }
 
-            return new TripPlan(mode, origin, destination, distanceLy, travelM, cruise, duration, departureUt,
-                s.DepartureDeltaVCostMps, s.ArrivalDeltaVCostMps, arrival, issues, warnings);
+            return new TripPlan(mode, origin, destination, distanceLy, travelM, cruise, coast, interstellar, departureUt,
+                s.DepartureDeltaVCostMps, s.ArrivalDeltaVCostMps, arrival, clearance, issues, warnings);
         }
     }
 }
