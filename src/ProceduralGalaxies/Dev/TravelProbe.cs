@@ -37,29 +37,34 @@ namespace ProceduralGalaxies.Dev
     /// <item>GET /travel/probe/roster: crew with status, respawn time, flight and career logs, XP with and without pool
     /// entries (P0.5, P0.6).</item>
     /// <item>GET /travel/probe/last: the last teleport, reskin, trip, reload and switch, with the times the host measured
-    /// afterwards (unpack, scene load), and the recent events (SOI changes, rails, vessel destroys, scene loads).</item>
+    /// afterwards (unpack, scene load), the origin track after the last teleport (distance from the world origin per frame,
+    /// origin shifts), and the recent events (SOI changes, rails, vessel destroys, scene loads).</item>
     /// <item>GET /travel/probe/nodes: the active vessel's maneuver nodes (P0.3).</item>
     /// <item>POST /travel/probe/pack {hold}: every loaded vessel on rails, then the unpack hold (physics ticks).</item>
-    /// <item>POST /travel/probe/skip {dt | ut, force}: <c>Planetarium.SetUniversalTime</c>; in flight only with every
-    /// loaded vessel packed unless <c>force</c>. Keeps each vessel's orbit for /skip-check.</item>
-    /// <item>GET /travel/probe/skip-check: every vessel against its pre-skip orbit propagated to now (SMA, ECC, position).</item>
+    /// <item>POST /travel/probe/skip {dt | ut, force, driftPerUt}: <c>Planetarium.SetUniversalTime</c>; in flight only with
+    /// every loaded vessel packed unless <c>force</c>. Keeps each vessel's orbit for /skip-check.</item>
+    /// <item>GET /travel/probe/skip-check: every vessel against its pre-skip orbit propagated to now (SMA, ECC, position), each
+    /// with a class (drift within a budget relative to orbit size and UT, or a named error) and the failures listed.</item>
     /// <item>POST /travel/probe/alarms {offsets: "s,s,...", clear}: raw stock alarms at now + offset (no pause, no message).</item>
     /// <item>POST /travel/probe/rewrite {pid, orbit: arrival|keep, arrival params, sit, rot: keep|reset|write, target:
     /// keep|clear|&lt;body&gt;, maneuver: "x,y,z"|clear, maneuverDt, save}: Tracking Station. Rewrites a vessel's VESSEL node
     /// (D5 ORBIT values from Core, REF, PG_BODY, sit, rot, TARGET, FLIGHTPLAN) and loads it again (P0.1, P0.3, P0.4, P0.7).</item>
     /// <item>POST /travel/probe/orbit-check {pid}: the vessel's orbit against Core's propagation of the values last written
     /// for it, at five times (P0.1, P0.11, P0.13).</item>
-    /// <item>POST /travel/probe/node {axes | dv: "x,y,z", dtS, keep, clear}: stock maneuver nodes with unit ΔV and how the
-    /// next patch's velocity changes against radial, normal and prograde (P0.3).</item>
-    /// <item>POST /travel/probe/teleport {to: proxy|kerbol, shape: arrival|circular, body, altitudeM, arrival params,
-    /// afterSwap, hold, watchS}: <c>SetShipOrbit</c> in flight (A1), then <c>FrameSafety.AfterSwap</c> (P0.7, P0.11).</item>
+    /// <item>POST /travel/probe/node {axes | dv: "x,y,z", dtS, keep, clear, force}: stock maneuver nodes with unit ΔV and how
+    /// the velocity changes at the node time against radial-out, orbit normal and prograde (P0.3); refuses on a degenerate orbit.</item>
+    /// <item>POST /travel/probe/teleport {to: proxy|kerbol, shape: arrival|circular, body, altitudeM, inclinationDeg,
+    /// meanAnomalyDeg, arrival params, afterSwap, hold, watchS, recentre: none|driver|setOffset|precise, legacyPack}:
+    /// <c>SetShipOrbit</c> in flight (A1), then <c>FrameSafety.AfterSwap</c> (P0.7, P0.11).</item>
     /// <item>POST /travel/probe/prepare {star}: generates a system on a worker for the in-flight re-skin.</item>
     /// <item>POST /travel/probe/reskin-inflight {star, split, splitDelayFrames, pqsReset, commnetReset, failAt, recover}:
     /// flight, vessel outside the pool system: backup protos, park, apply, ResetAndWait, restore, CommNet reset (P0.9, P0.10,
     /// P0.16).</item>
-    /// <item>POST /travel/probe/reload {orbit: arrival|keep, arrival params, dt, rot: write|reset|keep}: variant C, the soft
-    /// flight reload onto an edited proto (P0.13).</item>
+    /// <item>POST /travel/probe/reload {orbit: arrival|keep, arrival params, dt, rot: write|reset|keep, force}: variant C, the
+    /// soft flight reload onto an edited proto (P0.13); refuses unless the traveller is in orbit above the air and the
+    /// rotating-frame altitude and stock is clear to save.</item>
     /// <item>POST /travel/probe/switch {pid}: stock's switch to an unloaded vessel, timed (baseline for P0.13).</item>
+    /// <item>POST /travel/probe/hire {count, trait}: new crew through the stock roster (career: hired applicants).</item>
     /// <item>POST /travel/probe/trip {star | "kerbol", mode: scene|reload, dt, holdRadiusM, split, failAt, recover,
     /// ignoreGate, arrival params}: the whole in-flight trip with the gate, the hop out of L, the re-skin and the insertion
     /// (P0.14, P0.15, P0.8).</item>
@@ -120,6 +125,7 @@ namespace ProceduralGalaxies.Dev
                     case "POST /travel/probe/contracts": return AcceptContracts(body);
                     case "POST /travel/probe/f9": return QuickLoad(body);
                     case "POST /travel/probe/quicksave": return QuickSave(body);
+                    case "POST /travel/probe/hire": return Hire(body);
                     default: return null;
                 }
             }
@@ -228,8 +234,65 @@ namespace ProceduralGalaxies.Dev
                 if (prograde.sqrMagnitude > 0) d["noseToProgradeDeg"] = Vector3d.Angle(v.transform.up, prograde);
                 d["orbit"] = OrbitRow(o);
             }
+            d["orbitOriginDistanceM"] = OrbitOriginDistance(v);
+            // Each optional block is guarded: a broken orbit (NaN state) made ExitDetector throw and the whole route refuse in
+            // the first P0.11 run, which is where "parts: 26 of None" came from.
+            Guarded(d, "frame", () => FrameRow(v));
             ITargetable t = FlightGlobals.fetch != null ? FlightGlobals.fetch.VesselTarget : null;
             d["target"] = t != null ? t.GetName() : null;
+            Guarded(d, "patchesInfo", () => PatchRows(v, d));
+            Guarded(d, "warpInfo", () => WarpRows(v, body, d));
+            Guarded(d, "exit", () => Exit(v, star));
+            return d;
+        }
+
+        private static void Guarded(Dictionary<string, object> d, string key, Func<object> read)
+        {
+            try
+            {
+                object value = read();
+                if (value != null) d[key] = value;
+            }
+            catch (Exception e)
+            {
+                d[key + "Error"] = e.GetType().Name + ": " + e.Message;
+            }
+        }
+
+        /// <summary>
+        /// Where the vessel is against its body's air and rotating frame, whether stock would save now, and whether its orbit
+        /// is degenerate (near-radial: prograde within ~25° of radial, which breaks stock's patched conics).
+        /// </summary>
+        private static Dictionary<string, object> FrameRow(Vessel v)
+        {
+            CelestialBody b = v.mainBody;
+            if (b == null) return null;
+            double rotAlt = b.rotates ? b.inverseRotThresholdAltitude : 0;
+            var d = new Dictionary<string, object>
+            {
+                { "atmosphereDepth", b.atmosphere ? b.atmosphereDepth : 0 }, { "inAtmosphere", b.atmosphere && v.altitude < b.atmosphereDepth },
+                { "rotatingFrameAltitude", rotAlt }, { "aboveRotatingFrame", !b.rotates || v.altitude > rotAlt },
+                { "refFrameIsRotating", FlightGlobals.RefFrameIsRotating },
+                { "clearToSave", FlightGlobals.ClearToSave(false).ToString() },
+                { "orbitDriverMode", v.orbitDriver != null ? v.orbitDriver.updateMode.ToString() : null },
+                { "landed", v.Landed }, { "splashed", v.Splashed },
+            };
+            Orbit o = v.orbit;
+            if (o != null)
+            {
+                Vector3d r = o.getRelativePositionAtUT(Now), vel = o.getOrbitalVelocityAtUT(Now);
+                double radialDot = r.sqrMagnitude > 0 && vel.sqrMagnitude > 0 ? Vector3d.Dot(r.normalized, vel.normalized) : double.NaN;
+                d["peA"] = o.PeA;
+                d["apA"] = o.eccentricity < 1 ? (object)o.ApA : null;
+                d["radialDot"] = radialDot;
+                d["nearRadial"] = !(Math.Abs(radialDot) < 0.9);
+                d["periapsisClearOfAir"] = o.PeR > b.Radius + (b.atmosphere ? b.atmosphereDepth : 0);
+            }
+            return d;
+        }
+
+        private static object PatchRows(Vessel v, Dictionary<string, object> d)
+        {
             PatchedConicSolver solver = v.patchedConicSolver;
             if (solver != null)
             {
@@ -250,6 +313,11 @@ namespace ProceduralGalaxies.Dev
                 d["maxTotalPatches"] = solver.maxTotalPatches;
                 d["maneuverNodes"] = solver.maneuverNodes != null ? solver.maneuverNodes.Count : 0;
             }
+            return null;
+        }
+
+        private static object WarpRows(Vessel v, CelestialBody body, Dictionary<string, object> d)
+        {
             if (TimeWarp.fetch != null && body != null)
             {
                 var rates = new List<object>();
@@ -262,9 +330,16 @@ namespace ProceduralGalaxies.Dev
                 d["warpRates"] = rates;
                 d["maxWarpIndex"] = TimeWarp.fetch.GetMaxRateForAltitude(v.altitude, body);
             }
-            d["exit"] = Exit(v, star);
-            return d;
+            return null;
         }
+
+        /// <summary>
+        /// How far the world origin is from where the vessel's orbit puts it (double state: reference body position + orbit
+        /// driver position − CoM offset, as OrbitDriver.updateFromParameters places it). Its transform can differ from this in
+        /// the frame of an orbit set (float rounding of a ~1e13 m position, see <see cref="DoTeleport"/>).
+        /// </summary>
+        internal static double? OrbitOriginDistance(Vessel v) =>
+            PreciseFloatingOrigin.TryGetVesselWorldPosition(v, out Vector3d p) ? p.magnitude : (double?)null;
 
         /// <summary>The vessel's state about its star (Core's ExitDetector, the gate's cruise row input).</summary>
         private static Dictionary<string, object> Exit(Vessel v, CelestialBody star)
@@ -423,6 +498,7 @@ namespace ProceduralGalaxies.Dev
             d["busy"] = busy;
             d["teleport"] = h.LastTeleport;
             d["watch"] = h.WatchResult;
+            d["originTrack"] = h.OriginTrack;
             d["reskin"] = h.LastReskin;
             d["trip"] = h.LastTrip;
             d["arrival"] = h.LastArrival;
@@ -466,11 +542,11 @@ namespace ProceduralGalaxies.Dev
         /// what <c>FlightGlobals.PrepForOrbitSet</c> does (decompile, research 25 §2.2); the hold counts physics ticks, and a
         /// later call overwrites an earlier one (§2.2).
         /// </summary>
-        private static List<object> PackAll(int hold)
+        private static List<object> PackAll(int hold, Vessel except = null)
         {
             var packed = new List<object>();
             foreach (Vessel v in FlightGlobals.VesselsLoaded.ToArray())
-                if (v != null && !v.packed)
+                if (v != null && !v.packed && v != except)
                 {
                     v.GoOnRails();
                     packed.Add(Shown(v.vesselName));
@@ -479,18 +555,49 @@ namespace ProceduralGalaxies.Dev
             return packed;
         }
 
+        /// <summary>
+        /// On the ground (landed, splashed or on the launch site). <c>GoOnRails</c> on such a vessel sets its OrbitDriver to IDLE
+        /// (Assembly-CSharp:Vessel.cs GoOnRails), and IDLE keeps rebuilding the orbit from the kinematic rigidbody
+        /// (OrbitDriver.TrackRigidbody: velocity = the body's rotating-frame velocity, so "at rest"). Packing it before
+        /// SetShipOrbit is what broke the first P0.3/P0.7/P0.11/P0.12 runs: see <see cref="DoTeleport"/>.
+        /// </summary>
+        private static bool OnGround(Vessel v) => v.LandedOrSplashed || v.situation == Vessel.Situations.PRELAUNCH;
+
         private sealed class VesselSnap
         {
-            public string Name;
+            public string Name, Situation, Kind;
             public Orbit Orbit;
             public CelestialBody Body;
             public bool Packed, Loaded, Landed;
             public double Lat, Lon, Alt;
         }
 
+        /// <summary>
+        /// What a vessel's orbit should do over a long skip: "stable" (closed, inside its SOI, periapsis above the air or the
+        /// surface: must stay on the same orbit), "escaping" (hyperbolic or apoapsis beyond the SOI: may leave for the parent
+        /// body), "unstable" (periapsis in the air or below the surface: stock may crash or delete it), "landed", "none".
+        /// </summary>
+        private static string OrbitKind(Vessel v)
+        {
+            if (v.LandedOrSplashed) return "landed";
+            Orbit o = v.orbit;
+            CelestialBody b = v.mainBody;
+            if (o == null || b == null) return "none";
+            double soi = b.sphereOfInfluence;
+            if (!(o.eccentricity < 1) || (!double.IsInfinity(soi) && o.ApR >= soi)) return "escaping";
+            if (o.PeR <= b.Radius + (b.atmosphere ? b.atmosphereDepth : 0)) return "unstable";
+            return "stable";
+        }
+
         private static readonly Dictionary<Guid, VesselSnap> skipSnaps = new Dictionary<Guid, VesselSnap>();
         private static double skipFrom = double.NaN, skipTo = double.NaN;
         private static Dictionary<string, object> skipWorldBefore;
+
+        /// <summary>
+        /// The along-track clock error /skip-check accepts as UT-precision drift, per second of UT (default 1e-10: 1.1 s at
+        /// UT 1.1e10, 0.09 s at 100 years). Set with <c>POST skip {driftPerUt}</c>.
+        /// </summary>
+        private static double driftPerUt = 1e-10;
 
         private static object Skip(IDictionary<string, object> body)
         {
@@ -502,6 +609,8 @@ namespace ProceduralGalaxies.Dev
             double now = Now;
             double target = Str(body, "ut") != null ? Num(body, "ut", now) : now + Num(body, "dt", 0);
             if (double.IsNaN(target) || double.IsInfinity(target) || !(target > now)) return Refuse("Give dt > 0 or an absolute ut after now (" + now + ").");
+            double drift = Num(body, "driftPerUt", driftPerUt);
+            if (!(drift >= 0) || double.IsInfinity(drift)) return Refuse("driftPerUt must be a finite number >= 0.");
             var unpacked = new List<object>();
             if (HighLogic.LoadedSceneIsFlight)
             {
@@ -512,6 +621,7 @@ namespace ProceduralGalaxies.Dev
                     return Refuse("Loaded vessels are not packed (" + string.Join(", ", ToStrings(unpacked)) + "): call /travel/probe/pack first, " +
                                   "or pass force=true to measure the unpacked case (research 25 §3.2).");
             }
+            driftPerUt = drift;
             skipSnaps.Clear();
             foreach (Vessel v in FlightGlobals.Vessels)
             {
@@ -519,7 +629,8 @@ namespace ProceduralGalaxies.Dev
                 skipSnaps[v.id] = new VesselSnap
                 {
                     Name = Shown(v.vesselName), Orbit = new Orbit(v.orbit), Body = v.mainBody, Packed = v.packed, Loaded = v.loaded,
-                    Landed = v.LandedOrSplashed, Lat = v.latitude, Lon = v.longitude, Alt = v.altitude,
+                    Landed = v.LandedOrSplashed, Lat = v.latitude, Lon = v.longitude, Alt = v.altitude, Situation = v.situation.ToString(),
+                    Kind = OrbitKind(v),
                 };
             }
             skipWorldBefore = (Dictionary<string, object>)World();
@@ -536,66 +647,142 @@ namespace ProceduralGalaxies.Dev
             d["vessels"] = skipSnaps.Count;
             d["unpacked"] = unpacked;
             d["utNow"] = Now;
+            d["driftPerUt"] = driftPerUt;
             return d;
         }
 
+        /// <summary>One unit in the last place of <paramref name="x"/> (a double).</summary>
+        private static double Ulp(double x)
+        {
+            x = Math.Abs(x);
+            if (!(x > 0) || double.IsInfinity(x)) return double.Epsilon;
+            return Math.Pow(2, Math.Floor(Math.Log(x, 2)) - 52);
+        }
+
+        /// <summary>
+        /// Every vessel against its pre-skip state, each with a class:
+        /// <list type="bullet">
+        /// <item>passing: "exact" (under 1 m from where its pre-skip orbit puts it), "drift" (within the precision budget),
+        /// "landed" (latitude, longitude and altitude kept), "soiExpected" (an escaping orbit that left for the parent body);</item>
+        /// <item>failing: "gone", "landedMoved", "soiUnexpected" (any other change of body), "situation" (changed on a stable or
+        /// escaping orbit), "elements" (SMA or ECC changed by more than 1e-9), "position" (beyond the budget);</item>
+        /// <item>not counted: "unstable" and "goneUnstable" (periapsis in the air or below the surface before the skip: stock may
+        /// crash or delete it, which says nothing about the skip).</item>
+        /// </list>
+        /// Precision budget: max(1 m, 1e-9 × |SMA|) + speed × max(1e-6 s, driftPerUt × UT). The row also gives the error as
+        /// time along the orbit (posErrS) and in units of the last place of UT (utUlps), so drift from the clock's precision
+        /// can be told from a wrong orbit.
+        /// </summary>
         private static object SkipCheck()
         {
             if (double.IsNaN(skipTo)) return Refuse("No skip recorded; call /travel/probe/skip first.");
-            double now = Now;
+            double now = Now, ulp = Ulp(now), clockTol = Math.Max(1e-6, driftPerUt * Math.Abs(now));
             var rows = new List<object>();
-            bool allPass = true;
+            var failed = new List<object>();
+            var classes = new Dictionary<string, object>();
+            bool packedPass = true, loadedPass = true;
             int gone = 0;
+            Dictionary<string, object> worst = null;
             foreach (KeyValuePair<Guid, VesselSnap> kv in skipSnaps)
             {
                 VesselSnap s = kv.Value;
                 Vessel v = FindVessel(kv.Key);
-                var r = new Dictionary<string, object> { { "pid", kv.Key.ToString("N") }, { "name", s.Name }, { "packedAtSkip", s.Packed }, { "loadedAtSkip", s.Loaded } };
+                var reasons = new List<object>();
+                var r = new Dictionary<string, object>
+                {
+                    { "pid", kv.Key.ToString("N") }, { "name", s.Name }, { "packedAtSkip", s.Packed }, { "loadedAtSkip", s.Loaded },
+                    { "orbitKind", s.Kind }, { "bodyBefore", Name(s.Body) }, { "situationBefore", s.Situation },
+                };
+                string cls;
+                bool counted = true;
                 if (v == null)
                 {
-                    r["gone"] = true;
                     gone++;
-                    rows.Add(r);
-                    continue;
-                }
-                r["bodyBefore"] = Name(s.Body);
-                r["bodyNow"] = Name(v.mainBody);
-                r["packedNow"] = v.packed;
-                r["situation"] = v.situation.ToString();
-                bool pass;
-                if (s.Landed)
-                {
-                    double dLat = v.latitude - s.Lat, dLon = ((v.longitude - s.Lon) % 360 + 540) % 360 - 180, dAlt = v.altitude - s.Alt;
-                    r["dLatDeg"] = dLat;
-                    r["dLonDeg"] = dLon;
-                    r["dAltM"] = dAlt;
-                    pass = Math.Abs(dLat) < 1e-6 && Math.Abs(dLon) < 1e-6 && Math.Abs(dAlt) < 0.5;
+                    r["gone"] = true;
+                    cls = s.Kind == "unstable" ? "goneUnstable" : "gone";
+                    counted = cls == "gone";
+                    if (counted) reasons.Add("gone");
                 }
                 else
                 {
-                    Orbit o = v.orbit, p = s.Orbit;
-                    double dSma = Math.Abs(o.semiMajorAxis - p.semiMajorAxis) / Math.Max(1, Math.Abs(p.semiMajorAxis));
-                    double dEcc = Math.Abs(o.eccentricity - p.eccentricity);
-                    r["dSmaRel"] = dSma;
-                    r["dEcc"] = dEcc;
-                    pass = dSma < 1e-9 && dEcc < 1e-9;
-                    if (v.mainBody == s.Body && v.mainBody != null)
+                    r["bodyNow"] = Name(v.mainBody);
+                    r["packedNow"] = v.packed;
+                    r["situation"] = v.situation.ToString();
+                    if (s.Landed)
                     {
-                        Vector3d actual = v.GetWorldPos3D() - v.mainBody.position;
-                        Vector3d expected = p.getRelativePositionAtUT(now).xzy;
-                        double err = (actual - expected).magnitude, speed = p.getOrbitalVelocityAtUT(now).magnitude;
-                        r["posErrM"] = err;
-                        r["posErrS"] = speed > 0 ? err / speed : 0;
-                        pass &= err < 1 || (speed > 0 && err / speed < 0.05);
+                        double dLat = v.latitude - s.Lat, dLon = ((v.longitude - s.Lon) % 360 + 540) % 360 - 180, dAlt = v.altitude - s.Alt;
+                        r["dLatDeg"] = dLat;
+                        r["dLonDeg"] = dLon;
+                        r["dAltM"] = dAlt;
+                        bool kept = Math.Abs(dLat) < 1e-6 && Math.Abs(dLon) < 1e-6 && Math.Abs(dAlt) < 0.5 && v.mainBody == s.Body;
+                        cls = kept ? "landed" : "landedMoved";
+                        if (!kept) reasons.Add("moved: dLat " + dLat.ToString("G3", CultureInfo.InvariantCulture) + " deg, dLon " +
+                                               dLon.ToString("G3", CultureInfo.InvariantCulture) + " deg, dAlt " + dAlt.ToString("G3", CultureInfo.InvariantCulture) + " m");
+                    }
+                    else if (v.mainBody != s.Body)
+                    {
+                        bool expected = s.Kind == "escaping" && s.Body != null && v.mainBody == s.Body.referenceBody;
+                        cls = expected ? "soiExpected" : "soiUnexpected";
+                        if (s.Kind == "unstable") counted = false;
+                        else if (!expected) reasons.Add("body " + Name(s.Body) + " -> " + Name(v.mainBody));
                     }
                     else
                     {
-                        r["soiChanged"] = true;
-                        pass = false;
+                        Orbit o = v.orbit, p = s.Orbit;
+                        double dSma = Math.Abs(o.semiMajorAxis - p.semiMajorAxis) / Math.Max(1, Math.Abs(p.semiMajorAxis));
+                        double dEcc = Math.Abs(o.eccentricity - p.eccentricity);
+                        r["dSmaRel"] = dSma;
+                        r["dEcc"] = dEcc;
+                        Vector3d actual = v.GetWorldPos3D() - v.mainBody.position;
+                        Vector3d expected = p.getRelativePositionAtUT(now).xzy;
+                        double err = (actual - expected).magnitude, speed = p.getOrbitalVelocityAtUT(now).magnitude;
+                        double budget = Math.Max(1.0, 1e-9 * Math.Abs(p.semiMajorAxis)) + speed * clockTol;
+                        r["posErrM"] = err;
+                        r["posErrS"] = speed > 0 ? err / speed : 0;
+                        r["utUlps"] = speed > 0 ? err / speed / ulp : 0;
+                        r["budgetM"] = budget;
+                        r["speedMps"] = speed;
+                        if (v.situation.ToString() != s.Situation) reasons.Add("situation " + s.Situation + " -> " + v.situation);
+                        if (dSma > 1e-9 || dEcc > 1e-9)
+                            reasons.Add("elements: dSmaRel " + dSma.ToString("G3", CultureInfo.InvariantCulture) + ", dEcc " + dEcc.ToString("G3", CultureInfo.InvariantCulture));
+                        if (!(err <= budget))
+                            reasons.Add("position " + err.ToString("G4", CultureInfo.InvariantCulture) + " m > budget " + budget.ToString("G4", CultureInfo.InvariantCulture) + " m");
+                        if (s.Kind == "unstable")
+                        {
+                            cls = "unstable";
+                            counted = false;
+                        }
+                        else if (reasons.Count == 0) cls = err < 1 ? "exact" : "drift";
+                        else
+                        {
+                            // The first reason names the class: situation, elements, then position.
+                            string first = (string)reasons[0];
+                            cls = first.StartsWith("situation", StringComparison.Ordinal) ? "situation"
+                                : first.StartsWith("elements", StringComparison.Ordinal) ? "elements" : "position";
+                        }
+                        if (counted && (worst == null || err / Math.Max(budget, 1e-300) > (double)worst["ofBudget"]))
+                            worst = new Dictionary<string, object>
+                            {
+                                { "name", s.Name }, { "posErrM", err }, { "budgetM", budget }, { "posErrS", r["posErrS"] }, { "ofBudget", err / Math.Max(budget, 1e-300) },
+                            };
                     }
                 }
+                bool pass = !counted || reasons.Count == 0;
+                r["class"] = cls;
+                r["counted"] = counted;
+                r["reasons"] = reasons;
                 r["pass"] = pass;
-                if (s.Packed || !s.Loaded) allPass &= pass;
+                classes[cls] = (classes.TryGetValue(cls, out object n) ? (int)n : 0) + 1;
+                if (!pass)
+                {
+                    failed.Add(new Dictionary<string, object>
+                    {
+                        { "name", s.Name }, { "pid", r["pid"] }, { "class", cls }, { "reasons", reasons }, { "loadedAtSkip", s.Loaded },
+                        { "posErrM", r.TryGetValue("posErrM", out object e) ? e : null }, { "budgetM", r.TryGetValue("budgetM", out object b) ? b : null },
+                    });
+                    if (s.Loaded) loadedPass = false;
+                    if (s.Packed || !s.Loaded) packedPass = false;
+                }
                 rows.Add(r);
             }
             var d = Ok("skip check");
@@ -605,7 +792,16 @@ namespace ProceduralGalaxies.Dev
             d["savedUt"] = HighLogic.CurrentGame?.flightState?.universalTime;
             d["vessels"] = rows;
             d["gone"] = gone;
-            d["packedPass"] = allPass;
+            d["failed"] = failed;
+            d["classes"] = classes;
+            d["packedPass"] = packedPass;
+            d["loadedPass"] = loadedPass;
+            d["worstDrift"] = worst;
+            d["budget"] = new Dictionary<string, object>
+            {
+                { "driftPerUt", driftPerUt }, { "clockToleranceS", clockTol }, { "utUlpS", ulp },
+                { "formula", "max(1 m, 1e-9*|SMA|) + speed*max(1e-6 s, driftPerUt*UT)" },
+            };
             d["worldBefore"] = skipWorldBefore;
             d["worldNow"] = World();
             return d;
@@ -1244,6 +1440,15 @@ namespace ProceduralGalaxies.Dev
 
         // ================================================================== maneuver nodes (P0.3)
 
+        /// <summary>
+        /// P0.3: stock nodes with unit ΔV along x, y, z, each measured at the node's own time: the velocity change from the
+        /// patch to the next patch at the node UT, projected on radial-out (r̂), the orbit normal (r × v and stock's
+        /// <c>GetOrbitNormal</c>), prograde (v̂) and the in-plane direction normal to prograde on the radial-out side (v × h,
+        /// equal to r̂ on a circular orbit). Decompile (PatchedConicSolver.cs:859-866): world ΔV =
+        /// <c>LookRotation(v, Cross(-r, v)) * DeltaV</c> on the xzy vectors, so x = v × h (+radial out on a circular orbit),
+        /// y = +orbit normal, z = +prograde. Refuses on a degenerate orbit (eccentricity ≥ 0.9 or prograde within 25° of
+        /// radial: stock's patched conics return NaN there), unless force=true.
+        /// </summary>
         private static object Node(IDictionary<string, object> body)
         {
             if (!HighLogic.LoadedSceneIsFlight || FlightGlobals.ActiveVessel == null) return Refuse("Only in flight, with an active vessel.");
@@ -1256,9 +1461,20 @@ namespace ProceduralGalaxies.Dev
                 if (!Bool(body, "clear", false)) return Refuse("The vessel has " + solver.maneuverNodes.Count + " maneuver nodes; pass clear=true to delete them first.");
                 while (solver.maneuverNodes.Count > 0) solver.RemoveManeuverNode(solver.maneuverNodes[0]);
             }
-            double ut = Now + Num(body, "dtS", 600);
-            var list = new List<Vector3d>();
             string dvText = Str(body, "dv");
+            if (dvText != null && !Bool(body, "axes", false) && KSPUtil.ParseVector3d(dvText).sqrMagnitude == 0)
+                return Ok("Nodes cleared"); // dv 0,0,0: only the clean-up above
+            double ut = Now + Num(body, "dtS", 600);
+            Dictionary<string, object> before = NodeFrame(v.orbit, ut);
+            if ((bool)before["degenerate"] && !Bool(body, "force", false))
+            {
+                var no = Refuse("The orbit is degenerate at the node time (eccentricity " + Convert.ToString(before["ecc"], CultureInfo.InvariantCulture) +
+                                ", flight-path angle " + Convert.ToString(before["flightPathDeg"], CultureInfo.InvariantCulture) +
+                                " deg): radial and prograde nearly coincide and stock's patched conics return NaN. Put the vessel on a circular orbit first, or pass force=true.");
+                no["orbitAtNode"] = before;
+                return no;
+            }
+            var list = new List<Vector3d>();
             if (dvText == null || Bool(body, "axes", false))
             {
                 list.Add(new Vector3d(1, 0, 0));
@@ -1274,25 +1490,37 @@ namespace ProceduralGalaxies.Dev
                 ManeuverNode node = solver.AddManeuverNode(ut);
                 node.DeltaV = dv;
                 solver.UpdateFlightPlan();
-                var row = new Dictionary<string, object> { { "dv", Vec(dv) }, { "ut", node.UT } };
+                double nodeUt = node.UT;
+                var row = new Dictionary<string, object> { { "dv", Vec(dv) }, { "ut", nodeUt } };
                 Orbit patch = node.patch, next = node.nextPatch;
                 if (patch == null || next == null) row["error"] = "no patch or next patch";
                 else
                 {
-                    Vector3d r = patch.getRelativePositionAtUT(ut), vel = patch.getOrbitalVelocityAtUT(ut);
-                    Vector3d delta = next.getOrbitalVelocityAtUT(ut) - vel;
-                    Vector3d u = delta.normalized;
+                    // Both orbits at the node time, in the orbit frame (zup): the change is what the node does to the velocity.
+                    Vector3d r = patch.getRelativePositionAtUT(nodeUt), vel = patch.getOrbitalVelocityAtUT(nodeUt);
+                    Vector3d delta = next.getOrbitalVelocityAtUT(nodeUt) - vel;
                     Vector3d radial = r.normalized, prograde = vel.normalized, h = Vector3d.Cross(r, vel).normalized;
+                    Vector3d inPlaneOut = Vector3d.Cross(vel, h).normalized;
                     Vector3d kspNormal = patch.GetOrbitNormal().normalized;
+                    Vector3d u = delta.normalized;
                     Vector3d burn = node.GetBurnVector(patch);
                     row["deltaMps"] = delta.magnitude;
+                    row["deltaPositionM"] = (next.getRelativePositionAtUT(nodeUt) - r).magnitude;
+                    // Components in m/s along each axis at the node (a unit ΔV along one axis gives ±1 there and 0 elsewhere).
+                    row["components"] = new Dictionary<string, object>
+                    {
+                        { "radialOut", Vector3d.Dot(delta, radial) }, { "inPlaneOut", Vector3d.Dot(delta, inPlaneOut) },
+                        { "orbitNormal", Vector3d.Dot(delta, kspNormal) }, { "rxv", Vector3d.Dot(delta, h) }, { "prograde", Vector3d.Dot(delta, prograde) },
+                    };
                     row["dotRadialOut"] = Vector3d.Dot(u, radial);
+                    row["dotInPlaneOut"] = Vector3d.Dot(u, inPlaneOut);
                     row["dotPrograde"] = Vector3d.Dot(u, prograde);
                     row["dotRxV"] = Vector3d.Dot(u, h);
                     row["dotOrbitNormal"] = Vector3d.Dot(u, kspNormal);
                     row["burnMps"] = burn.magnitude;
                     row["burnVsDeltaDeg"] = Vector3d.Angle(burn, delta.xzy);
                     row["axis"] = Axis(u, radial, prograde, kspNormal);
+                    row["orbitAtNode"] = NodeFrame(patch, nodeUt);
                 }
                 rows.Add(row);
                 if (!keep) solver.RemoveManeuverNode(node);
@@ -1301,12 +1529,27 @@ namespace ProceduralGalaxies.Dev
             var d = Ok(rows.Count + " nodes");
             d["rows"] = rows;
             d["orbit"] = OrbitRow(v.orbit);
+            d["orbitAtNode"] = before;
             return d;
+        }
+
+        /// <summary>The orbit at <paramref name="ut"/>: eccentricity, flight-path angle and whether it is too degenerate for nodes.</summary>
+        private static Dictionary<string, object> NodeFrame(Orbit o, double ut)
+        {
+            Vector3d r = o.getRelativePositionAtUT(ut), vel = o.getOrbitalVelocityAtUT(ut);
+            double dot = r.sqrMagnitude > 0 && vel.sqrMagnitude > 0 ? Vector3d.Dot(r.normalized, vel.normalized) : double.NaN;
+            double fpa = Math.Asin(Math.Max(-1, Math.Min(1, dot))) * 180 / Math.PI;
+            return new Dictionary<string, object>
+            {
+                { "body", Name(o.referenceBody) }, { "ecc", o.eccentricity }, { "sma", o.semiMajorAxis }, { "radius", r.magnitude }, { "speed", vel.magnitude },
+                { "flightPathDeg", fpa }, { "degenerate", !(o.eccentricity < 0.9) || !(Math.Abs(fpa) < 65) || double.IsNaN(dot) },
+            };
         }
 
         private static string Axis(Vector3d u, Vector3d radial, Vector3d prograde, Vector3d normal)
         {
             double r = Vector3d.Dot(u, radial), p = Vector3d.Dot(u, prograde), n = Vector3d.Dot(u, normal);
+            if (Math.Abs(p) > 0.999 && Math.Abs(r) > 0.999) return "ambiguous (radial = prograde: degenerate orbit)";
             if (Math.Abs(r) > 0.999) return r > 0 ? "+radialOut" : "-radialOut (radial in)";
             if (Math.Abs(p) > 0.999) return p > 0 ? "+prograde" : "-prograde";
             if (Math.Abs(n) > 0.999) return n > 0 ? "+orbitNormal" : "-orbitNormal (antinormal)";
@@ -1315,17 +1558,33 @@ namespace ProceduralGalaxies.Dev
 
         // ================================================================== teleport (P0.7, P0.11)
 
+        /// <summary>
+        /// The teleport route. Optional body values beyond the class summary: <c>recentre</c> (none | driver | setOffset | precise,
+        /// see <see cref="Recentre"/>) and <c>legacyPack</c> (true: pack every loaded vessel first, even the landed active one,
+        /// and do not repair its OrbitDriver mode: the order of the first runs, for comparison only).
+        /// </summary>
         private static object Teleport(IDictionary<string, object> body)
         {
             if (!HighLogic.LoadedSceneIsFlight || FlightGlobals.ActiveVessel == null) return Refuse("Only in flight, with an active vessel.");
             if (busy != null) return Refuse("Busy: " + busy);
             if (SwapTransaction.Instance != null && SwapTransaction.Instance.Busy) return Refuse("A swap is running.");
             Vessel v = FlightGlobals.ActiveVessel;
+            string recentre = (Str(body, "recentre") ?? "none").ToLowerInvariant();
+            if (recentre != "none" && recentre != "driver" && recentre != "setoffset" && recentre != "precise")
+                return Refuse("recentre must be none, driver, setOffset or precise.");
+            bool legacyPack = Bool(body, "legacyPack", false);
             TimeWarp.SetRate(0, true); // verified in M1
             string shape = (Str(body, "shape") ?? "arrival").ToLowerInvariant();
             int hold = (int)Num(body, "hold", FrameSafety.DefaultUnpackHoldFrames);
             var d = Ok("teleport");
-            d["packed"] = PackAll(hold);
+            bool onGround = OnGround(v);
+            d["activeOnGround"] = onGround;
+            d["legacyPack"] = legacyPack;
+            // Stock's order (FlightGlobals.PrepForOrbitSet): clear Landed, then GoOnRails, so the OrbitDriver goes to UPDATE. Packing
+            // a landed active vessel before SetShipOrbit leaves it IDLE (see OnGround): SetShipOrbit then packs nothing and the
+            // first tick rebuilds the orbit "at rest" (the radial orbits of the first runs). So a vessel on the ground is left
+            // for SetShipOrbit to pack.
+            d["packed"] = PackAll(hold, onGround && !legacyPack ? v : null);
             if (Bool(body, "clearTarget", true)) d["targetCleared"] = ClearTarget();
             Arrival a = null;
             CelestialBody circle = null;
@@ -1344,9 +1603,10 @@ namespace ProceduralGalaxies.Dev
             }
             else return Refuse("shape must be arrival or circular.");
             foreach (KeyValuePair<string, object> kv in DoTeleport(v, a, circle, radius, Num(body, "inclinationDeg", 0), Num(body, "meanAnomalyDeg", 0),
-                         Bool(body, "afterSwap", true), hold, Num(body, "watchS", 60)))
+                         Bool(body, "afterSwap", true), hold, Num(body, "watchS", 60), recentre, !legacyPack))
                 d[kv.Key] = kv.Value;
-            d["message"] = "Teleported " + Shown(v.vesselName) + " to " + (a != null ? "an arrival hyperbola about " + a.Star.bodyName : circle.bodyName + " at " + radius + " m");
+            d["message"] = "Teleported " + Shown(v.vesselName) + " to " + (a != null ? "an arrival hyperbola about " + a.Star.bodyName : circle.bodyName + " at " + radius + " m") +
+                           (recentre != "none" ? ", recentre " + recentre : "");
             TravelProbeHost.Instance.LastTeleport = d;
             return d;
         }
@@ -1354,15 +1614,30 @@ namespace ProceduralGalaxies.Dev
         /// <summary>
         /// research 25 §3.1 A1 steps 3-4: <c>SetShipOrbit</c> onto the arrival values (or a circular orbit), then
         /// <c>FrameSafety.AfterSwap</c>, so its 120-tick hold is the one that counts (§2.2). Records what happened in the same
-        /// frame (SOI events, the star), and starts the host's watch of the unpack.
+        /// frame (SOI events, the star), and starts the host's watch of the unpack and of the origin distance.
+        /// <para>Origin distance in the same frame (the "origin" readings of the first P0.11 runs, 34-290 km): PostOrbitSet's
+        /// <c>updateFromParameters</c> puts the vessel's float transform at ~1e13 m (one float step there is 2^20 m ≈ 1 Mm), then
+        /// the origin shift (PreciseFloatingOrigin's redirect to the double position) moves every vessel by
+        /// <c>transform.position - offset</c>, so the transform keeps the float rounding of the ~1e13 m position while the
+        /// double state (<see cref="OrbitOriginDistance"/>) is at the origin. The host's origin track shows what the next ticks
+        /// do; <paramref name="recentre"/> tries a call right away.</para>
+        /// <para><paramref name="fixDriver"/>: after SetShipOrbit, a packed vessel whose OrbitDriver is not in UPDATE mode (packed while
+        /// landed) is set to UPDATE, as GoOnRails would have done for a vessel in flight.</para>
         /// </summary>
         private static Dictionary<string, object> DoTeleport(Vessel v, Arrival a, CelestialBody circle, double radius, double incDeg, double mnaDeg,
-            bool afterSwap, int hold, double watchS)
+            bool afterSwap, int hold, double watchS, string recentre = "none", bool fixDriver = true)
         {
             TravelProbeHost h = TravelProbeHost.Instance;
             var d = new Dictionary<string, object>();
             CelestialBody before = v.mainBody;
             int soiBefore = h.SoiEvents, eventsBefore = h.EventCount;
+            d["partsBefore"] = v.parts != null ? v.parts.Count : 0;
+            d["before"] = new Dictionary<string, object>
+            {
+                { "situation", v.situation.ToString() }, { "landed", v.Landed }, { "splashed", v.Splashed }, { "packed", v.packed },
+                { "orbitDriverMode", v.orbitDriver != null ? v.orbitDriver.updateMode.ToString() : null },
+                { "originDistanceM", (double)v.transform.position.magnitude }, { "orbitOriginDistanceM", OrbitOriginDistance(v) },
+            };
             var sw = Stopwatch.StartNew();
             if (a != null)
             {
@@ -1379,30 +1654,106 @@ namespace ProceduralGalaxies.Dev
                 Expected.Remove(v.id);
             }
             d["setOrbitMs"] = sw.Elapsed.TotalMilliseconds;
+            OrbitDriver.UpdateMode mode = v.orbitDriver.updateMode;
+            if (fixDriver && v.packed && mode != OrbitDriver.UpdateMode.UPDATE)
+            {
+                // Decompile: OrbitDriver.UpdateOrbit in IDLE runs TrackRigidbody, which for a kinematic (packed) rigidbody takes the
+                // velocity as the body's rotating-frame velocity, i.e. the vessel at rest at the new radius.
+                v.orbitDriver.SetOrbitMode(OrbitDriver.UpdateMode.UPDATE);
+                d["orbitDriverModeFixed"] = mode.ToString() + " -> UPDATE";
+                Log.Warn("Travel probe: " + Shown(v.vesselName) + " was packed with its OrbitDriver in " + mode + " (packed while landed); set to UPDATE after SetShipOrbit");
+            }
             d["sameFrame"] = new Dictionary<string, object>
             {
                 { "soiEvents", h.SoiEvents - soiBefore }, { "events", h.EventsSince(eventsBefore) }, { "from", Name(before) }, { "to", Name(v.mainBody) },
                 { "sunLightTarget", Sun.Instance != null ? Name(Sun.Instance.sun) : null }, { "sunBody", Name(FlightIntegrator.sunBody) },
                 { "sceneStar", Name(ActiveStar.ForScene()) }, { "vesselStar", Name(ActiveStar.ForVessel(v)) },
-                { "overrideOrbit", FlightGlobals.overrideOrbit }, { "worldDistance", (double)v.transform.position.magnitude }, { "frameVel", FrameVel() },
-                { "unpackHold", UnpackHold() },
+                { "overrideOrbit", FlightGlobals.overrideOrbit }, { "worldDistance", (double)v.transform.position.magnitude },
+                { "orbitOriginDistanceM", OrbitOriginDistance(v) }, { "frameVel", FrameVel() },
+                { "unpackHold", UnpackHold() }, { "orbitDriverMode", mode.ToString() }, { "landed", v.Landed }, { "packed", v.packed },
             };
             if (afterSwap) FrameSafety.AfterSwap(hold);
             d["afterSwap"] = afterSwap;
             d["after"] = new Dictionary<string, object>
             {
-                { "worldDistance", (double)v.transform.position.magnitude }, { "frameVel", FrameVel() },
+                { "worldDistance", (double)v.transform.position.magnitude }, { "orbitOriginDistanceM", OrbitOriginDistance(v) }, { "frameVel", FrameVel() },
                 { "terrainShaderOffset", FloatingOrigin.fetch != null ? (object)FloatingOrigin.TerrainShaderOffset.magnitude : null },
-                { "unpackHold", UnpackHold() }, { "packed", v.packed },
+                { "unpackHold", UnpackHold() }, { "packed", v.packed }, { "orbitDriverMode", v.orbitDriver.updateMode.ToString() },
             };
+            if (recentre != null && recentre != "none") d["recentre"] = Recentre(v, recentre);
             d["orbit"] = OrbitRow(v.orbit);
             if (a != null) d["check"] = Compare(v.orbit, a.Values, a.RefIndex, a.Plan.TimeToPeriapsisS);
             d["totalMs"] = sw.Elapsed.TotalMilliseconds;
             h.Watch(v, watchS);
+            h.TrackOrigin(v);
             Log.Info("Travel probe: SetShipOrbit " + Shown(v.vesselName) + " " + Name(before) + " -> " + Name(v.mainBody) +
-                     (a != null ? " on " + a.Values : " circular r=" + radius) + " in " + sw.ElapsedMilliseconds + " ms; afterSwap " + afterSwap);
+                     (a != null ? " on " + a.Values : " circular r=" + radius) + " in " + sw.ElapsedMilliseconds + " ms; afterSwap " + afterSwap +
+                     "; origin distance " + ((double)v.transform.position.magnitude).ToString("0.###", CultureInfo.InvariantCulture) + " m (transform), " +
+                     (OrbitOriginDistance(v) ?? double.NaN).ToString("0.###", CultureInfo.InvariantCulture) + " m (orbit)");
             return d;
         }
+
+        /// <summary>
+        /// Candidate calls to put the vessel on the world origin right after the teleport (for step 2), each measured before and
+        /// after in the same frame (transform and orbit distances, origin shifts fired, Krakensbane, the other loaded vessels):
+        /// <list type="bullet">
+        /// <item>driver: <c>orbitDriver.updateFromParameters()</c>: places the packed vessel from its double orbit state against
+        /// the bodies, which the precise shift already moved. No origin shift. What the next tick does anyway for a packed vessel
+        /// in UPDATE mode.</item>
+        /// <item>setOffset: stock <c>FloatingOrigin.SetOffset(transform.position)</c> (as unpatched PostOrbitSet, and as
+        /// FloatingOrigin.FixedUpdate does for an active vessel beyond its 500 m threshold): moves every body by the float error,
+        /// every vessel by its transform; TerrainShaderOffset grows by the shift; fires onFloatingOriginShift. Expected: the
+        /// transform at 0 but the orbit state off by the same error.</item>
+        /// <item>precise: <c>FrameSafety.PreciseOriginResetToActiveVessel()</c> again (SetOffset to the double position, terrain
+        /// shader reset, far-collider check). Expected: a near-zero shift that leaves the transform where it was.</item>
+        /// </list>
+        /// FloatingOrigin.ResetOffset (the context-menu call) recentres on "LaunchPad_spawn" and is not a candidate.
+        /// </summary>
+        private static Dictionary<string, object> Recentre(Vessel v, string mode)
+        {
+            TravelProbeHost h = TravelProbeHost.Instance;
+            var r = new Dictionary<string, object> { { "mode", mode } };
+            int shiftsBefore = h.OriginShiftCount;
+            r["before"] = OriginSample(v);
+            var sw = Stopwatch.StartNew();
+            switch (mode)
+            {
+                case "driver":
+                    v.orbitDriver.updateFromParameters();
+                    break;
+                case "setoffset":
+                    FloatingOrigin.SetOffset(v.transform.position);
+                    break;
+                case "precise":
+                    r["called"] = FrameSafety.PreciseOriginResetToActiveVessel();
+                    break;
+            }
+            r["ms"] = sw.Elapsed.TotalMilliseconds;
+            r["after"] = OriginSample(v);
+            r["originShifts"] = h.OriginShiftCount - shiftsBefore;
+            r["lastShiftM"] = h.OriginShiftCount > shiftsBefore ? (object)h.LastShiftM : null;
+            r["frameVel"] = FrameVel();
+            r["terrainShaderOffset"] = FloatingOrigin.fetch != null ? (object)FloatingOrigin.TerrainShaderOffset.magnitude : null;
+            r["originOffset"] = FloatingOrigin.fetch != null ? (object)FloatingOrigin.Offset.magnitude : null;
+            var others = new List<object>();
+            foreach (Vessel o in FlightGlobals.VesselsLoaded)
+                if (o != null && o != v && others.Count < 10)
+                    others.Add(new Dictionary<string, object> { { "name", Shown(o.vesselName) }, { "sample", OriginSample(o) } });
+            r["otherLoaded"] = others;
+            Log.Info("Travel probe: recentre " + mode + " on " + Shown(v.vesselName) + ": transform " +
+                     Convert.ToString(((Dictionary<string, object>)r["before"])["originDistanceM"], CultureInfo.InvariantCulture) + " -> " +
+                     Convert.ToString(((Dictionary<string, object>)r["after"])["originDistanceM"], CultureInfo.InvariantCulture) + " m, orbit " +
+                     Convert.ToString(((Dictionary<string, object>)r["before"])["orbitOriginDistanceM"], CultureInfo.InvariantCulture) + " -> " +
+                     Convert.ToString(((Dictionary<string, object>)r["after"])["orbitOriginDistanceM"], CultureInfo.InvariantCulture) + " m, " +
+                     r["originShifts"] + " origin shift(s)");
+            return r;
+        }
+
+        /// <summary>The vessel's distance from the world origin: its transform, and where its double orbit state puts it.</summary>
+        internal static Dictionary<string, object> OriginSample(Vessel v) => new Dictionary<string, object>
+        {
+            { "originDistanceM", (double)v.transform.position.magnitude }, { "orbitOriginDistanceM", OrbitOriginDistance(v) }, { "packed", v.packed },
+        };
 
         /// <summary>Clears the active vessel's target (research 25 §1.3: it may point at a parked vessel or a hidden body).</summary>
         private static string ClearTarget()
@@ -1996,6 +2347,13 @@ namespace ProceduralGalaxies.Dev
             if (dt < 0 || double.IsNaN(dt) || double.IsInfinity(dt)) return Refuse("dt must be a finite number >= 0.");
             string rot = (Str(body, "rot") ?? "write").ToLowerInvariant();
             if (rot != "keep" && rot != "reset" && rot != "write") return Refuse("rot must be keep, reset or write.");
+            Dictionary<string, object> pre = Preflight(v, out string notReady);
+            if (notReady != null && !Bool(body, "force", false))
+            {
+                var no = Refuse("The traveller is not ready for a reload: " + notReady + " Put it in orbit above the air and above the rotating-frame altitude (or pass force=true).");
+                no["preflight"] = pre;
+                return no;
+            }
             TimeWarp.SetRate(0, true);
             List<object> packed = PackAll(FrameSafety.DefaultUnpackHoldFrames);
             string cleared = ClearTarget();
@@ -2007,6 +2365,7 @@ namespace ProceduralGalaxies.Dev
                 if (a == null) return Refuse(why);
             }
             Dictionary<string, object> d = ReloadOnto(v, a, newUt, rot, "reload");
+            d["preflight"] = pre;
             d["packed"] = packed;
             d["targetCleared"] = cleared;
             if (a != null) d["arrival"] = a.Describe();
@@ -2073,6 +2432,21 @@ namespace ProceduralGalaxies.Dev
             Vessel v = FindVessel(pid);
             if (v == null) return Refuse("No vessel with that pid.");
             if (v.loaded) return Refuse("That vessel is loaded; the baseline needs an unloaded one (stock then reloads the scene).");
+            Vessel from = FlightGlobals.ActiveVessel;
+            var target = new Dictionary<string, object>
+            {
+                { "name", Shown(v.vesselName) }, { "situation", v.situation.ToString() }, { "mainBody", Name(v.mainBody) },
+                { "distanceM", (v.GetWorldPos3D() - from.GetWorldPos3D()).magnitude },
+            };
+            // Stock refuses a switch unless it is clear to save (FlightGlobals.setActiveVessel), and then only shows a message.
+            ClearToSaveStatus clear = FlightGlobals.ClearToSave(false);
+            if (clear != ClearToSaveStatus.CLEAR)
+            {
+                var no = Refuse("Stock would refuse the switch: not clear to save (" + clear + ").");
+                no["preflight"] = FrameRow(from);
+                no["target"] = target;
+                return no;
+            }
             TravelProbeHost.Instance.Pending = new PendingArrival { Kind = "switch", Pid = pid, PersistentId = v.persistentId, NewUt = double.NaN, Clock = Stopwatch.StartNew() };
             busy = "switch";
             Log.Info("Travel probe: stock switch to the unloaded vessel " + Shown(v.vesselName));
@@ -2083,7 +2457,63 @@ namespace ProceduralGalaxies.Dev
                 TravelProbeHost.Instance.Pending = null;
                 return Refuse("Stock refused the switch.");
             }
-            return Ok("Switching to " + Shown(v.vesselName) + "; poll /travel/probe/last");
+            var d = Ok("Switching to " + Shown(v.vesselName) + "; poll /travel/probe/last");
+            d["target"] = target;
+            return d;
+        }
+
+        /// <summary>
+        /// The traveller's state before a reload (P0.13): in orbit, above the air, above the rotating-frame altitude, clear to
+        /// save. <paramref name="notReady"/> names what fails, or is null.
+        /// </summary>
+        private static Dictionary<string, object> Preflight(Vessel v, out string notReady)
+        {
+            Dictionary<string, object> d = FrameRow(v) ?? new Dictionary<string, object>();
+            d["situation"] = v.situation.ToString();
+            d["altitude"] = v.altitude;
+            var problems = new List<string>();
+            if (v.situation != Vessel.Situations.ORBITING && v.situation != Vessel.Situations.ESCAPING) problems.Add("situation " + v.situation + ".");
+            if (d.TryGetValue("inAtmosphere", out object air) && air is bool inAir && inAir) problems.Add("in the atmosphere.");
+            if (d.TryGetValue("periapsisClearOfAir", out object pe) && pe is bool clearPe && !clearPe) problems.Add("periapsis in the air or below the surface.");
+            if (d.TryGetValue("aboveRotatingFrame", out object rot) && rot is bool above && !above)
+                problems.Add("below the rotating-frame altitude (" + Convert.ToString(d["rotatingFrameAltitude"], CultureInfo.InvariantCulture) + " m).");
+            ClearToSaveStatus clear = FlightGlobals.ClearToSave(false);
+            if (clear != ClearToSaveStatus.CLEAR) problems.Add("not clear to save (" + clear + ").");
+            notReady = problems.Count > 0 ? string.Join(" ", problems.ToArray()) : null;
+            d["ready"] = notReady == null;
+            return d;
+        }
+
+        /// <summary>
+        /// New crew through the stock roster (P0.12raw and the crewed set-ups need a free kerbal): sandbox games
+        /// <c>KerbalRoster.GetNewKerbal(Crew)</c>; career games an applicant hired with <c>HireApplicant</c>, the Astronaut
+        /// Complex path (it fires OnCrewmemberHired, so the hire is charged). Optional <c>trait</c> (Pilot, Engineer, Scientist).
+        /// </summary>
+        private static object Hire(IDictionary<string, object> body)
+        {
+            KerbalRoster roster = HighLogic.CurrentGame?.CrewRoster;
+            if (roster == null) return Refuse("No game loaded.");
+            int count = Math.Max(1, Math.Min(8, (int)Num(body, "count", 1)));
+            string trait = Str(body, "trait");
+            bool career = HighLogic.CurrentGame.Mode == Game.Modes.CAREER;
+            var hired = new List<object>();
+            for (int i = 0; i < count; i++)
+            {
+                ProtoCrewMember c;
+                if (career)
+                {
+                    c = roster.GetNewKerbal(ProtoCrewMember.KerbalType.Applicant);
+                    roster.HireApplicant(c);
+                }
+                else c = roster.GetNewKerbal(ProtoCrewMember.KerbalType.Crew);
+                if (!string.IsNullOrEmpty(trait)) KerbalRoster.SetExperienceTrait(c, trait);
+                c.rosterStatus = ProtoCrewMember.RosterStatus.Available;
+                hired.Add(CrewRow(c));
+            }
+            Log.Info("Travel probe: hired " + hired.Count + " crew (" + (career ? "career applicants" : "new kerbals") + (trait != null ? ", " + trait : "") + ")");
+            var d = Ok("Hired " + hired.Count);
+            d["hired"] = hired;
+            return d;
         }
 
         /// <summary>Called by the host on the flight's GUI ready after a reload, a switch or a recovery.</summary>
@@ -2490,6 +2920,7 @@ namespace ProceduralGalaxies.Dev
         private EventData<GameEvents.HostedFromToAction<Vessel, CelestialBody>>.OnEvent soiHandler;
         private EventData<Vessel>.OnEvent offRailsHandler, onRailsHandler, destroyHandler;
         private EventData<GameScenes>.OnEvent sceneRequestHandler, guiReadyHandler;
+        private EventData<Vector3d, Vector3d>.OnEvent originShiftHandler;
 
         internal static TravelProbeHost Ensure()
         {
@@ -2510,12 +2941,14 @@ namespace ProceduralGalaxies.Dev
             destroyHandler = OnVesselDestroy;
             sceneRequestHandler = OnSceneRequested;
             guiReadyHandler = OnGuiReady;
+            originShiftHandler = OnOriginShift;
             GameEvents.onVesselSOIChanged.Add(soiHandler);
             GameEvents.onVesselGoOffRails.Add(offRailsHandler);
             GameEvents.onVesselGoOnRails.Add(onRailsHandler);
             GameEvents.onVesselDestroy.Add(destroyHandler);
             GameEvents.onGameSceneLoadRequested.Add(sceneRequestHandler);
             GameEvents.onLevelWasLoadedGUIReady.Add(guiReadyHandler);
+            GameEvents.onFloatingOriginShift.Add(originShiftHandler);
         }
 
         private void OnDestroy()
@@ -2526,6 +2959,7 @@ namespace ProceduralGalaxies.Dev
             GameEvents.onVesselDestroy.Remove(destroyHandler);
             GameEvents.onGameSceneLoadRequested.Remove(sceneRequestHandler);
             GameEvents.onLevelWasLoadedGUIReady.Remove(guiReadyHandler);
+            GameEvents.onFloatingOriginShift.Remove(originShiftHandler);
             if (Instance == this) Instance = null;
         }
 
@@ -2626,8 +3060,102 @@ namespace ProceduralGalaxies.Dev
             };
         }
 
+        // ------------------------------------------------------------------ origin track (P0.11)
+
+        internal int OriginShiftCount;
+        internal double LastShiftM;
+        internal Dictionary<string, object> OriginTrack;
+        private List<object> originSamples, originShifts;
+        private Guid originPid;
+        private bool originDone, originUnpackSeen;
+        private int originStartTick, originFrame, originAfterUnpack;
+        private double originMaxFromTick2, orbitMaxFromTick2;
+
+        /// <summary>
+        /// Follows the active vessel's distance from the world origin after a teleport: every frame for the first 10 frames,
+        /// at the unpack and 5 frames after it (transform and double orbit position, physics ticks since the teleport), and
+        /// every floating-origin shift in that time (onFloatingOriginShift). Read in Update, after the frame's physics ticks.
+        /// </summary>
+        internal void TrackOrigin(Vessel v)
+        {
+            originPid = v.id;
+            originDone = false;
+            originUnpackSeen = !v.packed;
+            originStartTick = fixedTicks;
+            originFrame = 0;
+            originAfterUnpack = 0;
+            originMaxFromTick2 = 0;
+            orbitMaxFromTick2 = 0;
+            originSamples = new List<object>();
+            originShifts = new List<object>();
+            OriginTrack = new Dictionary<string, object>
+            {
+                { "vessel", TravelProbe.Shown(v.vesselName) }, { "sameFrame", TravelProbe.OriginSample(v) }, { "samples", originSamples },
+                { "shifts", originShifts }, { "done", false },
+            };
+        }
+
+        private void OnOriginShift(Vector3d offset, Vector3d nonFrame)
+        {
+            OriginShiftCount++;
+            LastShiftM = offset.magnitude;
+            if (originShifts != null && !originDone && originShifts.Count < 40)
+                originShifts.Add(new Dictionary<string, object>
+                {
+                    { "frame", originFrame }, { "ticks", fixedTicks - originStartTick }, { "offsetM", offset.magnitude }, { "nonFrameM", nonFrame.magnitude },
+                });
+        }
+
+        private void UpdateOriginTrack()
+        {
+            if (OriginTrack == null || originDone) return;
+            Vessel v = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
+            if (v == null || v.id != originPid)
+            {
+                originDone = true;
+                OriginTrack["done"] = true;
+                OriginTrack["endReason"] = v == null ? "no active vessel" : "another vessel is active";
+                return;
+            }
+            originFrame++;
+            int ticks = fixedTicks - originStartTick;
+            Dictionary<string, object> s = TravelProbe.OriginSample(v);
+            s["frame"] = originFrame;
+            s["ticks"] = ticks;
+            bool keep = originFrame <= 10;
+            if (ticks >= 2)
+            {
+                originMaxFromTick2 = Math.Max(originMaxFromTick2, (double)s["originDistanceM"]);
+                if (s["orbitOriginDistanceM"] is double od) orbitMaxFromTick2 = Math.Max(orbitMaxFromTick2, od);
+                OriginTrack["maxOriginDistanceFromTick2M"] = originMaxFromTick2;
+                OriginTrack["maxOrbitOriginDistanceFromTick2M"] = orbitMaxFromTick2;
+            }
+            if (!originUnpackSeen && !v.packed)
+            {
+                originUnpackSeen = true;
+                OriginTrack["atUnpack"] = s;
+                keep = true;
+            }
+            else if (originUnpackSeen && ++originAfterUnpack == 5)
+            {
+                OriginTrack["afterUnpack5Frames"] = s;
+                keep = true;
+                originDone = true;
+                OriginTrack["done"] = true;
+                OriginTrack["endReason"] = "5 frames after the unpack";
+            }
+            if (keep && originSamples.Count < 30) originSamples.Add(s);
+            if (!originDone && originFrame > 20000)
+            {
+                originDone = true;
+                OriginTrack["done"] = true;
+                OriginTrack["endReason"] = "frame limit";
+            }
+        }
+
         private void Update()
         {
+            UpdateOriginTrack();
             if (!watching) return;
             Vessel v = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
             if (v == null || v.id != watchPid || Time.realtimeSinceStartup > watchUntil)

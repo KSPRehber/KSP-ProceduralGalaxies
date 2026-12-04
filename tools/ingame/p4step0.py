@@ -6,7 +6,9 @@ pgtravelcareer, which `careersetup` creates as a new career game with pgrings' s
 pgrings and refuses to run while either is loaded.
 
 Writes p4step0.json and screenshots (shots/) to PG_TEST_OUT (default tools/ingame/out/p4step0). Each probe prints PASS or
-FAIL for the criteria a script can measure, RECORD for what only a person can judge, and stores the raw numbers.
+FAIL for the criteria a script can measure, RECORD for what only a person can judge, and stores the raw numbers. Test
+vessels start on a circular 150 km Kerbin orbit checked off rails (verdict <probe>.setupOrbit); missing crew is hired
+through the stock roster. Log errors are stored with their first stack frames.
 
 Usage: python3 p4step0.py <probe> [<probe> ...] [--allow-restart] [--switch-save]
   --switch-save lets the script leave another loaded save (unsaved changes there are lost); without it the script only
@@ -14,7 +16,8 @@ Usage: python3 p4step0.py <probe> [<probe> ...] [--allow-restart] [--switch-save
   setupL      L (G92678FBC1719A9CB/S420.0.-2/300) with an orbiting probe, a landed rover and a crewed lander (P0.9 set-up)
   p01         hyperbolic ORBIT node written in the Tracking Station, REF Kerbol and PGSlot00, e 1.01 / 1.3 / 3 (D5)
   p02         time skip in the Tracking Station: 1 day, 100 years, 1e10 s, then UT 1e11 and 9.9e11 (D6); p02c on the career save
-  p03         maneuver node frame: unit ΔV along x, y, z; a FLIGHTPLAN written in the Tracking Station (step 6)
+  p03         maneuver node frame on a circular orbit: unit ΔV along x, y, z measured at the node time; a FLIGHTPLAN written
+              in the Tracking Station (step 6)
   p04         a ProtoVessel moved between Kerbol and PGSlot00: sit, old/reset/written rot, stale TARGET (step 2's node edits)
   p05         a crewed vessel kept outside PARKED: Missing, then respawn (problem 2)
   p06         progress and XP for a hidden or re-used slot (career; O12, O13)
@@ -23,9 +26,11 @@ Usage: python3 p4step0.py <probe> [<probe> ...] [--allow-restart] [--switch-save
   p09         in-flight re-skin while the vessel is at home, one frame and split, F5, main-menu reload, 20 trips for memory;
               p09c on the career save
   p010        terrain after an in-flight re-skin, with and without ResetAndWait
-  p011        the interstellar teleport in flight: R_entry, v∞, e 1.01 / 1.3 / 3 / 20, and the reverse leg
-  p012        the time skip in flight with everything packed (1 day, 100 years, 1e10 s); p012raw without packing
-  p013        the soft reload (variant C) against stock's switch to an unloaded vessel
+  p011        the interstellar teleport in flight: R_entry, v∞, e 1.01 / 1.3 / 3 / 20, and the reverse leg; the origin
+              distance per physics tick; three recentre calls tried after the teleport (driver, setOffset, precise)
+  p012        the time skip in flight with everything packed (1 day, 100 years, 1e10 s), each vessel classed as drift or
+              a named error; p012raw without packing
+  p013        the soft reload (variant C) from a checked orbit, against stock's switch to an unloaded vessel
   p014        L → G with two hops; the gate refusing with a neighbour
   p015        failure injected at each in-flight step, recovered from the backup; F9 before and after a trip
   p015quit    KSP closed in the middle of a split apply, relaunched (needs --allow-restart: it restarts KSP)
@@ -184,34 +189,122 @@ def launch(craft="Bug-E Buggy", facility="SPH", crew=None):
     ksp.launch_craft(craft, facility=facility, crew=crew); time.sleep(8)
     return status()["activeVessel"]["pid"]
 
-def kerbin_orbit(alt=KERBIN_ALT, inc=0.0):
-    r = tp("teleport", {"shape": "circular", "body": "Kerbin", "altitudeM": alt, "inclinationDeg": inc, "watchS": 5})
-    time.sleep(5)
-    return r
+def active():
+    return state().get("active") or {}
 
-def fresh(tag, craft="Bug-E Buggy", facility="SPH", crew=None, inc=0.0):
-    """A new test vessel in a 150 km Kerbin orbit, named P4T-<tag>. Returns its pid (flight, active)."""
+def wait_unpacked(timeout=30):
+    """The active vessel's state once it is off rails (or the last one read when the timeout runs out)."""
+    t0, a = time.time(), {}
+    while time.time() - t0 < timeout:
+        a = active()
+        if a.get("packed") is False:
+            return a
+        time.sleep(1)
+    return a
+
+def orbit_problems(a):
+    """What is wrong with the active vessel's orbit for a probe that needs a clean circular orbit above the air and above
+    the rotating-frame altitude (empty when it is fine)."""
+    o, f = a.get("orbit") or {}, a.get("frame") or {}
+    probs = []
+    if a.get("situation") != "ORBITING":
+        probs.append("situation %s" % a.get("situation"))
+    if o.get("ecc") is None or not o["ecc"] < 0.01:
+        probs.append("eccentricity %s" % o.get("ecc"))
+    if f.get("nearRadial"):
+        probs.append("near-radial (r.v %s)" % f.get("radialDot"))
+    if f.get("inAtmosphere") or f.get("periapsisClearOfAir") is False:
+        probs.append("in or into the air (PeA %s m)" % f.get("peA"))
+    if f.get("aboveRotatingFrame") is False:
+        probs.append("below the rotating-frame altitude (%s m)" % f.get("rotatingFrameAltitude"))
+    if f.get("orbitDriverMode") == "IDLE":
+        probs.append("OrbitDriver IDLE")
+    for k in ("frameError", "exitError"):
+        if a.get(k):
+            probs.append("%s: %s" % (k, a[k]))
+    if not a:
+        probs.append("no active vessel in /state")
+    return probs
+
+def kerbin_orbit(alt=KERBIN_ALT, inc=0.0, mna=0.0, tries=2):
+    """The active vessel on a circular Kerbin orbit (SetShipOrbit through /teleport), waited off rails and checked
+    (orbit_problems); teleported again once if the check fails. Returns the record, with "problems" empty when fine."""
+    rec = {}
+    for attempt in range(tries):
+        t = tp("teleport", {"shape": "circular", "body": "Kerbin", "altitudeM": alt, "inclinationDeg": inc, "meanAnomalyDeg": mna, "watchS": 5})
+        wait_unpacked(30)
+        time.sleep(1)
+        a = active()
+        rec = {"try": attempt + 1, "ok": t.get("ok"), "reason": t.get("reason"), "activeOnGround": t.get("activeOnGround"),
+               "orbitDriverModeFixed": t.get("orbitDriverModeFixed"), "before": t.get("before"), "situation": a.get("situation"),
+               "packed": a.get("packed"), "orbit": a.get("orbit"), "frame": a.get("frame"), "problems": orbit_problems(a)}
+        if t.get("ok") and not rec["problems"]:
+            break
+    return rec
+
+SETUP = {}
+
+def fresh(tag, craft="Bug-E Buggy", facility="SPH", crew=None, inc=0.0, mna=0.0):
+    """A new test vessel in a 150 km Kerbin orbit, named P4T-<tag>, checked off rails on a clean circular orbit
+    (verdict <probe>.setupOrbit). Returns its pid (flight, active)."""
     pid = launch(craft, facility, crew)
-    kerbin_orbit(inc=inc)
+    rec = kerbin_orbit(inc=inc, mna=mna)
     tp("rename", {"name": "P4T-" + tag})
+    SETUP[tag] = rec
+    probe, _, rest = tag.partition("-")
+    verdict("%s.setupOrbit%s" % (probe, "." + rest if rest else ""), not rec["problems"] and rec.get("ok"),
+            "; ".join(rec["problems"]) or "e %s, PeA %s m, %s" % ((rec.get("orbit") or {}).get("ecc"), (rec.get("frame") or {}).get("peA"), rec.get("situation")))
     return pid
 
 def available_crew(n=1):
     return [c["name"] for c in tp("roster").get("crew", []) if c.get("status") == "Available" and c.get("type") == "Crew"][:n]
 
+def ensure_crew(n=1, trait="Pilot"):
+    """n Available crew; hires the missing ones through the stock roster (/travel/probe/hire). Returns (names, hired)."""
+    have = available_crew(n)
+    hired = []
+    if len(have) < n:
+        h = tp("hire", {"count": n - len(have), "trait": trait})
+        hired = [c.get("name") for c in h.get("hired") or []]
+        have = available_crew(n)
+    return have, hired
+
 def crew_status(names):
     return {c["name"]: {k: c.get(k) for k in ("status", "respawnUT", "experienceLevel")} for c in tp("roster").get("crew", []) if c["name"] in names}
 
-def errors_since(mark):
+ERROR_KEYS = ("Exception", "dT is NaN", "NaN Orbit", " threw: ")
+
+def errors_since(mark, limit=25):
+    """Error lines in the log since `mark`, each with its source: the first two stack frames below it (Player.log prints
+    the trace on the following "  at ..." lines; stock's PatchedConics prints caught exceptions with Console.WriteLine,
+    which has no [ERR]/[EXC] prefix). Repeats are folded into one entry with a count."""
     try:
         text = ksp.log_since(mark)
     except Exception as e:
         return ["log unreadable: %s" % e]
-    out = []
-    for line in text.splitlines():
-        if line.startswith("[ERR") or line.startswith("[EXC") or "Exception" in line or ("PQS" in line and "Restarted" in line):
-            out.append(line[:300])
-    return out[:25]
+    lines = text.splitlines()
+    order, counts = [], {}
+    for i, line in enumerate(lines):
+        if not (line.startswith("[ERR") or line.startswith("[EXC") or any(k in line for k in ERROR_KEYS) or ("PQS" in line and "Restarted" in line)):
+            continue
+        frames = []
+        for nxt in lines[i + 1:i + 9]:
+            s = nxt.strip()
+            if not s.startswith("at "):
+                break
+            if "get_StackTrace" in s or s.startswith("at (wrapper"):
+                continue
+            s = re.sub(r"\s+in <[0-9a-f]+>:0\s*$", "", s[3:])
+            m = re.match(r"(\S+) \(.*\) (\[0x[0-9a-f]+\])$", s)  # method and IL offset, without the parameter list
+            frames.append(m.group(1) + " " + m.group(2) if m else s)
+            if len(frames) == 2:
+                break
+        entry = line.strip()[:220] + (" @ " + " <- ".join(frames) if frames else "")
+        if entry not in counts:
+            order.append(entry)
+            counts[entry] = 0
+        counts[entry] += 1
+    return [e + (" (x%d)" % counts[e] if counts[e] > 1 else "") for e in order][:limit]
 
 def exceptions(errs):
     return [e for e in errs if "Exception" in e or e.startswith("[EXC")]
@@ -345,7 +438,7 @@ def ensure_L_vessels():
         made["rover"] = {"pid": tp("rename", {"name": "P4T-L-rover"}).get("pid"), "situation": (v or {}).get("situation")}
         to_ts(save=True)
     if "P4T-L-lander" not in names:
-        crew = available_crew(1)
+        crew, _ = ensure_crew(1)
         launch("Kerbal X", "VAB", crew=crew)
         pg("/orbit-planet-slot", {"slot": 1}); time.sleep(6)
         pg("/land-on-planet-slot", {"slot": 1, "lat": 12, "lon": 40, "height": 10})
@@ -464,7 +557,7 @@ def p02(career=False):
         log("%s.%s" % (tag, label), rec)
         verdict("%s.%s.clock" % (tag, label), r.get("ok") and c.get("ut") is not None and c["ut"] >= r.get("to", 0), "ut %s target %s" % (c.get("ut"), r.get("to")))
         verdict("%s.%s.savedUt" % (tag, label), saved_ut is not None and abs(saved_ut - c["ut"]) < 60, "file %s now %s" % (saved_ut, c.get("ut")))
-        verdict("%s.%s.vesselsOnTheirOrbits" % (tag, label), c.get("packedPass"), "worst %s m" % rec["worstPosErrM"])
+        verdict("%s.%s.vesselsOnTheirOrbits" % (tag, label), c.get("packedPass"), skip_failures(c))
         verdict("%s.%s.noExceptions" % (tag, label), not exceptions(errs), exceptions(errs)[:3])
         shot("%s-%s" % (tag, label))
     log(tag + ".errors", errors_since(mark))
@@ -475,21 +568,41 @@ def p02(career=False):
 # ------------------------------------------------------------------ P0.3
 
 def p03():
-    """Maneuver node frame (step 6): stock nodes with ΔV (1,0,0), (0,1,0), (0,0,1) against radial-out, orbit normal and
-    prograde; a FLIGHTPLAN written into the VESSEL node in the Tracking Station is there in flight."""
+    """Maneuver node frame (step 6): on a circular, inclined Kerbin orbit, stock nodes with ΔV (1,0,0), (0,1,0), (0,0,1),
+    each measured at the node time (the velocity change from the patch to the next patch there) against radial-out, orbit
+    normal and prograde. The decompile predicts x = +radial out, y = +orbit normal, z = +prograde (PatchedConicSolver.cs
+    859-866). Then a FLIGHTPLAN written into the VESSEL node in the Tracking Station is there in flight.
+    The first run's vessel was on a near-radial orbit (the teleport packed it while landed), where radial and prograde
+    coincide and stock's patched conics return NaN: the node route now refuses such an orbit and fresh() checks it."""
     ensure_save(); materialize(L)
     mark = ksp.mark("p4-p03")
     pid = fresh("p03", inc=20)
-    time.sleep(3)
+    setup = SETUP.get("p03") or {}
     r = tp("node", {"axes": "true", "dtS": 600, "clear": "true"})
     rows = r.get("rows") or []
-    log("p03.axes", rows)
-    ax = [row.get("axis", "?") for row in rows] + ["?"] * 3
-    mags = [row.get("deltaMps") or 0 for row in rows] + [0] * 3
-    verdict("p03.zPrograde", ax[2] == "+prograde" and abs(mags[2] - 1) < 1e-3, "%s |Δv| %s" % (ax[2], mags[2]))
-    verdict("p03.xRadial", "radial" in ax[0] and abs(mags[0] - 1) < 1e-3, ax[0])
-    verdict("p03.yNormal", "rbitNormal" in ax[1] and abs(mags[1] - 1) < 1e-3, ax[1])
-    record("p03", "x = %s, y = %s (the signs step 6 uses)" % (ax[0], ax[1]))
+    log("p03.axes", {"ok": r.get("ok"), "reason": r.get("reason"), "orbitAtNode": r.get("orbitAtNode"), "orbit": r.get("orbit"),
+                     "setup": {k: setup.get(k) for k in ("problems", "orbit", "frame", "orbitDriverModeFixed", "activeOnGround")}, "rows": rows})
+    if not r.get("ok") or len(rows) != 3:
+        verdict("p03.axes", False, r.get("reason") or "%d rows" % len(rows))
+    else:
+        x, y, z = rows
+        def c(row, k):
+            return (row.get("components") or {}).get(k)
+        def unit(row):
+            return abs(nz(row.get("deltaMps"), 0) - 1) < 1e-3
+        node = x.get("orbitAtNode") or {}
+        xr = c(x, "radialOut")
+        sign = "?" if xr is None else ("+" if xr > 0 else "-")
+        verdict("p03.xRadialOut", x.get("axis") == "+radialOut" and unit(x),
+                "x is %s radial-out: along radial-out %s, in-plane-out %s, prograde %s, normal %s m/s (|dv| %s); orbit at the node e %s, flight-path %s deg" % (
+                    sign, xr, c(x, "inPlaneOut"), c(x, "prograde"), c(x, "orbitNormal"), x.get("deltaMps"), node.get("ecc"), node.get("flightPathDeg")))
+        verdict("p03.yOrbitNormal", y.get("axis") == "+orbitNormal" and unit(y),
+                "%s: normal %s, r x v %s, radial-out %s, prograde %s m/s" % (y.get("axis"), c(y, "orbitNormal"), c(y, "rxv"), c(y, "radialOut"), c(y, "prograde")))
+        verdict("p03.zPrograde", z.get("axis") == "+prograde" and unit(z),
+                "%s: prograde %s, radial-out %s, normal %s m/s" % (z.get("axis"), c(z, "prograde"), c(z, "radialOut"), c(z, "orbitNormal")))
+        verdict("p03.burnVector", all(nz(row.get("burnVsDeltaDeg"), 180) < 1e-3 for row in rows),
+                "stock GetBurnVector against the measured change: %s deg" % [row.get("burnVsDeltaDeg") for row in rows])
+        record("p03", "DeltaV = (x: %s, y: %s, z: %s)" % (x.get("axis"), y.get("axis"), z.get("axis")))
     to_ts(save=True)
     w = tp("rewrite", {"pid": pid, "orbit": "keep", "maneuver": "10,20,30", "maneuverDt": 1800})
     want_ut = (w.get("edit") or {}).get("maneuverUt")
@@ -499,6 +612,7 @@ def p03():
     ok = len(nodes) == 1 and want_ut is not None and abs(nodes[0]["ut"] - want_ut) < 1e-3 and [round(x, 6) for x in nodes[0]["dv"]] == [10, 20, 30]
     verdict("p03.flightPlanFromTrackingStation", ok, json.dumps(nodes))
     errs = errors_since(mark)
+    log("p03.errors", errs)
     verdict("p03.noExceptions", not exceptions(errs), exceptions(errs)[:3])
     tp("node", {"dv": "0,0,0", "clear": "true"})
     to_ts(save=True)
@@ -546,7 +660,7 @@ def p05():
     """Away crew outside PARKED: a crewed vessel taken out of the flight state and out of PARKED; after a save its crew are
     expected Missing, then respawned (M1 open problem 1). Put back at the end."""
     ensure_save(); materialize(L)
-    crew = available_crew(1)
+    crew, hired = ensure_crew(1)
     if not crew:
         verdict("p05.crew", False, "no Available crew")
         return
@@ -555,7 +669,7 @@ def p05():
     tp("rename", {"name": "P4T-p05"})
     to_ts(save=True)
     mark = ksp.mark("p4-p05")
-    rec = {"crew": crew, "before": crew_status(crew)}
+    rec = {"crew": crew, "hired": hired, "before": crew_status(crew)}
     rec["stash"] = tp("stash", {"pid": pid})
     rec["afterStash"] = crew_status(crew)
     ksp.save("persistent"); time.sleep(2)
@@ -859,34 +973,58 @@ def p010():
 
 # ------------------------------------------------------------------ P0.11
 
+def origin_detail(t, ot):
+    """The origin distances of one teleport: same frame (transform and double orbit state), from the second physics tick on,
+    at the unpack, and the origin shifts the host saw."""
+    same, after = t.get("sameFrame") or {}, t.get("after") or {}
+    unpack = ot.get("atUnpack") or {}
+    shifts = ["%.4g m @tick %s" % (s.get("offsetM"), s.get("ticks")) for s in ot.get("shifts") or []]
+    return ("same frame %s m (orbit state %s m), after AfterSwap %s m; from tick 2 max %s m (orbit state %s m); at unpack %s m "
+            "(tick %s); shifts %s" % (same.get("worldDistance"), same.get("orbitOriginDistanceM"), after.get("worldDistance"),
+                                      ot.get("maxOriginDistanceFromTick2M"), ot.get("maxOrbitOriginDistanceFromTick2M"),
+                                      unpack.get("originDistanceM"), unpack.get("ticks"), shifts[:6]))
+
+def origin_ok(ot):
+    """The vessel within 20 m of the origin from the second physics tick after the teleport to the unpack."""
+    unpack = ot.get("atUnpack") or {}
+    return nz(ot.get("maxOriginDistanceFromTick2M"), 1e9) <= 20 and nz(unpack.get("originDistanceM"), 1e9) <= 20
+
 def p011():
     """The interstellar teleport in flight (decides A1): SetShipOrbit onto the arrival hyperbola about PGSlot00, then
-    FrameSafety.AfterSwap; then the reverse leg to Kerbol."""
+    FrameSafety.AfterSwap; then the reverse leg to Kerbol. Each case starts from a checked circular Kerbin orbit.
+    Origin: the first runs read the transform in the frame of SetShipOrbit (34-290 km: the float rounding of a ~1e13 m
+    position, while the double orbit state is at the origin). The verdict now uses the host's origin track (from the second
+    physics tick to the unpack); the same-frame values are recorded. Then three recentre calls tried right after the
+    teleport (driver, setOffset, precise: TravelProbe.Recentre), to tell step 2 which one works."""
     ensure_save(); materialize(L)
     trav = fresh("p011")
     variants = [("r5e11-v5k", {"rEntry": 5e11, "vInf": 5000}), ("r2e11-v2k", {"rEntry": 2e11, "vInf": 2000}),
                 ("e1.01", {"ecc": 1.01}), ("e1.3", {"ecc": 1.3}), ("e3", {"ecc": 3}), ("e20", {"ecc": 20})]
     for i, (name, extra) in enumerate(variants):
-        kerbin_orbit(); time.sleep(3)
-        parts0 = (state().get("active") or {}).get("parts")
+        start = kerbin_orbit()
         mark = ksp.mark("p4-p011-" + name)
         watch = 60 if i == 0 else 20
         t = tp("teleport", {"to": "proxy", "watchS": watch, **extra})
         same, after, chk = t.get("sameFrame") or {}, t.get("after") or {}, t.get("check") or {}
+        parts0 = t.get("partsBefore")
         w = wait_watch(watch + 15)
+        ot = tp("last").get("originTrack") or {}
         st = state()
         errs = errors_since(mark)
-        log("p011." + name, {"teleport": t, "watch": w, "active": st.get("active"), "errors": errs})
+        log("p011." + name, {"start": {k: start.get(k) for k in ("problems", "orbit")}, "teleport": t, "watch": w, "originTrack": ot,
+                             "active": st.get("active"), "errors": errs})
         soi = [e.get("text") for e in same.get("events", []) if e.get("kind") == "soi"]
+        verdict("p011.%s.start" % name, not start.get("problems"), "; ".join(start.get("problems") or []) or "circular Kerbin orbit")
         verdict("p011.%s.orbit" % name, t.get("ok") and chk.get("pass"), t.get("reason") or "posRel %s velRel %s" % (chk.get("maxPosRel"), chk.get("maxVelRel")))
         verdict("p011.%s.oneSoiEvent" % name, same.get("soiEvents") == 1 and soi and soi[0].endswith("Kerbin -> PGSlot00"), soi)
         verdict("p011.%s.starSameFrame" % name, same.get("sunLightTarget") == "PGSlot00" and same.get("vesselStar") == "PGSlot00",
                 "%s / %s" % (same.get("sunLightTarget"), same.get("vesselStar")))
-        verdict("p011.%s.origin" % name, nz(after.get("worldDistance"), 1e9) <= 20, after.get("worldDistance"))
+        verdict("p011.%s.origin" % name, origin_ok(ot), origin_detail(t, ot))
         verdict("p011.%s.frameVel" % name, after.get("frameVel") in (0, 0.0), after.get("frameVel"))
         verdict("p011.%s.unpack" % name, (w.get("unpackMs") or 0) >= 2000 and (w.get("unpackTicks") or 0) >= 120,
                 "%s ms, %s ticks" % (w.get("unpackMs"), w.get("unpackTicks")))
-        verdict("p011.%s.parts" % name, w.get("minParts") == parts0, "%s of %s, max %s g" % (w.get("minParts"), parts0, w.get("maxGeeAfterUnpack")))
+        verdict("p011.%s.parts" % name, parts0 is not None and w.get("minParts") == parts0,
+                "%s of %s, max %s g" % (w.get("minParts"), parts0, w.get("maxGeeAfterUnpack")))
         verdict("p011.%s.noExceptions" % name, not exceptions(errs), exceptions(errs)[:3])
         if i == 0:
             pg("/map", {"on": "true"}); time.sleep(3); shot("p011-%s-map" % name)
@@ -897,28 +1035,72 @@ def p011():
             back = tp("teleport", {"to": "kerbol", "watchS": 20})
             bs = back.get("sameFrame") or {}
             wb = wait_watch(35)
+            otb = tp("last").get("originTrack") or {}
             errs = errors_since(mark)
-            log("p011.reverse", {"teleport": back, "watch": wb, "errors": errs})
+            log("p011.reverse", {"teleport": back, "watch": wb, "originTrack": otb, "errors": errs})
             soi = [e.get("text") for e in bs.get("events", []) if e.get("kind") == "soi"]
             verdict("p011.reverse.orbit", back.get("ok") and (back.get("check") or {}).get("pass"), back.get("reason") or (back.get("check") or {}).get("maxPosRel"))
             verdict("p011.reverse.oneSoiEvent", bs.get("soiEvents") == 1 and soi and soi[0].endswith("PGSlot00 -> Sun"), soi)
             verdict("p011.reverse.starSameFrame", bs.get("sunLightTarget") == "Sun", bs.get("sunLightTarget"))
+            verdict("p011.reverse.origin", origin_ok(otb), origin_detail(back, otb))
             verdict("p011.reverse.noExceptions", not exceptions(errs), exceptions(errs)[:3])
+    # Recentre calls right after the teleport, in the same frame (step 2 picks the one that works).
+    for mode in ("driver", "setOffset", "precise"):
+        kerbin_orbit()
+        mark = ksp.mark("p4-p011-recentre-" + mode)
+        t = tp("teleport", {"to": "proxy", "ecc": 1.3, "watchS": 20, "recentre": mode})
+        w = wait_watch(35)
+        ot = tp("last").get("originTrack") or {}
+        rc = t.get("recentre") or {}
+        b, a = rc.get("before") or {}, rc.get("after") or {}
+        errs = errors_since(mark)
+        log("p011.recentre." + mode, {"ok": t.get("ok"), "reason": t.get("reason"), "recentre": rc, "sameFrame": t.get("sameFrame"),
+                                      "after": t.get("after"), "originTrack": ot, "watch": w, "errors": errs})
+        now_ok = nz(a.get("originDistanceM"), 1e9) <= 20 and nz(a.get("orbitOriginDistanceM"), 1e9) <= 20
+        verdict("p011.recentre.%s" % mode, t.get("ok") and now_ok and origin_ok(ot),
+                "%s: transform %s -> %s m, orbit state %s -> %s m in the same frame; %s origin shift(s), last %s m; Krakensbane %s m/s; "
+                "terrain shader offset %s m; then %s" % (
+                    mode, b.get("originDistanceM"), a.get("originDistanceM"), b.get("orbitOriginDistanceM"), a.get("orbitOriginDistanceM"),
+                    rc.get("originShifts"), rc.get("lastShiftM"), rc.get("frameVel"), rc.get("terrainShaderOffset"), origin_detail(t, ot)))
+        verdict("p011.recentre.%s.noExceptions" % mode, not exceptions(errs), exceptions(errs)[:3])
+    record("p011", "recentre: the call whose p011.recentre.<mode> passes is the one step 2 needs (driver = orbitDriver.updateFromParameters)")
     to_ts(save=True)
 
 
 # ------------------------------------------------------------------ P0.12
 
+def skip_row(v):
+    """One /skip-check row, short."""
+    out = {k: v.get(k) for k in ("name", "class", "orbitKind", "bodyBefore", "bodyNow", "situationBefore", "situation", "posErrM", "budgetM",
+                                 "posErrS", "utUlps", "dSmaRel", "dEcc", "loadedAtSkip", "pass") if v.get(k) is not None}
+    if v.get("reasons"):
+        out["reasons"] = v["reasons"]
+    return out
+
+def skip_failures(c):
+    """The failing vessels of a /skip-check, one line each, or a summary when none fails."""
+    failed = c.get("failed") or []
+    if failed:
+        return "; ".join("%s: %s (%s)" % (f.get("name"), f.get("class"), ", ".join(f.get("reasons") or [])) for f in failed[:8])
+    wd = c.get("worstDrift") or {}
+    return "none failed; classes %s; worst drift %s: %s m of a %s m budget (%s s along the orbit)" % (
+        json.dumps(c.get("classes"), sort_keys=True), wd.get("name"), wd.get("posErrM"), wd.get("budgetM"), wd.get("posErrS"))
+
 def p012(raw=False):
     """The time skip in flight (decides B): the traveller and a kerbal on EVA beside it, packed, then 1 day, 100 years,
-    1e10 s. Packed vessels on closed orbits keep SMA and ECC to 1e-9 and sit where their orbit puts them. p012raw: the
-    same without packing, to document the refusal. The skip is discarded at the end (the save on disk is reloaded)."""
+    1e10 s. Every vessel gets a class from /skip-check: drift within a budget relative to its orbit size and to UT
+    (max(1 m, 1e-9 SMA) + speed x max(1e-6 s, 1e-10 x UT)), or a named error (gone, SOI change other than an escape,
+    situation change, SMA/ECC change, position beyond the budget); vessels whose periapsis was already in the air or below
+    the surface are recorded, not counted. p012raw: the same without packing, to document the refusal. The skip is
+    discarded at the end (the save on disk is reloaded). The crew comes from the stock roster (hired when none is free)."""
     tag = "p012raw" if raw else "p012"
     ensure_save(); materialize(L)
-    crew = available_crew(1)
+    crew, hired = ensure_crew(1)
     if not crew:
-        verdict(tag + ".crew", False, "no Available crew")
+        verdict(tag + ".crew", False, "no Available crew, and hiring gave none")
         return
+    if hired:
+        log(tag + ".hired", hired)
     pid = fresh(tag, "Kerbal X", "VAB", crew=crew)
     ksp.save("persistent")  # the skip below is discarded by reloading this
     ksp.eva("out", crew[0]); time.sleep(6)
@@ -932,14 +1114,18 @@ def p012(raw=False):
         r = tp("skip", {"dt": dt, "force": "true" if raw else "false"})
         time.sleep(2)
         c = tp("skip-check")
-        rows = [v for v in c.get("vessels", []) if v.get("loadedAtSkip")]
-        log("%s.%s" % (tag, label), {"skip": r, "loaded": rows, "packedPass": c.get("packedPass"), "worldBefore": c.get("worldBefore"),
-                                     "worldNow": c.get("worldNow"), "others": [v for v in c.get("vessels", []) if not v.get("loadedAtSkip")][:10]})
+        rows = c.get("vessels") or []
+        lrows = [v for v in rows if v.get("loadedAtSkip")]
+        log("%s.%s" % (tag, label), {"skip": r, "loadedAtStart": loaded, "loaded": [skip_row(v) for v in lrows], "failed": c.get("failed"),
+                                     "classes": c.get("classes"), "worstDrift": c.get("worstDrift"), "budget": c.get("budget"),
+                                     "packedPass": c.get("packedPass"), "loadedPass": c.get("loadedPass"),
+                                     "vessels": [skip_row(v) for v in rows], "worldBefore": c.get("worldBefore"), "worldNow": c.get("worldNow")})
+        detail = json.dumps([{k: v.get(k) for k in ("name", "class", "posErrM", "budgetM", "posErrS", "reasons")} for v in lrows])
         if raw:
-            record("%s.%s" % (tag, label), "unpacked vessels: %s" % json.dumps([{k: v.get(k) for k in ("name", "dSmaRel", "dEcc", "posErrM")} for v in rows]))
+            record("%s.%s" % (tag, label), "unpacked vessels: %s" % detail)
         else:
-            verdict("%s.%s.loadedVessels" % (tag, label), rows and all(v.get("pass") for v in rows), json.dumps([{k: v.get(k) for k in ("name", "dSmaRel", "dEcc", "posErrM")} for v in rows]))
-            verdict("%s.%s.allVessels" % (tag, label), c.get("packedPass"), "")
+            verdict("%s.%s.loadedVessels" % (tag, label), r.get("ok") and lrows and c.get("loadedPass"), r.get("reason") or detail)
+            verdict("%s.%s.allVessels" % (tag, label), r.get("ok") and c.get("packedPass"), r.get("reason") or skip_failures(c))
     if not raw:
         tp("pack", {"hold": 1})
         time.sleep(10)
@@ -947,39 +1133,73 @@ def p012(raw=False):
         unpacked = [(v.get("name"), v.get("packed")) for v in st.get("vessels", []) if v.get("loaded")]
         errs = errors_since(mark)
         log(tag + ".unpack", {"loadedBefore": loaded, "after": unpacked, "active": st.get("active"), "errors": errs})
-        verdict(tag + ".cleanUnpack", unpacked and all(p is False for _, p in unpacked), unpacked)
+        verdict(tag + ".cleanUnpack", unpacked and all(p is False for _, p in unpacked) and len(unpacked) == len(loaded),
+                "%s (loaded before the skips: %s)" % (unpacked, loaded))
         verdict(tag + ".noExceptions", not exceptions(errs), exceptions(errs)[:3])
     discard()
 
 
 # ------------------------------------------------------------------ P0.13
 
+def reload_problems(a):
+    """What keeps the active vessel from a soft reload (as the reload route's preflight): in orbit or escaping, above the
+    air with its periapsis clear of it, above the rotating-frame altitude, clear to save."""
+    f = a.get("frame") or {}
+    probs = []
+    if a.get("situation") not in ("ORBITING", "ESCAPING"):
+        probs.append("situation %s" % a.get("situation"))
+    if f.get("inAtmosphere") or f.get("periapsisClearOfAir") is False:
+        probs.append("in or into the air (PeA %s m)" % f.get("peA"))
+    if f.get("aboveRotatingFrame") is False:
+        probs.append("below the rotating-frame altitude (%s m)" % f.get("rotatingFrameAltitude"))
+    if f.get("clearToSave") not in (None, "CLEAR"):
+        probs.append("not clear to save (%s)" % f.get("clearToSave"))
+    if not a:
+        probs.append("no active vessel in /state")
+    return probs
+
 def p013():
     """The soft reload (decides C): the traveller's proto edited and the flight reloaded on it, one day later, on the
-    arrival hyperbola; rot written for the new body, then rot reset. Baseline: stock's switch to an unloaded vessel."""
+    arrival hyperbola; rot written for the new body, then rot reset. Baseline: stock's switch to an unloaded vessel.
+    Both vessels start on checked circular Kerbin orbits (150 km: above the air and the rotating frame), half an orbit
+    apart; before each reload the traveller is checked again (and put back in Kerbin orbit if it is not ready)."""
     ensure_save(); materialize(L)
-    other = fresh("p013-other")
+    other = fresh("p013-other", mna=180)
     to_ts(save=True)
     trav = fresh("p013")
     prev = last_arrival()
     mark = ksp.mark("p4-p013-switch")
-    tp("switch", {"pid": other})
-    sw = wait_arrival(prev)
-    ws = wait_watch()
-    log("p013.switch", {"arrival": sw, "watch": ws, "errors": errors_since(mark)})
+    s = tp("switch", {"pid": other})
+    sw = wait_arrival(prev) if s.get("ok") else None
+    ws = wait_watch() if sw else {}
+    errs = errors_since(mark)
+    log("p013.switch", {"call": s, "arrival": sw, "watch": ws, "errors": errs})
+    verdict("p013.switch.ran", s.get("ok") and sw is not None and sw.get("pidMatches") and ws.get("unpackMs") is not None,
+            s.get("reason") or "load %s ms, control after %s ms (target %s)" % ((sw or {}).get("loadMs"), ws.get("unpackMs"), s.get("target")))
     record("p013.switch", "stock switch: load %s ms, control after %s ms" % ((sw or {}).get("loadMs"), ws.get("unpackMs")))
     to_ts(save=True)
     ksp.fly_vessel(trav); time.sleep(6)
     for rot, to in (("write", "proxy"), ("reset", "kerbol")):
+        a = wait_unpacked(20)
+        probs = reload_problems(a)
+        fixed = None
+        if probs:
+            fixed = kerbin_orbit()
+            a = active()
+            probs = reload_problems(a)
         prev = last_arrival()
         mark = ksp.mark("p4-p013-" + rot)
         r = tp("reload", {"to": to, "dt": DAY_S, "rot": rot})
-        arr = wait_arrival(prev) or {}
-        w = wait_watch()
+        arr = (wait_arrival(prev) or {}) if r.get("ok") else {}
+        w = wait_watch() if arr else {}
         time.sleep(2)
         chk = arr.get("check") or {}
         errs = errors_since(mark)
-        log("p013.%s" % rot, {"reload": r, "arrival": arr, "watch": w, "state": state().get("active"), "errors": errs})
+        log("p013.%s" % rot, {"before": {"situation": a.get("situation"), "frame": a.get("frame"), "orbit": a.get("orbit"), "problems": probs,
+                                         "putBackInOrbit": fixed and {k: fixed.get(k) for k in ("problems", "orbit")}},
+                              "reload": r, "arrival": arr, "watch": w, "state": state().get("active"), "errors": errs})
+        verdict("p013.%s.ready" % rot, r.get("ok") and not probs, r.get("reason") or "; ".join(probs) or
+                "%s, PeA %s m, clear to save" % (a.get("situation"), (a.get("frame") or {}).get("peA")))
         verdict("p013.%s.sameVessel" % rot, arr.get("pidMatches") and arr.get("persistentIdMatches"), "%s %s" % (arr.get("pidMatches"), arr.get("persistentIdMatches")))
         verdict("p013.%s.orbit" % rot, chk.get("pass"), "posRel %s velRel %s" % (chk.get("maxPosRel"), chk.get("maxVelRel")))
         diff = arr.get("utMinusPlan")
@@ -987,7 +1207,7 @@ def p013():
         if rot == "write":
             verdict("p013.write.attitude", (arr.get("attitudeErrDeg") is not None and arr["attitudeErrDeg"] <= 1) and (arr.get("rotErrDeg") or 0) <= 1,
                     "world %s deg, rot %s deg" % (arr.get("attitudeErrDeg"), arr.get("rotErrDeg")))
-        verdict("p013.%s.engageToControl" % rot, nz(w.get("unpackMs"), 1e9) <= 4500, "%s ms" % w.get("unpackMs"))
+        verdict("p013.%s.engageToControl" % rot, nz(w.get("unpackMs"), 1e9) <= 4500, "%s ms (stock switch %s ms)" % (w.get("unpackMs"), ws.get("unpackMs")))
         verdict("p013.%s.noExceptions" % rot, not exceptions(errs), exceptions(errs)[:3])
         shot("p013-" + rot)
     to_ts(save=True)
@@ -1001,7 +1221,7 @@ def p014():
     ensure_save()
     ensure_L_vessels()
     materialize(L)
-    crew = available_crew(1)
+    crew, _ = ensure_crew(1)
     pid = launch("Kerbal X", "VAB", crew=crew)
     pg("/orbit-planet-slot", {"slot": 1}); time.sleep(6)
     tp("rename", {"name": "P4T-p014"})
@@ -1194,6 +1414,12 @@ if __name__ == "__main__":
         raise SystemExit("Refusing to run: the loaded save is " + str(st.get("save")) + ". Load pgtravel (or go to the main menu) first.")
     for name in PROBES:
         print("=== " + name, flush=True)
+        # A rerun replaces the probe's verdicts; the earlier ones move to staleVerdicts (their keys may have changed).
+        old = {k: v for k, v in (R.get("verdicts") or {}).items() if k.startswith(name + ".")}
+        for k in old:
+            del R["verdicts"][k]
+        if old:
+            R.setdefault("staleVerdicts", {}).update(old)
         t0 = time.time()
         try:
             PROBE_FUNCS[name]()
