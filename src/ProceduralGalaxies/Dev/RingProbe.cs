@@ -38,6 +38,10 @@ namespace ProceduralGalaxies.Dev
                 case "POST /flight-camera": return FlightCam(body);
                 case "GET /orbits": return Orbits();
                 case "GET /scatter": return Scatter();
+                case "POST /pebbles":
+                    PGPebbleMod.DebugScale = (float)(body != null && body.TryGetValue("scale", out object sc) ? System.Convert.ToDouble(sc, System.Globalization.CultureInfo.InvariantCulture) : 1);
+                    PGPebbleMod.DebugTint = body != null && body.TryGetValue("magenta", out object mg) && System.Convert.ToString(mg) == "true" ? new Vector4(1, 0, 1, 1) : (Vector4?)null;
+                    return new Dictionary<string, object> { { "ok", true }, { "scale", PGPebbleMod.DebugScale }, { "magenta", PGPebbleMod.DebugTint != null } };
                 case "POST /scatter": return SetScatter(body);
                 case "GET /glow": return Glow();
                 case "POST /noon-at": return NoonAt(body);
@@ -209,12 +213,27 @@ namespace ProceduralGalaxies.Dev
                     { "density", m.Style?.Density }, { "quads", m.TrackedQuads }, { "pending", m.PendingQuads }, { "objects", m.LiveObjects },
                     { "rocks", m.LiveRocks }, { "quadsBuilt", m.QuadsBuilt }, { "rocksBuilt", m.RocksBuilt }, { "buildMs", m.BuildMs },
                     { "pqsActive", slot.Body.pqsController.isActive },
+                    { "pebbles", Pebbles(slot) },
                 });
             }
             return new Dictionary<string, object>
             {
                 { "ok", true }, { "on", GameSettings.PLANET_SCATTER }, { "factor", GameSettings.PLANET_SCATTER_FACTOR },
                 { "shadows", GameSettings.CELESTIAL_BODIES_CAST_SHADOWS }, { "slots", list },
+            };
+        }
+
+        /// <summary>Near-scatter readouts of a slot (looks B5 step 6).</summary>
+        private static object Pebbles(PoolSlot slot)
+        {
+            PGPebbleMod p = slot.Body.pqsController.GetComponentInChildren<PGPebbleMod>(true);
+            if (p == null) return null;
+            return new Dictionary<string, object>
+            {
+                { "cellsLive", p.CellsLive }, { "clumpsDrawn", p.ClumpsDrawn }, { "cellsBuilt", p.CellsBuilt },
+                { "clumpsBuilt", p.ClumpsBuilt }, { "buildMs", p.BuildMs },
+                { "firstClump", new[] { p.FirstClumpWorld.x, p.FirstClumpWorld.y, p.FirstClumpWorld.z } },
+                { "camera", new[] { p.CameraWorld.x, p.CameraWorld.y, p.CameraWorld.z } },
             };
         }
 

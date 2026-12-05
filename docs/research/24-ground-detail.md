@@ -607,6 +607,19 @@ The game runs at a 144 Hz cap (P5 step 8), which hides GPU cost: lift the frame 
   salt-pan polygons, larger (about 70 cm). Textures only; terrain and golden unchanged; the plugin's disk cache moves
   to `PluginData/Ground/v2`. Lesson: a presence that varies with the sample cuts features off at its contours (the
   first frost pits came out as claws); vary depth instead.
+- **Near scatter (step 6, first version, 2026-12-05):** `PGPebbleMod` (order 52, next to the rocks) and Core `Pebbles`:
+  six clump meshes (gravel: 36–48 angular stones 2–7 cm; pebbles: 9–14 stones 5–25 cm; flat-shaded deformed
+  icosahedra, per-stone brightness) drawn with `Graphics.DrawMeshInstanced` and `ProceduralGalaxies/Pebbles`
+  (instanced surface shader, colour per instance, dithered out: gravel by 32 m, pebbles by 72 m; no shadows cast).
+  Clumps are made per 8 m sub-cell of the max-level quads' grid cells within range, from the quad's vertices (so on the
+  drawn surface) and vertex colours (palette and height band: no terrain-field samples, which cost about 0.5 ms each),
+  with density per family (`Pebbles.Density`, taste) × Planet Scatter's factor, anchored to the quad's transform (max-level
+  quads live under `LocalSpacePQStorage`). In game on PG 420.0.0-49 b and -0 c: about 4 000 clumps drawn, mean frame
+  7.0–7.1 ms as without them. Pitfalls met: Unity draws the side `Cross(b − a, c − a)` faces, so the stones' winding
+  must follow it; and asset bundles strip a shader's instancing variant unless `GraphicsSettings` keeps them
+  (`m_InstancingStripping: 2`, Keep All), or every instanced draw renders nothing. Dev: `GET /scatter` (pebbles
+  readouts), `POST /pebbles {scale, magenta}`. Open: the per-frame walk over every tracked quad's cells (about 0.7 ms);
+  density and colour taste.
 - **Aerial fog (step 4, 2026-12-05):** our shader honours `AERIAL_ON/OFF` and reads stock's inputs: the material's
   `_globalDensity` and `_fogColorRamp`, `PQSMod_AerialPerspectiveMaterial`'s `_heightDensityAtViewer`, and
   `PQSMod_MaterialSetDirection`'s `_sunLightDirection` (the direction the light travels, in planet axes). Per vertex,

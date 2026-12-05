@@ -115,6 +115,7 @@ namespace ProceduralGalaxies.Pool
 
                 s.Terrain = pqs.GetComponentInChildren<PGTerrainMod>(true);
                 s.Scatter = pqs.GetComponentInChildren<PGScatterMod>(true);
+                s.Pebbles = pqs.GetComponentInChildren<PGPebbleMod>(true);
                 s.Glow = pqs.GetComponentInChildren<PGGlowMod>(true);
                 if (s.Terrain == null) Log.Error("Pool: " + Name(slot) + " has no terrain mod; its surface stays a smooth sphere.");
                 s.TemplateOcean = b.ocean;
@@ -633,6 +634,7 @@ namespace ProceduralGalaxies.Pool
                 Log.Warn("Pool: " + Name(slot) + " applied without prepared terrain; its surface is a smooth sphere.");
             if (s.Terrain != null) s.Terrain.Field = field;
             if (s.Scatter != null) s.Scatter.Configure(field, Name(slot)); // rocks from the same field (P5 step 8)
+            if (s.Pebbles != null) s.Pebbles.Configure(field, Name(slot)); // near scatter (looks B5 step 6)
             if (s.Glow != null) s.Glow.Configure(field, Name(slot));       // lava glow close up (P5 step 9)
             // Biomes from the same field (step 6); without a field the template's map stays.
             SetBiomeMap(slot, s, field != null ? PGBiomeMap.Create(field, Name(slot)) : null);
@@ -829,6 +831,7 @@ namespace ProceduralGalaxies.Pool
             CelestialBody b = slot.Body;
             SlotState s = State(slot);
             if (s.Scatter != null) s.Scatter.Configure(null, Name(slot)); // no rocks on a parked slot
+            if (s.Pebbles != null) s.Pebbles.Configure(null, Name(slot));
             if (s.Glow != null) s.Glow.Configure(null, Name(slot));
 
             foreach (CelestialBody other in FlightGlobals.Bodies) other.orbitingBodies?.Remove(b);
@@ -1249,6 +1252,7 @@ namespace ProceduralGalaxies.Pool
             public float FadeStart, FadeEnd, FadeHqStart, FadeHqEnd;
             public PGTerrainMod Terrain;
             public PGScatterMod Scatter;
+            public PGPebbleMod Pebbles;
             public PGGlowMod Glow;
             public bool TemplateOcean;
             /// <summary>Set by <see cref="PrepareTerrain"/> for the next Apply; consumed (cleared) by it.</summary>

@@ -318,7 +318,7 @@ namespace ProceduralGalaxies.Pool
             nameof(PQSMod_CelestialBodyTransform), nameof(PQSMod_QuadMeshColliders), nameof(PQSMod_UVPlanetRelativePosition),
             nameof(PQSMod_MaterialSetDirection), nameof(PQSMod_AerialPerspectiveMaterial), nameof(PQSMod_AltitudeUV),
             nameof(PQSMod_QuadEnhanceCoast), nameof(PQSROCControl), nameof(PQSMod_RemoveQuadMap), nameof(PGTerrainMod),
-            nameof(PGScatterMod), nameof(PGGlowMod),
+            nameof(PGScatterMod), nameof(PGPebbleMod), nameof(PGGlowMod),
         };
 
         private static void InstallTerrain(PQS pqs, string name)
@@ -349,6 +349,16 @@ namespace ProceduralGalaxies.Pool
             scatter.sphere = pqs;
             scatter.order = PGScatterMod.ModOrder;
             scatter.modEnabled = true;
+            // Near scatter (looks B5 step 6): small stones around the camera, from the same field.
+            var pgo = new GameObject("PGPebbles");
+            pgo.layer = pqs.gameObject.layer;
+            pgo.transform.parent = pqs.transform;
+            pgo.transform.localPosition = Vector3.zero;
+            pgo.transform.localRotation = Quaternion.identity;
+            var pebbles = pgo.AddComponent<PGPebbleMod>();
+            pebbles.sphere = pqs;
+            pebbles.order = PGPebbleMod.ModOrder;
+            pebbles.modEnabled = true;
             // Lava glow close up (P5 step 9): an overlay material on the quads of lava worlds.
             var ggo = new GameObject("PGGlow");
             ggo.layer = pqs.gameObject.layer;
