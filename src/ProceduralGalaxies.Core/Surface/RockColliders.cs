@@ -70,6 +70,18 @@ namespace ProceduralGalaxies.Core.Surface
         /// </summary>
         public const double FloorM = -0.05;
 
+        /// <summary>
+        /// A rock collides only where it stands at least this high above the ground, metres (taste). Rocks of 0.4–0.8 m
+        /// are partly buried and dusty on top: the low ones read as ground, yet their colliders stopped and threw rovers
+        /// (owner, 2026-12-05: "hit invisible things", "bumps or launches"). Lower rocks are rolled over as if part of the
+        /// ground.
+        /// </summary>
+        public const double MinExposedM = 0.25;
+
+        /// <summary>Whether a rock whose hull reaches <paramref name="hullTopY"/> (unit mesh) at vertical scale
+        /// <paramref name="scaleY"/> (metres per unit) stands at least <paramref name="minExposedM"/> above the ground.</summary>
+        public static bool StandsClear(double hullTopY, double scaleY, double minExposedM = MinExposedM) => hullTopY * scaleY >= minExposedM;
+
         /// <summary>A rock gets its collider once it is this close to a vessel, metres.</summary>
         public const double CreateRangeM = 150;
 

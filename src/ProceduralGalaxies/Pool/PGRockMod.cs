@@ -164,6 +164,9 @@ namespace ProceduralGalaxies.Pool
 
         private static Mesh[][] meshes; // [class][mesh], shared by every slot
         private static Material material;
+
+        /// <summary>Ground dust on the rocks' upward faces, 0–1 (taste).</summary>
+        internal const float DustCover = 0.3f;
         private static bool fallback, assetsFailed;
         private static int[] decodeI, decodeJ; // vertex index -> grid (i, j), for PQS.cacheRes
         private static int decodeRes = -1;
@@ -979,6 +982,9 @@ namespace ProceduralGalaxies.Pool
             }
             if (fallback) Log.Warn("Rocks: no " + ShaderName + " in the shader bundle; rocks drawn in plain colour.");
             material = new Material(shader) { name = "PG rocks", enableInstancing = true };
+            // Less dust on top than the shader's default (0.55): rocks of half a metre read as ground under it, and the owner
+            // hit them "like invisible things" (2026-12-05).
+            if (material.HasProperty("_DustCover")) material.SetFloat("_DustCover", DustCover);
             // Cobbles use the coarser meshes; rocks and boulders share the finer ones.
             var made = new Dictionary<int, Mesh[]>();
             meshes = new Mesh[Classes][];

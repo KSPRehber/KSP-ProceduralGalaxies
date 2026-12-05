@@ -260,7 +260,7 @@ namespace ProceduralGalaxies.Dev
         /// </summary>
         private static object Colliders(PGRockMod r) => new Dictionary<string, object>
         {
-            { "level", RockColliders.Key(r.ColliderLevel) }, { "live", r.CollidersLive }, { "max", PGRockMod.MaxColliders },
+            { "level", RockColliders.Key(r.ColliderLevel) }, { "minExposed", PGRockMod.MinExposedM }, { "live", r.CollidersLive }, { "max", PGRockMod.MaxColliders },
             { "pooled", PGRockMod.CollidersPooled }, { "skipped", r.CollidersSkipped }, { "skippedTotal", r.CollidersSkippedTotal }, { "built", r.CollidersBuilt },
             { "buildMs", r.ColliderBuildMs }, { "frameMs", r.ColliderFrameMs }, { "vessels", r.ColliderVessels },
             { "settled", r.CollidersIdle }, { "hulls", PGRockMod.HullsReady },
@@ -281,6 +281,14 @@ namespace ProceduralGalaxies.Dev
         /// </summary>
         private static object SetRocks(IDictionary<string, object> body)
         {
+            if (Str(body, "minExposed") != null)
+            {
+                PGRockMod.MinExposedM = Mathf.Clamp((float)Num(body, "minExposed", RockColliders.MinExposedM), 0, 3);
+                foreach (PoolSlot slot in PoolRegistry.Slots)
+                    if (!slot.IsParked && slot.Body?.pqsController != null)
+                        slot.Body.pqsController.GetComponentInChildren<PGRockMod>(true)?.RefreshColliders();
+                if (Str(body, "colliders") == null && Str(body, "density") == null && Str(body, "stockBoulders") == null) return Scatter();
+            }
             string colliders = Str(body, "colliders");
             if (colliders != null)
             {

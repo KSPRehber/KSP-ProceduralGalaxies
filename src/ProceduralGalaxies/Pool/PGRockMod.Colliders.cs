@@ -124,6 +124,19 @@ namespace ProceduralGalaxies.Pool
         private static Task<RockHull[]> hullJob;
         private static Mesh[] hullMeshes;
 
+        /// <summary>Each hull's highest point above the ground, unit mesh (for <see cref="RockColliders.StandsClear"/>).</summary>
+        private static float[] hullTop;
+
+        /// <summary>The exposed height a rock needs for a collider, metres (dev: POST /rocks {minExposed}).</summary>
+        internal static float MinExposedM = (float)RockColliders.MinExposedM;
+
+        /// <summary>Releases every collider and walks again (after a rule change).</summary>
+        internal void RefreshColliders()
+        {
+            ReleaseAllColliders();
+            colDirty = true;
+        }
+
         /// <summary>
         /// Draws every live rock collider within <see cref="ShapeViewM"/> of the camera as a translucent green hull, for
         /// comparing collision shapes with the drawn rocks (Settings, Ground card; this session only, owner 2026-12-05).
@@ -465,6 +478,9 @@ namespace ProceduralGalaxies.Pool
                 {
                     if (cell.Fade[k].z < minSize) continue; // Fade.z is the rock's size
                     Matrix4x4 local = cell.Local[k];
+                    // Too low to stop a wheel cleanly: rolled over as ground (the y column's length is the vertical scale).
+                    float sy = new Vector3(local.m01, local.m11, local.m21).magnitude;
+                    if (!RockColliders.StandsClear(hullTop[mesh], sy, MinExposedM)) continue;
                     var p = new Vector3(local.m03, local.m13, local.m23);
                     float d = Nearest(p, nt);
                     if (d > drop) continue;
@@ -907,6 +923,9 @@ namespace ProceduralGalaxies.Pool
             }
             hullPoints = points;
             hullMeshes = meshes;
+            hullTop = new float[Meshes];
+            for (int m = 0; m < Meshes; m++)
+                foreach (Vector3 p in points[m]) hullTop[m] = Mathf.Max(hullTop[m], p.y);
             Log.Info("Rocks: collider hulls ready (" + Meshes + " meshes, up to " + most + " vertices, drawn surface at most " +
                      (worst * 100).ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " % of a rock's size outside).");
             return true;

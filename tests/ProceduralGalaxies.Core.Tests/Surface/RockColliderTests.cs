@@ -189,5 +189,38 @@ namespace ProceduralGalaxies.Core.Tests.Surface
             Assert.InRange(all, 1500, 2000);
             Assert.InRange(big, 120, 220);
         }
+    
+        /// <summary>
+        /// The exposed-height rule (owner 2026-12-05: low, half-buried rocks were "invisible things"): about half of the
+        /// rock class keeps a collider, nearly every boulder does.
+        /// </summary>
+        [Fact]
+        public void LowRocksAreRolledOver()
+        {
+            Assert.True(RockColliders.StandsClear(0.5, 0.6));
+            Assert.False(RockColliders.StandsClear(0.5, 0.4));
+            int detail = Rocks.MeshDetail(RockClass.Rock);
+            var top = new double[Rocks.MeshesPerClass];
+            for (int s = 0; s < Rocks.Shapes; s++)
+                for (int v = 0; v < Rocks.VariantsPerShape; v++)
+                {
+                    RockHull h = RockColliders.Hull(Rocks.Build((RockShape)s, v, detail));
+                    for (int i = 1; i < h.Positions.Length; i += 3) top[s * Rocks.VariantsPerShape + v] = Math.Max(top[s * Rocks.VariantsPerShape + v], h.Positions[i]);
+                }
+            foreach (RockClass c in new[] { RockClass.Rock, RockClass.Boulder })
+            {
+                int n = 0, keep = 0;
+                for (int k = 0; k < 4000; k++)
+                {
+                    double u = (k + 0.5) / 4000, size = Rocks.Size(c, u);
+                    int mesh = Rocks.PickMesh(c, (k * 0.618034) % 1);
+                    n++;
+                    if (RockColliders.StandsClear(top[mesh], size)) keep++;
+                }
+                double share = (double)keep / n;
+                if (c == RockClass.Rock) Assert.InRange(share, 0.35, 0.75);
+                else Assert.True(share > 0.9, "boulders keeping a collider: " + share);
+            }
+        }
     }
 }
