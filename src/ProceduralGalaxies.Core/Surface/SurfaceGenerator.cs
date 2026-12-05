@@ -17,9 +17,16 @@ namespace ProceduralGalaxies.Core.Surface
     public static class SurfaceGenerator
     {
         /// <summary>
-        /// Terrain rules version, stored in every <see cref="SurfaceSpec"/>. 2: surface styles (looks phase B2).
+        /// Terrain rules version, stored in every <see cref="SurfaceSpec"/>. 2: surface styles (looks phase B2). 3: landforms
+        /// (looks phase B6): <see cref="EnabledLandforms"/> placed by default.
         /// </summary>
-        public const int Version = 2;
+        public const int Version = 3;
+
+        /// <summary>
+        /// The landforms version 3 places by default (owner, 2026-12-05: rayed craters, dune seas, caldera lava lakes; the
+        /// other candidates later). Version 2 surfaces stay landform-free, so ground parked under version 2 never changes.
+        /// </summary>
+        public const LandformKinds EnabledLandforms = LandformKinds.DuneSeas | LandformKinds.RayedCraters | LandformKinds.LavaLakes;
 
         /// <summary>
         /// The oldest version this build still generates and evaluates. Stored surfaces keep their version, and a system
@@ -58,10 +65,10 @@ namespace ProceduralGalaxies.Core.Surface
         /// </summary>
         /// <remarks>
         /// <c>version</c> picks the terrain rules, <see cref="MinSupportedVersion"/> to <see cref="Version"/>.
-        /// <para><paramref name="landforms"/> opts in to the looks phase B6 landform candidates (version 2 and later): each
-        /// requested kind is placed where <see cref="PickLandforms"/> finds the body suits it and its draw allows it;
-        /// <paramref name="forceLandforms"/> skips the draw (previews). The default, none, gives exactly the surface this
-        /// version always gave. Nothing in the mod asks for landforms yet.</para>
+        /// <para>Landforms (looks phase B6, version 3 and later): each kind is placed where <see cref="PickLandforms"/> finds the
+        /// body suits it and its draw allows it. <paramref name="landforms"/> none means this version's default
+        /// (<see cref="EnabledLandforms"/>); a set picks exactly those (previews of the other candidates);
+        /// <paramref name="forceLandforms"/> skips the draw (previews). Versions 1 and 2 never get landforms.</para>
         /// </remarks>
         public static SurfaceSpec? Generate(BodyData body, KspBodySpec ksp, bool allowOcean = true, double maxSpanM = double.MaxValue,
             int version = Version, LandformKinds landforms = LandformKinds.None, bool forceLandforms = false)
@@ -123,8 +130,9 @@ namespace ProceduralGalaxies.Core.Surface
             SurfaceFeatures features = version >= 2
                 ? PickFeatures(kind, style, pressureKPa, relief, volcanoRoll, basinRoll, canyonRoll)
                 : SurfaceFeatures.None;
-            SurfaceLandforms landformSet = version >= 2 && landforms != LandformKinds.None
-                ? PickLandforms(landforms, forceLandforms, kind, style, atm != null, pressureKPa, ocean, radius, relief, features,
+            LandformKinds wanted = landforms != LandformKinds.None ? landforms : EnabledLandforms;
+            SurfaceLandforms landformSet = version >= 3 && wanted != LandformKinds.None
+                ? PickLandforms(wanted, forceLandforms, kind, style, atm != null, pressureKPa, ocean, radius, relief, features,
                     duneRoll, mesaRoll, riftRoll, rayRoll, ventRoll, lakeRoll)
                 : SurfaceLandforms.None;
 

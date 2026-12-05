@@ -100,12 +100,20 @@ namespace ProceduralGalaxies.Core.Tests.Surface
         }
 
         [Fact]
-        public void ByDefault_NoBodyGetsLandforms()
+        public void Version2_HasNoLandforms_Version3OnlyTheEnabledKinds()
         {
-            foreach (var (b, k) in SurfaceBodies.All)
-                Assert.False(SurfaceGenerator.Generate(b, k)!.Landforms.Any);
-            foreach (var (b, k) in LandformBodies.All)
-                Assert.False(SurfaceGenerator.Generate(b, k)!.Landforms.Any);
+            int with = 0;
+            foreach (var (b, k) in SurfaceBodies.All.Concat(LandformBodies.All))
+            {
+                Assert.False(SurfaceGenerator.Generate(b, k, version: 2)!.Landforms.Any);
+                SurfaceLandforms l = SurfaceGenerator.Generate(b, k)!.Landforms;
+                // Owner, 2026-12-05: rayed craters, dune seas and lava lakes; mesas, rifts and vents later.
+                Assert.Equal(0, l.MesaFieldCount);
+                Assert.Equal(0, l.RiftCount);
+                Assert.Equal(0, l.VentFieldCount);
+                if (l.Any) with++;
+            }
+            Assert.True(with > 0, "some bodies get the enabled landforms by default");
         }
 
         /// <summary>

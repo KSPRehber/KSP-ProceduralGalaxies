@@ -66,8 +66,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface
                 Assert.Equal(SurfaceStyle.Classic, v1.Style);
                 Assert.True(v1.IsValid(out string why), body.Id + ": " + why);
 
-                SurfaceSpec v2 = SurfaceGenerator.Generate(body, ksp)!;
-                Assert.Equal(SurfaceGenerator.Version, v2.Version);
+                SurfaceSpec v2 = SurfaceGenerator.Generate(body, ksp, version: 2)!;
+                Assert.Equal(2, v2.Version);
                 if (v2.Style != SurfaceStyle.Classic || v2.Features.Any) continue;
                 classic++;
                 Assert.Equal(v1.ContinentAmplitudeM, v2.ContinentAmplitudeM);

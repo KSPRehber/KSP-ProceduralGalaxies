@@ -329,6 +329,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface
                     NoiseTests.UnitVector(rnd, out double x, out double y, out double z);
                     count[field.Sample(x, y, z).Biome]++;
                 }
+                // Small features (a caldera's lava lake is a few km across) are found at their own probes.
+                foreach (var (x, y, z) in field.FeatureProbes()) count[field.Sample(x, y, z).Biome]++;
                 for (int b = 0; b < count.Length; b++)
                     Assert.True(count[b] > 0, body.Id + ": biome " + field.Biomes[b] + " never occurs");
             }

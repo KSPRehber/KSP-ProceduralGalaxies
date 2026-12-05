@@ -155,7 +155,7 @@ namespace ProceduralGalaxies.Core.Surface
                          SurfaceGenerator.Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
             else if (!Enum.IsDefined(typeof(SurfaceStyle), Style) || (Version < 2 && Style != SurfaceStyle.Classic)) reason = "style";
             else if (!Features.IsValid(maxAmplitudeM) || (Version < 2 && Features.Any)) reason = "features";
-            else if (!Landforms.IsValid(maxAmplitudeM) || (Version < 2 && Landforms.Any) || Landforms.LavaLakeCount > Features.VolcanoCount)
+            else if (!Landforms.IsValid(maxAmplitudeM) || (Version < 3 && Landforms.Any) || Landforms.LavaLakeCount > Features.VolcanoCount)
                 reason = "landforms";
             else if (!InRange(RadiusM, 1, 1e9)) reason = "radius";
             else if (!InRange(ContinentFrequency, 1e-6, maxFrequency) || ContinentOctaves < 1 || ContinentOctaves > 12 ||

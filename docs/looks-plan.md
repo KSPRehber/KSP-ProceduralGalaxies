@@ -255,6 +255,16 @@ golden file is unchanged, and `SurfaceGenerator.Version` stays 2.
   4. The save already carries them: `BodySpecCodec` writes a `LANDFORMS` node in `SURFACE` when there are any.
   5. In game: landed round trips on a dune crest, a mesa top, a rift floor and a crater rim; lava lake physics separately.
 
+- **Switched on (owner, 2026-12-05): `SurfaceGenerator.Version` 3** places rayed craters, dune seas and caldera lava lakes
+  by default (`SurfaceGenerator.EnabledLandforms`); mesas, rift valleys and frost vents stay preview-only for later
+  (rifts need their frequency cut to about 1 body in 12 first). Version 2 surfaces never get landforms, so ground parked
+  under version 2 never changes; `SurfaceSpec.IsValid` accepts landforms from version 3 only. Golden regenerated (288
+  lines), OK under .NET and Mono; `GoldenCheck --validate`: 100 000 systems, 544 715 bodies, OK. In game
+  (`tools/ingame/b6landforms.py`, pgrings, landing and an F5/F9 landed reload each): crescent dunes on PG 420.0.0-101 b,
+  the rayed crater on PG 420.0.0-2 e I, the lava lake on PG 420.0.0-2 c: all LANDED, ground ray steady (≤ 7 mm), altitude
+  within 6 cm after the reload. PG 420.0.0-136 g V's crater did not appear: pgrings parks vessels in that system, so
+  its ground is pinned to version 1, as designed.
+
 ## C. Visual mods (research 21–23)
 
 ### What the research found
