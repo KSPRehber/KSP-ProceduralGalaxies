@@ -19,7 +19,10 @@ namespace ProceduralGalaxies.Dev
     /// against the line's visible range, whether stock counts the orbit as renderable, draw mode and icons.</item>
     /// <item>GET /scatter: per shown pool body, its rocks (step 8): asset, max-level quads tracked, objects and rocks
     /// live, quads waiting, build time; and the settings. POST /scatter {on, factor, shadows}: changes KSP's settings for
-    /// this session and fires the settings-applied event, as the settings screen would.</item>
+    /// this session and fires the settings-applied event, as the settings screen would. Per slot also the pebbles and
+    /// the rock fields (looks B5 step 7: rocks drawn per class, cells, build and frame time).</item>
+    /// <item>POST /rocks {density, stockBoulders}: scales every rock-field density (0–10) for this session, or puts the
+    /// stock boulders back beside the rock fields; rebuilds live slots at once.</item>
     /// <item>GET /glow: per shown pool body with lava glow (step 9): quads carrying the close-up overlay, the terrain fade
     /// KSP writes to it, the terrain's own fade, and the far overlay's state.</item>
     /// <item>POST /glow-spot {slot, lat, lon, radiusDeg, min}: the nearest point to (lat, lon) whose terrain glows at
@@ -44,6 +47,7 @@ namespace ProceduralGalaxies.Dev
                     PGPebbleMod.DebugTint = body != null && body.TryGetValue("magenta", out object mg) && System.Convert.ToString(mg) == "true" ? new Vector4(1, 0, 1, 1) : (Vector4?)null;
                     return new Dictionary<string, object> { { "ok", true }, { "scale", PGPebbleMod.DebugScale }, { "magenta", PGPebbleMod.DebugTint != null } };
                 case "POST /scatter": return SetScatter(body);
+                case "POST /rocks": return SetRocks(body);
                 case "GET /glow": return Glow();
                 case "POST /noon-at": return NoonAt(body);
                 case "GET /clouds": return Clouds();
@@ -215,13 +219,53 @@ namespace ProceduralGalaxies.Dev
                     { "rocks", m.LiveRocks }, { "quadsBuilt", m.QuadsBuilt }, { "rocksBuilt", m.RocksBuilt }, { "buildMs", m.BuildMs },
                     { "pqsActive", slot.Body.pqsController.isActive },
                     { "pebbles", Pebbles(slot) },
+                    { "rocks", RockFields(slot) },
                 });
             }
             return new Dictionary<string, object>
             {
                 { "ok", true }, { "on", GameSettings.PLANET_SCATTER }, { "factor", GameSettings.PLANET_SCATTER_FACTOR },
                 { "shadows", GameSettings.CELESTIAL_BODIES_CAST_SHADOWS }, { "slots", list },
+                { "rockDensity", PGRockMod.DebugDensity }, { "stockBoulders", !PGRockMod.ReplaceStockBoulders },
             };
+        }
+
+        /// <summary>Rock-field readouts of a slot (looks B5 step 7): rocks drawn per class, cells, build and frame time.</summary>
+        private static object RockFields(PoolSlot slot)
+        {
+            PGRockMod r = slot.Body.pqsController.GetComponentInChildren<PGRockMod>(true);
+            if (r == null) return null;
+            return new Dictionary<string, object>
+            {
+                { "cobbles", r.Drawn[0] }, { "rocks", r.Drawn[1] }, { "boulders", r.Drawn[2] },
+                { "drawn", r.Drawn[0] + r.Drawn[1] + r.Drawn[2] }, { "capped", r.Capped }, { "max", PGRockMod.MaxInstances },
+                { "batches", r.Batches }, { "cellsLive", r.CellsLive }, { "cellsBuilt", r.CellsBuilt }, { "rocksBuilt", r.RocksBuilt },
+                { "quads", r.TrackedQuads }, { "biomeSamples", r.BiomeSamples }, { "buildMs", r.BuildMs }, { "frameMs", r.FrameMs },
+                { "plainColour", r.UsingFallback }, { "rockFamily", r.RockFamily }, { "dustFamily", r.DustFamily },
+                { "textures", r.TexturesReady },
+            };
+        }
+
+        /// <summary>
+        /// POST /rocks {density, stockBoulders}: scales every rock-field density (dev, this session), or puts the stock
+        /// boulders back beside the rock fields for comparison; live slots are rebuilt at once.
+        /// </summary>
+        private static object SetRocks(IDictionary<string, object> body)
+        {
+            if (Str(body, "density") != null) PGRockMod.DebugDensity = Mathf.Clamp((float)Num(body, "density", 1), 0, 10);
+            if (Str(body, "stockBoulders") != null) PGRockMod.ReplaceStockBoulders = Str(body, "stockBoulders") != "true";
+            foreach (PoolSlot slot in PoolRegistry.Slots)
+            {
+                if (slot.IsParked || slot.Body?.pqsController == null) continue;
+                PQS pqs = slot.Body.pqsController;
+                PGTerrainMod t = pqs.GetComponentInChildren<PGTerrainMod>(true);
+                PGRockMod r = pqs.GetComponentInChildren<PGRockMod>(true);
+                PGScatterMod s = pqs.GetComponentInChildren<PGScatterMod>(true);
+                if (t?.Field == null) continue;
+                if (r != null) r.Reset();
+                if (s != null) s.Configure(r != null && PGRockMod.Covers(t.Field) ? null : t.Field, slot.Definition.InternalName);
+            }
+            return Scatter();
         }
 
         /// <summary>The star slots' scaled renderers: shader and colour properties (corona tinting, 2026-12-05).</summary>
