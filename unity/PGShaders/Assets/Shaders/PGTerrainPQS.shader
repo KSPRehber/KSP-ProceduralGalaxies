@@ -38,7 +38,7 @@ Shader "ProceduralGalaxies/TerrainPQS"
         _PlanetOpacity ("KSP fade-out amount", Float) = 0
         _fogColorRamp ("Fog colour by sun angle", 2D) = "black" {}
         _globalDensity ("Fog density (negative, per metre)", Float) = -0.000005
-        _FogStrength ("Fog strength (taste)", Float) = 1
+        _FogStrength ("Fog strength (taste)", Float) = 0.4
     }
     SubShader
     {
@@ -84,28 +84,27 @@ Shader "ProceduralGalaxies/TerrainPQS"
             o.objT = t;
         #if defined(AERIAL_ON)
             // Fog grows with distance through air as dense as at the camera; its colour comes from the ramp by how far
-            // the ground faces away from the sun (u = 0 lit, 1 night side).
+            // the ground faces away from the sun (u = 0 lit, 1 night side). _sunLightDirection is the direction the
+            // light travels (the sun's forward, in planet axes), so a lit surface has a negative dot with it.
             float3 wp = mul(unity_ObjectToWorld, v.vertex).xyz;
             float dist = distance(wp, _WorldSpaceCameraPos);
             float density = max(_heightDensityAtViewer, 0);
             float amount = saturate(1 - exp(_globalDensity * dist * density)) * _FogStrength;
             float sun = dot(n, normalize(_sunLightDirection.xyz));
-            float3 colour = tex2Dlod(_fogColorRamp, float4(saturate(0.5 - 0.5 * sun), 0.5, 0, 0)).rgb;
+            float3 colour = tex2Dlod(_fogColorRamp, float4(saturate(0.5 + 0.5 * sun), 0.5, 0, 0)).rgb;
             o.fogMix = float4(colour, saturate(amount));
         #else
             o.fogMix = 0;
         #endif
         }
 
-        // After lighting: blend toward the fog colour; additive light passes fade toward black instead.
+        // After lighting, in the base pass only: the fog colour is added, scattered light without extinction. Measured
+        // against stock's fog on the donor material (2026-12-05, looks B5 step 4): stock's added light follows the ramp
+        // colour and does not dim the ground, where a blend toward the fog colour greyed it.
         void fog(Input IN, SurfaceOutput o, inout fixed4 color)
         {
-        #if defined(AERIAL_ON)
-            #ifdef UNITY_PASS_FORWARDADD
-            color.rgb *= 1 - IN.fogMix.a;
-            #else
-            color.rgb = lerp(color.rgb, IN.fogMix.rgb, IN.fogMix.a);
-            #endif
+        #if defined(AERIAL_ON) && !defined(UNITY_PASS_FORWARDADD)
+            color.rgb += IN.fogMix.rgb * IN.fogMix.a;
         #endif
         }
 

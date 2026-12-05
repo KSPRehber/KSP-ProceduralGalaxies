@@ -19,6 +19,7 @@ namespace ProceduralGalaxies.Dev
     /// <item>POST /frame-cap {fps, vsync}: Application.targetFrameRate (-1 = none) and the vsync count (default 0), for
     /// timing (P1, P5); restore the values GET /gpu reported.</item>
     /// <item>POST /max-level {slot, delta}: raises or lowers a slot's PQS max level and rebuilds it (P9).</item>
+    /// <item>POST /fog {slot, aerial, strength}: aerial fog on or off on the slot's live terrain material, our fog strength.</item>
     /// <item>GET /leaks: after a full collection, the objects swaps produced that are still alive, by kind and by whether an
     /// earlier swap made them (<see cref="Diagnostics.LeakWatch"/>).</item>
     /// </list>
@@ -41,6 +42,7 @@ namespace ProceduralGalaxies.Dev
                 case "POST /frame-cap": return FrameCap(body);
                 case "POST /max-level": return MaxLevel(body);
                 case "POST /ground": return Ground(body);
+                case "POST /fog": return SetFog(body);
                 case "GET /leaks": return Diagnostics.LeakWatch.Census();
                 case "GET /leak-holders": return Diagnostics.LeakWatch.HoldersResult();
                 case "POST /leak-holders": return Diagnostics.LeakWatch.RequestHolders(
@@ -76,9 +78,43 @@ namespace ProceduralGalaxies.Dev
                     { "radius", s.Body.Radius }, { "shader", m != null ? m.shader.name : null },
                     { "planetOpacity", m != null && m.HasProperty("_PlanetOpacity") ? m.GetFloat("_PlanetOpacity") : (object)null },
                     { "probe", Saved.ContainsKey(s.Definition.Slot) }, { "maxLevel", pqs.maxLevel }, { "active", pqs.isActive },
+                    // Aerial fog inputs (looks B5 step 4): the keyword, the material's density and ramp.
+                    { "aerialOn", m != null && m.IsKeywordEnabled("AERIAL_ON") },
+                    { "globalDensity", m != null && m.HasProperty("_globalDensity") ? m.GetFloat("_globalDensity") : (object)null },
+                    { "fogRamp", m != null && m.HasProperty("_fogColorRamp") && m.GetTexture("_fogColorRamp") != null ? m.GetTexture("_fogColorRamp").name : null },
+                    { "aerialMod", pqs.GetComponentsInChildren<PQSMod_AerialPerspectiveMaterial>(true).Length },
                 });
             }
-            return new Dictionary<string, object> { { "ok", true }, { "quality", GameSettings.TERRAIN_SHADER_QUALITY }, { "slots", list } };
+            Vector4 sun = Shader.GetGlobalVector("_sunLightDirection");
+            var globals = new Dictionary<string, object>
+            {
+                { "globalDensity", Shader.GetGlobalFloat("_globalDensity") }, { "heightFallOff", Shader.GetGlobalFloat("_heightFallOff") },
+                { "atmosphereDepth", Shader.GetGlobalFloat("_atmosphereDepth") }, { "cameraAltitude", Shader.GetGlobalFloat("_cameraAltitude") },
+                { "heightDensityAtViewer", Shader.GetGlobalFloat("_heightDensityAtViewer") }, { "sunLightDirection", new[] { sun.x, sun.y, sun.z } },
+            };
+            return new Dictionary<string, object> { { "ok", true }, { "quality", GameSettings.TERRAIN_SHADER_QUALITY }, { "slots", list }, { "fogGlobals", globals } };
+        }
+
+        /// <summary>
+        /// POST /fog {slot, aerial: on|off, strength}: switches the aerial fog keyword on the slot's live terrain material
+        /// (ours or the donor, whichever the quality setting shows) and sets our shader's _FogStrength, for calibrating
+        /// our fog against stock's (looks B5 step 4). The next re-skin puts the normal values back.
+        /// </summary>
+        private static object SetFog(IDictionary<string, object> body)
+        {
+            PoolSlot slot = PoolRegistry.Get((int)Num(body, "slot", 1));
+            PQS pqs = slot?.Body != null && !slot.IsParked ? slot.Body.pqsController : null;
+            Material m = pqs?.surfaceMaterial;
+            if (m == null) return Refuse("No live terrain material in that slot.");
+            string aerial = Str(body, "aerial");
+            if (aerial == "on") { m.DisableKeyword("AERIAL_OFF"); m.EnableKeyword("AERIAL_ON"); }
+            else if (aerial == "off") { m.DisableKeyword("AERIAL_ON"); m.EnableKeyword("AERIAL_OFF"); }
+            if (Str(body, "strength") != null && m.HasProperty("_FogStrength")) m.SetFloat("_FogStrength", (float)Num(body, "strength", 1));
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "shader", m.shader.name }, { "aerialOn", m.IsKeywordEnabled("AERIAL_ON") },
+                { "strength", m.HasProperty("_FogStrength") ? m.GetFloat("_FogStrength") : (object)null },
+            };
         }
 
         private static object SetProbe(IDictionary<string, object> body)

@@ -598,9 +598,19 @@ The game runs at a 144 Hz cap (P5 step 8), which hides GPU cost: lift the frame 
   nitrogen frost cells, carbon crust, cratered regolith on a classic world, all with the rover's shadow; the donor
   beside them is a flat smear. Frame time with ours 6.9 ms against the donor's 7.0–7.2 ms at 15 m. Terrain Detail
   medium still gives the donor.
-- **Taste notes:** several families share a polygon-crack pattern (basalt, sulfur, frost, carbon); not yet done: fog
-  (`AERIAL_ON`), glow as emission (step 5), the fade hand-over check, Scatterer and EVE interplay (step 4), near
-  scatter (step 6).
+- **Taste notes:** several families share a polygon-crack pattern (basalt, sulfur, frost, carbon); not yet done: glow
+  as emission (step 5), the fade hand-over check, Scatterer and EVE interplay (step 4), near scatter (step 6).
+- **Aerial fog (step 4, 2026-12-05):** our shader honours `AERIAL_ON/OFF` and reads stock's inputs: the material's
+  `_globalDensity` and `_fogColorRamp`, `PQSMod_AerialPerspectiveMaterial`'s `_heightDensityAtViewer`, and
+  `PQSMod_MaterialSetDirection`'s `_sunLightDirection` (the direction the light travels, in planet axes). Per vertex,
+  amount = `1 - exp(_globalDensity × distance × _heightDensityAtViewer)`; colour = the ramp at
+  u = 0.5 + 0.5 · dot(normal, `_sunLightDirection`) (0 lit, 1 night); in the base pass the colour × amount × 0.4
+  (`_FogStrength`) is **added** after lighting. Calibrated with `tools/ingame/b5fogcal.py` (fog on minus off per screen
+  row, ours against the donor's stock fog, 15 km view at noon): on PG 420.0.0-0 c the rows match within about 5 %
+  (horizon +18.1/13.3/9.9 against stock's +18.5/14.3/10.4); on Krokailas c I the totals match within 5–10 %, stock
+  a little redder. A blend toward the fog colour (the first version) greyed the ground; stock's fog only adds light.
+  Found on the way: our ground is about 25 % darker than the donor in the same light (texture brightness, a taste
+  question, unchanged).
 
 ### 5.2 Tests for the Core parts
 - **Tileable:** for every family, texel rows and columns at the two edges continue each other (the periodic noise wraps

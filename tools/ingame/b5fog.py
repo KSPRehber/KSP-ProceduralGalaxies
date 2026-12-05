@@ -1,6 +1,5 @@
 """Looks B5 step 4 in game (pgrings save): aerial fog on our ground shader against stock's donor terrain.
-For each solid planet with air in the target systems: a rover at noon on a dry spot, the camera low over the ground
-looking at the horizon, shots of our ground (Terrain Detail high/ultra) and of the donor (medium, stock's own fog), and
+For each solid planet with air in the target systems: a rover at noon on a dry spot, the camera beside it and then 3 km and 15 km out, shots of our ground (Terrain Detail high/ultra) and of the donor (medium, stock's own fog), and
 the mean colour of three horizontal strips (near ground, mid distance, far ground just under the horizon) in each shot,
 so the two fogs can be compared by number as well as by eye. The player's Terrain Detail is restored.
 Writes b5fog.json and shots to PG_TEST_OUT (default tools/ingame/out/b5fog). Usage: python3 b5fog.py [star ...]
@@ -15,6 +14,9 @@ from pgtest import ksp, pg, status
 SAVE, HOME = "pgrings", "G92678FBC1719A9CB/S420.0.0/144"
 S = lambda i: "G92678FBC1719A9CB/S420.0.0/" + str(i)
 STARS = sys.argv[1:] or [S(0), S(49), S(26)]   # air and clouds (looks EVE), the desert pair, nitrogen
+# Views (name, pitch, camera distance m): beside the rover, then from 3 km and 15 km out so the ground runs out to tens
+# of kilometres, where aerial fog shows.
+VIEWS = [("ground", 3, 12), ("high", 12, 3000), ("air", 18, 15000)]
 R = {}
 
 def log(key, value):
@@ -80,9 +82,9 @@ for star in STARS:
         rec = {"body": name, "atmosphereDepth": slot_row.get("atmosphereDepth"), "spot": spot}
         for label, level in (("ours", quality), ("donor", 1)):
             pg("/terrain-quality", {"level": level}); time.sleep(4)
-            for hdg in (40, 220):
-                pg("/flight-camera", {"headingDeg": hdg, "pitchDeg": 3, "distance": 12}); time.sleep(3)
-                rec[f"{label}-{hdg}"] = shot(f"{tag}-{label}-hdg{hdg}")
+            for view, pitch, dist in VIEWS:
+                pg("/flight-camera", {"headingDeg": 40, "pitchDeg": pitch, "distance": dist}); time.sleep(4)
+                rec[f"{label}-{view}"] = shot(f"{tag}-{label}-{view}")
         pg("/terrain-quality", {"level": quality}); time.sleep(3)
         mat = [s for s in pg("/terrain-probe")["slots"] if s["slot"] == slot]
         rec["material"] = mat[0].get("shader") if mat else None
