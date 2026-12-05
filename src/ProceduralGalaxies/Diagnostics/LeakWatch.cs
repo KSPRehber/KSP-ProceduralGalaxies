@@ -195,7 +195,7 @@ namespace ProceduralGalaxies.Diagnostics
             // Walked before from as shallow a depth: nothing new below it. Reached closer to a root now: walk it again.
             if (visited.TryGetValue(o, out int seen) && seen <= depth) return;
             visited[o] = depth;
-            if (++steps > 20000000) return;
+            if (++steps > 80000000) return;
             int d = depth + 1;
             switch (o)
             {
@@ -221,7 +221,6 @@ namespace ProceduralGalaxies.Diagnostics
             }
             for (Type bt = t; bt != null && bt != typeof(object) && bt != typeof(UnityEngine.Object); bt = bt.BaseType)
             {
-                if (bt.Namespace != null && bt.Namespace.StartsWith("UnityEngine", StringComparison.Ordinal)) continue;
                 foreach (FieldInfo f in bt.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
                 {
                     if (!Walkable(f.FieldType)) continue;

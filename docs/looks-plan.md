@@ -344,7 +344,10 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
     after a GC in the Tracking Station; four rounds: 1683, 1841, 2004, 2348 MB). In-flight re-skins without a reload
     leak nothing (8 re-skins: 0 stale). The holder scan (`POST /leak-holders`, now queued and run on the next frame;
     statics, every live MonoBehaviour and ScriptableObject, revisiting objects reached by a shorter path) finds no
-    managed path to them, so the holder is probably native-side (a coroutine iterator or a callback Unity holds).
+    managed path to them, also when it walks Unity's own types (UnityEvent listeners included; 20 million steps). So the
+    holder is native-side (a coroutine iterator or a callback Unity holds) or Mono's conservative collector keeping an
+    old flight state alive through a stray stack value. On a fresh game one round leaves only a few (2 parked, 1
+    restored); the 11-per-round climb showed over repeated rounds.
     Next tool: Unity's memory snapshot (`UnityEngine.Profiling.Memory.Experimental.MemoryProfiler.TakeSnapshot`, if the
     player allows it), which records native references too. Loading a save clears it.
 
