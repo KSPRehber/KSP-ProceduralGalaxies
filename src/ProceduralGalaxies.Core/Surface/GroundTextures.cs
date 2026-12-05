@@ -55,8 +55,8 @@ namespace ProceduralGalaxies.Core.Surface
     /// box filters, so they tile too.
     /// <para><b>Scale.</b> Each texture is drawn for a tile of about 2 m on the ground (1–4 m works): heights are in tile
     /// units (0.005 = 1 cm on a 2 m tile), so the normal map carries true slopes, times a per-family boost. The ground
-    /// shader repeats the texture at doublings of the tile (<see cref="WrappedCoords"/>), so the same pattern also reads as
-    /// rocks and outcrops farther away.</para>
+    /// shader lays it at that size and at about 2.7 times it, both fixed in the world (<see cref="GroundLook.Tile2M"/>);
+    /// farther out it fades into its mean in the mips, and <see cref="GroundMacro"/> carries the larger scales.</para>
     /// <para><b>Colour.</b> The albedo is near-neutral grey with mean <see cref="Neutral"/> per channel: the shader
     /// multiplies the vertex colour by <c>albedo / Neutral</c>, so on average the planet keeps its colour. Small cavities
     /// are darkened (baked occlusion), so the relief still reads where the normal map has faded in the mips.</para>
@@ -779,7 +779,7 @@ namespace ProceduralGalaxies.Core.Surface
         }
 
         /// <summary>Smoothstep from <paramref name="e0"/> to <paramref name="e1"/> (either order).</summary>
-        private static double Smooth(double e0, double e1, double x)
+        internal static double Smooth(double e0, double e1, double x)
         {
             double t = (x - e0) / (e1 - e0);
             if (t <= 0) return 0;
@@ -787,16 +787,16 @@ namespace ProceduralGalaxies.Core.Surface
             return t * t * (3 - 2 * t);
         }
 
-        private static double Clamp(double x, double lo, double hi) => x < lo ? lo : (x > hi ? hi : x);
+        internal static double Clamp(double x, double lo, double hi) => x < lo ? lo : (x > hi ? hi : x);
 
-        private static byte Byte(double v)
+        internal static byte Byte(double v)
         {
             int b = (int)(v * 255 + 0.5);
             return (byte)(b < 0 ? 0 : b > 255 ? 255 : b);
         }
 
         /// <summary>Mean of an n × n array, summed row by row in order (the same bits whatever the threads did).</summary>
-        private static double Mean(double[] x, int n)
+        internal static double Mean(double[] x, int n)
         {
             var rows = new double[n];
             Parallel.For(0, n, j =>

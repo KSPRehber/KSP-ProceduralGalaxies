@@ -16,17 +16,16 @@ namespace ProceduralGalaxies.Core.Surface
     /// share an edge give it coordinates that differ by whole periods, which no texture of period P/2ⁿ can see. The values
     /// stay within [−h, P + h) for a quad of half-size h, so near the camera (max-level quads under 2 km across) they
     /// are under about 4 km and a float holds them to a quarter of a millimetre.</para>
-    /// <para><b>Limits.</b> The tiling the shader picks by camera distance (<see cref="TileAt"/>) must stop growing at
-    /// <see cref="ScaleSteps"/>, where the tile equals P; a larger tile would show the quad seams. Far quads are large, so
-    /// their local offsets (and float steps) are large too, but their tiling is coarse and the detail has faded there.
+    /// <para><b>Limits.</b> No tile may exceed P, and every tile must divide it (P / a whole number, as
+    /// <see cref="TileAt"/> and <see cref="GroundLook"/>'s fixed sizes are); anything else would show the quad seams. Far
+    /// quads are large, so their local offsets (and float steps) are large too, but only coarse layers are resolved there.
     /// The coordinate is planet-fixed: it turns with the planet and needs no per-frame work.</para>
     /// </summary>
     public static class WrappedCoords
     {
         /// <summary>
         /// Doublings from the finest tile to the period: tiles <c>tile·2^k</c> for k = 0…<see cref="ScaleSteps"/>. With a
-        /// 2 m finest tile the last step is a 2 km tile, which the shader reaches about 10 km away, where the ground detail
-        /// has long faded to neutral.
+        /// 2 m finest tile the period is about 2 km, the largest layer the ground shader lays (<see cref="GroundLook.MacroFarTileM"/>).
         /// </summary>
         public const int ScaleSteps = 10;
 

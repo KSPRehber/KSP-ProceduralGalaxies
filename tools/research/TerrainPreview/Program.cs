@@ -50,6 +50,8 @@ internal static class Program
         public int GroundSize = GroundTextures.DefaultSize;
         /// <summary>Looks phase B6: one sheet per landform candidate (dune seas, mesas, rifts, rayed craters, vents, lava lakes).</summary>
         public bool Landforms;
+        /// <summary>Ground texture scale check: a ground plane from several heights, old tiling against fixed sizes.</summary>
+        public bool GroundZoom;
     }
 
     internal sealed class Candidate
@@ -89,10 +91,18 @@ internal static class Program
             Console.Error.WriteLine(e.Message);
             Console.Error.WriteLine("usage: TerrainPreview <outDir> [--per-kind 8] [--exaggeration 8] [--map-width 1024] [--globe-size 384]");
             Console.Error.WriteLine("                      [--seed 0x92678FBC1719A9CB] [--sector 420,0,0] [--max-stars 20000] [--kinds Ocean,Lava] [--per-style 4]");
-            Console.Error.WriteLine("                      [--ground] [--ground-size 1024] [--landforms]");
+            Console.Error.WriteLine("                      [--ground] [--ground-size 1024] [--landforms] [--ground-zoom]");
             return 2;
         }
         Directory.CreateDirectory(o.OutDir);
+        if (o.GroundZoom)
+        {
+            var zoom = new StringBuilder();
+            GroundZoom.Write(o.OutDir, o.GroundSize, zoom);
+            File.WriteAllText(Path.Combine(o.OutDir, "index.txt"), zoom.ToString());
+            Console.WriteLine("wrote " + Path.GetFullPath(o.OutDir));
+            return 0;
+        }
 
         var watch = System.Diagnostics.Stopwatch.StartNew();
         Dictionary<BodyKind, List<Candidate>> found = Scan(o, out int stars);
@@ -639,6 +649,11 @@ internal static class Program
             if (a == "--landforms")
             {
                 o.Landforms = true;
+                continue;
+            }
+            if (a == "--ground-zoom")
+            {
+                o.GroundZoom = true;
                 continue;
             }
             if (i + 1 >= args.Length) throw new ArgumentException(a + " needs a value");

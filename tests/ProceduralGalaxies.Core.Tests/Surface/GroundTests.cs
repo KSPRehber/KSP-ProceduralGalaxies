@@ -369,6 +369,58 @@ namespace ProceduralGalaxies.Core.Tests.Surface
         }
 
         /// <summary>
+        /// The ground shader's fixed sizes (owner review 2026-12-05: nothing may change size with camera distance) all
+        /// divide the wrap period, so the quad seams stay hidden, and the second detail tiling is not a doubling of the first
+        /// (the two patterns then line up only once a period).
+        /// </summary>
+        [Fact]
+        public void FixedGroundSizes_DivideThePeriod()
+        {
+            foreach (ulong seed in new ulong[] { 1, 2, 3, 99, 12345 })
+            {
+                GroundLook look = GroundLook.For(Spec(BodyKind.Rocky, SurfaceStyle.Classic, seed));
+                double p = look.PeriodM;
+                foreach (double tile in new[] { look.TileM, look.Tile2M, look.MacroTileM, look.MacroFarTileM })
+                {
+                    double ratio = p / tile;
+                    Assert.True(Math.Abs(ratio - Math.Round(ratio)) < 1e-9, "period / tile = " + ratio);
+                }
+                Assert.InRange(look.Tile2M / look.TileM, 2.6, 2.8);
+                Assert.InRange(look.MacroTileM, 150, 400);
+                Assert.InRange(look.MacroFarTileM, 1500, 2800);
+            }
+        }
+
+        /// <summary>The large-scale texture: deterministic, mean neutral per channel, full height range, and seamless.</summary>
+        [Fact]
+        public void LargeScaleTexture_IsNeutralSeamlessAndDeterministic()
+        {
+            const int n = 128;
+            GroundMacroData a = GroundMacro.Render(n), b = GroundMacro.Render(n);
+            Assert.Equal(a.AlbedoHeight, b.AlbedoHeight);
+            Assert.Equal(a.Normal, b.Normal);
+            for (int c = 0; c < 3; c++)
+            {
+                double mean = 0;
+                for (int p = 0; p < n * n; p++) mean += a.AlbedoHeight[p * 4 + c];
+                Assert.InRange(mean / (n * n), 126.5, 128.5);
+            }
+            int lo = 255, hi = 0;
+            for (int p = 0; p < n * n; p++) { lo = Math.Min(lo, a.AlbedoHeight[p * 4 + 3]); hi = Math.Max(hi, a.AlbedoHeight[p * 4 + 3]); }
+            Assert.True(lo <= 1 && hi >= 254, "height spans " + lo + "–" + hi);
+            // Across the wrap the height steps no more than between interior neighbours.
+            int H(int i, int j) => a.AlbedoHeight[(((j % n) + n) % n * n + ((i % n) + n) % n) * 4 + 3];
+            int inner = 0, seam = 0;
+            for (int j = 0; j < n; j++)
+            {
+                for (int i = 1; i < n - 1; i++) inner = Math.Max(inner, Math.Abs(H(i + 1, j) - H(i, j)));
+                seam = Math.Max(seam, Math.Abs(H(0, j) - H(n - 1, j)));
+                seam = Math.Max(seam, Math.Abs(H(j, 0) - H(j, n - 1)));
+            }
+            Assert.True(seam <= inner + 1, "seam step " + seam + " vs interior " + inner);
+        }
+
+        /// <summary>
         /// Two neighbouring max-level quads on a 3 000 km sphere: at points near their shared edge, each quad's coordinate
         /// (wrapped origin plus its own float local offset, as the mesh stores it) differs from the other's by whole periods,
         /// so a texture of any tiling scale samples the same spot on both sides; the values stay small and precise.

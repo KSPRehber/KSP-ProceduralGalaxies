@@ -82,6 +82,24 @@ namespace ProceduralGalaxies.Core.Surface
         public double TileM { get; }
         /// <summary>The wrap period of this body's texture coordinate (<see cref="WrappedCoords.PeriodFor"/>).</summary>
         public double PeriodM { get; }
+
+        // Every size below is fixed in the world, whatever the camera does (owner review 2026-12-05: the texture must not
+        // change with distance, only lose detail), and divides the period (P / a whole number) so the quad seams stay
+        // hidden (WrappedCoords).
+
+        /// <summary>
+        /// The second tiling of the family textures, about 2.7 × <see cref="TileM"/> (P / 379): laid with the first under a
+        /// weight that wanders with the large-scale texture, so neither repeats visibly and stones come in two sizes.
+        /// </summary>
+        public double Tile2M => PeriodM / Tile2Divisor;
+
+        /// <summary>The near layer of <see cref="GroundMacro"/>: P / 8, about 200–330 m (patches of tens of metres).</summary>
+        public double MacroTileM => PeriodM / 8;
+
+        /// <summary>The far layer of <see cref="GroundMacro"/>: the period itself, about 1.6–2.7 km (patches of hundreds of metres).</summary>
+        public double MacroFarTileM => PeriodM;
+
+        private const int Tile2Divisor = 379;
         /// <summary>
         /// Quarter turns (0–3) of the textures in their projection planes. Quarter turns and mirroring keep the period
         /// lattice, so the quad seams stay hidden; other angles would not.

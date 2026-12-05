@@ -31,6 +31,11 @@ namespace ProceduralGalaxies.Pool
 
         private static readonly Dictionary<GroundFamily, FamilyTextures> Families = new Dictionary<GroundFamily, FamilyTextures>();
         private static readonly ConcurrentQueue<GroundTextureData> Ready = new ConcurrentQueue<GroundTextureData>();
+
+        // The large-scale texture every slot shares (GroundMacro), built or loaded once like the families.
+        private static Texture2D macroAlbedo, macroNormal;
+        private static bool macroRequested;
+        private static readonly ConcurrentQueue<GroundMacroData> MacroReady = new ConcurrentQueue<GroundMacroData>();
         private static readonly Dictionary<PQS, GroundLook> Slots = new Dictionary<PQS, GroundLook>();
 
         /// <summary>Dev switch: false keeps the donor everywhere (for comparisons).</summary>
@@ -56,11 +61,15 @@ namespace ProceduralGalaxies.Pool
             GroundLook look = GroundLook.For(surface);
             var m = new Material(shader) { name = "PG ground " + slotName };
             m.SetFloat("_TileM", (float)look.TileM);
+            m.SetFloat("_Tile2M", (float)look.Tile2M);
+            m.SetFloat("_MacroTileM", (float)look.MacroTileM);
+            m.SetFloat("_MacroFarTileM", (float)look.MacroFarTileM);
             m.SetFloat("_Contrast", (float)look.Contrast);
             m.SetFloat("_Grain", (float)look.Grain);
             m.SetFloat("_Turns", look.QuarterTurns);
             m.SetFloat("_Mirror", look.Mirrored ? 1 : 0);
             foreach (GroundFamily f in look.Families) Request(f);
+            RequestMacro();
             SetTextures(m, look);
             return m;
         }
@@ -84,6 +93,12 @@ namespace ProceduralGalaxies.Pool
                 f.Normal = Upload(d.Normal, d.Size, true, "PG ground " + d.Family + " normal");
                 any = true;
             }
+            while (MacroReady.TryDequeue(out GroundMacroData d))
+            {
+                macroAlbedo = Upload(d.AlbedoHeight, d.Size, false, "PG ground large-scale");
+                macroNormal = Upload(d.Normal, d.Size, true, "PG ground large-scale normal");
+                any = true;
+            }
             if (!any) return;
             foreach (KeyValuePair<PQS, GroundLook> kv in Slots)
             {
@@ -100,6 +115,44 @@ namespace ProceduralGalaxies.Pool
             Assign(m, "_MidTex", "_MidNrm", look.Mid);
             Assign(m, "_HighTex", "_HighNrm", look.High);
             Assign(m, "_SteepTex", "_SteepNrm", look.Steep);
+            if (macroAlbedo != null)
+            {
+                m.SetTexture("_MacroTex", macroAlbedo);
+                m.SetTexture("_MacroNrm", macroNormal);
+            }
+        }
+
+        private static void RequestMacro()
+        {
+            if (macroRequested) return;
+            macroRequested = true;
+            string dir = CacheDirectory();
+            Task.Run(() =>
+            {
+                try
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    int size = GroundMacro.DefaultSize;
+                    string stem = Path.Combine(dir, "LargeScale-v" + GroundMacro.Version + "-" + size);
+                    string a = stem + ".ah", n = stem + ".nrm";
+                    GroundMacroData d;
+                    bool cached = File.Exists(a) && File.Exists(n);
+                    if (cached) d = new GroundMacroData(size, File.ReadAllBytes(a), File.ReadAllBytes(n));
+                    else
+                    {
+                        d = GroundMacro.Build(size);
+                        Directory.CreateDirectory(dir);
+                        File.WriteAllBytes(a, d.AlbedoHeight);
+                        File.WriteAllBytes(n, d.Normal);
+                    }
+                    MacroReady.Enqueue(d);
+                    Log.Info("Ground: large-scale texture " + (cached ? "loaded from cache" : "built and cached") + " in " + sw.ElapsedMilliseconds + " ms");
+                }
+                catch (Exception e)
+                {
+                    Log.Error("Ground: large-scale texture failed: " + e.Message);
+                }
+            });
         }
 
         private static void Assign(Material m, string tex, string nrm, GroundFamily family)
