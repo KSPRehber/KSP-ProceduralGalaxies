@@ -91,6 +91,10 @@ grep -rn "UI-VERIFY" src/ProceduralGalaxies/UI
    when it comes up: a design note (config nodes that ModuleManager can patch, plus a small C# registration API for
    other DLLs), covering stable IDs for handmade bodies, pool limits, and pinning so a changed config never changes the
    ground under parked vessels (as `SurfacePins` does for generator versions).
+6. **Later (owner, 2026-12-05): ships on the galaxy map.** Today only stock's map shows ship orbits, for the loaded
+   system; the galaxy map shows stars and each system's planets from data, plus the dashed route line to the destination.
+   Add vessels and their orbits to the galaxy map's system view (from their orbit elements, as it draws planet orbits,
+   parked systems' vessels included), and a travelling ship's path between stars once cruise trips exist (P4 step 3).
 
 ## 5. Decisions already made
 
