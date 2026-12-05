@@ -292,8 +292,8 @@ namespace ProceduralGalaxies.Pool
                          ", rocks wear " + rockFamily + ", dust " + dustFamily + "; scatter " + (allowed ? "on" : "off") + ")");
         }
 
-        /// <summary>Forgets every cell (dev: after a density change).</summary>
-        internal void Reset() => ClearAll();
+        /// <summary>Forgets every rock and collider but keeps the quads (dev: after a density change).</summary>
+        internal void Reset() => ForgetRocks();
 
         private void ReadSettings()
         {
@@ -307,7 +307,7 @@ namespace ProceduralGalaxies.Pool
             float was = factor;
             bool wasAllowed = allowed;
             ReadSettings();
-            if (allowed != wasAllowed || Math.Abs(factor - was) > 1e-4f) ClearAll();
+            if (allowed != wasAllowed || Math.Abs(factor - was) > 1e-4f) ForgetRocks();
         }
 
         public override void OnQuadBuilt(PQ quad)
@@ -334,6 +334,22 @@ namespace ProceduralGalaxies.Pool
             ReleaseAllColliders();
             quads.Clear();
             corners.Clear();
+            foreach (Batch[] bs in batches) foreach (Batch b in bs) b.Clear();
+            for (int c = 0; c < Classes; c++) cappedBy[c] = 0;
+            drawable.Clear();
+            drawSignature = drawCount = 0;
+            MarkAllDirty();
+        }
+
+        /// <summary>
+        /// Forgets every built rock cell and collider but keeps the quads the PQS has built, so the rocks come back at once
+        /// with the new settings. ClearAll also forgets the quads, which only come back when the PQS rebuilds them (when
+        /// the vessel moves well away): a density or scatter-factor change in flight used to leave the ground bare.
+        /// </summary>
+        private void ForgetRocks()
+        {
+            ReleaseAllColliders();
+            foreach (QuadData qd in quads.Values) if (qd != null) Forget(qd);
             foreach (Batch[] bs in batches) foreach (Batch b in bs) b.Clear();
             for (int c = 0; c < Classes; c++) cappedBy[c] = 0;
             drawable.Clear();
