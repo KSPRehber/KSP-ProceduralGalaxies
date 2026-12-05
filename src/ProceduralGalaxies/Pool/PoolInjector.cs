@@ -318,7 +318,7 @@ namespace ProceduralGalaxies.Pool
             nameof(PQSMod_CelestialBodyTransform), nameof(PQSMod_QuadMeshColliders), nameof(PQSMod_UVPlanetRelativePosition),
             nameof(PQSMod_MaterialSetDirection), nameof(PQSMod_AerialPerspectiveMaterial), nameof(PQSMod_AltitudeUV),
             nameof(PQSMod_QuadEnhanceCoast), nameof(PQSROCControl), nameof(PQSMod_RemoveQuadMap), nameof(PGTerrainMod),
-            nameof(PGScatterMod), nameof(PGPebbleMod), nameof(PGGlowMod),
+            nameof(PGScatterMod), nameof(PGPebbleMod), nameof(PGRockMod), nameof(PGGlowMod),
         };
 
         private static void InstallTerrain(PQS pqs, string name)
@@ -359,6 +359,16 @@ namespace ProceduralGalaxies.Pool
             pebbles.sphere = pqs;
             pebbles.order = PGPebbleMod.ModOrder;
             pebbles.modEnabled = true;
+            // Rock fields (looks B5 step 7): cobbles to boulders in clustered fields, from the same field.
+            var rgo = new GameObject("PGRocks");
+            rgo.layer = pqs.gameObject.layer;
+            rgo.transform.parent = pqs.transform;
+            rgo.transform.localPosition = Vector3.zero;
+            rgo.transform.localRotation = Quaternion.identity;
+            var rocks = rgo.AddComponent<PGRockMod>();
+            rocks.sphere = pqs;
+            rocks.order = PGRockMod.ModOrder;
+            rocks.modEnabled = true;
             // Lava glow close up (P5 step 9): an overlay material on the quads of lava worlds.
             var ggo = new GameObject("PGGlow");
             ggo.layer = pqs.gameObject.layer;

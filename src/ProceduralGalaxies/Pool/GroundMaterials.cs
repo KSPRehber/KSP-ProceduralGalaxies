@@ -94,6 +94,19 @@ namespace ProceduralGalaxies.Pool
             }
         }
 
+        /// <summary>
+        /// A family's textures for other materials (the rocks' detail, <see cref="PGRockMod"/>): requested on first ask,
+        /// false until they are uploaded. Main thread.
+        /// </summary>
+        internal static bool TryGetFamily(GroundFamily family, out Texture2D albedoHeight, out Texture2D normal)
+        {
+            Request(family);
+            FamilyTextures f = Families[family];
+            albedoHeight = f.AlbedoHeight;
+            normal = f.Normal;
+            return albedoHeight != null && normal != null;
+        }
+
         private static void SetTextures(Material m, GroundLook look)
         {
             Assign(m, "_LowTex", "_LowNrm", look.Low);
