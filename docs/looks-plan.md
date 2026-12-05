@@ -265,6 +265,43 @@ golden file is unchanged, and `SurfaceGenerator.Version` stays 2.
   within 6 cm after the reload. PG 420.0.0-136 g V's crater did not appear: pgrings parks vessels in that system, so
   its ground is pinned to version 1, as designed.
 
+### Rock fields (looks B5 step 7, 2026-12-05; built, not yet seen in game)
+The owner drove a rover and found the ground flat and empty next to Parallax's Mun. Pebbles (step 6) cover 2–25 cm
+and the stock-boulder scatter (P5 step 8) is 20 copies of one mesh per quad; nothing covered 10 cm – 3 m.
+- **What:** Core `Rocks` makes nine meshes (angular boulders, slabs, rounded cobbles, three variants each): geodesic
+  spheres pushed by noise, broken by flat cuts, sunk 20–40 % into the ground, normals split at sharp edges;
+  140–170 triangles for cobbles, 240–300 for the rest. Sizes follow N(> D) = `PowerK` / D² (0.004 per m²): a dense
+  field on the rockiest flat ground has about one cobble (0.1–0.4 m) per 2.7 m², one rock (0.4–1.2 m) per 45 m² and one
+  boulder (1.2–3 m) per 430 m². `PGRockMod` (order 53) draws them instanced with `ProceduralGalaxies/Rocks`.
+- **Ranges:** each rock to about 200 × its size (cobbles 30–80 m, rocks 80–240 m, boulders 240–600 m), dithered out
+  over its last 30 %. Build cells of 12, 32 and 64 m per class; each class's cells drawn by halves (small, large).
+- **Where:** `RockField`, a smooth field with features of a few hundred metres (mean dense crossing about 400 m): about
+  30 % of the ground is dense field, 17 % sparse edge, 53 % clear (3 % of the density: a lone rock here and there).
+  Times the ground family as the shader blends it (regolith, basalt, scree 1; cliff 0.85; rust dust 0.6; soil 0.45;
+  soot 0.25; sulfur crust 0.2; water ice 0.04; nitrogen frost 0.02; sand and snow 0), slopes of about 20–40° and crater
+  rims up to 1.7×, faces over about 50° down to 0.2×, and the biome from one terrain sample per quad corner (rays 1.6,
+  mesas 1.3, craters and canyons 1.25, mountains 1.2, basins 0.75, shores 0.4; none on dunes, lava lakes, water,
+  glowing lava or under the sea). Rough ground is rocky outside the fields too.
+- **Counts and cost (estimates):** a camera inside a field that covers every range on rocky flat ground draws about
+  6 500 (`RockTests`: 1 500 + 1 500 cobbles, 1 000 + 1 000 rocks, 750 + 750 boulders); a typical field edge 3 000–5 000.
+  Cap 8 000. Building: at most 0.8 ms a frame. Drawing: world matrices kept per cell, batches remade only for a class
+  whose drawn cells changed, so a still camera costs about 27 draw calls; driving remakes some batches most frames
+  (an array copy of a few thousand matrices). Rocks and boulders cast shadows with the body-shadows setting, cobbles do
+  not. No colliders.
+- **Look:** the terrain palette under each rock, brightness 0.62–1.12 per rock; detail from the slot's steep-ground
+  textures (cliff, scree or basalt) triplanar in object space at 1.2 m × √size, the flat ground's texture as dust on
+  upward faces and in the last 5 cm, so rocks sit in the ground. Without the rock shader (an older bundle) they draw in
+  plain colour with the pebble shader.
+- **Stock boulders:** `PGScatterMod` stays off on slots with rock fields (`PGRockMod.Covers`); the code stays.
+  `POST /rocks {stockBoulders: true}` brings them back for comparison, `{density}` scales the fields (0–10).
+  `GET /scatter` lists per slot `rocks`: drawn per class, capped, batches, cells, build and frame time, families.
+- **In game, to check:** the shader compiles in all three bundles; rocks sit on the ground on slopes and at quad edges
+  (the triangle split is read from the quad's index buffer); `frameMs` while driving; that a landed quad's transform is
+  steady (else matrices are remade every frame); shadows fade with the rocks.
+- **Open taste questions:** density (`PowerK`) and field share; rocks a little darker than the ground on average
+  (fresh lunar rocks are brighter than regolith); cobble shadows; which texture the rocks wear (steep family now); more
+  boulders on rims and rays only, or more of every class there; whether the clear ground should be emptier.
+
 ## C. Visual mods (research 21–23)
 
 ### What the research found
