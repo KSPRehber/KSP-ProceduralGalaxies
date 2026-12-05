@@ -89,6 +89,33 @@ namespace ProceduralGalaxies.Diagnostics
             };
         }
 
+        private static ICollection<string> pendingTags;
+        private static int pendingDepth;
+        private static Dictionary<string, object> lastHolders;
+
+        /// <summary>Queues a <see cref="Holders"/> scan for the next frame (it can take longer than a bridge request may).</summary>
+        public static Dictionary<string, object> RequestHolders(ICollection<string> tags, int maxDepth)
+        {
+            pendingTags = tags;
+            pendingDepth = maxDepth;
+            lastHolders = null;
+            return new Dictionary<string, object> { { "ok", true }, { "queued", true } };
+        }
+
+        /// <summary>The last queued scan's result, or "pending".</summary>
+        public static Dictionary<string, object> HoldersResult() =>
+            lastHolders ?? new Dictionary<string, object> { { "ok", true }, { "pending", pendingTags != null } };
+
+        /// <summary>Runs a queued scan (from the dev driver's Update). Main thread.</summary>
+        public static void RunPending()
+        {
+            if (pendingTags == null) return;
+            ICollection<string> tags = pendingTags;
+            pendingTags = null;
+            try { lastHolders = Holders(tags, pendingDepth); }
+            catch (Exception e) { lastHolders = new Dictionary<string, object> { { "ok", false }, { "reason", e.ToString() } }; }
+        }
+
         /// <summary>
         /// Who still holds the objects tagged <paramref name="tags"/> that earlier swaps made: walks every static field of
         /// the loaded game and mod assemblies (collections, arrays and object fields, up to <paramref name="maxDepth"/>
@@ -101,7 +128,7 @@ namespace ProceduralGalaxies.Diagnostics
                 foreach (Entry e in Entries)
                     if (e.Swap < swap && tags.Contains(e.Tag) && e.Ref.Target is object o) stale.Add(o);
             var found = new Dictionary<string, int>(StringComparer.Ordinal);
-            var visited = new HashSet<object>(RefEq.Instance);
+            var visited = new Dictionary<object, int>(RefEq.Instance); // the shallowest depth each object was walked at
             int fields = 0, steps = 0;
             var sw = Stopwatch.StartNew();
             foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
@@ -130,18 +157,29 @@ namespace ProceduralGalaxies.Diagnostics
                     }
                 }
             }
+            // Objects of the scene are held by Unity, not by any static field: walk every live MonoBehaviour and
+            // ScriptableObject too.
+            int behaviours = 0;
+            var roots = new List<UnityEngine.Object>(UnityEngine.Resources.FindObjectsOfTypeAll(typeof(UnityEngine.MonoBehaviour)));
+            roots.AddRange(UnityEngine.Resources.FindObjectsOfTypeAll(typeof(UnityEngine.ScriptableObject)));
+            foreach (UnityEngine.Object uo in roots)
+            {
+                if (uo == null) continue;
+                behaviours++;
+                Walk(uo, "scene:" + uo.GetType().FullName, 0, maxDepth, stale, visited, found, ref steps);
+            }
             var paths = new List<KeyValuePair<string, int>>(found);
             paths.Sort((a, b) => b.Value.CompareTo(a.Value));
             var top = new List<object>();
             for (int i = 0; i < paths.Count && i < 60; i++) top.Add(paths[i].Value + "  " + paths[i].Key);
             return new Dictionary<string, object>
             {
-                { "ok", true }, { "stale", stale.Count }, { "staticFields", fields }, { "steps", steps },
+                { "ok", true }, { "stale", stale.Count }, { "staticFields", fields }, { "behaviours", behaviours }, { "steps", steps },
                 { "ms", sw.ElapsedMilliseconds }, { "paths", top },
             };
         }
 
-        private static void Walk(object o, string path, int depth, int maxDepth, HashSet<object> stale, HashSet<object> visited,
+        private static void Walk(object o, string path, int depth, int maxDepth, HashSet<object> stale, Dictionary<object, int> visited,
                                  Dictionary<string, int> found, ref int steps)
         {
             if (o == null) return;
@@ -154,7 +192,9 @@ namespace ProceduralGalaxies.Diagnostics
             }
             Type t = o.GetType();
             if (depth >= maxDepth || t.IsPrimitive || t.IsEnum || o is string || o is Type || o is MemberInfo || o is Assembly) return;
-            if (!visited.Add(o)) return;
+            // Walked before from as shallow a depth: nothing new below it. Reached closer to a root now: walk it again.
+            if (visited.TryGetValue(o, out int seen) && seen <= depth) return;
+            visited[o] = depth;
             if (++steps > 20000000) return;
             int d = depth + 1;
             switch (o)
@@ -227,4 +267,13 @@ namespace ProceduralGalaxies.Diagnostics
             return (long)a.Length * IntPtr.Size;
         }
     }
+
+#if PG_AGENT_BRIDGE
+    /// <summary>Runs a queued <see cref="LeakWatch.RequestHolders"/> scan outside any bridge request (dev builds only).</summary>
+    [KSPAddon(KSPAddon.Startup.EveryScene, false)]
+    internal sealed class LeakScanDriver : UnityEngine.MonoBehaviour
+    {
+        private void Update() => LeakWatch.RunPending();
+    }
+#endif
 }

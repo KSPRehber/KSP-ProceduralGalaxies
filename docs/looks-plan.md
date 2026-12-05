@@ -337,9 +337,16 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
   .events[].evt.m_target.vessel` for all 33 stale vessels.
 - **Fix:** `StockFixes/CommNetVesselLeak.cs`, a postfix on `CommNetVessel.OnDestroy` that removes the handler. After
   it, the heap after each scene change stayed at 1100, 1131 and 1135 MB over three rounds (before: 1218, 1413, 1583).
-- **Still open:** within one scene, 20 swaps still add 150–250 MB that the next scene change gives back. It is bounded
-  by scene changes (each in-flight trip with a reload is one), so it is a follow-up: tag more of what a swap creates
-  and look for the scene-scoped holder.
+- **Still open:**
+  - Within one scene, 20 swaps still add 150–250 MB that the next scene change gives back (bounded).
+  - **P4 reload trips leak** (found 2026-12-05): each trip with a flight reload keeps every vessel it restored in flight
+    and some it parked (per round of `p4step2.py trips`: +11 restored ProtoVessels, +2 parked vessels, Mono +160–345 MB
+    after a GC in the Tracking Station; four rounds: 1683, 1841, 2004, 2348 MB). In-flight re-skins without a reload
+    leak nothing (8 re-skins: 0 stale). The holder scan (`POST /leak-holders`, now queued and run on the next frame;
+    statics, every live MonoBehaviour and ScriptableObject, revisiting objects reached by a shorter path) finds no
+    managed path to them, so the holder is probably native-side (a coroutine iterator or a callback Unity holds).
+    Next tool: Unity's memory snapshot (`UnityEngine.Profiling.Memory.Experimental.MemoryProfiler.TakeSnapshot`, if the
+    player allows it), which records native references too. Loading a save clears it.
 
 ## D. Test installs
 - Fresh copies of the Almost-Stock install, one per visual mod: "Looks-EVE", "Looks-Scatterer", "Looks-Volumetric"

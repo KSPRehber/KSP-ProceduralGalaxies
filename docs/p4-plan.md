@@ -574,7 +574,7 @@ D7's "Finish the trip") is not built; the M1 `SwapTransaction` stays as the debu
   - Each injected failure: back to the pre-trip state, nothing duplicated, crew unchanged.
   - No exceptions, no PQS restarts. Map view shows the arrival hyperbola (a person checks the shots).
 
-**Built (2026-12-05, branch `p4-step2-travel`; compiled, not run in game yet).**
+**Built (2026-12-05, branch `p4-step2-travel`, merged into `p5-plan`).**
 - `Swap/TravelTransaction.cs` (the transaction, its `TripLog`), `Swap/TripCheck.cs` (gate and plan),
   `Swap/InFlightReskin.cs` (park, apply, terrain, restore, CommNet, shared with `SystemLoader`), `VesselParking`'s
   in-flight API (`ParkInFlight`, `ParkPoolVesselsInFlight`, `PoolSystemVessels`), `SystemLoader` in flight,
@@ -586,6 +586,30 @@ D7's "Finish the trip") is not built; the M1 `SwapTransaction` stays as the debu
   node later in the same scene; `GoOnRails` before the apply.
 - The traveller never leaves the flight state in flight (it is moved, not parked), so `AwayCrew` needs no change for it;
   problem 2 applies only to the Tracking Station fallback.
+
+**In game (2026-12-05, Almost-Stock, `pgtravel`): 148 checks pass, 0 fail** (`p4step2.py trips fails gate mapload`).
+- **Trips:** home → L and L → home in scene, about 1.0–1.2 s (two saves of about 0.5 s each; the trip itself takes
+  15 ms). home → G and G → L with the reload, 3.6–4.3 s in all, of which 2.3–2.6 s is the flight load: inside research
+  25's 3–4.5 s. Same pid and persistentId, REF and PG_BODY right live and in the save, orbit equal to the plan, the skip
+  exactly one day, parked and restored counts right, no exceptions, no PQS restarts.
+- **Failures:** an injected failure at each of the 12 steps (backup, pack, skip, insert and commit on home → L; hop,
+  park, apply, terrain, restore, insert and commit on L → G) reloads the pre-trip state, with the clock within 0.04 s
+  of departure, nothing duplicated and the crew unchanged.
+- **Gate:** refuses below Kerbin's rotating-frame altitude ("Altitude 85.0 km. Climb above 100.0 km first.") and with a
+  kerbal on EVA beside the vessel. **Map loads in flight:** G in 1.7 s, back to L in 0.5 s, traveller untouched.
+- **Found on the way and fixed:**
+  - Home vessels in Kerbin orbit read as FLYING while the active vessel was in a generated system (stock reads the
+    pressure at the float transform, about a megametre off at 1e13 m; `StockFixes/FarVesselPressure.cs`). This predates
+    step 2: every flight load in L did it.
+  - Every parked vessel stayed in memory (stock `CommNetVessel.OnDestroy` bug; `StockFixes/CommNetVesselLeak.cs`).
+  - The script's saved-UT check: after a reload trip the game saves again about 0.3 s after arrival.
+- **Run of the first build** (before the pressure fix) also passed everything except those two checks.
+- **Open, memory:** each trip with a reload leaks the vessels it restored in flight (about 80–170 MB of Mono per trip;
+  `docs/looks-plan.md`, "Mono heap size"). To fix before step 8's repetition tests. p09's in-flight re-skins without a
+  reload leak no vessels; its 40-trip Mono check still fails on the within-scene growth (14, then 26 MB per re-skin in
+  one flight scene), which a scene change releases.
+- **P0.16 passes** with CommNet on: without the reset 5 of 17 occluders keep the old radius; after
+  `CommNetNetwork.Reset()` none do.
 
 ### Step 3: cruise and the time skip
 - The gate is fed every tick in flight from the vessel's orbit about its star (`ExitDetector` uses only lengths and dot

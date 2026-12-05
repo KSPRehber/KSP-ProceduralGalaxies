@@ -42,7 +42,8 @@ namespace ProceduralGalaxies.Dev
                 case "POST /max-level": return MaxLevel(body);
                 case "POST /ground": return Ground(body);
                 case "GET /leaks": return Diagnostics.LeakWatch.Census();
-                case "POST /leak-holders": return Diagnostics.LeakWatch.Holders(
+                case "GET /leak-holders": return Diagnostics.LeakWatch.HoldersResult();
+                case "POST /leak-holders": return Diagnostics.LeakWatch.RequestHolders(
                     new HashSet<string>((Str(body, "tags") ?? "parking.parkedVessel,parking.parkedProto").Split(',')), (int)Num(body, "depth", 6));
                 default: return null;
             }
