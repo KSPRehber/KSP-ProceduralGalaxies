@@ -350,10 +350,11 @@ While travelling, the tab shows Selection "En route to …", a progress bar, Rem
 |---|---|
 | Galaxy | SEED: read-only TextField (`Interactable(false)`) + [Copy]; Badge "Locked" + muted "This save already has a galaxy. Start a new save to use another seed." STAR DENSITY: read-only TextField, muted "Set when this save was created, together with the seed." plus the current sector's star count |
 | Map detail | Steppers: "Draw as clouds beyond" 512–3 072 ly; "Resolve stars within" 64–512 ly; "Show names within" 8–64 ly |
+| Ground | "Rock collisions" chips Off / Boulders / Rocks and boulders (default), muted "Which rocks vessels and kerbals can hit. Boulders are 1.2 m and up, rocks 0.4 m and up. Smaller stones never collide." and "A rock that appears inside a vessel stays passable until that vessel leaves." Takes effect at once, in flight too |
 | Lists | "Live update rate" chips 4 / 5 / 8 / 10 Hz; Switch "Favorites first"; Switch "Open the galaxy map with this window" |
 | About | `MOD VERSION`, `GENERATOR VERSION`, `POOL LAYOUT` rows (muted xs label left, FontSm value right), like BM's About card |
 
-Settings that are part of the galaxy (seed, density, generator version) are stored in `PGGalaxyScenario`. Presentation settings (LOD distances, rate, switches) go in a per-install settings file, not the save.
+Settings that are part of the galaxy (seed, density, generator version) are stored in `PGGalaxyScenario`. Presentation settings (LOD distances, rate, switches) and rock collisions go in a per-install settings file (`PluginData/Settings.cfg`), not the save: rocks are not part of the galaxy, and like stock Planet Scatter they are a choice about this install.
 
 ### 6.7 Narrow layout (under about 760 px of canvas width)
 
