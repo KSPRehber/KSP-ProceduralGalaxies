@@ -114,6 +114,14 @@ namespace ProceduralGalaxies.Pool
             Material ground = GroundMaterials.Create(spec.Appearance?.Surface, slotName);
             if (ground != null)
             {
+                // The same aerial fog inputs as the donor copies: keyword by air, the generated ramp, the template density.
+                if (air)
+                {
+                    Keyword(ground, "AERIAL_ON", "AERIAL_OFF");
+                    ground.SetTexture("_fogColorRamp", fog);
+                    ground.SetFloat("_globalDensity", st.TemplateGlobalDensity);
+                }
+                else Keyword(ground, "AERIAL_OFF", "AERIAL_ON");
                 pqs.highQualitySurfaceMaterial = ground;
                 pqs.ultraQualitySurfaceMaterial = ground;
                 made.Add(ground);
