@@ -227,6 +227,7 @@ namespace ProceduralGalaxies.Swap
         {
             sc = GalaxyScenario.Instance;
             traveller = check.Vessel;
+            Diagnostics.LeakWatch.TrackOnce(traveller, "trip.traveller");
             pid = traveller.id;
             persistentId = traveller.persistentId;
             route = check.Route;
@@ -487,6 +488,7 @@ namespace ProceduralGalaxies.Swap
             // flightState.universalTime (Assembly-CSharp:FlightDriver.cs:340).
             game.flightState.universalTime = val.EpochS;
             reloadGame = game;
+            Diagnostics.LeakWatch.TrackOnce(game, "trip.reloadGame");
             reloadIndex = index;
             Last.ReloadIndex = index;
         }
