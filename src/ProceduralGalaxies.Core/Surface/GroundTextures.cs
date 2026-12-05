@@ -66,7 +66,9 @@ namespace ProceduralGalaxies.Core.Surface
     public static class GroundTextures
     {
         /// <summary>Bump when the textures of any family change (the plugin caches them on disk by family and version).</summary>
-        public const int Version = 1;
+        /// <remarks>2: basalt as ropy lava flows and nitrogen frost as sublimation pits (they shared the polygon-crack look
+        /// with sulfur crust, owner review 2026-12-05); sulfur crust's polygons larger.</remarks>
+        public const int Version = 2;
 
         /// <summary>Texture size the game uses.</summary>
         public const int DefaultSize = 1024;
@@ -423,31 +425,39 @@ namespace ProceduralGalaxies.Core.Surface
             }
         }
 
-        /// <summary>Jointed basalt blocks with rough faces, chipped edges and wandering cracks, finer cracks and vesicle clusters.</summary>
+        /// <summary>
+        /// Ropy (pahoehoe) lava: flow lobes (about 1 m, wavy fronts) covered in rope-like ridges that arc toward each lobe's
+        /// front, a soft dip where lobes meet, a few thin cooling cracks and clusters of vesicles.
+        /// </summary>
         private sealed class BasaltField : Field
         {
             public BasaltField() : base(GroundFamily.Basalt) { }
 
-            public override double Cavity => 0.5;
+            public override double Cavity => 0.45;
 
             public override void Eval(double u, double v, out Texel t)
             {
-                CellSample c = Cracks(u, v, 5, 1, 0.035);
-                double w = 0.02 + 0.03 * (0.5 + 0.5 * T.Gradient(u, v, 12, 5));
-                double crack = 1 - Smooth(0, w, c.Edge), chip = 1 - Smooth(w, w + 0.16, c.Edge);
-                double h = 0.014 * (TileNoise.Unit(c.Id, 2) - 0.5)
-                           + 0.08 / 5 * ((TileNoise.Unit(c.Id, 3) - 0.5) * c.Dx + (TileNoise.Unit(c.Id, 4) - 0.5) * c.Dy)
-                           - 0.012 * crack - 0.004 * chip * chip;
-                CellSample c2 = Cracks(u, v, 13, 2, 0.02);
-                double mask = Smooth(0, 0.35, T.Gradient(u, v, 5, 6)) * Smooth(0.25, 0.6, c.Edge);
-                double crack2 = (1 - Smooth(0, 0.06, c2.Edge)) * mask;
-                h -= 0.003 * crack2;
-                h += 0.004 * T.Ridged(u, v, 8, 4, 0.5, 7) + 0.0012 * T.Fbm(u, v, 40, 3, 0.5, 8);
+                // Lobes about 1 m, their borders warped into wavy toe fronts.
+                double wu = u + 0.09 * T.Fbm(u, v, 3, 3, 0.5, 13), wv = v + 0.09 * T.Fbm(u, v, 3, 3, 0.5, 14);
+                CellSample lobe = T.Cellular(wu, wv, 2, 0.9, true, 1);
+                // Each lobe flows its own way; ropes are arcs across the flow, bent forward toward the lobe's edges.
+                double angle = DetMath.TwoPi * TileNoise.Unit(lobe.Id, 2);
+                double ca = DetMath.Cos(angle), sa = DetMath.Sin(angle);
+                double along = lobe.Dx * ca + lobe.Dy * sa, across = -lobe.Dx * sa + lobe.Dy * ca;
+                double phase = (along + 0.8 * across * across) * 8 + 1.2 * T.Fbm(u, v, 6, 3, 0.5, 2) + TileNoise.Unit(lobe.Id, 3);
+                double ropes = Ripple(phase - Math.Floor(phase), 0.55);
+                double body = Smooth(0, 0.3, lobe.Edge);                  // lobes domed, a soft dip where they meet
+                double seam = 1 - Smooth(0, 0.08, lobe.Edge);
+                double h = 0.008 * body * (1 - 0.35 * lobe.F1 * lobe.F1) + 0.0022 * ropes * (0.4 + 0.6 * body) - 0.001 * seam
+                           + 0.0015 * T.Ridged(u, v, 10, 3, 0.5, 4) + 0.0008 * T.Fbm(u, v, 40, 3, 0.5, 5);
+                CellSample c = Cracks(u, v, 7, 6, 0.03);
+                double crack = (1 - Smooth(0, 0.022, c.Edge)) * Smooth(0.2, 0.55, T.Gradient(u, v, 4, 7));
+                h -= 0.0035 * crack;
                 double cluster = Smooth(0.1, 0.5, T.Fbm(u, v, 4, 2, 0.5, 9));
                 double pit = Pebbles(u, v, 64, 10, 0.5 * cluster, 0.15, 0.4, 0.8, out _, out _);
                 h -= pit;
-                double a = 0.08 * (TileNoise.Unit(c.Id, 5) - 0.5) - 0.32 * crack - 0.12 * crack2 - (pit > 0 ? 0.18 : 0)
-                           + 0.06 * T.Fbm(u, v, 4, 3, 0.5, 11) + 0.04 * T.Gradient(u, v, 128, 12);
+                double a = 0.05 * (TileNoise.Unit(lobe.Id, 5) - 0.5) - 0.04 * seam - 0.25 * crack - (pit > 0 ? 0.18 : 0) + 0.05 * ropes
+                           + 0.05 * T.Fbm(u, v, 4, 3, 0.5, 11) + 0.04 * T.Gradient(u, v, 128, 12);
                 t = new Texel { H = h, A = a };
             }
         }
@@ -522,7 +532,7 @@ namespace ProceduralGalaxies.Core.Surface
         }
 
         /// <summary>
-        /// Salt-pan-like crust: polygons (about 50 cm) bordered by raised pressure ridges, some split by an open crack;
+        /// Salt-pan-like crust: polygons (about 70 cm) bordered by raised pressure ridges, some split by an open crack;
         /// blistered plate surfaces, crystal grain and pale efflorescence.
         /// </summary>
         private sealed class SulfurCrustField : Field
@@ -531,7 +541,7 @@ namespace ProceduralGalaxies.Core.Surface
 
             public override void Eval(double u, double v, out Texel t)
             {
-                CellSample c = Cracks(u, v, 4, 1, 0.03);
+                CellSample c = Cracks(u, v, 3, 1, 0.03);
                 double ridgeW = 0.06 + 0.05 * (0.5 + 0.5 * T.Gradient(u, v, 9, 2));
                 double ridge = 1 - Smooth(0, ridgeW, c.Edge);
                 double open = Smooth(-0.1, 0.25, T.Gradient(u, v, 6, 3));
@@ -575,23 +585,33 @@ namespace ProceduralGalaxies.Core.Surface
             }
         }
 
-        /// <summary>Granular frost in pillowed cells (about 50 cm) with narrow dusty troughs, sugary grains and sublimation pits.</summary>
+        /// <summary>
+        /// Granular nitrogen frost pocked by sublimation: scalloped pits at three sizes (10–60 cm) gathered in patches, their
+        /// floors darkened by left-over dust, sugary grains and faint wind streaks.
+        /// </summary>
         private sealed class NitrogenFrostField : Field
         {
             public NitrogenFrostField() : base(GroundFamily.NitrogenFrost) { }
 
+            public override double Cavity => 0.3;
+
             public override void Eval(double u, double v, out Texel t)
             {
-                CellSample c = Cracks(u, v, 4, 1, 0.04);
-                double pillow = Smooth(-0.01, 0.14, c.Edge) * (1 - 0.35 * c.F1 * c.F1); // narrow troughs, domed cells
-                double g1 = Lumps(u, v, 64, 2, 0.6, 1.0, out uint gi);
-                double g2 = Lumps(u, v, 150, 3, 0.6, 1.0, out _);
-                double pitMask = Smooth(0.15, 0.5, T.Fbm(u, v, 3, 2, 0.5, 4));
-                double pits = Lumps(u, v, 12, 5, 0.3, 0.6, out _) * pitMask;
-                double h = 0.009 * pillow * (0.7 + 0.3 * TileNoise.Unit(c.Id, 2)) + 0.0007 * g1 + 0.0003 * g2 - 0.004 * pits
-                           + 0.002 * T.Fbm(u, v, 3, 3, 0.5, 6);
-                double a = 0.04 * pillow - 0.1 * (1 - pillow) + 0.06 * (TileNoise.Unit(gi, 9) - 0.5) * Math.Min(g1, 1) - 0.05 * pits
-                           + 0.04 * T.Fbm(u, v, 2, 3, 0.5, 7);
+                double patch = 0.4 + 0.6 * Smooth(0.0, 0.45, T.Fbm(u, v, 3, 2, 0.5, 1));
+                // Sublimation pits: sparse bowls at three sizes, shallow scalloped edges; floors darkened by left-over dust.
+                // Warped, so the outlines are irregular scallops rather than round impact bowls.
+                double pu = u + 0.035 * T.Fbm(u, v, 8, 3, 0.5, 11), pv = v + 0.035 * T.Fbm(u, v, 8, 3, 0.5, 12);
+                // A fixed share of pits (a presence varying with the sample would cut pits off at its contours); the
+                // patches only deepen them, smoothly.
+                double d1 = patch * Craters(pu, pv, 5, 2, 0.5, 0.25, 0.45, out double rim1);
+                double d2 = patch * Craters(pu, pv, 13, 3, 0.4, 0.2, 0.42, out double rim2);
+                double d3 = Craters(u, v, 34, 4, 0.35, 0.2, 0.4, out _);
+                double g1 = Lumps(u, v, 64, 6, 0.6, 1.0, out uint gi);
+                double g2 = Lumps(u, v, 150, 7, 0.6, 1.0, out _);
+                double streak = T.Gradient(u, v, 2, 24, 8);
+                double h = 0.003 * T.Fbm(u, v, 2, 4, 0.5, 9) + 0.8 * d1 + 0.7 * d2 + 0.5 * d3 + 0.0006 * g1 + 0.0003 * g2 + 0.0008 * streak;
+                double a = 9 * Math.Min(d1, 0) + 6 * Math.Min(d2, 0) + 0.05 * Math.Max(rim1, rim2)
+                           + 0.06 * (TileNoise.Unit(gi, 9) - 0.5) * Math.Min(g1, 1) + 0.03 * streak + 0.04 * T.Fbm(u, v, 2, 3, 0.5, 10);
                 t = new Texel { H = h, A = a };
             }
         }

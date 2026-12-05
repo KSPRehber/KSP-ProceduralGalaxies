@@ -598,8 +598,15 @@ The game runs at a 144 Hz cap (P5 step 8), which hides GPU cost: lift the frame 
   nitrogen frost cells, carbon crust, cratered regolith on a classic world, all with the rover's shadow; the donor
   beside them is a flat smear. Frame time with ours 6.9 ms against the donor's 7.0–7.2 ms at 15 m. Terrain Detail
   medium still gives the donor.
-- **Taste notes:** several families share a polygon-crack pattern (basalt, sulfur, frost, carbon); not yet done: glow
-  as emission (step 5), the fade hand-over check, Scatterer and EVE interplay (step 4), near scatter (step 6).
+- **Taste notes:** not yet done: glow as emission (step 5), the fade hand-over check, Scatterer and EVE interplay
+  (step 4), near scatter (step 6).
+- **Family variety (2026-12-05, `GroundTextures.Version` 2):** basalt, sulfur crust and nitrogen frost all drew the same
+  polygon-crack network at about 50 cm. Basalt is now ropy (pahoehoe) lava: 1 m lobes with wavy fronts, rope ridges
+  arcing toward each front, a few cooling cracks, vesicle clusters. Nitrogen frost is now pocked by sublimation pits
+  (warped, so scalloped; dust-dark floors) in grainy frost with faint wind streaks. Sulfur crust keeps its raised-ridge
+  salt-pan polygons, larger (about 70 cm). Textures only; terrain and golden unchanged; the plugin's disk cache moves
+  to `PluginData/Ground/v2`. Lesson: a presence that varies with the sample cuts features off at its contours (the
+  first frost pits came out as claws); vary depth instead.
 - **Aerial fog (step 4, 2026-12-05):** our shader honours `AERIAL_ON/OFF` and reads stock's inputs: the material's
   `_globalDensity` and `_fogColorRamp`, `PQSMod_AerialPerspectiveMaterial`'s `_heightDensityAtViewer`, and
   `PQSMod_MaterialSetDirection`'s `_sunLightDirection` (the direction the light travels, in planet axes). Per vertex,
