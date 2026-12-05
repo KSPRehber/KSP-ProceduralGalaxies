@@ -38,10 +38,10 @@ namespace ProceduralGalaxies.GoldenCheck
             bool moon = b.Id.Depth > 1;
             string dist = moon ? string.Format(c, "a={0:0} km", b.Orbit.SemiMajorAxisM / 1000) : string.Format(c, "a={0:0.###} AU", b.Orbit.SemiMajorAxisM / Units.AU);
             string atm = b.Atmosphere == null ? "no atm" : string.Format(c, "atm {0:0.#} kPa H={1:0.#} km{2}", b.Atmosphere.SurfacePressureKPa, b.Atmosphere.ScaleHeightM / 1000, b.Atmosphere.HasOxygen ? " O2" : "");
-            sb.AppendLine(string.Format(c, "{0}{1}{2}: {3} {4} e={5:0.000} M={6:0.####} Mearth R={7:0} km Teq={8:0} K rot={9:0.#} h{10} {11}{12}",
+            sb.AppendLine(string.Format(c, "{0}{1}{2}: {3} {4} e={5:0.000} i={13:0.##} deg node={14:0} deg M={6:0.####} Mearth R={7:0} km Teq={8:0} K rot={9:0.#} h{10} {11}{12}",
                 indent, b.CatalogName, b.ProperName != null ? " \"" + b.ProperName + "\"" : "", b.Kind, dist, b.Orbit.Eccentricity,
                 b.MassKg / Units.EarthMass, b.RadiusM / 1000, b.EquilibriumTempK, b.RotationPeriodS / 3600, b.TidallyLocked ? " locked" : "", atm,
-                b.Rings != null ? " rings" : ""));
+                b.Rings != null ? " rings" : "", b.Orbit.InclinationRad * 180 / Math.PI, b.Orbit.AscendingNodeRad * 180 / Math.PI));
             foreach (var m in b.Moons) Body(sb, m, indent + "    ");
         }
 

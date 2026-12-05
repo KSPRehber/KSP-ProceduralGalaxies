@@ -864,6 +864,7 @@ namespace ProceduralGalaxies.Pool
             {
                 r.drawMode = OrbitRendererBase.DrawMode.OFF;
                 r.drawIcons = OrbitRendererBase.DrawIcons.NONE;
+                HideMapDrawing(r);
             }
 
             // "Nothing finds it as a main body any more."
@@ -890,6 +891,27 @@ namespace ProceduralGalaxies.Pool
             Log.Info("Pool: hid " + Name(slot) + " (index " + b.flightGlobalsIndex + ")");
         }
 
+        /// <summary>
+        /// Takes a hidden body's orbit line and map icons off the screen. Stock's orbit lines are Vectrosity lines drawn in
+        /// screen space, and its map icons UI objects; only the renderer's own LateUpdate switches them off (OrbitRenderer
+        /// sets <c>OrbitLine.active</c> each frame, DrawNodes hides the icons). A body hidden here goes inactive in the same
+        /// frame, so its line and icon kept their last pixels for the rest of the scene, whatever the camera did (owner,
+        /// 2026-12-05: a second set of orbits over the home system in the Tracking Station after systems were swapped
+        /// there). Same cause as <see cref="ProxyOrbitLine"/>. Call after <c>drawIcons</c> is NONE. When the body is shown
+        /// again its renderer brings both back itself. Returns whether the line was on.
+        /// </summary>
+        private static bool HideMapDrawing(OrbitRendererBase r)
+        {
+            bool was = r.OrbitLine != null && r.OrbitLine.active;
+            if (was) r.OrbitLine.active = false;
+            try { DrawNodes?.Invoke(r, null); }
+            catch (Exception e) { Log.Warn("Pool: hiding map icons of " + r.name + " threw: " + e.Message); }
+            return was;
+        }
+
+        private static readonly System.Reflection.MethodInfo DrawNodes =
+            typeof(OrbitRendererBase).GetMethod("DrawNodes", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
         private void EnforceHidden(PoolSlot slot, SlotState s)
         {
             CelestialBody b = slot.Body;
@@ -906,6 +928,7 @@ namespace ProceduralGalaxies.Pool
                 live.drawIcons = OrbitRendererBase.DrawIcons.NONE;
                 back.Append("renderer ");
             }
+            if (live != null && live.OrbitLine != null && live.OrbitLine.active && HideMapDrawing(live)) back.Append("line ");
             if (b.sphereOfInfluence != 0 || b.hillSphere != 0) { b.sphereOfInfluence = b.hillSphere = 0; back.Append("SOI "); }
             if (b.scaledBody != null && b.scaledBody.activeSelf) { b.scaledBody.SetActive(false); back.Append("scaled "); }
             if (b.gameObject.activeSelf) { b.gameObject.SetActive(false); back.Append("body "); }
