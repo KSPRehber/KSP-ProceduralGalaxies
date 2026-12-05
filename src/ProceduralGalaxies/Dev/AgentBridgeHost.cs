@@ -380,8 +380,9 @@ namespace ProceduralGalaxies.Dev
                 d["style"] = t.Field.Spec.Style.ToString();
                 d["version"] = t.Field.Spec.Version;
                 d["features"] = t.Field.Spec.Features.ToString();
-                // Feature probe points (two per volcano, two per basin, one per trough) as stock latitude/longitude, so tests
-                // can land on them.
+                if (t.Field.Spec.Landforms.Any) d["landforms"] = t.Field.Spec.Landforms.ToString();
+                // Feature probe points (two per volcano, two per basin, one per trough, then the landforms' in TerrainField's
+                // order) as stock latitude/longitude, so tests can land on them.
                 var probes = new List<object>();
                 foreach (var (x, y, z) in t.Field.FeatureProbes())
                 {

@@ -56,9 +56,15 @@ namespace ProceduralGalaxies.Core.Surface
         /// <paramref name="maxSpanM"/> caps the height range (lowest to highest point), on top of the atmosphere cap;
         /// the mapper uses it to keep peaks under the altitude thresholds a small SOI allows.
         /// </summary>
-        /// <remarks><c>version</c> picks the terrain rules, <see cref="MinSupportedVersion"/> to <see cref="Version"/>.</remarks>
+        /// <remarks>
+        /// <c>version</c> picks the terrain rules, <see cref="MinSupportedVersion"/> to <see cref="Version"/>.
+        /// <para><paramref name="landforms"/> opts in to the looks phase B6 landform candidates (version 2 and later): each
+        /// requested kind is placed where <see cref="PickLandforms"/> finds the body suits it and its draw allows it;
+        /// <paramref name="forceLandforms"/> skips the draw (previews). The default, none, gives exactly the surface this
+        /// version always gave. Nothing in the mod asks for landforms yet.</para>
+        /// </remarks>
         public static SurfaceSpec? Generate(BodyData body, KspBodySpec ksp, bool allowOcean = true, double maxSpanM = double.MaxValue,
-            int version = Version)
+            int version = Version, LandformKinds landforms = LandformKinds.None, bool forceLandforms = false)
         {
             if (body == null) throw new ArgumentNullException(nameof(body));
             if (ksp == null) throw new ArgumentNullException(nameof(ksp));
@@ -90,6 +96,13 @@ namespace ProceduralGalaxies.Core.Surface
             double volcanoRoll = d.Uniform();
             double basinRoll = d.Uniform();
             double canyonRoll = d.Uniform();
+            // Looks phase B6 landform candidates (opt-in): drawn always, used only when asked for.
+            double duneRoll = d.Uniform();
+            double mesaRoll = d.Uniform();
+            double riftRoll = d.Uniform();
+            double rayRoll = d.Uniform();
+            double ventRoll = d.Uniform();
+            double lakeRoll = d.Uniform();
 
             bool ocean = kind == BodyKind.Ocean && allowOcean;
             SurfaceStyle style = version >= 2 ? PickStyle(kind, body.EquilibriumTempK, ksp.Atmosphere != null, ocean, styleRoll) : SurfaceStyle.Classic;
@@ -110,6 +123,10 @@ namespace ProceduralGalaxies.Core.Surface
             SurfaceFeatures features = version >= 2
                 ? PickFeatures(kind, style, pressureKPa, relief, volcanoRoll, basinRoll, canyonRoll)
                 : SurfaceFeatures.None;
+            SurfaceLandforms landformSet = version >= 2 && landforms != LandformKinds.None
+                ? PickLandforms(landforms, forceLandforms, kind, style, atm != null, pressureKPa, ocean, radius, relief, features,
+                    duneRoll, mesaRoll, riftRoll, rayRoll, ventRoll, lakeRoll)
+                : SurfaceLandforms.None;
 
             // Craters: thick air erodes them.
             double erosion = pressureKPa > 10 ? 0.3 : pressureKPa > 1 ? 0.6 : 1;
@@ -138,7 +155,7 @@ namespace ProceduralGalaxies.Core.Surface
             double ceiling = Math.Min(atm != null ? MaxReliefOfAtmosphere * atm.DepthM : double.MaxValue, maxSpanM);
             var draft = Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                 mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, 0, ocean, capStart, pal, accent,
-                0, 0, 0, 1, TerrainField.AllBiomes, version, style, features);
+                0, 0, 0, 1, TerrainField.AllBiomes, version, style, features, landformSet);
             var field = new TerrainField(draft);
             double[] heights = SampleHeights(field);
             Array.Sort(heights);
@@ -151,9 +168,10 @@ namespace ProceduralGalaxies.Core.Surface
                 mountainAmp *= s;
                 craterDepth *= s;
                 features = features.Scaled(s);
+                landformSet = landformSet.Scaled(s);
                 draft = Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                     mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, 0, ocean, capStart, pal, accent,
-                    0, 0, 0, 1, TerrainField.AllBiomes, version, style, features);
+                    0, 0, 0, 1, TerrainField.AllBiomes, version, style, features, landformSet);
                 field = new TerrainField(draft);
                 heights = SampleHeights(field);
                 Array.Sort(heights);
@@ -172,12 +190,12 @@ namespace ProceduralGalaxies.Core.Surface
             // List only the biomes that occur: classify the sample directions on the finished surface.
             SurfaceSpec unmasked = Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                 mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, offset, ocean, capStart, pal, accent,
-                min, max, bandLow, bandHigh, TerrainField.AllBiomes, version, style, features);
+                min, max, bandLow, bandHigh, TerrainField.AllBiomes, version, style, features, landformSet);
             int mask = TerrainField.SampledBiomes(new TerrainField(unmasked), SampleCount, MinBiomeShare);
 
             return Build(seed, kind, radius, continentFrequency, continentOctaves, continentGain, continentAmp, mountainFrequency,
                 mountainOctaves, mountainAmp, mountainThreshold, craterScales, craterPresence, craterDepth, offset, ocean, capStart, pal, accent,
-                min, max, bandLow, bandHigh, mask, version, style, features);
+                min, max, bandLow, bandHigh, mask, version, style, features, landformSet);
         }
 
         /// <summary>The lowest and highest of the sorted sample heights and the heights at the field's feature probes.</summary>
@@ -233,9 +251,10 @@ namespace ProceduralGalaxies.Core.Surface
 
         private static SurfaceSpec Build(ulong seed, BodyKind kind, double radius, double cf, int co, double cg, double ca, double mf, int mo,
             double ma, double mt, int cs, double cp, double cd, double offset, bool ocean, double capStart, Palette p, double accent,
-            double min, double max, double bandLow, double bandHigh, int biomeMask, int version, SurfaceStyle style, SurfaceFeatures features) =>
+            double min, double max, double bandLow, double bandHigh, int biomeMask, int version, SurfaceStyle style, SurfaceFeatures features,
+            SurfaceLandforms landforms) =>
             new SurfaceSpec(version, kind, seed, radius, cf, co, cg, ca, mf, mo, ma, mt, CraterFrequency, cs, cp, cd, offset, ocean, capStart,
-                p.Low, p.Mid, p.High, p.Accent, p.Polar, p.Seabed, accent, min, max, bandLow, bandHigh, biomeMask, style, features);
+                p.Low, p.Mid, p.High, p.Accent, p.Polar, p.Seabed, accent, min, max, bandLow, bandHigh, biomeMask, style, features, landforms);
 
         /// <summary>|sin latitude| where ice caps start, from the equilibrium temperature; above 1 = none. Taste.</summary>
         private static double PolarCapStart(BodyKind kind, double tempK, bool hasAtmosphere)
@@ -335,6 +354,97 @@ namespace ProceduralGalaxies.Core.Surface
 
             static int Count(double roll, double chance, int max) =>
                 chance <= 0 || max <= 0 || roll >= chance ? 0 : Math.Min(max, 1 + (int)(roll / chance * max));
+        }
+
+        /// <summary>
+        /// Landform candidates (looks phase B6) for a body, from the kinds asked for, the body's kind, style and air, and one
+        /// draw per landform (presence, then count from the same draw, as <see cref="PickFeatures"/>). Sizes are shares of
+        /// the body's relief. <paramref name="force"/> treats every draw as a hit (previews); the body rules still apply.
+        /// Taste.
+        /// <list type="bullet">
+        /// <item>Dune seas need air and loose grains: deserts most, red and plain rocky worlds, carbon worlds, and icy worlds
+        /// with air (Titan's and Pluto's dunes); never on ocean, lava, sulfur or airless worlds.</item>
+        /// <item>Mesas need (or once had) air to erode them: deserts most, red and plain rocky worlds with air.</item>
+        /// <item>Rift valleys on rocky, lava, ocean and icy worlds (graben on icy moons), few on old moons.</item>
+        /// <item>Rayed craters only under 1 kPa of air (rays survive no weather), not on young volcanic worlds, and not on
+        /// clean bright ice, where rays do not show (fewer on other icy bodies).</item>
+        /// <item>Vent fields only on icy bodies: most on tiger-stripe worlds; dark wind-blown fans where there is air.</item>
+        /// <item>Lava lakes only in existing volcanoes: most on lava and sulfur worlds.</item>
+        /// </list>
+        /// </summary>
+        internal static SurfaceLandforms PickLandforms(LandformKinds allowed, bool force, BodyKind kind, SurfaceStyle style, bool hasAir,
+            double pressureKPa, bool ocean, double radiusM, double relief, SurfaceFeatures features,
+            double duneRoll, double mesaRoll, double riftRoll, double rayRoll, double ventRoll, double lakeRoll)
+        {
+            bool icy = kind == BodyKind.Ice || kind == BodyKind.IcyMoon;
+            bool rocky = kind == BodyKind.Rocky;
+            bool wet = kind == BodyKind.Ocean || style == SurfaceStyle.Archipelago;
+
+            double duneChance = 0, mesaChance = 0, riftChance, rayChance = 0, ventChance = 0, lakeChance = 0;
+            int duneMax = 0, mesaMax = 0;
+            if (hasAir && !wet && kind != BodyKind.Lava && style != SurfaceStyle.Sulfur)
+            {
+                switch (style)
+                {
+                    case SurfaceStyle.Desert: duneChance = 0.9; duneMax = 3; mesaChance = 0.7; mesaMax = 3; break;
+                    case SurfaceStyle.IronRed: duneChance = 0.5; duneMax = 2; mesaChance = 0.5; mesaMax = 2; break;
+                    case SurfaceStyle.Carbon: duneChance = 0.3; duneMax = 2; mesaChance = 0.2; mesaMax = 1; break;
+                    case SurfaceStyle.Nitrogen: duneChance = 0.4; duneMax = 2; break;
+                    default:
+                        if (rocky) { duneChance = 0.3; duneMax = 2; mesaChance = 0.3; mesaMax = 2; }
+                        else if (icy && style == SurfaceStyle.Classic) { duneChance = 0.3; duneMax = 2; }
+                        break;
+                }
+            }
+            switch (style)
+            {
+                case SurfaceStyle.IronRed: riftChance = 0.45; break;
+                case SurfaceStyle.Archipelago: riftChance = 0; break;
+                case SurfaceStyle.DarkRubble: riftChance = 0.1; break;
+                case SurfaceStyle.Sulfur: riftChance = 0.15; break;
+                case SurfaceStyle.TigerStripes: riftChance = 0.2; break;
+                default:
+                    riftChance = kind == BodyKind.Moon ? 0.15 : kind == BodyKind.Ocean ? 0.2 : kind == BodyKind.Lava ? 0.25 : icy ? 0.35 : 0.3;
+                    break;
+            }
+            if (pressureKPa < 1 && kind != BodyKind.Lava && kind != BodyKind.Ocean && style != SurfaceStyle.Sulfur)
+            {
+                switch (style)
+                {
+                    case SurfaceStyle.Carbon: rayChance = 0.6; break;
+                    case SurfaceStyle.DarkRubble: rayChance = 0.5; break;
+                    case SurfaceStyle.TigerStripes: rayChance = 0; break; // bright rays do not show on clean ice
+                    case SurfaceStyle.Nitrogen: rayChance = 0.3; break;
+                    default: rayChance = kind == BodyKind.Moon ? 0.7 : icy ? 0.25 : 0.5; break; // rays show least on bright ice
+                }
+            }
+            if (icy) ventChance = style == SurfaceStyle.TigerStripes ? 0.85 : style == SurfaceStyle.Nitrogen ? 0.45 : 0.2;
+            if (features.VolcanoCount > 0) lakeChance = kind == BodyKind.Lava ? 0.8 : style == SurfaceStyle.Sulfur ? 0.7 : 0.3;
+
+            int dunes = Has(LandformKinds.DuneSeas) ? Count(duneRoll, duneChance, duneMax) : 0;
+            int mesas = Has(LandformKinds.Mesas) ? Count(mesaRoll, mesaChance, mesaMax) : 0;
+            int rifts = Has(LandformKinds.RiftValleys) ? Count(riftRoll, riftChance, 2) : 0;
+            int rays = Has(LandformKinds.RayedCraters) ? Count(rayRoll, rayChance, 3) : 0;
+            int vents = Has(LandformKinds.FrostVents) ? Count(ventRoll, ventChance, 1) : 0;
+            int lakes = Has(LandformKinds.LavaLakes) ? Math.Min(features.VolcanoCount, Count(lakeRoll, lakeChance, 2)) : 0;
+            if (!(dunes > 0 || mesas > 0 || rifts > 0 || rays > 0 || vents > 0 || lakes > 0)) return SurfaceLandforms.None;
+
+            // Sizes: dunes 25–110 m at the crests, mesas 150–600 m, rift floors 0.3–2.5 km down, fresh craters 3–25 km in
+            // radius (about 0.18 deep per diameter, shallower on big bodies), fractures 150–400 m deep.
+            double craterRadius = DetMath.Clamp(0.035 * radiusM, 3000, 25_000);
+            double craterDepth = Math.Min(0.18 * 2 * craterRadius * (craterRadius > 6000 ? 0.6 : 1), 0.6 * relief);
+            return new SurfaceLandforms(
+                dunes, dunes > 0 ? DetMath.Clamp(0.035 * relief, 25, 110) : 0,
+                mesas, mesas > 0 ? DetMath.Clamp(0.12 * relief, 150, 600) : 0,
+                rifts, rifts > 0 ? DetMath.Clamp(0.3 * relief, 300, 2500) : 0,
+                rays, rays > 0 ? craterRadius : 0, rays > 0 ? Math.Max(300, craterDepth) : 0,
+                vents, vents > 0 ? DetMath.Clamp(0.08 * relief, 150, 400) : 0, vents > 0 && hasAir,
+                lakes, lakes > 0 ? 0.3 + 0.3 * (lakeRoll < lakeChance && lakeChance > 0 ? lakeRoll / lakeChance : 0.5) : 0);
+
+            bool Has(LandformKinds k) => (allowed & k) != 0;
+            int Count(double roll, double chance, int max) =>
+                chance <= 0 || max <= 0 ? 0 : force ? Math.Max(1, Math.Min(max, 1 + (int)(roll * max))) :
+                roll >= chance ? 0 : Math.Min(max, 1 + (int)(roll / chance * max));
         }
 
         /// <summary>A style's changes to its kind's relief, craters and accent (taste). Classic returns the rules unchanged.</summary>

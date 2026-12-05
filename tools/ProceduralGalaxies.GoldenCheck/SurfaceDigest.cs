@@ -47,6 +47,14 @@ namespace ProceduralGalaxies.GoldenCheck
             SurfaceFeatures fx = s.Features;
             h = AddressHash.Combine(h, (ulong)(fx.VolcanoCount | fx.BasinCount << 8 | fx.CanyonCount << 16));
             h = D(D(D(h, fx.VolcanoHeightM), fx.BasinDepthM), fx.CanyonDepthM);
+            SurfaceLandforms lf = s.Landforms;
+            if (lf.Any) // looks phase B6 candidates; surfaces without them keep their digests
+            {
+                h = AddressHash.Combine(h, (ulong)(lf.DuneFieldCount | lf.MesaFieldCount << 4 | lf.RiftCount << 8 | lf.RayCraterCount << 12 |
+                                                   lf.VentFieldCount << 16 | lf.LavaLakeCount << 20 | (lf.VentDarkFans ? 1 << 24 : 0)));
+                foreach (double v in new[] { lf.DuneHeightM, lf.MesaHeightM, lf.RiftDepthM, lf.RayCraterRadiusM, lf.RayCraterDepthM, lf.VentDepthM, lf.LavaLakeFill })
+                    h = D(h, v);
+            }
             foreach (SurfaceColor c in new[] { s.LowColor, s.MidColor, s.HighColor, s.AccentColor, s.PolarColor, s.SeabedColor })
                 h = D(D(D(h, c.R), c.G), c.B);
 
@@ -63,6 +71,53 @@ namespace ProceduralGalaxies.GoldenCheck
                 h = AddressHash.Combine(h, (ulong)Byte(p.Glow));
             }
             return h;
+        }
+
+        /// <summary>
+        /// Looks phase B6 (opt-in landforms, not in the golden file yet): every solid body of the golden systems generated
+        /// with all six landform kinds forced where the body suits them, digested with extra samples around each landform's
+        /// probe points. Compare the printed digest across runtimes (.NET and Mono).
+        /// </summary>
+        public static int Landforms()
+        {
+            ulong all = 0x4C41_4E44_464F_524DUL;
+            int bodies = 0, with = 0;
+            foreach (var (sys, spec) in Golden.SystemsForSurfaces())
+            {
+                var byId = new Dictionary<string, BodyData>();
+                foreach (BodyData p in sys.Planets)
+                {
+                    byId[p.Id.ToString()] = p;
+                    foreach (BodyData m in p.Moons) byId[m.Id.ToString()] = m;
+                }
+                foreach (var (k, _) in Surfaces(spec))
+                {
+                    if (!byId.TryGetValue(k.Id.ToString(), out BodyData? b)) continue;
+                    SurfaceSpec? s = SurfaceGenerator.Generate(b, k, landforms: LandformKinds.All, forceLandforms: true);
+                    if (s == null) continue;
+                    bodies++;
+                    ulong h = Of(s);
+                    if (s.Landforms.Any)
+                    {
+                        with++;
+                        var field = new TerrainField(s);
+                        foreach (var (x, y, z) in field.FeatureProbes())
+                            for (int i = 0; i < 9; i++)
+                            {
+                                double o = 0.004 * (i - 4), px = x + o * y, py = y + o * z, pz = z + o * x, n = Math.Sqrt(px * px + py * py + pz * pz);
+                                SurfaceSample p = field.Sample(px / n, py / n, pz / n);
+                                h = D(h, p.Height);
+                                h = AddressHash.Combine(h, (ulong)Byte(p.R) | (ulong)Byte(p.G) << 8 | (ulong)Byte(p.B) << 16 | (ulong)Byte(p.Glow) << 24);
+                                h = AddressHash.Combine(h, (ulong)p.Biome);
+                            }
+                        foreach (LavaLake lake in field.LavaLakes) h = D(D(h, lake.SurfaceHeightM), lake.MaxDepthM);
+                    }
+                    all = AddressHash.Combine(all, h);
+                }
+            }
+            Console.WriteLine("runtime: " + Environment.Version + (Type.GetType("Mono.Runtime") != null ? " (Mono)" : ""));
+            Console.WriteLine("landform digest " + all.ToString("X16", CultureInfo.InvariantCulture) + " over " + bodies + " solid bodies, " + with + " with landforms");
+            return 0;
         }
 
         /// <summary>

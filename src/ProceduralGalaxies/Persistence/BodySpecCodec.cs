@@ -147,6 +147,25 @@ namespace ProceduralGalaxies.Persistence
                 fx.AddValue("canyons", Invariant(x.CanyonCount));
                 D(fx, "canyonDepth", x.CanyonDepthM);
             }
+            SurfaceLandforms lf = f.Landforms;
+            if (lf.Any) // looks phase B6 candidates; surfaces without them write nothing
+            {
+                ConfigNode ln = n.AddNode("LANDFORMS");
+                ln.AddValue("duneFields", Invariant(lf.DuneFieldCount));
+                D(ln, "duneHeight", lf.DuneHeightM);
+                ln.AddValue("mesaFields", Invariant(lf.MesaFieldCount));
+                D(ln, "mesaHeight", lf.MesaHeightM);
+                ln.AddValue("rifts", Invariant(lf.RiftCount));
+                D(ln, "riftDepth", lf.RiftDepthM);
+                ln.AddValue("rayCraters", Invariant(lf.RayCraterCount));
+                D(ln, "rayCraterRadius", lf.RayCraterRadiusM);
+                D(ln, "rayCraterDepth", lf.RayCraterDepthM);
+                ln.AddValue("ventFields", Invariant(lf.VentFieldCount));
+                D(ln, "ventDepth", lf.VentDepthM);
+                ln.AddValue("ventDarkFans", lf.VentDarkFans);
+                ln.AddValue("lavaLakes", Invariant(lf.LavaLakeCount));
+                D(ln, "lavaLakeFill", lf.LavaLakeFill);
+            }
         }
 
         private static void SaveSky(ConfigNode n, AtmosphereLook sky)
@@ -263,6 +282,17 @@ namespace ProceduralGalaxies.Persistence
                             fx.Int("canyons"), fx.D("canyonDepth"));
                         r.Merge(fx);
                     }
+                    // Saved without landform candidates (looks phase B6): no LANDFORMS, which is none.
+                    SurfaceLandforms landforms = SurfaceLandforms.None;
+                    ConfigNode lfn = fn.GetNode("LANDFORMS");
+                    if (lfn != null)
+                    {
+                        var lx = new Reader(lfn);
+                        landforms = new SurfaceLandforms(lx.Int("duneFields"), lx.D("duneHeight"), lx.Int("mesaFields"), lx.D("mesaHeight"),
+                            lx.Int("rifts"), lx.D("riftDepth"), lx.Int("rayCraters"), lx.D("rayCraterRadius"), lx.D("rayCraterDepth"),
+                            lx.Int("ventFields"), lx.D("ventDepth"), lx.Bool("ventDarkFans"), lx.Int("lavaLakes"), lx.D("lavaLakeFill"));
+                        r.Merge(lx);
+                    }
                     var f = new Reader(fn);
                     surface = new SurfaceSpec(
                         version: f.Int("version"),
@@ -297,7 +327,8 @@ namespace ProceduralGalaxies.Persistence
                         bandHighM: f.D("bandHigh"),
                         biomeMask: f.Int("biomeMask"),
                         style: surfaceStyle,
-                        features: features);
+                        features: features,
+                        landforms: landforms);
                     r.Merge(f);
                 }
 
@@ -467,6 +498,7 @@ namespace ProceduralGalaxies.Persistence
                 d.Same("surface.biomeMask", x.BiomeMask == y.BiomeMask);
                 d.Same("surface.style", x.Style == y.Style);
                 d.Same("surface.features", x.Features.Equals(y.Features));
+                d.Same("surface.landforms", x.Landforms.Equals(y.Landforms));
             }
 
             if (d.Both("sky", a.Appearance?.Atmosphere, b.Appearance?.Atmosphere))

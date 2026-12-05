@@ -17,9 +17,10 @@ namespace ProceduralGalaxies.GoldenCheck
             if (args.Length >= 1 && args[0] == "--bench-terrain")
                 return SurfaceDigest.Bench(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 2000);
             if (args.Length >= 1 && args[0] == "--bench-sky") return SkyBench.Run(args);
+            if (args.Length >= 1 && args[0] == "--landform-digest") return SurfaceDigest.Landforms();
             if (args.Length < 1)
             {
-                Console.Error.WriteLine("usage: GoldenCheck <golden file> [-write] | --system <seed hex> <x.y.z> <index> [count] | --regions <seed text> | --bench-terrain [directions] | --bench-sky [half-width ly ...] | --bench-farsky [face resolution] [threads] [png dir|-] [point limit] [gain] | --validate [systems] | --constellations <seed hex> <x.y.z> [radius] | --deepsky <seed hex> <x.y.z> [radius]");
+                Console.Error.WriteLine("usage: GoldenCheck <golden file> [-write] | --system <seed hex> <x.y.z> <index> [count] | --regions <seed text> | --bench-terrain [directions] | --landform-digest | --bench-sky [half-width ly ...] | --bench-farsky [face resolution] [threads] [png dir|-] [point limit] [gain] | --validate [systems] | --constellations <seed hex> <x.y.z> [radius] | --deepsky <seed hex> <x.y.z> [radius]");
                 return 2;
             }
 

@@ -28,11 +28,11 @@ internal static class Program
     private const double ReferenceRadiusM = 600_000;
 
     /// <summary>Flat tint drawn over water (sRGB), and how much of it covers the seabed colour.</summary>
-    private static readonly Vec Water = new Vec(0.09, 0.22, 0.42);
-    private const double WaterTint = 0.7;
-    private static readonly Vec Background = new Vec(0.03, 0.03, 0.04);
+    internal static readonly Vec Water = new Vec(0.09, 0.22, 0.42);
+    internal const double WaterTint = 0.7;
+    internal static readonly Vec Background = new Vec(0.03, 0.03, 0.04);
 
-    private sealed class Options
+    internal sealed class Options
     {
         public string OutDir = "";
         public ulong Seed = 0x92678FBC1719A9CBUL; // the "Kerbal" seed
@@ -48,9 +48,11 @@ internal static class Program
         /// <summary>Looks phase B5: ground detail sheets per family and per style instead of planets.</summary>
         public bool Ground;
         public int GroundSize = GroundTextures.DefaultSize;
+        /// <summary>Looks phase B6: one sheet per landform candidate (dune seas, mesas, rifts, rayed craters, vents, lava lakes).</summary>
+        public bool Landforms;
     }
 
-    private sealed class Candidate
+    internal sealed class Candidate
     {
         public Candidate(BodyData body, KspBodySpec ksp, string systemName)
         {
@@ -87,7 +89,7 @@ internal static class Program
             Console.Error.WriteLine(e.Message);
             Console.Error.WriteLine("usage: TerrainPreview <outDir> [--per-kind 8] [--exaggeration 8] [--map-width 1024] [--globe-size 384]");
             Console.Error.WriteLine("                      [--seed 0x92678FBC1719A9CB] [--sector 420,0,0] [--max-stars 20000] [--kinds Ocean,Lava] [--per-style 4]");
-            Console.Error.WriteLine("                      [--ground] [--ground-size 1024]");
+            Console.Error.WriteLine("                      [--ground] [--ground-size 1024] [--landforms]");
             return 2;
         }
         Directory.CreateDirectory(o.OutDir);
@@ -108,6 +110,14 @@ internal static class Program
         index.AppendLine("is the body number below. \"At clamp\" is the share of the map at the spec's height bounds (flattened peaks/pits).");
         index.AppendLine("Biome map colours: " + string.Join(", ", BiomeColors.Select(kv => kv.Key + " " + Hex(kv.Value))));
         index.AppendLine();
+
+        if (o.Landforms)
+        {
+            LandformSheets.Write(o, found.Values.SelectMany(l => l).ToList(), index);
+            File.WriteAllText(Path.Combine(o.OutDir, "index.txt"), index.ToString());
+            Console.WriteLine("wrote " + Path.GetFullPath(o.OutDir));
+            return 0;
+        }
 
         if (o.Ground)
         {
@@ -410,7 +420,7 @@ internal static class Program
     /// lit by a distant light from the upper left; shading is done in linear light.
     /// </summary>
     /// <summary>A cloud cover map for <see cref="RenderGlobe"/>: level 0 of <see cref="CloudLook.Build"/>.</summary>
-    private sealed class Clouds
+    internal sealed class Clouds
     {
         public byte[] Map = Array.Empty<byte>();
         public int W, H;
@@ -427,7 +437,7 @@ internal static class Program
         }
     }
 
-    private static Image RenderGlobe(TerrainField field, int size, double exaggeration, Vec? at = null, double zoom = 1, Clouds? clouds = null)
+    internal static Image RenderGlobe(TerrainField field, int size, double exaggeration, Vec? at = null, double zoom = 1, Clouds? clouds = null)
     {
         var img = new Image(size, size);
         SurfaceSpec spec = field.Spec;
@@ -481,7 +491,7 @@ internal static class Program
         return img;
     }
 
-    private static Image ContactSheet(List<Image> globes)
+    internal static Image ContactSheet(List<Image> globes)
     {
         int tile = globes[0].Width;
         int cols = Math.Min(SheetColumns, globes.Count), rows = (globes.Count + cols - 1) / cols;
@@ -500,13 +510,13 @@ internal static class Program
     /// radius so that the shading reads the same metres of relief per pixel on every body size, but never below true
     /// slopes (1). Without the scaling a 30 km moon with 3 km relief turns black at the exaggeration a 700 km planet needs.
     /// </summary>
-    private static double SlopeScale(double exaggeration, double radiusM) => Math.Max(1, exaggeration * radiusM / ReferenceRadiusM);
+    internal static double SlopeScale(double exaggeration, double radiusM) => Math.Max(1, exaggeration * radiusM / ReferenceRadiusM);
 
     /// <summary>
     /// Terrain normal at unit direction <paramref name="d"/> (body frame), from heights <paramref name="eps"/> radians
     /// east, west, north and south, with slopes scaled by <paramref name="exaggeration"/>.
     /// </summary>
-    private static Vec Normal(TerrainField f, Vec d, double eps, double exaggeration, out Vec east, out Vec north)
+    internal static Vec Normal(TerrainField f, Vec d, double eps, double exaggeration, out Vec east, out Vec north)
     {
         Frame(d, out east, out north);
         double step = 2 * eps * f.Spec.RadiusM;
@@ -515,18 +525,18 @@ internal static class Program
         return (d - (east * gE + north * gN) * exaggeration).Normalized();
     }
 
-    private static double Height(TerrainField f, Vec v)
+    internal static double Height(TerrainField f, Vec v)
     {
         Vec u = v.Normalized();
         return f.Height(u.X, u.Y, u.Z);
     }
 
     /// <summary>Unit direction at latitude/longitude (radians): latitude = asin(y), longitude = atan2(z, x).</summary>
-    private static Vec Dir(double lat, double lon) =>
+    internal static Vec Dir(double lat, double lon) =>
         new Vec(Math.Cos(lat) * Math.Cos(lon), Math.Sin(lat), Math.Cos(lat) * Math.Sin(lon));
 
     /// <summary>Local east (increasing longitude) and north at unit direction <paramref name="d"/>.</summary>
-    private static void Frame(Vec d, out Vec east, out Vec north)
+    internal static void Frame(Vec d, out Vec east, out Vec north)
     {
         double r = Math.Sqrt(d.X * d.X + d.Z * d.Z); // cos latitude
         if (r < 1e-9)
@@ -539,8 +549,8 @@ internal static class Program
         north = new Vec(-d.Y * d.X / r, r, -d.Y * d.Z / r);
     }
 
-    private static double ToLinear(double c) => Math.Pow(Math.Clamp(c, 0, 1), 2.2);
-    private static double ToSrgb(double c) => Math.Pow(Math.Clamp(c, 0, 1), 1 / 2.2);
+    internal static double ToLinear(double c) => Math.Pow(Math.Clamp(c, 0, 1), 2.2);
+    internal static double ToSrgb(double c) => Math.Pow(Math.Clamp(c, 0, 1), 1 / 2.2);
 
     // ---- biome colours ----
 
@@ -624,6 +634,11 @@ internal static class Program
             if (a == "--ground")
             {
                 o.Ground = true;
+                continue;
+            }
+            if (a == "--landforms")
+            {
+                o.Landforms = true;
                 continue;
             }
             if (i + 1 >= args.Length) throw new ArgumentException(a + " needs a value");
