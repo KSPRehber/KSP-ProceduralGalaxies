@@ -361,6 +361,21 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
     restored); the 11-per-round climb showed over repeated rounds.
     Next tool: Unity's memory snapshot (`UnityEngine.Profiling.Memory.Experimental.MemoryProfiler.TakeSnapshot`, if the
     player allows it), which records native references too. Loading a save clears it.
+  - **Likely cause (from the decompile, 2026-12-05; to verify in game):** a stock leak plus a gap in our scan.
+    - Every `PartSet` subscribes to two GameEvents and only its finalizer unsubscribes, so none is ever collected
+      (`PartSet.HookEvents`). `Vessel.Load` builds new ones, so each flight scene leaves its loaded vessels behind,
+      the traveller included.
+    - A leaked Vessel keeps its CommNet node, whose `Net` is the scene's network as it was when the scene ended. Through
+      each node's callbacks (`CommNode.OnNetworkPreUpdate` → `CommNetVessel` → `vessel`) that network holds every vessel of
+      the scene and its ProtoVessel; its `nodeLinkEnum` keeps the last node removed (a parked vessel's).
+    - This fits the counts: per round, 11 restored = 10 of L (arrival network of G → L) + 1 of G (arrival network of
+      home → G), and 2 parked = one per departure network. In-flight re-skins leave nothing because the live network
+      keeps running. The scan missed it because `CommNode` is a Dictionary, and the scan walked a collection's items but
+      not its own fields. Loading a save should not clear this chain; that observation needs re-checking.
+    - Fixes: `StockFixes/SceneSwitchLeaks.cs` (PartSet sweep at scene unload; `FlightDriver.FlightStateCache` cleared
+      outside flight), `StockFixes/CommNetVesselLeak.cs` (a destroyed vessel's node callbacks cut), and
+      `TravelTransaction` dropping its traveller, Game and scenario once flight reloads. Each has a dev switch
+      (`POST /leak-fixes`). The scan now walks those fields, closed-generic statics, and deeper explicit roots.
 
 ## D. Test installs
 - Fresh copies of the Almost-Stock install, one per visual mod: "Looks-EVE", "Looks-Scatterer", "Looks-Volumetric"
