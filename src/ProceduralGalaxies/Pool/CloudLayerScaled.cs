@@ -56,6 +56,7 @@ namespace ProceduralGalaxies.Pool
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             r.receiveShadows = false;
             CloudOverlay c = go.AddComponent<CloudOverlay>();
+            Diagnostics.LeakWatch.Track(c, "overlay.cloud");
             c.Init(b, parent, r, mat, tex, shell, look);
             Layers[slot.Definition.Slot] = c;
             Log.Info("Clouds: " + name + " " + look.Kind + ", cover " + look.Coverage.ToString("F2") + ", " + width + "x" + (width / 2) +

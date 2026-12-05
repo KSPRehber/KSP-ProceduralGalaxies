@@ -71,6 +71,7 @@ namespace ProceduralGalaxies.Pool
             mr.sharedMaterial = mat;
 
             PGRing ring = go.AddComponent<PGRing>();
+            Diagnostics.LeakWatch.Track(ring, "overlay.ring");
             ring.Init(b, look, mat, tex, mesh, ours);
             Rings[slot.Definition.Slot] = ring;
 

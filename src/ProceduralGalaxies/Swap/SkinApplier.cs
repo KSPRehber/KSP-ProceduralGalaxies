@@ -88,6 +88,9 @@ namespace ProceduralGalaxies.Swap
             FrameSafety.ClearStaleInverseRotation();
 
             var total = Stopwatch.StartNew();
+            Diagnostics.LeakWatch.NextSwap();
+            Diagnostics.LeakWatch.Track(system, "swap.system");
+            foreach (SlotAssignment a in system.Bodies) Diagnostics.LeakWatch.Track(a.Spec, "swap.bodySpec");
             bool ok;
             using (ScaledLooks.Hold()) // textures start building once every slot is applied
             using (FarColliderGuard.Batch()) // one collider rebuild for the whole system, before this call returns

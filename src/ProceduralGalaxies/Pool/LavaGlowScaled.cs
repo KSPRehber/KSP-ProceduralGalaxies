@@ -45,6 +45,7 @@ namespace ProceduralGalaxies.Pool
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             r.receiveShadows = false;
             GlowOverlay g = go.AddComponent<GlowOverlay>();
+            Diagnostics.LeakWatch.Track(g, "overlay.glow");
             g.Init(b, parent, parentFilter, r, mat, tex);
             Overlays[slot.Definition.Slot] = g;
             Log.Info("Glow: " + name + " from afar, " + width + "x" + (width / 2) + " mask");

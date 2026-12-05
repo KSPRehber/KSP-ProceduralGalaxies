@@ -70,7 +70,7 @@ namespace ProceduralGalaxies.Pool
         {
             if (pqs == null) return;
             if (surface == null) Slots.Remove(pqs);
-            else Slots[pqs] = GroundLook.For(surface);
+            else Diagnostics.LeakWatch.Track(Slots[pqs] = GroundLook.For(surface), "ground.look");
         }
 
         /// <summary>Uploads finished families and hands them to every tracked slot's materials (main thread).</summary>
@@ -131,6 +131,7 @@ namespace ProceduralGalaxies.Pool
                         File.WriteAllBytes(a, d.AlbedoHeight);
                         File.WriteAllBytes(n, d.Normal);
                     }
+                    Diagnostics.LeakWatch.Track(d, "ground.data");
                     Ready.Enqueue(d);
                     Log.Info("Ground: " + family + (cached ? " loaded from cache" : " built and cached") + " in " + sw.ElapsedMilliseconds + " ms");
                 }

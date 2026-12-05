@@ -72,6 +72,7 @@ namespace ProceduralGalaxies.Pool
         public static PGBiomeMap Create(TerrainField field, string bodyName)
         {
             var map = CreateInstance<PGBiomeMap>();
+            Diagnostics.LeakWatch.Track(map, "biome.map");
             map.name = bodyName + " biomes";
             map.Field = field;
             var attributes = new MapAttribute[field.Biomes.Count];

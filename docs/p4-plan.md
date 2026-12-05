@@ -415,8 +415,8 @@ Dev routes in a new `Dev/TravelProbe.cs` (its own `Dispatch`, chained from `Agen
   plus a main-menu reload brings back L with all 8. **Memory:** Unity's native memory grows 0.01 MB per trip, but
   Mono's heap after a full GC grew 6.2 MB per trip over 20 trips; the first verdict read only Unity's number. The probe
   now runs 40 trips and judges the second 20: 5.2 MB per trip, then 1.2 (fails its 0.5 MB budget). Tracking Station
-  swaps now do the same (13 MB per swap, then flat), so it is not the travel path: it is the looks phase's large
-  buffers, tracked in `docs/looks-plan.md` ("Open: Mono heap size").
+  swaps did the same. Cause (found 2026-12-05): a stock CommNet bug that keeps every parked vessel alive; fixed in
+  `StockFixes/CommNetVesselLeak.cs` (`docs/looks-plan.md`, "Mono heap size"). Rerun p09 to confirm.
 - **P0.10: `ResetAndWait` is required.** With `PQS.ResetAndWait` on the shown slots after the apply, a rover put down
   on a planet of G right after sat still (ground ray spread 2e-5 m over 50 s), with no PQS restart and no exceptions.
   Without it the sphere has no quads: the rover falls through and is destroyed ("crashed into PG 420.0.0-2 b"). That

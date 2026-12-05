@@ -19,6 +19,8 @@ namespace ProceduralGalaxies.Dev
     /// <item>POST /frame-cap {fps, vsync}: Application.targetFrameRate (-1 = none) and the vsync count (default 0), for
     /// timing (P1, P5); restore the values GET /gpu reported.</item>
     /// <item>POST /max-level {slot, delta}: raises or lowers a slot's PQS max level and rebuilds it (P9).</item>
+    /// <item>GET /leaks: after a full collection, the objects swaps produced that are still alive, by kind and by whether an
+    /// earlier swap made them (<see cref="Diagnostics.LeakWatch"/>).</item>
     /// </list>
     /// </summary>
     internal static class GroundProbe
@@ -39,6 +41,9 @@ namespace ProceduralGalaxies.Dev
                 case "POST /frame-cap": return FrameCap(body);
                 case "POST /max-level": return MaxLevel(body);
                 case "POST /ground": return Ground(body);
+                case "GET /leaks": return Diagnostics.LeakWatch.Census();
+                case "POST /leak-holders": return Diagnostics.LeakWatch.Holders(
+                    new HashSet<string>((Str(body, "tags") ?? "parking.parkedVessel,parking.parkedProto").Split(',')), (int)Num(body, "depth", 6));
                 default: return null;
             }
         }

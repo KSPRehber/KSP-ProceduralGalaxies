@@ -241,6 +241,13 @@ namespace ProceduralGalaxies.Pool
                 }
                 catch (Exception e) { job.Error = e; }
                 job.WorkerMs = sw.Elapsed.TotalMilliseconds;
+                Diagnostics.LeakWatch.Track(job, job.CloseUp ? "scaled.closeUpJob" : "scaled.job");
+                Diagnostics.LeakWatch.Track(job.Result, "scaled.surfaceData");
+                Diagnostics.LeakWatch.Track(job.GiantResult, "scaled.giantData");
+                Diagnostics.LeakWatch.Track(job.GlowMap, "scaled.glowMap");
+                Diagnostics.LeakWatch.Track(job.CloudMap, "scaled.cloudMap");
+                Diagnostics.LeakWatch.Track(job.CloudTypes, "scaled.cloudTypes");
+                Diagnostics.LeakWatch.Track(job.BakedBands, "scaled.bakedBands");
                 lock (Gate) Finished.Add(job);
             });
         }

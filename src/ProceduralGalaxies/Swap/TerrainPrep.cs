@@ -50,7 +50,7 @@ namespace ProceduralGalaxies.Swap
                     SurfaceSpec surface = SurfaceFor(scenario, system.SystemId, a.Spec);
                     if (surface != null)
                     {
-                        try { job.Field = new TerrainField(surface); }
+                        try { job.Field = new TerrainField(surface); Diagnostics.LeakWatch.Track(job.Field, "terrain.field"); }
                         catch (Exception e) { Log.Error("Terrain " + a.Spec.Id + ": field could not be built (" + e.Message + "); smooth sphere."); }
                     }
                 }

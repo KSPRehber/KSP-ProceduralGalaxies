@@ -57,6 +57,8 @@ namespace ProceduralGalaxies.Persistence
                 Log.Warn("Parking " + label + ": it was not in flightState.protoVessels");
 
             Vessel v = pv.vesselRef;
+            Diagnostics.LeakWatch.Track(pv, "parking.parkedProto");
+            Diagnostics.LeakWatch.Track(v, "parking.parkedVessel");
             if (v != null)
             {
                 // M1-VERIFY: removing an unloaded Vessel without Die() (which would fire destroy events, fail contracts and
@@ -133,6 +135,7 @@ namespace ProceduralGalaxies.Persistence
             node.TryGetValue("persistentId", ref persistentId);
 
             ProtoVessel pv = new ProtoVessel(node, HighLogic.CurrentGame);
+            Diagnostics.LeakWatch.Track(pv, "parking.restoredProto");
             VbidStamping.Forget(pid);
             if (pv.orbitSnapShot != null) pv.orbitSnapShot.ReferenceBodyIndex = index;
             // Verified in M1: ProtoVessel.Load(FlightState) spawns the Vessel but does not add the proto to
