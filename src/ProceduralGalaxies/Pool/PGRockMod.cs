@@ -184,6 +184,35 @@ namespace ProceduralGalaxies.Pool
 
         // Readouts for dev tools.
         [NonSerialized] public long CellsBuilt, RocksBuilt, BiomeSamples;
+
+        /// <summary>Dev readout: the range of each density input over the cells built so far (GET /scatter).</summary>
+        internal sealed class InputStats
+        {
+            public readonly double[] Min = new double[7], Max = new double[7];
+            public long N, NaN;
+            public static readonly string[] Names = { "ground", "biome", "field", "slope", "bulge", "areaM2", "mean" };
+
+            public InputStats() => Reset();
+
+            public void Reset()
+            {
+                N = NaN = 0;
+                for (int i = 0; i < 7; i++) { Min[i] = double.MaxValue; Max[i] = double.MinValue; }
+            }
+
+            public void Add(params double[] v)
+            {
+                N++;
+                for (int i = 0; i < v.Length; i++)
+                {
+                    if (double.IsNaN(v[i])) { NaN++; continue; }
+                    if (v[i] < Min[i]) Min[i] = v[i];
+                    if (v[i] > Max[i]) Max[i] = v[i];
+                }
+            }
+        }
+
+        [NonSerialized] internal readonly InputStats Inputs = new InputStats();
         [NonSerialized] public double BuildMs, FrameMs;
         [NonSerialized] public readonly int[] Drawn = new int[Classes];
         [NonSerialized] public int CellsLive, Batches;
@@ -241,6 +270,9 @@ namespace ProceduralGalaxies.Pool
             rockTex = rockNrm = dustTex = null;
             texturesSet = false;
             ReadSettings();
+            if (look != null)
+                Log.Info("Rocks: " + name + " has rock fields (families " + look.Low + "/" + look.Mid + "/" + look.High + "/" + look.Steep +
+                         ", rocks wear " + rockFamily + ", dust " + dustFamily + "; scatter " + (allowed ? "on" : "off") + ")");
         }
 
         /// <summary>Forgets every cell (dev: after a density change).</summary>
@@ -668,6 +700,7 @@ namespace ProceduralGalaxies.Pool
             double fieldAt = rockField.At(centreAt.x, centreAt.y, centreAt.z);
             double area = 0.5 * (Vector3.Cross(b - a, c3 - a).magnitude + Vector3.Cross(b - e, c3 - e).magnitude) / (n * n);
             double mean = Rocks.Density(rc, ground, biome, fieldAt, slope, bulge) * area * factor * DebugDensity;
+            Inputs.Add(ground, biome, fieldAt, slope, bulge, area, mean);
 
             ulong key = AddressHash.Combine(AddressHash.Combine(AddressHash.Combine(AddressHash.Combine(field.Spec.Seed, (long)Math.Round(origin.x)),
                 (long)Math.Round(origin.y)), (long)Math.Round(origin.z)), ((((long)rc * 4096 + j) * 4096 + i) << 8) | (long)(sj << 4) | (long)si);

@@ -85,21 +85,21 @@ internal static class GroundZoom
 
         const double tile = 2.0;
         double period = WrappedCoords.PeriodFor(tile);
-        double tile2 = period / 379, macroNear = period / 8, macroFar = period;
-        double[] heights = { 2.5, 12, 60, 300 };
-        double[] pitches = { 20, 25, 30, 35 };
+        double tile2 = period / 379, macroNear = period / 8, macroMid = period / 3, macroFar = period;
+        double[] heights = { 2.5, 12, 60, 300, 900 };
+        double[] pitches = { 20, 25, 30, 35, 55 };
         var sheet = new Image(W * heights.Length, H * 2);
         for (int row = 0; row < 2; row++)
             for (int col = 0; col < heights.Length; col++)
-                Render(sheet, col * W, row * H, heights[col], pitches[col], row == 1, alb, nrm, malb, mnrm, tile, tile2, macroNear, macroFar);
+                Render(sheet, col * W, row * H, heights[col], pitches[col], row == 1, alb, nrm, malb, mnrm, tile, tile2, macroNear, macroMid, macroFar);
         Png.Write(Path.Combine(outDir, "ground-zoom.png"), sheet);
         index.AppendLine($"ground-zoom.png: {family}, tile {tile} m; camera at {string.Join(", ", heights)} m (left to right), looking");
         index.AppendLine("down 20-35 deg, 60 deg field of view. Top: the old tiling (tile x 2^k by distance, k from distance / 6 m).");
-        index.AppendLine($"Bottom: fixed sizes ({tile} m and {tile2:0.00} m detail, large-scale layers {macroNear:0} m and {macroFar:0} m).");
+        index.AppendLine($"Bottom: fixed sizes ({tile} m and {tile2:0.00} m detail, large-scale layers {macroNear:0}, {macroMid:0} and {macroFar:0} m).");
     }
 
     private static void Render(Image sheet, int ox, int oy, double camH, double pitchDeg, bool fixedSizes, Pyramid alb, Pyramid nrm,
-        Pyramid malb, Pyramid mnrm, double tile, double tile2, double macroNear, double macroFar)
+        Pyramid malb, Pyramid mnrm, double tile, double tile2, double macroNear, double macroMid, double macroFar)
     {
         double pitch = pitchDeg * Math.PI / 180;
         double cp = Math.Cos(pitch), sp = Math.Sin(pitch);
@@ -118,6 +118,7 @@ internal static class GroundZoom
             var m0 = new float[4];
             var m1 = new float[4];
             var mn = new float[4];
+            var mm = new float[4];
             for (int x = 0; x < W; x++)
             {
                 // Camera at (0, camH, 0) looking along +z, pitched down; ray in world.
@@ -153,6 +154,7 @@ internal static class GroundZoom
                 {
                     malb.Sample(gx / macroNear, gz / macroNear, foot / macroNear * malb.Size, m0);
                     malb.Sample(gx / macroFar, gz / macroFar, foot / macroFar * malb.Size, m1);
+                    malb.Sample(gz / macroMid, gx / macroMid, foot / macroMid * malb.Size, mm); // axes swapped, as the shader permutes them
                     mnrm.Sample(gx / macroNear, gz / macroNear, foot / macroNear * mnrm.Size, mn);
                     double kf = Math.Clamp(0.5 + (m0[3] - 0.5) * 2.5, 0, 1);
                     alb.Sample(gx / tile, gz / tile, foot / tile * alb.Size, a);
@@ -161,7 +163,8 @@ internal static class GroundZoom
                     nrm.Sample(gx / tile2, gz / tile2, foot / tile2 * nrm.Size, n1);
                     r = a[0] + (b[0] - a[0]) * kf; g = a[1] + (b[1] - a[1]) * kf; bl = a[2] + (b[2] - a[2]) * kf;
                     const double mc = 0.45;
-                    double mr = 1 + (m0[0] + m1[0] - 1) * mc, mg = 1 + (m0[1] + m1[1] - 1) * mc, mb = 1 + (m0[2] + m1[2] - 1) * mc;
+                    double Dev(int c) => ((m0[c] - 0.5) * 0.85 + (mm[c] - 0.5) * 0.8 + (m1[c] - 0.5) * 0.6) * 2 * mc;
+                    double mr = 1 + Dev(0), mg = 1 + Dev(1), mb = 1 + Dev(2);
                     nx = (n0[3] + (n1[3] - n0[3]) * kf) * 2 - 1 + (mn[3] * 2 - 1);
                     nz = (n0[1] + (n1[1] - n0[1]) * kf) * 2 - 1 + (mn[1] * 2 - 1);
                     Shade(sheet, ox + x, oy + y, pr * r / 0.5 * mr, pg * g / 0.5 * mg, pb * bl / 0.5 * mb, nx, nz, lx, ly, lz);

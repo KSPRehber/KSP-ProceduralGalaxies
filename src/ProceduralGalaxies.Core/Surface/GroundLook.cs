@@ -96,6 +96,13 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>The near layer of <see cref="GroundMacro"/>: P / 8, about 200–330 m (patches of tens of metres).</summary>
         public double MacroTileM => PeriodM / 8;
 
+        /// <summary>
+        /// The middle layer of <see cref="GroundMacro"/>: P / 3, about 550–890 m. Not a doubling of the near layer, so the
+        /// near layer's patches, which alone repeated visibly from a few hundred metres up (owner, 2026-12-05), line up
+        /// with it only once a period.
+        /// </summary>
+        public double MacroMidTileM => PeriodM / 3;
+
         /// <summary>The far layer of <see cref="GroundMacro"/>: the period itself, about 1.6–2.7 km (patches of hundreds of metres).</summary>
         public double MacroFarTileM => PeriodM;
 

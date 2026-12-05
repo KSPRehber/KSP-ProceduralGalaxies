@@ -28,8 +28,9 @@ namespace ProceduralGalaxies.Core.Surface
     /// shader used to repeat each family's ~2 m texture at doublings picked by camera distance, so the same pockmarks
     /// came back 2, 4 … 512 times larger as the camera pulled away. It now keeps every layer at a fixed size in the world:
     /// the family textures at their own scale (they fade into their mean in the mips, so farther away the ground loses
-    /// detail and nothing else), and this texture for variation at tens to hundreds of metres, laid twice
-    /// (<see cref="GroundLook.MacroTileM"/>, <see cref="GroundLook.MacroFarTileM"/>).
+    /// detail and nothing else), and this texture for variation at tens to hundreds of metres, laid three times
+    /// (<see cref="GroundLook.MacroTileM"/>, <see cref="GroundLook.MacroMidTileM"/>, <see cref="GroundLook.MacroFarTileM"/>),
+    /// each on its own projection axes so their patterns never line up.
     /// <para>One texture for every body: soft mottling (fractal noise) with darker and lighter patches of ground, a
     /// slight warm/cool tint, mean <see cref="GroundTextures.Neutral"/> so the planet keeps its colour; height in alpha and
     /// a normal map from it, gentle undulations of a few degrees. Tileable (<see cref="TileNoise"/> lattices wrap) and
@@ -38,7 +39,8 @@ namespace ProceduralGalaxies.Core.Surface
     public static class GroundMacro
     {
         /// <summary>Bump when the texture changes (the plugin caches it on disk by version).</summary>
-        public const int Version = 1;
+        /// <remarks>2: softer patch edges (they read as camouflage from a few hundred metres up, owner 2026-12-05).</remarks>
+        public const int Version = 2;
 
         /// <summary>Texture size the game uses: the near layer's tile is a few hundred metres, so a texel is under a metre.</summary>
         public const int DefaultSize = 512;
@@ -69,7 +71,7 @@ namespace ProceduralGalaxies.Core.Surface
                     // Broad mottle: features a quarter of the tile down to a few texels.
                     double mottle = noise.Fbm(u, v, 4, 7, 0.62, 1);
                     // Patches: a second field, softly thresholded, for distinct darker and lighter stretches of ground.
-                    double patch = GroundTextures.Smooth(-0.04, 0.1, noise.Fbm(u, v, 6, 5, 0.55, 2)) * 2 - 1;
+                    double patch = GroundTextures.Smooth(-0.08, 0.14, noise.Fbm(u, v, 6, 5, 0.55, 2)) * 2 - 1;
                     double tint = noise.Fbm(u, v, 3, 3, 0.5, 3);
                     double lum = 1 + 0.45 * mottle + 0.25 * patch;
                     if (lum < 0.2) lum = 0.2;

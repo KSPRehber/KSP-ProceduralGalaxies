@@ -63,6 +63,7 @@ namespace ProceduralGalaxies.Pool
             m.SetFloat("_TileM", (float)look.TileM);
             m.SetFloat("_Tile2M", (float)look.Tile2M);
             m.SetFloat("_MacroTileM", (float)look.MacroTileM);
+            m.SetFloat("_MacroMidTileM", (float)look.MacroMidTileM);
             m.SetFloat("_MacroFarTileM", (float)look.MacroFarTileM);
             m.SetFloat("_Contrast", (float)look.Contrast);
             m.SetFloat("_Grain", (float)look.Grain);

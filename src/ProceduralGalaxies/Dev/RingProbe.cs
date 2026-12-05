@@ -219,7 +219,7 @@ namespace ProceduralGalaxies.Dev
                     { "rocks", m.LiveRocks }, { "quadsBuilt", m.QuadsBuilt }, { "rocksBuilt", m.RocksBuilt }, { "buildMs", m.BuildMs },
                     { "pqsActive", slot.Body.pqsController.isActive },
                     { "pebbles", Pebbles(slot) },
-                    { "rocks", RockFields(slot) },
+                    { "rockFields", RockFields(slot) },
                 });
             }
             return new Dictionary<string, object>
@@ -242,8 +242,16 @@ namespace ProceduralGalaxies.Dev
                 { "batches", r.Batches }, { "cellsLive", r.CellsLive }, { "cellsBuilt", r.CellsBuilt }, { "rocksBuilt", r.RocksBuilt },
                 { "quads", r.TrackedQuads }, { "biomeSamples", r.BiomeSamples }, { "buildMs", r.BuildMs }, { "frameMs", r.FrameMs },
                 { "plainColour", r.UsingFallback }, { "rockFamily", r.RockFamily }, { "dustFamily", r.DustFamily },
-                { "textures", r.TexturesReady },
+                { "textures", r.TexturesReady }, { "inputs", Inputs(r.Inputs) },
             };
+        }
+
+        private static object Inputs(PGRockMod.InputStats st)
+        {
+            var d = new Dictionary<string, object> { { "cells", st.N }, { "nan", st.NaN } };
+            for (int i = 0; i < PGRockMod.InputStats.Names.Length; i++)
+                d[PGRockMod.InputStats.Names[i]] = st.N == 0 ? null : new[] { st.Min[i], st.Max[i] };
+            return d;
         }
 
         /// <summary>
