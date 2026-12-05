@@ -536,36 +536,56 @@ depends on D1: the types say what a trip does, not how it runs.
      for `route.ParkedSystem`, then `TripConfirm.Warnings`.
 
 ### Step 2: the travel transaction, jump only
-- **`Swap/TravelTransaction`** (D9), a `DontDestroyOnLoad` state machine like `SwapTransaction`, with its steps in the
-  `TRAVELLER` node:
-  1. **Flight:** gate passes; warp to 1× (`TimeWarp.SetRate(0, true)`, verified in M1); write `pg-before-trip` and
-     `persistent` (`GamePersistence.SaveGame`); load the Tracking Station.
-  2. **Tracking Station, two frames after GUI-ready** (verified in M1): find the traveller's ProtoVessel by pid; save it
-     into a `VESSEL` node (the `ProtoVessel.Save` path parking uses, `VesselParking.cs:36-37`); remove it from the
-     flight state and destroy its unloaded `Vessel` as parking does; write `TRAVELLER` with phase Jumping; **save
-     (commit).**
-  3. **ParkReskinInsert only:** `VesselParking.ParkPoolVessels`; the destination spec comes from `SystemLoader.Prepare`
-     (worker), started when the confirm window opened.
-  4. **Advance UT** to the arrival UT, an absolute value, so repeating it does nothing (probe P0.2 confirms how).
-  5. **ParkReskinInsert only:** `SkinApplier.Build` and `Apply`, then `VesselParking.RestoreSystem`.
-  6. **Insert the traveller:** build its TripStar from the live destination star (`TripStar.FromSpecs` with
-     `PoolLayout.ProxySphereOfInfluenceM`, or +∞ for Kerbol) and plan the arrival again at the real arrival UT with
-     the clearance check (the stored `EntryState` is the fallback); write `ORBIT` (D5) with `REF` and `PG_BODY`;
-     `sit`, `landed = False`, `splashed = False`, `landedAt` empty; reset `rot` (probe P0.4); clear `TARGET` and
-     `FLIGHTPLAN`; then `new ProtoVessel(node, game).Load(flightState)` as `VesselParking.Restore` does
-     (`VesselParking.cs:135-145`), checking pid and persistentId; phase Arriving.
-  7. Save; `FlightDriver.StartAndFocusVessel` on the traveller.
-  8. **Flight:** `FrameSafety.AfterSwap`, `onVesselSOIChanged` (from == to is accepted, M1), the star switch (M2
-     re-applies on flight ready); drop the `TRAVELLER` node (phase Arrived); toast "Arrived".
-- **Shared code** moved out of `SwapTransaction`: save before leaving, enter flight, revert block, journal writes. The
-  M1 debug swap must still pass `/swap {mode}`.
-- **Dev routes** in `Dev/TravelProbe.cs`: `GET /travel` (gate, plan, trip kind, traveller), `POST /travel/plan
-  {star, mode}`, `POST /travel/start`, `POST /travel/finish`, `POST /travel/fail {step}` (step 4).
-- **In game (`tools/ingame/p4step2.py`),** jump, each trip kind five times: home → L, home → G, L → home, L → G.
-  - Same pid and persistentId; `REF` and `PG_BODY` right; SMA, eccentricity and periapsis equal to the plan to 1e-9
-    relative; UT advanced by exactly `JumpDurationS`.
-  - Parked and restored counts as expected; home vessels untouched; nothing else moved.
-  - Map view shows the arrival hyperbola; no exceptions, no PQS restarts.
+Decided (owner, 2026-12-04, on research 25): **trips run in flight.** The Tracking Station path of the first draft (D1, D6,
+D7's "Finish the trip") is not built; the M1 `SwapTransaction` stays as the debug swap (`/swap`) and the fallback.
+- **`Swap/TravelTransaction`** (D9), a session-long addon. Everything up to the commit runs in one frame:
+  1. Gate (below) passes; warp 1×; **backup save `pg-before-trip`** (D7: the player's undo and the failure path).
+  2. Pack every loaded vessel, unpack hold; clear the target (and the map focus when it is in the loaded system).
+  3. **Insert trips (home → L, L → home), in scene** (research 25 §3.1 A1): skip the clock to the plan's arrival
+     (`Planetarium.SetUniversalTime`, then `UpdateCBs` so the bodies are there in the same frame); `SetShipOrbit` onto
+     `ArrivalOrbit.FromPlan(...).Values` (D5) about Kerbol or `PGSlot00`; `FrameSafety.AfterSwap`;
+     `orbitDriver.updateFromParameters()` (P0.11). No loading screen.
+  4. **Re-skin trips (home → G, L → G)** (research 25 §3.1 A2 and §3.3 C): from L, hop onto a 5e11 m Kerbol holding orbit
+     first; park L's vessels (`BackupVessel` first, by their live main body); `SkinApplier.Apply(G)`; `ResetAndWait` on every
+     shown sphere (P0.10: required); restore G's parked vessels; reset CommNet; plan again from G's applied specs;
+     `Game.Updated()` and the traveller's own ProtoVessel edited (ORBIT, REF, `sit`, landed flags, `rot` for the new body,
+     no TARGET, no FLIGHTPLAN), `flightState.universalTime` = the arrival.
+  5. Write the Core `Traveller` record (format 2, phase Arrived) into the scenario's `TRAVELLER` node as the trip's log,
+     block revert (D8), **commit save `persistent`**.
+  6. Re-skin trips: `FlightDriver.StartAndFocusVessel(game, index)`; on the flight's GUI ready `FrameSafety.AfterSwap`,
+     `onVesselSOIChanged` from == to, revert flags, toast "Arrived". Insert trips have arrived when the call returns.
+- **Failure** (research 25 §3.5): nothing is written between the backup and the commit, so any exception in between
+  reloads the backup (`StartAndFocusVessel("pg-before-trip", index)`); a failed apply's own rollback (every slot hidden) is
+  followed by the same reload. No mid-trip record and no resume: step 4 shrinks to failure injection and the backup reload.
+- **The gate** (plan step 1 notes 1-3): origin = the vessel's star (`HomeSystem.Id(seed)` for Kerbol, the loaded system
+  for `PGSlot00`), `TripRoute.Classify`, `ExitDetector` guarded against non-finite states, the new Core row "Above the
+  minimum altitude" (the body's rotating-frame altitude, owner 2026-12-04), and "stock would save now"
+  (`FlightGlobals.ClearToSave`). The skip is `TripPlan.DurationS` (`JumpDurationS` for a jump), so step 3's cruise uses
+  the same path. `Swap/TripCheck` builds it; step 5 shows it.
+- **The galaxy map loads in flight** while the vessel is in Kerbol's system (owner, 2026-12-04): `SystemLoader.Load` uses
+  the same in-flight re-skin (`Swap/InFlightReskin`), then blocks revert. In L it still only browses.
+- **Dev routes** (`Dev/TravelRoutes.cs`): `GET /travel`, `POST /travel/plan {star|kerbol}`, `POST /travel/start`,
+  `POST /travel/fail {step}`.
+- **In game (`tools/ingame/p4step2.py`):** `setup`, then `trips` (home → L, L → home, home → G, G → L; `--rounds N`),
+  `fails` (one injected failure per step), `gate`, `mapload`.
+  - Same pid and persistentId; `REF` and `PG_BODY` right (live and in the commit save); SMA, eccentricity and periapsis
+    equal to the plan to 1e-9 relative; UT advanced by exactly `JumpDurationS`.
+  - Parked and restored counts as expected; home vessels untouched; the `TRAVELLER` record; revert blocked.
+  - Each injected failure: back to the pre-trip state, nothing duplicated, crew unchanged.
+  - No exceptions, no PQS restarts. Map view shows the arrival hyperbola (a person checks the shots).
+
+**Built (2026-12-05, branch `p4-step2-travel`; compiled, not run in game yet).**
+- `Swap/TravelTransaction.cs` (the transaction, its `TripLog`), `Swap/TripCheck.cs` (gate and plan),
+  `Swap/InFlightReskin.cs` (park, apply, terrain, restore, CommNet, shared with `SystemLoader`), `VesselParking`'s
+  in-flight API (`ParkInFlight`, `ParkPoolVesselsInFlight`, `PoolSystemVessels`), `SystemLoader` in flight,
+  `GalaxyScenario.LastTrip` (`TRAVELLER`), Core `TravelCheckId.AboveRotatingFrame` (5 tests).
+- `M1-VERIFY` to check in game: the skip followed by `UpdateCBs` and the teleport in the same frame (P0.12 skipped
+  without a teleport, P0.14 teleported without a skip); `Game.Updated()` and the clock carried by
+  `flightState.universalTime` (P0.13 passed); the backup reload by file name (P0.15 did not run usefully);
+  `BodyRotationAt` for `rot`; `CommNetNetwork.Reset()` (P0.16 not run with CommNet on); Scatterer reading a new Atmo
+  node later in the same scene; `GoOnRails` before the apply.
+- The traveller never leaves the flight state in flight (it is moved, not parked), so `AwayCrew` needs no change for it;
+  problem 2 applies only to the Tracking Station fallback.
 
 ### Step 3: cruise and the time skip
 - The gate is fed every tick in flight from the vessel's orbit about its star (`ExitDetector` uses only lengths and dot
