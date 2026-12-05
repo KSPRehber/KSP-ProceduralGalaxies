@@ -47,6 +47,8 @@ namespace ProceduralGalaxies.Pool
             public int CloudWidth;
             public bool NeedTypes;  // EVE's volumetric build gets a cloud-type map too
             public byte[] CloudTypes;
+            // Full-cover kinds (looks B4, version 2): the deck's shade map and the streak layer's cover map, for 2D drawing.
+            public byte[] CloudShade, CloudUpper;
             public Exception Error;
             public double WorkerMs;
         }
@@ -231,6 +233,11 @@ namespace ProceduralGalaxies.Pool
                             job.CloudWidth = job.Width;
                             job.CloudMap = CloudLook.Build(job.Clouds, job.CloudWidth);
                             if (job.NeedTypes) job.CloudTypes = CloudLook.BuildTypes(job.Clouds, job.CloudWidth);
+                            if (job.Clouds.FullCover)
+                            {
+                                job.CloudShade = CloudLook.BuildShade(job.Clouds, job.CloudWidth);
+                                if (job.Clouds.Upper != null) job.CloudUpper = CloudLook.Build(job.Clouds.Upper, job.CloudWidth);
+                            }
                         }
                     }
                     else
@@ -434,7 +441,7 @@ namespace ProceduralGalaxies.Pool
             if (!job.Giant)
             {
                 // Null without air: removed. With EVE active the layer goes to EVE instead (CloudLayerScaled.Wanted is false).
-                CloudLayerScaled.Apply(job.Slot, job.Clouds, job.CloudMap, job.CloudWidth);
+                CloudLayerScaled.Apply(job.Slot, job.Clouds, job.CloudMap, job.CloudShade, job.CloudUpper, job.CloudWidth);
                 Compat.EveClouds.Set(job.Slot, job.Id, job.Clouds, job.CloudMap, job.CloudTypes, job.CloudWidth);
             }
             if (job.Sky != null && m.HasProperty("_rimColorRamp"))

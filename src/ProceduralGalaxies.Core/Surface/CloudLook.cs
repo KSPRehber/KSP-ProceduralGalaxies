@@ -31,7 +31,8 @@ namespace ProceduralGalaxies.Core.Surface
     public sealed class CloudLook
     {
         /// <summary>Bump when the clouds of an existing body change.</summary>
-        public const int Version = 1;
+        /// <remarks>2: full-cover kinds (Deck, Haze) are drawn in 2D as a shaded deck under a streak layer.</remarks>
+        public const int Version = 2;
 
         /// <summary>No clouds under this surface pressure.</summary>
         public const double MinPressureKPa = 0.3;
@@ -39,8 +40,11 @@ namespace ProceduralGalaxies.Core.Surface
         private const ulong CloudStream = 30;
 
         private CloudLook(ulong seed, CloudKind kind, double coverage, double altitudeM, SurfaceColor color, double opacity, double banding,
-            double polar, double streak)
+            double polar, double streak, double softness = 0.22, double shadeDepth = 0, CloudLook? upper = null)
         {
+            Softness = softness;
+            ShadeDepth = shadeDepth;
+            Upper = upper;
             Seed = seed;
             Kind = kind;
             Coverage = coverage;
@@ -69,6 +73,22 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>East–west stretching of the cloud shapes (zonal winds), 1 = none.</summary>
         public double Streak { get; }
 
+        /// <summary>Width of the soft edge of the cover map, in noise units (larger = softer shapes).</summary>
+        public double Softness { get; }
+
+        /// <summary>
+        /// Full-cover kinds (Deck, Haze): drawn in 2D as an opaque deck whose brightness varies by up to this share
+        /// (<see cref="BuildShade"/>) under <see cref="Upper"/>; 0 for kinds drawn as cover with clear gaps. The volumetric
+        /// path keeps using the cover map (<see cref="Build"/>).
+        /// </summary>
+        public double ShadeDepth { get; }
+
+        /// <summary>Full-cover kinds: the lighter, broken streak layer drawn above the shaded deck, drifting faster; else null.</summary>
+        public CloudLook? Upper { get; }
+
+        /// <summary>Whether 2D renderers draw this layer as a shaded, opaque deck (<see cref="ShadeDepth"/> &gt; 0).</summary>
+        public bool FullCover => ShadeDepth > 0;
+
         /// <summary>The clouds of <paramref name="spec"/>, or null for bodies without air (or giants: their bands are their clouds).</summary>
         public static CloudLook? For(KspBodySpec spec)
         {
@@ -90,11 +110,21 @@ namespace ProceduralGalaxies.Core.Surface
                 // Hot decks are sulfur-yellow (Venus); cooler ones grey-white and a little thinner, so the ground shows through.
                 double hot = DetMath.Clamp((t - 280) / 150, 0, 1);
                 var deck = SurfaceColor.Lerp(new SurfaceColor(0.88, 0.88, 0.86), new SurfaceColor(0.93, 0.86, 0.66), hot);
-                return new CloudLook(seed, CloudKind.Deck, 0.9 + 0.08 * r1, alt * 2, SurfaceColor.Lerp(deck, sky, 0.15), 0.85 + 0.12 * hot, 0.6, 0, 4);
+                SurfaceColor deckColor = SurfaceColor.Lerp(deck, sky, 0.15);
+                // Taste (owner, 2026-12-05: the one-shell full cover looked flat): a lighter streak layer above the deck.
+                var upper = new CloudLook(AddressHash.Combine(seed, 11), CloudKind.Deck, 0.45 + 0.15 * r2, alt * 2.6,
+                    SurfaceColor.Lerp(deckColor, white, 0.45), 0.45, 0.7, 0, 7, 0.45);
+                return new CloudLook(seed, CloudKind.Deck, 0.9 + 0.08 * r1, alt * 2, deckColor, 0.85 + 0.12 * hot, 0.6, 0, 4,
+                    shadeDepth: 0.32, upper: upper);
             }
             if (t < 170 && p >= 20)
-                return new CloudLook(seed, CloudKind.Haze, 0.85 + 0.1 * r1, alt * 2, SurfaceColor.Lerp(new SurfaceColor(0.78, 0.52, 0.26), sky, 0.15),
-                    0.9, 0.3, 0.2, 3);
+            {
+                SurfaceColor hazeColor = SurfaceColor.Lerp(new SurfaceColor(0.78, 0.52, 0.26), sky, 0.15);
+                var upper = new CloudLook(AddressHash.Combine(seed, 11), CloudKind.Haze, 0.4 + 0.15 * r2, alt * 2.6,
+                    SurfaceColor.Lerp(hazeColor, new SurfaceColor(0.95, 0.82, 0.6), 0.4), 0.35, 0.5, 0.2, 5, 0.5);
+                return new CloudLook(seed, CloudKind.Haze, 0.85 + 0.1 * r1, alt * 2, hazeColor, 0.9, 0.3, 0.2, 3,
+                    shadeDepth: 0.22, upper: upper);
+            }
             if (p < 10)
                 return new CloudLook(seed, CloudKind.Wisps, 0.06 + 0.1 * r1, alt, white, 0.55, 0.2, 0.8, 2);
             if (wet && t >= 240 && t <= 340)
@@ -127,7 +157,7 @@ namespace ProceduralGalaxies.Core.Surface
             });
             // The threshold that leaves Coverage of the area clouded (rows weighted by cos latitude).
             double threshold = AreaQuantile(raw, w, h, 1 - look.Coverage);
-            const double softness = 0.22; // thin edges
+            double softness = look.Softness;
             var level0 = new byte[w * h];
             for (int k = 0; k < raw.Length; k++)
             {
@@ -135,6 +165,48 @@ namespace ProceduralGalaxies.Core.Surface
                 if (a < 0) a = 0;
                 else if (a > 1) a = 1;
                 a = a * a * (3 - 2 * a);
+                level0[k] = (byte)(a * 255 + 0.5);
+            }
+            return SurfaceTextures.WithMips(level0, w, h);
+        }
+
+        /// <summary>
+        /// The brightness map of a full-cover deck (<see cref="FullCover"/>): one byte per texel, 0 the darkest belts and
+        /// swirls, 255 the brightest, smooth (no threshold, no gaps), in the layout and with the mip chain of
+        /// <see cref="Build"/>. A renderer darkens the deck by up to <see cref="ShadeDepth"/> where the map is low.
+        /// </summary>
+        public static byte[] BuildShade(CloudLook look, int width)
+        {
+            if (look == null) throw new ArgumentNullException(nameof(look));
+            if (width < 8 || width % 8 != 0) throw new ArgumentOutOfRangeException(nameof(width), "Width must be a multiple of 8.");
+            int w = width, h = width / 2;
+            var shape = new GradientNoise3(AddressHash.Combine(look.Seed, 4));
+            var warp = new GradientNoise3(AddressHash.Combine(look.Seed, 5));
+            var raw = new double[w * h];
+            Parallel.For(0, h, j =>
+            {
+                double lat = ((j + 0.5) / h - 0.5) * DetMath.Pi;
+                double sy = DetMath.Sin(lat), cy = DetMath.Cos(lat);
+                for (int i = 0; i < w; i++)
+                {
+                    double theta = (i + 0.5) / w * DetMath.TwoPi;
+                    double x = cy * DetMath.Sin(theta), y = sy, z = cy * DetMath.Cos(theta);
+                    // Broad belts (several, of uneven strength), bent by large swirls, plus finer turbulence.
+                    double wx = warp.Fbm(x * 1.2, y * 1.2 * 3, z * 1.2, 3, 2, 0.5);
+                    double belts = DetMath.Sin(lat * 9 + 1.6 * wx) * 0.5 + DetMath.Sin(lat * 23 + 2.3 * wx) * 0.25;
+                    double fine = shape.Fbm((x + 0.3 * wx) * 4, y * 4 * look.Streak, z * 4, 5, 2.1, 0.55);
+                    raw[j * w + i] = belts * look.Banding + fine;
+                }
+            });
+            // Spread to the full byte range between the 2nd and 98th area percentiles.
+            double lo = AreaQuantile(raw, w, h, 0.02), hi = AreaQuantile(raw, w, h, 0.98);
+            double span = hi > lo ? hi - lo : 1;
+            var level0 = new byte[w * h];
+            for (int k = 0; k < raw.Length; k++)
+            {
+                double a = (raw[k] - lo) / span;
+                if (a < 0) a = 0;
+                else if (a > 1) a = 1;
                 level0[k] = (byte)(a * 255 + 0.5);
             }
             return SurfaceTextures.WithMips(level0, w, h);

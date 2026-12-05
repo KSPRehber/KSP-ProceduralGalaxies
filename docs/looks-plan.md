@@ -186,6 +186,15 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
 - `CloudLayerScaled.Wanted` is always true for now; the EVE emitter will switch it off for the bodies it covers.
 - Dev route `GET /clouds`. In-game check: `tools/ingame/looksb4.py`. Previews: TerrainPreview's cloud sheets.
 - Not yet: clouds seen from below (from the ground the scaled body is faded out, so the layer goes with it).
+- **Full-cover kinds redrawn (owner taste review, 2026-12-05: "all looks good except the full-cover nonvolumetric
+  clouds"; `CloudLook.Version` 2).** Deck and Haze were one near-uniform shell; what looked like gaps were mostly scaled-mesh
+  mountains poking through it. Now, in our 2D layer:
+  - an opaque deck shaded by `CloudLook.BuildShade` (belts bent by large swirls plus finer streaks, darkened by up to
+    `ShadeDepth`: 0.32 Deck, 0.22 Haze), shell lifted 0.15 % above the highest scaled vertex, 12 days a lap;
+  - above it `CloudLook.Upper`, a lighter, softer streak layer (coverage 0.4–0.6, opacity 0.35–0.45, 7× / 5× stretched
+    east–west), 5 days a lap, so the two drift apart.
+  - The cover map (`Build`) is unchanged, so EVE's volumetric deck and the EVE 2D emit are as before. Not yet: the same
+    two layers for EVE's 2D clouds (it needs an RGBA shade texture for the deck).
 
 ## C. Visual mods (research 21–23)
 

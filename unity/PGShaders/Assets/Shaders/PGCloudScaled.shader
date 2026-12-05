@@ -2,6 +2,7 @@
 // A smooth shell a little above the scaled body, alpha-blended: the cover map (_MainTex, R8, the scaled UV layout)
 // times the layer's opacity (_PGColor.a) and the scaled body's own fade (_PGOpacity, copied each frame from its
 // ScaledSpaceFader), lit by the system's star with a soft terminator. _PGDrift turns the clouds slowly eastward.
+// _PGShade > 0 draws a full-cover deck instead: opaque (alpha = opacity), the map darkening it by up to _PGShade.
 Shader "ProceduralGalaxies/CloudScaled"
 {
     Properties
@@ -12,6 +13,7 @@ Shader "ProceduralGalaxies/CloudScaled"
         _PGOpacity ("Fade", Float) = 1
         _PGDrift ("Drift (U offset)", Float) = 0
         _PGNight ("Night-side brightness", Float) = 0.02
+        _PGShade ("Deck shading depth (0 = cover map)", Float) = 0
     }
     SubShader
     {
@@ -31,7 +33,7 @@ Shader "ProceduralGalaxies/CloudScaled"
             sampler2D _MainTex;
             fixed4 _PGColor;
             float4 _PGStarPos;
-            float _PGOpacity, _PGDrift, _PGNight;
+            float _PGOpacity, _PGDrift, _PGNight, _PGShade;
 
             struct appdata { float4 vertex : POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD0; };
             struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float3 world : TEXCOORD1; float3 normal : TEXCOORD2; };
@@ -53,11 +55,14 @@ Shader "ProceduralGalaxies/CloudScaled"
                 float ndl = dot(n, normalize(_PGStarPos.xyz - i.world));
                 // Clouds scatter light past the hard terminator a little.
                 float lit = saturate((ndl + 0.12) / 1.12);
-                float3 col = _PGColor.rgb * (_PGNight + (1 - _PGNight) * lit);
+                // A deck is shaded by the map instead of holed by it.
+                float shade = 1 - _PGShade * (1 - cover);
+                float3 col = _PGColor.rgb * shade * (_PGNight + (1 - _PGNight) * lit);
                 // Thin clouds toward the limb read slightly denser (longer path), as seen from orbit.
                 float3 view = normalize(_WorldSpaceCameraPos - i.world);
                 float limb = 1 + 0.35 * pow(1 - saturate(dot(n, view)), 3);
-                return fixed4(col, saturate(cover * limb) * _PGColor.a * saturate(_PGOpacity));
+                float a = _PGShade > 0 ? 1 : saturate(cover * limb);
+                return fixed4(col, a * _PGColor.a * saturate(_PGOpacity));
             }
             ENDCG
         }
