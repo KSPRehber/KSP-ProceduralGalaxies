@@ -58,6 +58,8 @@ Shader "ProceduralGalaxies/Rocks"
         {
             UNITY_INITIALIZE_OUTPUT(Input, o);
             o.color = v.color;
+            // M1-VERIFY: the generated vertex stage sets up the instance ID before calling this, so the instanced _Fade and
+            // unity_ObjectToWorld are this rock's (if not, every rock gets the first one's size and texture offset).
             float4 fade = UNITY_ACCESS_INSTANCED_PROP(Props, _Fade);
             float size = max(fade.z, 0.02);
             float3 n = normalize(v.normal);
