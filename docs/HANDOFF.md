@@ -85,6 +85,12 @@ grep -rn "UI-VERIFY" src/ProceduralGalaxies/UI
    - star-light taste values (`docs/m2-results.md`, "Open");
    - contracts in foreign systems, and progress and crew XP keyed by slot name (P4).
 4. **P4:** travel between systems, with parked vessels and save keys per system (`docs/research/00-SUMMARY.md` §8).
+5. **Later (owner request 2026-12-05, not to build yet): an API for customizers.** Let other modders and players add
+   handmade (static) star systems at chosen galaxy positions, tune the procedural looks (palettes, styles, cloud kinds,
+   ground families, probabilities) and add new kinds of things, without the player tuning anything by hand. First step
+   when it comes up: a design note (config nodes that ModuleManager can patch, plus a small C# registration API for
+   other DLLs), covering stable IDs for handmade bodies, pool limits, and pinning so a changed config never changes the
+   ground under parked vessels (as `SurfacePins` does for generator versions).
 
 ## 5. Decisions already made
 
