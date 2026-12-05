@@ -14,6 +14,7 @@ namespace ProceduralGalaxies.Stars
     public sealed class MapStarLight : MonoBehaviour
     {
         private bool wasMap;
+        private object lastFlareKey;
 
         /// <summary>The star the map's light comes from now, or null when the map does not set it.</summary>
         internal static CelestialBody Current { get; private set; }
@@ -27,6 +28,7 @@ namespace ProceduralGalaxies.Stars
                 {
                     if (wasMap && HighLogic.LoadedSceneIsFlight) ActiveStar.ApplyScene("map view closed");
                     wasMap = false;
+                    lastFlareKey = null;
                     Current = null;
                     return;
                 }
@@ -37,7 +39,16 @@ namespace ProceduralGalaxies.Stars
                 if (b == null || Sun.Instance == null) return;
                 CelestialBody star = ActiveStar.StarOf(b);
                 Current = star;
-                if (star == null || Sun.Instance.sun == star) return;
+                if (star == null) return;
+                // The flare's brightness and colour follow the map's star too. Keyed on the star's spec: every generated
+                // system's star is the same slot body, so a system switch does not change Sun.sun.
+                object flareKey = (object)ActiveStar.SpecOf(star) ?? star;
+                if (!ReferenceEquals(flareKey, lastFlareKey))
+                {
+                    StarLight.ApplyFlare(star);
+                    lastFlareKey = flareKey;
+                }
+                if (Sun.Instance.sun == star) return;
                 Sun.Instance.sun = star;
                 if (SunFlare.Instance != null) SunFlare.Instance.sun = star;
                 Log.Info("Star: map light from " + star.bodyName + " (map target " + b.bodyName + ")");

@@ -75,6 +75,9 @@ namespace ProceduralGalaxies.Pool
         {
             public readonly Dictionary<string, Color> Surface = new Dictionary<string, Color>();
             public readonly List<KeyValuePair<Material, Color>> Coronas = new List<KeyValuePair<Material, Color>>();
+            // The coronas' meshes: stock's, and our copy whose vertex colours carry the tint (see RecolorStar).
+            public readonly List<KeyValuePair<MeshFilter, Mesh>> CoronaMeshes = new List<KeyValuePair<MeshFilter, Mesh>>();
+            public readonly List<Mesh> OurCoronaMeshes = new List<Mesh>();
         }
 
         private static readonly Dictionary<int, StarBaseline> StarBaselines = new Dictionary<int, StarBaseline>();
@@ -279,7 +282,11 @@ namespace ProceduralGalaxies.Pool
         /// <summary>
         /// Colours a star slot (ProxyStar or companion) after its temperature: the surface material's emission, rim and
         /// sunspot colours and the coronas' tint are the Sun template's, scaled per channel by this star's blackbody colour
-        /// over Kerbol's (research 16 §6). Coronas dim for brown dwarfs and vanish for stellar remnants. Main thread.
+        /// over Kerbol's (research 16 §6), so a Kerbol-hot star looks exactly like Kerbol. The disk takes the ratio softened
+        /// (^<see cref="DiskTintPower"/>: the template is already orange, and the full ratio turned a 3 900 K star salmon-red)
+        /// and the coronas strengthened (^<see cref="CoronaTintPower"/>: their texture is pale yellow and drawn additively, so
+        /// the plain ratio left them yellow-white around a red disk; owner, 2026-12-05). Coronas dim for brown dwarfs and
+        /// vanish for stellar remnants. Main thread.
         /// </summary>
         internal static void RecolorStar(PoolSlot slot, KspBodySpec spec)
         {
@@ -293,27 +300,64 @@ namespace ProceduralGalaxies.Pool
                 if (m != null)
                     foreach (string prop in StarColorProps) if (m.HasProperty(prop)) b.Surface[prop] = m.GetColor(prop);
                 foreach (Renderer r in scaled.GetComponentsInChildren<Renderer>(true))
-                    if (r.gameObject != scaled && r.material.HasProperty("_TintColor")) b.Coronas.Add(new KeyValuePair<Material, Color>(r.material, r.material.GetColor("_TintColor")));
+                {
+                    if (r.gameObject == scaled) continue;
+                    if (r.material.HasProperty("_TintColor")) b.Coronas.Add(new KeyValuePair<Material, Color>(r.material, r.material.GetColor("_TintColor")));
+                }
                 StarBaselines[key] = b;
             }
+            if (b.OurCoronaMeshes.Count == 0)
+                foreach (Renderer r in scaled.GetComponentsInChildren<Renderer>(true))
+                {
+                    // Stock's coronas use Particles/Additive (Soft), which has no colour property: texture × vertex colour. So
+                    // each star slot gets its own copy of the corona mesh (again after a park), and the tint goes into its
+                    // vertex colours.
+                    MeshFilter f = r.gameObject != scaled ? r.GetComponent<MeshFilter>() : null;
+                    if (f == null || f.sharedMesh == null || r.sharedMaterial == null || r.sharedMaterial.shader == null ||
+                        r.sharedMaterial.shader.name.IndexOf("Particles", StringComparison.Ordinal) < 0) continue;
+                    b.CoronaMeshes.Add(new KeyValuePair<MeshFilter, Mesh>(f, f.sharedMesh));
+                    Mesh copy = UnityEngine.Object.Instantiate(f.sharedMesh);
+                    copy.name = f.sharedMesh.name + " (PG " + slot.Definition.InternalName + ")";
+                    b.OurCoronaMeshes.Add(copy);
+                    f.sharedMesh = copy;
+                }
             var star = Core.MapData.StarColor.FromTemperature(spec.Star.TemperatureK);
             var kerbol = Core.MapData.StarColor.FromTemperature(KerbolTemperatureK);
             var ratio = new Color(star.R / Math.Max(kerbol.R, 0.01f), star.G / Math.Max(kerbol.G, 0.01f), star.B / Math.Max(kerbol.B, 0.01f));
+            Color disk = Pow(ratio, DiskTintPower), halo = Pow(ratio, CoronaTintPower);
+            // Brown dwarfs barely glow in visible light: their disk dims with temperature, to about a sixth at 700 K and
+            // full brightness by 2 500 K (owner, 2026-12-05: a 744 K brown dwarf looked like a bright red sun).
+            float glow = spec.Star.Kind == StarKind.BrownDwarf
+                ? Mathf.Clamp((float)((spec.Star.TemperatureK - 400) / 2100), 0.15f, 1f) : 1f;
             if (m != null)
-                foreach (var kv in b.Surface) m.SetColor(kv.Key, Normalise(kv.Value * ratio, kv.Value.a));
+                foreach (var kv in b.Surface) m.SetColor(kv.Key, Normalise(kv.Value * disk, kv.Value.a) * new Color(glow, glow, glow, 1));
             float corona;
             switch (spec.Star.Kind)
             {
-                case StarKind.BrownDwarf: corona = 0.3f; break;
+                case StarKind.BrownDwarf: corona = 0.05f; break;
                 case StarKind.WhiteDwarf: corona = 0.5f; break;
                 case StarKind.NeutronStar:
                 case StarKind.BlackHole: corona = 0f; break;
                 default: corona = 1f; break;
             }
             foreach (var kv in b.Coronas)
-                if (kv.Key != null) kv.Key.SetColor("_TintColor", Normalise(kv.Value * ratio, kv.Value.a) * new Color(corona, corona, corona, 1));
+                if (kv.Key != null) kv.Key.SetColor("_TintColor", Normalise(kv.Value * halo, kv.Value.a) * new Color(corona, corona, corona, 1));
+            Color ht = Normalise(halo, 1) * new Color(corona, corona, corona, 1);
+            var tint = new Color32((byte)(255 * Mathf.Clamp01(ht.r)), (byte)(255 * Mathf.Clamp01(ht.g)), (byte)(255 * Mathf.Clamp01(ht.b)), 255);
+            foreach (Mesh mesh in b.OurCoronaMeshes)
+            {
+                if (mesh == null) continue;
+                var cols = new Color32[mesh.vertexCount];
+                for (int i = 0; i < cols.Length; i++) cols[i] = tint;
+                mesh.colors32 = cols;
+            }
             Log.Info("Looks " + slot.Definition.InternalName + ": star coloured for " + spec.Star.TemperatureK.ToString("F0") + " K (" + spec.Star.Kind + ")");
         }
+
+        /// <summary>How strongly the disk and the coronas follow the star's colour (exponents on the colour ratio; taste).</summary>
+        private const float DiskTintPower = 0.6f, CoronaTintPower = 2f;
+
+        private static Color Pow(Color c, float p) => new Color(Mathf.Pow(c.r, p), Mathf.Pow(c.g, p), Mathf.Pow(c.b, p), c.a);
 
         /// <summary>Scales a colour so its brightest channel keeps the template's brightest value.</summary>
         private static Color Normalise(Color c, float alpha)
@@ -338,6 +382,10 @@ namespace ProceduralGalaxies.Pool
             {
                 if (m != null) foreach (var kv in sb.Surface) m.SetColor(kv.Key, kv.Value);
                 foreach (var kv in sb.Coronas) if (kv.Key != null) kv.Key.SetColor("_TintColor", kv.Value);
+                foreach (var kv in sb.CoronaMeshes) if (kv.Key != null) kv.Key.sharedMesh = kv.Value;
+                foreach (Mesh mesh in sb.OurCoronaMeshes) if (mesh != null) UnityEngine.Object.Destroy(mesh);
+                sb.CoronaMeshes.Clear();
+                sb.OurCoronaMeshes.Clear();
             }
             if (m != null && Baselines.TryGetValue(key, out Baseline b))
             {

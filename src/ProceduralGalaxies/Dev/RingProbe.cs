@@ -38,6 +38,7 @@ namespace ProceduralGalaxies.Dev
                 case "POST /flight-camera": return FlightCam(body);
                 case "GET /orbits": return Orbits();
                 case "GET /scatter": return Scatter();
+                case "GET /star-look": return StarLook();
                 case "POST /pebbles":
                     PGPebbleMod.DebugScale = (float)(body != null && body.TryGetValue("scale", out object sc) ? System.Convert.ToDouble(sc, System.Globalization.CultureInfo.InvariantCulture) : 1);
                     PGPebbleMod.DebugTint = body != null && body.TryGetValue("magenta", out object mg) && System.Convert.ToString(mg) == "true" ? new Vector4(1, 0, 1, 1) : (Vector4?)null;
@@ -221,6 +222,32 @@ namespace ProceduralGalaxies.Dev
                 { "ok", true }, { "on", GameSettings.PLANET_SCATTER }, { "factor", GameSettings.PLANET_SCATTER_FACTOR },
                 { "shadows", GameSettings.CELESTIAL_BODIES_CAST_SHADOWS }, { "slots", list },
             };
+        }
+
+        /// <summary>The star slots' scaled renderers: shader and colour properties (corona tinting, 2026-12-05).</summary>
+        private static object StarLook()
+        {
+            var list = new List<object>();
+            foreach (PoolSlot slot in PoolRegistry.Slots)
+            {
+                if (slot.IsParked || slot.Body?.scaledBody == null || !slot.Definition.IsStar) continue;
+                var parts = new List<object>();
+                foreach (Renderer r in slot.Body.scaledBody.GetComponentsInChildren<Renderer>(true))
+                {
+                    Material m = r.sharedMaterial;
+                    if (m == null) continue;
+                    var props = new Dictionary<string, object>();
+                    foreach (string p in new[] { "_TintColor", "_Color", "_EmitColor0", "_EmitColor1", "_RimColor", "_SunspotColor", "_MainColor" })
+                        if (m.HasProperty(p)) { Color c = m.GetColor(p); props[p] = new[] { c.r, c.g, c.b, c.a }; }
+                    parts.Add(new Dictionary<string, object>
+                    {
+                        { "go", r.gameObject.name }, { "renderer", r.GetType().Name }, { "enabled", r.enabled }, { "shader", m.shader != null ? m.shader.name : null },
+                        { "texture", m.mainTexture != null ? m.mainTexture.name : null }, { "props", props },
+                    });
+                }
+                list.Add(new Dictionary<string, object> { { "slot", slot.Definition.InternalName }, { "body", slot.Body.bodyDisplayName }, { "renderers", parts } });
+            }
+            return new Dictionary<string, object> { { "ok", true }, { "stars", list } };
         }
 
         /// <summary>Near-scatter readouts of a slot (looks B5 step 6).</summary>
