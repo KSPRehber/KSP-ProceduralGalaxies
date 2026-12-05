@@ -536,7 +536,12 @@ def check_trip(key, star, kind, mode):
         d = (last.get("arrivedUt") or 0) - (arr or 0)
         clock_ok = 0 <= d < 1.0
         clock = "UT at GUI ready - planned arrival = %s s" % d
-    saved_ut_ok = saved.get("ut") is not None and arr is not None and abs(saved["ut"] - arr) <= 1e-3
+    # In scene the commit is the last save. After a reload the game saves again once the scene is up (about 0.3 s after
+    # arrival), so the file then holds a slightly later UT.
+    if mode == "scene":
+        saved_ut_ok = saved.get("ut") is not None and arr is not None and abs(saved["ut"] - arr) <= 1e-3
+    else:
+        saved_ut_ok = saved.get("ut") is not None and arr is not None and 0 <= saved["ut"] - arr < 1.0
     verdict(key + ".skip", skip_ok and clock_ok and saved_ut_ok,
             "arrival - departure = %s (jump %s); %s; commit save UT %s" % (None if dep is None or arr is None else arr - dep, jump, clock, saved.get("ut")))
     if mode == "reload":
