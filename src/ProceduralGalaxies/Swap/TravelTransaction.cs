@@ -564,11 +564,21 @@ namespace ProceduralGalaxies.Swap
         /// </summary>
         private void ReleaseSceneObjects()
         {
-            if (!ReleaseAfterTrip) return;
+            if (ReleaseAfterTrip) DropTripObjects();
+        }
+
+        /// <summary>
+        /// The release itself, whatever <see cref="ReleaseAfterTrip"/> says (dev route POST /leak-fixes {dropTrip}, to free what
+        /// a trip made with the switch off still holds). Refused while a trip runs. Returns false then.
+        /// </summary>
+        internal bool DropTripObjects()
+        {
+            if (Busy && Step != TravelStep.Reloading && Step != TravelStep.Recovering) return false;
             traveller = null;
             reloadGame = null;
             sc = null;
             spec = null;
+            return true;
         }
 
         // ------------------------------------------------------------------ arrival and failure

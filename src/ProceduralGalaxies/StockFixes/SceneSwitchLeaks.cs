@@ -37,6 +37,10 @@ namespace ProceduralGalaxies.StockFixes
     /// survive the change to the Tracking Station. Fix: null it when the Space Center, Tracking Station, Editor or main
     /// menu loads. Only flight reads it (FlightDriver.Start, the reverts, ShipConstruction.AssembleForLaunch during flight
     /// start; StartAndFocusVessel(Game) sets it again right before loading flight). KSP Community Fixes does the same.</item>
+    /// <item><b>FlightIntegrator.ActiveVesselFI.</b> A static the active vessel's integrator sets (FlightIntegrator.cs:1196)
+    /// and nothing clears, so after a flight it holds the last active vessel and, through its CommNet node as above, that
+    /// scene's network. Stock never reads it. Fix: null it at scene unload once its integrator is destroyed. KSP Community
+    /// Fixes does the same from FlightIntegrator.OnDestroy.</item>
     /// </list>
     /// </summary>
     internal static class SceneSwitchLeaks
@@ -44,6 +48,7 @@ namespace ProceduralGalaxies.StockFixes
         /// <summary>Dev switches (POST /leak-fixes), to compare with and without each fix in one session.</summary>
         internal static bool SweepPartSets = true;
         internal static bool ClearFlightStateCache = true;
+        internal static bool ClearActiveVesselFI = true;
 
         /// <summary>PartSet subscriptions removed so far, and by the last sweep.</summary>
         internal static int PartSetsRemoved { get; private set; }
@@ -74,6 +79,16 @@ namespace ProceduralGalaxies.StockFixes
             // as null here) and before the next scene's vessels build PartSets. KSP's buffered load unloads the scene by
             // loading "loadingBuffer" first (HighLogic.bufferedLoad), which leaves a gap in any case.
             if (SweepPartSets) Sweep("unloaded " + s);
+            if (ClearActiveVesselFI) ClearDeadFlightIntegrator();
+        }
+
+        /// <summary>Nulls FlightIntegrator.ActiveVesselFI when its integrator is destroyed. Returns true when it did.</summary>
+        internal static bool ClearDeadFlightIntegrator()
+        {
+            FlightIntegrator fi = FlightIntegrator.ActiveVesselFI;
+            if (ReferenceEquals(fi, null) || fi != null) return false; // none, or alive
+            FlightIntegrator.ActiveVesselFI = null;
+            return true;
         }
 
         private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)

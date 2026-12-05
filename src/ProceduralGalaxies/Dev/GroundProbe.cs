@@ -24,8 +24,9 @@ namespace ProceduralGalaxies.Dev
     /// an earlier scene made them (<see cref="Diagnostics.LeakWatch"/>).</item>
     /// <item>POST /leak-holders {tags, scope: swaps|scenes|all, depth, gameDepth, system, rootTags, maxSteps}: queues a holder
     /// scan for the next frame; GET /leak-holders returns it (<see cref="Diagnostics.LeakWatch.Holders"/>).</item>
-    /// <item>GET/POST /leak-fixes {partSets, commNodes, tripRelease, flightStateCache: on|off, sweep: true}: the leak fixes'
-    /// dev switches and counters; sweep runs the PartSet sweep now (destroyed owners only, safe in any scene).</item>
+    /// <item>GET/POST /leak-fixes {partSets, commNodes, tripRelease, flightStateCache, activeVesselFI: on|off, sweep: true,
+    /// dropTrip: true}: the leak fixes' dev switches and counters; sweep runs the PartSet sweep and the dead-integrator clear
+    /// now (destroyed owners only, safe in any scene), dropTrip frees the finished trip's objects.</item>
     /// </list>
     /// </summary>
     internal static class GroundProbe
@@ -234,11 +235,18 @@ namespace ProceduralGalaxies.Dev
             StockFixes.SceneSwitchLeaks.ClearFlightStateCache = Switch("flightStateCache") ?? StockFixes.SceneSwitchLeaks.ClearFlightStateCache;
             StockFixes.CommNetVesselLeak.CutNodeCallbacks = Switch("commNodes") ?? StockFixes.CommNetVesselLeak.CutNodeCallbacks;
             Swap.TravelTransaction.ReleaseAfterTrip = Switch("tripRelease") ?? Swap.TravelTransaction.ReleaseAfterTrip;
+            StockFixes.SceneSwitchLeaks.ClearActiveVesselFI = Switch("activeVesselFI") ?? StockFixes.SceneSwitchLeaks.ClearActiveVesselFI;
+            // Actions, to free in this session what ran with a switch off: the PartSet sweep and the dead-integrator clear (both
+            // touch destroyed owners only), and the finished trip's objects.
             int swept = Str(body, "sweep") == "true" ? StockFixes.SceneSwitchLeaks.Sweep("dev route") : -1;
+            bool fiCleared = Str(body, "sweep") == "true" && StockFixes.SceneSwitchLeaks.ClearDeadFlightIntegrator();
+            object dropped = Str(body, "dropTrip") == "true" ? (object)(Swap.TravelTransaction.Instance?.DropTripObjects() ?? false) : null;
             return new Dictionary<string, object>
             {
                 { "ok", true },
                 { "partSets", StockFixes.SceneSwitchLeaks.SweepPartSets }, { "flightStateCache", StockFixes.SceneSwitchLeaks.ClearFlightStateCache },
+                { "activeVesselFI", StockFixes.SceneSwitchLeaks.ClearActiveVesselFI }, { "activeVesselFICleared", fiCleared },
+                { "activeVesselFISet", !ReferenceEquals(FlightIntegrator.ActiveVesselFI, null) }, { "tripDropped", dropped },
                 { "commNodes", StockFixes.CommNetVesselLeak.CutNodeCallbacks }, { "tripRelease", Swap.TravelTransaction.ReleaseAfterTrip },
                 { "partSetsRemoved", StockFixes.SceneSwitchLeaks.PartSetsRemoved }, { "lastSweepRemoved", StockFixes.SceneSwitchLeaks.LastSweepRemoved },
                 { "lastSweepKept", StockFixes.SceneSwitchLeaks.LastSweepKept }, { "sweptNow", swept },

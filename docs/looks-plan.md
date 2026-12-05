@@ -373,7 +373,8 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
       keeps running. The scan missed it because `CommNode` is a Dictionary, and the scan walked a collection's items but
       not its own fields. Loading a save should not clear this chain; that observation needs re-checking.
     - Fixes: `StockFixes/SceneSwitchLeaks.cs` (PartSet sweep at scene unload; `FlightDriver.FlightStateCache` cleared
-      outside flight), `StockFixes/CommNetVesselLeak.cs` (a destroyed vessel's node callbacks cut), and
+      outside flight; a destroyed `FlightIntegrator.ActiveVesselFI` cleared, since it holds the last flight's active
+      vessel), `StockFixes/CommNetVesselLeak.cs` (a destroyed vessel's node callbacks cut), and
       `TravelTransaction` dropping its traveller, Game and scenario once flight reloads. Each has a dev switch
       (`POST /leak-fixes`). The scan now walks those fields, closed-generic statics, and deeper explicit roots.
 
