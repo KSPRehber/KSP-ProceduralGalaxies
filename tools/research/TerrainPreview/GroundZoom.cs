@@ -75,7 +75,8 @@ internal static class GroundZoom
 
     public static void Write(string outDir, int size, StringBuilder index)
     {
-        GroundFamily family = GroundFamily.RustDust;
+        // PG_GROUND_FAMILY picks another family (e.g. Basalt); RustDust by default.
+        GroundFamily family = Enum.TryParse(Environment.GetEnvironmentVariable("PG_GROUND_FAMILY"), out GroundFamily f) ? f : GroundFamily.RustDust;
         GroundImage img = GroundTextures.Render(family, size);
         var alb = new Pyramid(img.AlbedoHeight, size);
         var nrm = new Pyramid(img.Normal, size);
@@ -86,19 +87,20 @@ internal static class GroundZoom
         const double tile = 2.0;
         double period = WrappedCoords.PeriodFor(tile);
         double tile2 = period / 379, macroNear = period / 8, macroMid = period / 3, macroFar = period;
-        double[] heights = { 2.5, 12, 60, 300, 900 };
-        double[] pitches = { 20, 25, 30, 35, 55 };
-        var sheet = new Image(W * heights.Length, H * 2);
-        for (int row = 0; row < 2; row++)
+        double[] heights = { 2.5, 20, 60, 300, 900 };
+        double[] pitches = { 20, 50, 30, 35, 55 };
+        var sheet = new Image(W * heights.Length, H * 3);
+        for (int row = 0; row < 3; row++)
             for (int col = 0; col < heights.Length; col++)
-                Render(sheet, col * W, row * H, heights[col], pitches[col], row == 1, alb, nrm, malb, mnrm, tile, tile2, macroNear, macroMid, macroFar);
-        Png.Write(Path.Combine(outDir, "ground-zoom.png"), sheet);
-        index.AppendLine($"ground-zoom.png: {family}, tile {tile} m; camera at {string.Join(", ", heights)} m (left to right), looking");
-        index.AppendLine("down 20-35 deg, 60 deg field of view. Top: the old tiling (tile x 2^k by distance, k from distance / 6 m).");
+                Render(sheet, col * W, row * H, heights[col], pitches[col], row, alb, nrm, malb, mnrm, tile, tile2, macroNear, macroMid, macroFar);
+        Png.Write(Path.Combine(outDir, "ground-zoom-" + family + ".png"), sheet);
+        index.AppendLine($"ground-zoom-{family}.png: {family}, tile {tile} m; camera at {string.Join(", ", heights)} m (left to right), looking");
+        index.AppendLine("down 20-55 deg, 60 deg field of view. Top: the old tiling (tile x 2^k by distance, k from distance / 6 m).");
+        index.AppendLine("Middle: fixed sizes, plain tiling. Bottom: fixed sizes, texture-bombed (as the shader now draws).");
         index.AppendLine($"Bottom: fixed sizes ({tile} m and {tile2:0.00} m detail, large-scale layers {macroNear:0}, {macroMid:0} and {macroFar:0} m).");
     }
 
-    private static void Render(Image sheet, int ox, int oy, double camH, double pitchDeg, bool fixedSizes, Pyramid alb, Pyramid nrm,
+    private static void Render(Image sheet, int ox, int oy, double camH, double pitchDeg, int mode, Pyramid alb, Pyramid nrm,
         Pyramid malb, Pyramid mnrm, double tile, double tile2, double macroNear, double macroMid, double macroFar)
     {
         double pitch = pitchDeg * Math.PI / 180;
@@ -137,7 +139,7 @@ internal static class GroundZoom
                 double minor = dist * pixAngle, major = minor / Math.Max(grazing, 1e-3);
                 double foot = Math.Max(minor, major / 8); // anisotropic x8: mip from the larger of minor and major / 8
                 double r, g, bl, nx, nz;
-                if (!fixedSizes)
+                if (mode == 0)
                 {
                     double lk = Math.Clamp(Math.Log(Math.Max(dist, 0.01) / 6, 2), 0, 9);
                     double k0 = Math.Floor(lk), kf = lk - k0;
@@ -157,10 +159,19 @@ internal static class GroundZoom
                     malb.Sample(gz / macroMid, gx / macroMid, foot / macroMid * malb.Size, mm); // axes swapped, as the shader permutes them
                     mnrm.Sample(gx / macroNear, gz / macroNear, foot / macroNear * mnrm.Size, mn);
                     double kf = Math.Clamp(0.5 + (m0[3] - 0.5) * 2.5, 0, 1);
-                    alb.Sample(gx / tile, gz / tile, foot / tile * alb.Size, a);
-                    alb.Sample(gx / tile2, gz / tile2, foot / tile2 * alb.Size, b);
-                    nrm.Sample(gx / tile, gz / tile, foot / tile * nrm.Size, n0);
-                    nrm.Sample(gx / tile2, gz / tile2, foot / tile2 * nrm.Size, n1);
+                    if (mode == 2)
+                    {
+                        double period = tile * 1024;
+                        Bombed(alb, nrm, gx / tile, gz / tile, foot / tile, Math.Round(period / tile), 0, a, n0);
+                        Bombed(alb, nrm, gx / tile2, gz / tile2, foot / tile2, Math.Round(period / tile2), 3, b, n1);
+                    }
+                    else
+                    {
+                        alb.Sample(gx / tile, gz / tile, foot / tile * alb.Size, a);
+                        alb.Sample(gx / tile2, gz / tile2, foot / tile2 * alb.Size, b);
+                        nrm.Sample(gx / tile, gz / tile, foot / tile * nrm.Size, n0);
+                        nrm.Sample(gx / tile2, gz / tile2, foot / tile2 * nrm.Size, n1);
+                    }
                     r = a[0] + (b[0] - a[0]) * kf; g = a[1] + (b[1] - a[1]) * kf; bl = a[2] + (b[2] - a[2]) * kf;
                     const double mc = 0.45;
                     double Dev(int c) => ((m0[c] - 0.5) * 0.85 + (mm[c] - 0.5) * 0.8 + (m1[c] - 0.5) * 0.6) * 2 * mc;
@@ -171,6 +182,59 @@ internal static class GroundZoom
                 }
             }
         });
+    }
+
+    /// <summary>
+    /// The shader's texture bombing (PGTerrainPQS Bombed), for one plane: g in tiles, foot in tiles. A triangle lattice
+    /// with rows of height h = cells / rows (rows the even count nearest cells / (sqrt(3) / 2), so the lattice repeats
+    /// exactly once a period), each lattice point taking its own random offset; the three corners of the triangle around
+    /// a point blend by barycentric weight raised to Exp, variance kept. PG_BOMB_EXP and PG_BOMB_SQUARE (research only).
+    /// </summary>
+    private static readonly double Exp = double.TryParse(Environment.GetEnvironmentVariable("PG_BOMB_EXP"), out double e) ? e : 2;
+    private static readonly bool Square = Environment.GetEnvironmentVariable("PG_BOMB_SQUARE") == "1";
+
+    private static void Bombed(Pyramid alb, Pyramid nrm, double gu, double gv, double foot, double cells, double salt, float[] ah, float[] nn)
+    {
+        double rows = Square ? cells : 2 * Math.Round(cells / Math.Sqrt(3)), h = cells / rows;
+        // Lattice coordinates: v in rows, u sheared by half a cell per row.
+        double lv = gv / h, lu = gu - (Square ? 0 : 0.5 * lv);
+        double cu = Math.Floor(lu), cv = Math.Floor(lv), fu = lu - cu, fv = lv - cv;
+        double c1u = cu + (fv > fu ? 0 : 1), c1v = cv + (fv > fu ? 1 : 0);
+        double b0 = 1 - Math.Max(fu, fv), b1 = Math.Abs(fu - fv), b2 = Math.Min(fu, fv);
+        b0 = Math.Pow(b0, Exp); b1 = Math.Pow(b1, Exp); b2 = Math.Pow(b2, Exp);
+        double sum = Math.Max(b0 + b1 + b2, 1e-5);
+        b0 /= sum; b1 /= sum; b2 /= sum;
+        double norm = 1 / Math.Sqrt(Math.Max(b0 * b0 + b1 * b1 + b2 * b2, 1e-4));
+        var t = new float[4];
+        var tn = new float[4];
+        for (int k = 0; k < 4; k++) { ah[k] = 0; nn[k] = 0; }
+        void Add(double pu, double pv, double w)
+        {
+            Offset(pu, pv, cells, rows, salt, out double ou, out double ov);
+            alb.Sample(gu + ou, gv + ov, foot * alb.Size, t);
+            nrm.Sample(gu + ou, gv + ov, foot * nrm.Size, tn);
+            for (int k = 0; k < 4; k++) { ah[k] += (float)((t[k] - 0.5) * w); nn[k] += (float)((tn[k] - 0.5) * w); }
+        }
+        Add(cu, cv, b0);
+        Add(c1u, c1v, b1);
+        Add(cu + 1, cv + 1, b2);
+        for (int k = 0; k < 4; k++) { ah[k] = (float)(0.5 + ah[k] * norm); nn[k] = (float)(0.5 + nn[k] * norm); }
+    }
+
+    private static void Offset(double cu, double cv, double cells, double rows, double salt, out double ou, out double ov)
+    {
+        // Wrap the lattice point: rows wrap at rows; a whole period of rows shears u by rows / 2 cells (an integer), so
+        // u wraps at cells after removing it.
+        double wraps = Math.Floor(cv / rows);
+        cv -= rows * wraps;
+        cu += (Square ? 0 : 0.5 * rows * wraps);
+        cu -= cells * Math.Floor(cu / cells);
+        double Frac(double x) => x - Math.Floor(x);
+        double p0 = Frac(cu * 0.1031 + salt * 0.1371), p1 = Frac(cv * 0.1030 + salt * 0.1371), p2 = Frac(cu * 0.0973 + salt * 0.1371);
+        double d = p0 * (p1 + 33.33) + p1 * (p2 + 33.33) + p2 * (p0 + 33.33);
+        p0 += d; p1 += d; p2 += d;
+        ou = Frac((p0 + p1) * p2);
+        ov = Frac((p0 + p2) * p1);
     }
 
     private static void Shade(Image sheet, int x, int y, double r, double g, double b, double nx, double nz, double lx, double ly, double lz)

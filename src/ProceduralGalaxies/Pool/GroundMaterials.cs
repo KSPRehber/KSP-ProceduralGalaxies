@@ -62,6 +62,7 @@ namespace ProceduralGalaxies.Pool
             var m = new Material(shader) { name = "PG ground " + slotName };
             m.SetFloat("_TileM", (float)look.TileM);
             m.SetFloat("_Tile2M", (float)look.Tile2M);
+            m.SetFloat("_PeriodM", (float)look.PeriodM);
             m.SetFloat("_MacroTileM", (float)look.MacroTileM);
             m.SetFloat("_MacroMidTileM", (float)look.MacroMidTileM);
             m.SetFloat("_MacroFarTileM", (float)look.MacroFarTileM);

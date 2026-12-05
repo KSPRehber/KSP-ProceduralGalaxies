@@ -6,7 +6,8 @@
 // (mean 0.5: it multiplies the vertex colour around neutral) and a DXT5nm normal map. Biplanar projection in planet
 // axes. Every layer has a fixed size in the world (owner review 2026-12-05: zooming out must only lose detail, never
 // change the texture): each family at two tilings (about 2 m and 2.7 times that) under a weight that wanders with the
-// large-scale texture, and that texture (_MacroTex: mottle in rgb, height in a, with its normal) at about 250 m,
+// large-scale texture, each texture-bombed (random offsets on a lattice of tiles, blended) so it never repeats, and that
+// texture (_MacroTex: mottle in rgb, height in a, with its normal) at about 250 m,
 // 700 m and 2 km, each on its own axis order so the three never line up (one layer alone repeated visibly from a few
 // hundred metres up). Fine layers fade into their mean in the mips by themselves. Height blending between families; detail fading to
 // neutral far away. KSP's fade-out value _PlanetOpacity dithers the terrain away as scaled space takes over.
@@ -27,6 +28,7 @@ Shader "ProceduralGalaxies/TerrainPQS"
         _SteepNrm ("Steep normal", 2D) = "bump" {}
         _TileM ("Finest tile (m)", Float) = 2
         _Tile2M ("Second tile (m)", Float) = 5.4
+        _PeriodM ("Wrap period (m)", Float) = 2048
         _MacroTex ("Large-scale mottle+height", 2D) = "gray" {}
         _MacroNrm ("Large-scale normal", 2D) = "bump" {}
         _MacroTileM ("Large-scale near tile (m)", Float) = 256
@@ -60,7 +62,7 @@ Shader "ProceduralGalaxies/TerrainPQS"
         #pragma multi_compile AERIAL_OFF AERIAL_ON
 
         sampler2D _LowTex, _LowNrm, _MidTex, _MidNrm, _HighTex, _HighNrm, _SteepTex, _SteepNrm, _MacroTex, _MacroNrm;
-        float _TileM, _Tile2M, _MacroTileM, _MacroMidTileM, _MacroFarTileM, _MacroContrast, _MacroGrain;
+        float _TileM, _Tile2M, _PeriodM, _MacroTileM, _MacroMidTileM, _MacroFarTileM, _MacroContrast, _MacroGrain;
         float _FadeStartM, _FadeEndM, _Contrast, _Grain, _Turns, _Mirror;
         float _BandLowEnd, _BandHighStart, _BandBlend, _SteepStart, _SteepEnd, _HeightBlend, _PlanetOpacity;
         sampler2D _fogColorRamp;
@@ -150,26 +152,81 @@ Shader "ProceduralGalaxies/TerrainPQS"
             return nn;
         }
 
-        // One family at one tiling: albedo-height (rgb, a) and the normal in planet axes, biplanar over the two
-        // projection planes the geometry normal faces most.
-        void Family(sampler2D tex, sampler2D nrm, float3 p, float3 n, float tile, out float4 ah, out float3 nOut)
+        // A lattice point's random offset into the texture (0-1 tiles). The point (i, j) sits at u = i + j / 2, v = j * h;
+        // it is wrapped to the period first (j by the rows per period, which moves u by rows / 2 whole cells, then i by
+        // the cells per period), so two quads that see the same point by different whole periods agree and the seams
+        // stay hidden.
+        float2 LatticeOffset(float2 c, float cells, float rows, float salt)
         {
-            float3 an = abs(n);
-            // The two largest axes of the normal choose the planes; weights sharpen toward the dominant one.
-            float3 w = pow(an, 4.0);
-            w /= max(w.x + w.y + w.z, 1e-5);
-            float2 uvX = Orient(p.zy / tile), uvY = Orient(p.xz / tile), uvZ = Orient(p.xy / tile);
-            float4 cx = tex2D(tex, uvX), cy = tex2D(tex, uvY), cz = tex2D(tex, uvZ);
-            ah = cx * w.x + cy * w.y + cz * w.z;
+            float wraps = floor(c.y / rows);
+            c.y -= rows * wraps;
+            c.x += 0.5 * rows * wraps;
+            c.x -= cells * floor(c.x / cells);
+            float3 p3 = frac(float3(c.xyx) * float3(0.1031, 0.1030, 0.0973) + salt * 0.1371);
+            p3 += dot(p3, p3.yzx + 33.33);
+            return frac((p3.xx + p3.yz) * p3.zy);
+        }
+
+        // One projection plane's albedo-height and normal slope, texture-bombed (owner, 2026-12-05: the fine detail
+        // repeated every few metres). The plane (g, in tiles) is covered by a lattice of near-equilateral triangles whose
+        // rows are an even number per period (so the lattice repeats exactly once a period); each lattice point takes the
+        // texture at its own random offset, and the three corners around a point blend by squared barycentric weights
+        // with the variance kept (the albedo is centred on 0.5, the slopes on 0), so the pattern never repeats and keeps
+        // its contrast. A square lattice left a faint diamond grid (TerrainPreview --ground-zoom). Explicit gradients:
+        // offsets jump between triangles, so implicit mip selection would draw seams, and the caller branches.
+        void Bombed(sampler2D tex, sampler2D nrm, float2 g, float2 gx, float2 gy, float cells, float salt, out float4 ah, out float2 sl)
+        {
+            float rows = 2 * round(cells * 0.57735027), h = cells / rows;
+            float lv = g.y / h;
+            float2 l = float2(g.x - 0.5 * lv, lv);
+            float2 c = floor(l), f = l - c;
+            float2 c1 = c + (f.y > f.x ? float2(0, 1) : float2(1, 0));
+            float3 b = float3(1 - max(f.x, f.y), abs(f.x - f.y), min(f.x, f.y));
+            b *= b;
+            b /= max(b.x + b.y + b.z, 1e-5);
+            float norm = rsqrt(max(dot(b, b), 1e-4));
+            float2 u0 = Orient(g + LatticeOffset(c, cells, rows, salt));
+            float2 u1 = Orient(g + LatticeOffset(c1, cells, rows, salt));
+            float2 u2 = Orient(g + LatticeOffset(c + 1, cells, rows, salt));
+            float2 dx = Orient(gx), dy = Orient(gy);
+            ah = 0.5 + ((tex2Dgrad(tex, u0, dx, dy) - 0.5) * b.x + (tex2Dgrad(tex, u1, dx, dy) - 0.5) * b.y + (tex2Dgrad(tex, u2, dx, dy) - 0.5) * b.z) * norm;
             // DXT5nm: x in alpha, y in green.
-            float2 nx = OrientBack(tex2D(nrm, uvX).ag * 2 - 1);
-            float2 ny = OrientBack(tex2D(nrm, uvY).ag * 2 - 1);
-            float2 nz = OrientBack(tex2D(nrm, uvZ).ag * 2 - 1);
+            float2 s = (tex2Dgrad(nrm, u0, dx, dy).ag * 2 - 1) * b.x + (tex2Dgrad(nrm, u1, dx, dy).ag * 2 - 1) * b.y + (tex2Dgrad(nrm, u2, dx, dy).ag * 2 - 1) * b.z;
+            sl = OrientBack(s * norm);
+        }
+
+        // One family at one tiling: albedo-height (rgb, a) and the normal offset in planet axes, over the projection
+        // planes the geometry normal faces (weights sharpen toward the dominant one; planes it hardly faces are skipped).
+        // dpx, dpy: the planet coordinate's screen derivatives, taken by the caller outside any branch.
+        void Family(sampler2D tex, sampler2D nrm, float3 p, float3 n, float tile, float cells, float salt, float3 dpx, float3 dpy,
+                    out float4 ah, out float3 nOut)
+        {
+            float3 w = saturate(pow(abs(n), 4.0) - 0.02);
+            w /= max(w.x + w.y + w.z, 1e-5);
+            ah = 0;
+            nOut = 0;
+            float4 a;
+            float2 sl;
+            float inv = 1 / tile;
             // Each plane's slope as an offset in planet axes, added to the geometry normal (whiteout-style).
-            float3 dx = float3(0, nx.y, nx.x);  // plane x: u = z, v = y
-            float3 dy = float3(ny.x, 0, ny.y);  // plane y: u = x, v = z
-            float3 dz = float3(nz.x, nz.y, 0);  // plane z: u = x, v = y
-            nOut = dx * w.x + dy * w.y + dz * w.z;
+            [branch] if (w.x > 0)
+            {
+                Bombed(tex, nrm, p.zy * inv, dpx.zy * inv, dpy.zy * inv, cells, salt, a, sl);
+                ah += a * w.x;
+                nOut += float3(0, sl.y, sl.x) * w.x;   // plane x: u = z, v = y
+            }
+            [branch] if (w.y > 0)
+            {
+                Bombed(tex, nrm, p.xz * inv, dpx.xz * inv, dpy.xz * inv, cells, salt + 1, a, sl);
+                ah += a * w.y;
+                nOut += float3(sl.x, 0, sl.y) * w.y;   // plane y: u = x, v = z
+            }
+            [branch] if (w.z > 0)
+            {
+                Bombed(tex, nrm, p.xy * inv, dpx.xy * inv, dpy.xy * inv, cells, salt + 2, a, sl);
+                ah += a * w.z;
+                nOut += float3(sl.x, sl.y, 0) * w.z;   // plane z: u = x, v = y
+            }
         }
 
         // A large-scale layer's albedo-height alone (no normal), biplanar like Family.
@@ -186,6 +243,8 @@ Shader "ProceduralGalaxies/TerrainPQS"
             clip(Bayer(px) - _PlanetOpacity);
 
             float3 n = normalize(IN.objN);
+            // Screen derivatives of the planet coordinate, here in uniform control flow (the samplers below branch).
+            float3 dpx = ddx(IN.coords), dpy = ddy(IN.coords);
             float dist = distance(IN.worldPos, _WorldSpaceCameraPos);
             float detail = 1 - saturate((dist - _FadeStartM) / max(_FadeEndM - _FadeStartM, 1));
 
@@ -194,13 +253,14 @@ Shader "ProceduralGalaxies/TerrainPQS"
             // stay hidden) so no two patterns line up.
             float4 mNear;
             float3 mnNear;
-            Family(_MacroTex, _MacroNrm, IN.coords, n, _MacroTileM, mNear, mnNear);
+            Family(_MacroTex, _MacroNrm, IN.coords, n, _MacroTileM, round(_PeriodM / _MacroTileM), 7, dpx, dpy, mNear, mnNear);
             float4 mMid = MacroAlbedo(IN.coords.zxy, n.zxy, _MacroMidTileM);
             float4 mFar = MacroAlbedo(IN.coords.yzx, n.yzx, _MacroFarTileM);
             // The weight between the two detail tilings wanders with the near layer's height (0.5 where the texture is
             // missing), so stretches of ground differ in grain instead of one pattern repeating every couple of metres.
             float kf = saturate(0.5 + (mNear.a - 0.5) * 2.5);
             float t0 = _TileM, t1 = _Tile2M;
+            float c0 = round(_PeriodM / t0), c1 = round(_PeriodM / t1);
 
             // Band and slope weights from the vertex height band and the slope.
             float band = IN.color.a;
@@ -216,10 +276,10 @@ Shader "ProceduralGalaxies/TerrainPQS"
             [unroll] for (int i = 0; i < 4; i++) { ah[i] = float4(0.5, 0.5, 0.5, 0.5); nd[i] = 0; }
             float4 a0, a1;
             float3 n0, n1;
-            if (w.x > 0.001) { Family(_LowTex, _LowNrm, IN.coords, n, t0, a0, n0); Family(_LowTex, _LowNrm, IN.coords, n, t1, a1, n1); ah[0] = lerp(a0, a1, kf); nd[0] = lerp(n0, n1, kf); }
-            if (w.y > 0.001) { Family(_MidTex, _MidNrm, IN.coords, n, t0, a0, n0); Family(_MidTex, _MidNrm, IN.coords, n, t1, a1, n1); ah[1] = lerp(a0, a1, kf); nd[1] = lerp(n0, n1, kf); }
-            if (w.z > 0.001) { Family(_HighTex, _HighNrm, IN.coords, n, t0, a0, n0); Family(_HighTex, _HighNrm, IN.coords, n, t1, a1, n1); ah[2] = lerp(a0, a1, kf); nd[2] = lerp(n0, n1, kf); }
-            if (w.w > 0.001) { Family(_SteepTex, _SteepNrm, IN.coords, n, t0, a0, n0); Family(_SteepTex, _SteepNrm, IN.coords, n, t1, a1, n1); ah[3] = lerp(a0, a1, kf); nd[3] = lerp(n0, n1, kf); }
+            if (w.x > 0.001) { Family(_LowTex, _LowNrm, IN.coords, n, t0, c0, 0, dpx, dpy, a0, n0); Family(_LowTex, _LowNrm, IN.coords, n, t1, c1, 3, dpx, dpy, a1, n1); ah[0] = lerp(a0, a1, kf); nd[0] = lerp(n0, n1, kf); }
+            if (w.y > 0.001) { Family(_MidTex, _MidNrm, IN.coords, n, t0, c0, 0, dpx, dpy, a0, n0); Family(_MidTex, _MidNrm, IN.coords, n, t1, c1, 3, dpx, dpy, a1, n1); ah[1] = lerp(a0, a1, kf); nd[1] = lerp(n0, n1, kf); }
+            if (w.z > 0.001) { Family(_HighTex, _HighNrm, IN.coords, n, t0, c0, 0, dpx, dpy, a0, n0); Family(_HighTex, _HighNrm, IN.coords, n, t1, c1, 3, dpx, dpy, a1, n1); ah[2] = lerp(a0, a1, kf); nd[2] = lerp(n0, n1, kf); }
+            if (w.w > 0.001) { Family(_SteepTex, _SteepNrm, IN.coords, n, t0, c0, 0, dpx, dpy, a0, n0); Family(_SteepTex, _SteepNrm, IN.coords, n, t1, c1, 3, dpx, dpy, a1, n1); ah[3] = lerp(a0, a1, kf); nd[3] = lerp(n0, n1, kf); }
 
             // Height blending: each family's height lifts its weight; the highest wins near the borders.
             float4 hb = w + float4(ah[0].a, ah[1].a, ah[2].a, ah[3].a) * _HeightBlend;
