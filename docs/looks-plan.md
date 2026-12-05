@@ -198,6 +198,63 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
     1.5× EVE's lap time, the streak layer as an alpha map at 0.6×. Seen on Looks-EVE: 7 layers for PG 420.0.0-2 (one
     scattered, three decks with streaks), decks shaded and clean.
 
+### B6. Landform candidates (opt-in, 2026-12-05; for the owner to pick two or three)
+Six landforms built in Core and previewed, **not part of normal generation**: no stored or golden surface has any, the
+golden file is unchanged, and `SurfaceGenerator.Version` stays 2.
+- **Opt-in:** `SurfaceGenerator.Generate(..., landforms: LandformKinds.X)` asks for kinds; `PickLandforms` applies the
+  body rules and one new draw per landform (six draws appended after the B3 ones, drawn always, used only when asked);
+  `forceLandforms: true` skips the draw (previews). The spec stores `SurfaceLandforms` (counts and base sizes, like
+  `SurfaceFeatures`); `TerrainField` (`TerrainLandforms.cs`) places each from the surface seed, streams 21–26 (noise
+  seeds 27, 28). With none, every landform code path is skipped by one null test, so output is bit-identical.
+- **Biomes** (new categories after Basins, so old biome indices keep their places): "Dune Fields", "Mesas", "Rift
+  Floor", "Crater Rays", "Vent Fields", "Lava Lake". Scatter: no rocks on dunes or lava, talus under mesas, blocks on rays.
+- **Shapes and places** (taste; numbers over 720 candidate bodies around sector 420.0.0 with all six allowed):
+  - *Dune seas* (65 bodies: icy worlds with air, nitrogen, rocky, iron-red, desert): ergs 0.18–0.35 rad across in the
+    lowest of eight sites off the ice caps, sand filling the basin up to a continent-noise contour; linear ridges
+    (1.2–2.6 km apart, wandering, extra ridges in patches) or crescent barchans with slip faces and downwind horns that
+    join into barchanoid chains; crests about 20–140 m, aligned to a prevailing wind by latitude (trades, westerlies, polar
+    easterlies). Pale warm sand on deserts and nitrogen worlds, dark basaltic or organic sand elsewhere; small craters
+    buried.
+  - *Mesas* (24: iron-red, rocky with air, desert): fields 0.1–0.2 rad across in moderately high uplands; plateaus
+    about 100–800 m tall with 2–3 terraces, cliff bands kept under about 50° (steepest 20 m step 1.9), talus aprons, the
+    detail relief between them worn to an erosion plain; a noise cut that rises outward leaves big plateaus inside and
+    buttes at the edge. Dark caprock, banded walls, pale plain.
+  - *Rift valleys* (189: every kind with tectonics, fewest on old moons): great-circle graben 240 to about 1 000 km long,
+    floor 3.6–10 km wide and 0.2–3 km down (deeper toward one fault), scarps no steeper than about 50°, shoulders up 22 % of
+    the depth, 2–5 segments offset sideways with overlapping tapered ends, a gentle bend; the floor's detail relief and
+    mountain ridges filled flat. Dark floor, bright fault faces.
+  - *Rayed craters* (115: moons, airless rocky, dark rubble, carbon, greyer icy bodies; not on clean bright ice):
+    1–3 fresh craters 3–25 km in radius, the old surface inside wiped, flat floor with a central peak and slumped
+    terraces when complex, a raised rim and an ejecta blanket to about 3 radii, then 16–28 bright feathery rays to
+    16–30 radii, and chains of craterlets along them. Rays are bright fresh rock, or blue-white fresh ice.
+  - *Vent fields* (94: tiger-stripe worlds near the south pole, nitrogen and other icy bodies): 3–5 parallel fractures
+    about 100–450 km long, 15–70 km apart, a blue trough with raised flanks, 3–6 vent pits each; long dark fans downwind where
+    there is air (Triton), bright fallout otherwise (Enceladus).
+  - *Lava lakes* (67: lava, sulfur, iron-red and other volcano worlds): 1–2 calderas of existing B3 volcanoes filled to
+    30–60 % of their depth with a flat lava surface: dark crust plates and glowing cracks (`SurfaceSample.Glow`, so the
+    glow overlays carry it; `SurfaceSpec.Glows` is true for a body with a lake). `TerrainField.LavaLakes` gives each lake's
+    centre, radius, surface height and depth, and `LavaDepthAt` the depth at a point, for a later physics step.
+- **Cost:** `TerrainField.Sample` +0.1–0.6 µs inside a landform's cap (about +10–40 %), under +0.1 µs averaged over
+  the sphere; each landform is culled by a bounding cap or band first.
+- **Determinism:** `GoldenCheck --landform-digest` digests every golden-system body with all six forced (968 of 970
+  get some); .NET and Mono print the same digest. Bodies without landforms: golden unchanged under both, and
+  `--bench-terrain` shows no change in cost.
+- **Previews:** `TerrainPreview <out> --landforms --per-kind 12` writes `landform-<name>.png` (globe from two sides,
+  map with the biome outlined, low-orbit and local close-ups, an oblique view) and `index.txt`.
+- **Weak spots:** lava lakes are only a few kilometres across (a dot from orbit by day; the night glow shows them);
+  rifts read as thin dark lines from orbit, their segment offsets only close up; rays do not show on clean bright ice
+  (excluded there); barchans keep a trace of their grid; mesa strata are evenly spaced.
+- **Switching picks on** (one change of terrain rules):
+  1. `SurfaceGenerator.Version` 3, and in `Generate` add the picked kinds when `version >= 3` (for example
+     `landforms |= version >= 3 ? Picked : LandformKinds.None`); version 2 keeps none, so the PARKED `surfaceVersion` pin
+     (`Persistence/SurfacePins`) keeps landform-free ground under vessels parked at version 2, and stored surfaces keep
+     their own.
+  2. `SurfaceSpec.IsValid`: landforms only from version 3 (`Version < 3 && Landforms.Any`).
+  3. Regenerate the golden file (`GoldenCheck -write`; `SurfaceDigest` already hashes landforms when present), check
+     .NET and Mono, `--validate` 0 problems.
+  4. The save already carries them: `BodySpecCodec` writes a `LANDFORMS` node in `SURFACE` when there are any.
+  5. In game: landed round trips on a dune crest, a mesa top, a rift floor and a crater rim; lava lake physics separately.
+
 ## C. Visual mods (research 21–23)
 
 ### What the research found

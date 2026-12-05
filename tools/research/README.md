@@ -55,6 +55,15 @@ planet needs.
 `--ground-size 1024` sets the texture size. `--max-stars 0` skips the planet scan (a minute) and writes the family
 sheets only.
 
+`--landforms` (looks phase B6) draws the six opt-in landform candidates (`SurfaceLandforms`) instead: for each, two or
+three scanned bodies the placement rules give it to (forced past the draw only if fewer than two), one row each in
+`landform-<name>.png` (dunes, mesas, rifts, rays, vents, lavalakes): a globe centred on the landform, the other side,
+the colour map with the landform's biome outlined in magenta and yellow rings at each landform, a top-down close-up at
+about low-orbit scale, a local top-down close-up, and an oblique view from a few km up with vertical exaggeration. Each
+panel is also written alone. `index.txt` gives how often the rules place each landform over all candidates, and per
+row the body, the placed landforms, the biome's share of the map, the panel scales and the cost per
+`TerrainField.Sample` with and without the landform. `--per-kind 12` (720 candidates) takes about 90 seconds.
+
 ## unity-assets (research 16)
 
 A minimal reader for Unity serialized files (format 21, no type tree), used to read stock prefab values out of
