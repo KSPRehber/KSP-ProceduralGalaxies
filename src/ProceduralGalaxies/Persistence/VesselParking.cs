@@ -10,7 +10,14 @@ namespace ProceduralGalaxies.Persistence
     /// <summary>
     /// Moves vessels between <c>HighLogic.CurrentGame.flightState.protoVessels</c> and the scenario's
     /// <see cref="ParkedVesselStore"/> (research 03 §6 option 1, research 09 §6 steps 4 and 9). Park and restore are
-    /// for unloaded vessels only (Tracking Station / Space Center): never call them on a loaded or unpacked vessel.
+    /// for unloaded vessels only: never call them on a loaded or unpacked vessel.
+    /// <list type="bullet">
+    /// <item>Tracking Station and Space Center: <see cref="Park"/> and <see cref="ParkPoolVessels"/> work on the protos,
+    /// which are fresh from the save the scene was loaded from.</item>
+    /// <item>Flight (P4 step 2, research 25 §1.3): protos go stale between saves (an unloaded vessel that changed SOI on
+    /// rails still has its old orbit in its proto), so <see cref="ParkInFlight"/> and <see cref="ParkPoolVesselsInFlight"/>
+    /// pick vessels by their live main body and call <c>BackupVessel()</c> before parking each one.</item>
+    /// </list>
     /// </summary>
     public static class VesselParking
     {
@@ -96,6 +103,65 @@ namespace ProceduralGalaxies.Persistence
             foreach (ProtoVessel pv in toPark)
                 if (Park(pv, scenario) != null) parked++;
             if (parked != toPark.Count) Log.Error("Parked " + parked + " of " + toPark.Count + " pool vessels; the rest still reference pool slots");
+            return parked;
+        }
+
+        /// <summary>
+        /// True when <paramref name="v"/>'s live main body is a pool body, i.e. the vessel is in the loaded generated system
+        /// (hidden slots have no vessels: their vessels are parked before they are hidden).
+        /// </summary>
+        public static bool InPoolSystem(Vessel v) => v != null && v.mainBody != null && PoolRegistry.IsPoolBody(v.mainBody);
+
+        /// <summary>The live vessels in the loaded generated system, by their live main body, except <paramref name="except"/>.</summary>
+        public static List<Vessel> PoolSystemVessels(Vessel except = null)
+        {
+            var list = new List<Vessel>();
+            if (FlightGlobals.Vessels == null) return list;
+            foreach (Vessel v in FlightGlobals.Vessels)
+                if (v != null && v != except && InPoolSystem(v)) list.Add(v);
+            return list;
+        }
+
+        /// <summary>
+        /// Parks one unloaded vessel in flight (P4 step 2, research 25 §1.3): <c>BackupVessel()</c> copies its live orbit into
+        /// its proto (an unloaded vessel's proto is the one in the flight state, updated in place), then <see cref="Park"/>.
+        /// Returns the stored node, or null (the vessel is left as it is) when it is loaded or parking fails.
+        /// </summary>
+        public static ConfigNode ParkInFlight(Vessel v, GalaxyScenario scenario)
+        {
+            if (v == null || scenario == null) return null;
+            if (v.loaded)
+            {
+                Log.Error("Refusing to park loaded vessel '" + v.vesselName + "' in flight; it must be out of physics range");
+                return null;
+            }
+            // Decompile (Assembly-CSharp:Vessel.cs:4398-4422): for an unloaded vessel BackupVessel refreshes the existing proto
+            // (orbit snapshot, name, type, flight plan) and returns it, so the proto stays the flight state's own object.
+            ProtoVessel pv = v.BackupVessel();
+            if (pv == null)
+            {
+                Log.Error("Cannot park '" + v.vesselName + "' in flight: BackupVessel returned no proto");
+                return null;
+            }
+            List<ProtoVessel> protos = HighLogic.CurrentGame?.flightState?.protoVessels;
+            if (protos != null && !protos.Contains(pv))
+                Log.Warn("Parking '" + v.vesselName + "' in flight: its proto is not in the flight state (it is parked anyway)");
+            return Park(pv, scenario);
+        }
+
+        /// <summary>
+        /// Parks every live vessel in the loaded generated system except <paramref name="except"/> (flight; the traveller of
+        /// a trip). Loaded vessels cannot be parked and are counted as failures (the trip gate refuses loaded neighbours).
+        /// Returns the number parked; <paramref name="expected"/> is how many were found.
+        /// </summary>
+        public static int ParkPoolVesselsInFlight(GalaxyScenario scenario, Vessel except, out int expected)
+        {
+            List<Vessel> toPark = PoolSystemVessels(except);
+            expected = toPark.Count;
+            int parked = 0;
+            foreach (Vessel v in toPark)
+                if (ParkInFlight(v, scenario) != null) parked++;
+            if (parked != toPark.Count) Log.Error("Parked " + parked + " of " + toPark.Count + " vessels in the loaded system (flight)");
             return parked;
         }
 

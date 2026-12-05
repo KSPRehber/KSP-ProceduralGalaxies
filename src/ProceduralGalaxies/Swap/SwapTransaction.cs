@@ -117,6 +117,7 @@ namespace ProceduralGalaxies.Swap
         {
             if (!HighLogic.LoadedSceneIsFlight) return "Start from flight.";
             if (Instance != null && Instance.Busy) return "A swap is already running (" + Instance.Step + ").";
+            if (TravelTransaction.Instance != null && TravelTransaction.Instance.Busy) return "A trip is in progress.";
             GalaxyScenario sc = GalaxyScenario.Instance;
             if (sc == null || !sc.IsInitialized) return "No galaxy in this save.";
             if (!sc.PoolCompatible) return "Save's poolVersion differs from this build.";
