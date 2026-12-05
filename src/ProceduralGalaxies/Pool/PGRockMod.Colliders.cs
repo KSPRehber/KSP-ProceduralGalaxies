@@ -33,10 +33,10 @@ namespace ProceduralGalaxies.Pool
     /// for the raycast wheels and legs). On overlap the rock is skipped, and stays skipped while that vessel stays loaded
     /// on this body (the visit), so a rock a vessel was saved in, landed in before the setting was on, or met after a
     /// density change never throws it.</item>
-    /// <item>Cost: a pass walks the cells near the vessels when one has moved <see cref="ColliderRescanM"/> or anything
-    /// changed, making colliders within <see cref="ColliderBudgetMs"/> a frame (at least a few). Colliders are pooled
-    /// per mesh (no cooking after the first use of a pooled one, no garbage per frame); idle ones wait under one
-    /// inactive root outside every body.</item>
+    /// <item>Cost: a walk lists the rocks near the vessels when one has moved <see cref="ColliderRescanM"/> or anything
+    /// changed; their colliders are made nearest first within <see cref="ColliderBudgetMs"/> a frame (at least a few), at
+    /// most <see cref="MaxColliders"/> live. Colliders are pooled per mesh (no cooking after the first use of a pooled
+    /// one, no garbage per frame); idle ones wait under one inactive root outside every body.</item>
     /// <item>FarColliderGuard: idle colliders are under no body, live ones only on a body within its enable distance;
     /// this code never switches a collider's <c>enabled</c> off (it hides them by moving them under the inactive root),
     /// and switches it on when it takes one from the pool, in case the guard switched it off on a far body.</item>
@@ -44,14 +44,20 @@ namespace ProceduralGalaxies.Pool
     /// </summary>
     public sealed partial class PGRockMod
     {
-        /// <summary>Main-thread time a collider pass spends per frame, at most (milliseconds), past the first few colliders.</summary>
+        /// <summary>
+        /// Main-thread time spent making colliders per frame, at most (milliseconds), past the first few; and readying
+        /// quads and cells during a walk, past the first few.
+        /// </summary>
         private const double ColliderBudgetMs = 0.5;
 
-        /// <summary>Colliders made and cells built per frame even when the walk alone fills the budget.</summary>
+        /// <summary>Colliders made and cells built per frame even past the budget.</summary>
         private const int MinCreatesPerFrame = 4, MinCellBuildsPerFrame = 2;
 
-        /// <summary>A pass runs again once a vessel has moved this far on the body (metres).</summary>
+        /// <summary>A walk runs again once a vessel has moved this far on the body (metres).</summary>
         private const float ColliderRescanM = 4;
+
+        /// <summary>A max-level quad built this close to a vessel (centre to vessel, metres) makes the next frame walk.</summary>
+        private const float QuadReachM = 2000;
 
         /// <summary>A vessel's list of part colliders and renderers is read again after this long (seconds), or when its part count changes.</summary>
         private const float PartBoundsRefreshS = 2;
@@ -61,6 +67,13 @@ namespace ProceduralGalaxies.Pool
 
         /// <summary>A loaded vessel with no part colliders holds back rocks around it for this long (seconds), then counts as clear.</summary>
         private const float UnreadyHoldS = 5;
+
+        /// <summary>
+        /// Most live colliders on one slot. A dense field on flat rocky ground has about 1 700 rocks and boulders within
+        /// 150 m of a vessel; crater rays on rough ground can have 4 700. Past the cap new colliders wait for room, nearest
+        /// first, so the farthest rocks go without until the vessel moves on and colliders behind it are released.
+        /// </summary>
+        internal const int MaxColliders = 4000;
 
         /// <summary>A pooled collider: its objects and, while live, which rock it stands for.</summary>
         private sealed class RockCollider
@@ -74,7 +87,7 @@ namespace ProceduralGalaxies.Pool
             public int Stamp;
         }
 
-        /// <summary>A loaded vessel's part bounds (colliders and mesh renderers), read at most once a pass.</summary>
+        /// <summary>A loaded vessel's part bounds (colliders and mesh renderers), read at most once a frame.</summary>
         private sealed class VesselShape
         {
             public Vessel V;
@@ -88,6 +101,24 @@ namespace ProceduralGalaxies.Pool
         }
 
         private enum Placed { Made, Skipped, Postponed }
+
+        /// <summary>A rock that may get a collider: listed by a walk, made nearest first over the following frames.</summary>
+        private struct Candidate
+        {
+            public float D;
+            public ulong Key;
+            public PQ Q;
+            public QuadData Qd;
+            public Matrix4x4 Local;
+            public int Mesh;
+        }
+
+        private sealed class ByDistance : IComparer<Candidate>
+        {
+            public static readonly ByDistance Instance = new ByDistance();
+
+            public int Compare(Candidate a, Candidate b) => a.D.CompareTo(b.D);
+        }
 
         // Shared by every slot: the hulls, and idle colliders by mesh.
         private static Task<RockHull[]> hullJob;
@@ -108,11 +139,12 @@ namespace ProceduralGalaxies.Pool
         private readonly List<VesselShape> shapeList = new List<VesselShape>();
         private readonly List<Vessel> shapeGone = new List<Vessel>();
         private readonly List<ulong> keyScratch = new List<ulong>(256);
+        private readonly List<Candidate> candidates = new List<Candidate>(256);
         private readonly Stopwatch colWatch = new Stopwatch();
         private Vector3[] targetWorld = new Vector3[4], targetLocal = new Vector3[4];
-        private int shapesFrame = -1, colStamp, colCreates, colBuilds, colMakers, scanMakers = -1;
+        private int shapesFrame = -1, colStamp, colBuilds, colMakers, scanMakers = -1, pendingAt;
         private RockColliderLevel colLevel = RockColliderLevel.Off;
-        private bool colDirty = true, colComplete;
+        private bool colDirty = true, walked, colComplete;
         [NonSerialized] private CelestialBody body;
         [NonSerialized] private PhysicMaterial groundMaterial;
         [NonSerialized] private bool groundMaterialRead;
@@ -150,7 +182,12 @@ namespace ProceduralGalaxies.Pool
 
         // ---- the frame ----
 
-        /// <summary>Makes and releases this slot's rock colliders; called first thing in <c>LateUpdate</c>.</summary>
+        /// <summary>
+        /// Makes and releases this slot's rock colliders; called first thing in <c>LateUpdate</c>. A walk lists the rocks
+        /// near the vessels (when one has moved, or anything changed); the colliders they need are then made nearest first
+        /// over as many frames as the budget takes; once all are made the walk is finished: colliders it did not want are
+        /// released.
+        /// </summary>
         private void UpdateColliders()
         {
             ColliderFrameMs = 0;
@@ -165,14 +202,14 @@ namespace ProceduralGalaxies.Pool
             if (level == RockColliderLevel.Off || !allowed || field == null || look == null || !HighLogic.LoadedSceneIsFlight ||
                 assetsFailed || hullsFailed || FlightGlobals.fetch == null)
             {
-                if (live.Count > 0) ReleaseAllColliders();
+                if (live.Count > 0 || candidates.Count > 0) ReleaseAllColliders();
                 return;
             }
             if (body == null) body = sphere != null ? sphere.GetComponentInParent<CelestialBody>() : null;
             // A body FarColliderGuard holds off (or soon will) has no vessel near its ground.
             if (body == null || body.position.magnitude > FarColliderGuard.EnableDistance)
             {
-                if (live.Count > 0) ReleaseAllColliders();
+                if (live.Count > 0 || candidates.Count > 0) ReleaseAllColliders();
                 return;
             }
             List<Vessel> loaded = FlightGlobals.VesselsLoaded;
@@ -196,24 +233,31 @@ namespace ProceduralGalaxies.Pool
             }
             if (colTargets.Count == 0)
             {
-                if (live.Count > 0) ReleaseAllColliders();
+                if (live.Count > 0 || candidates.Count > 0) ReleaseAllColliders();
                 ForgetLeftSkips();
                 return;
             }
             if (!EnsureHulls() || !EnsureAssets()) return;
-            if (!NeedPass()) return;
+            bool walk = NeedWalk();
+            if (!walk && pendingAt >= candidates.Count) return; // settled
             colWatch.Reset();
             colWatch.Start();
-            Pass(level);
+            if (walk) Walk(level);
+            bool postponed = MakePending();
+            if (walked && pendingAt >= candidates.Count) Finish();
+            if (postponed) walked = false; // a vessel's parts were not readable: walk again next frame
             colWatch.Stop();
             ColliderFrameMs = colWatch.Elapsed.TotalMilliseconds;
             ColliderBuildMs += ColliderFrameMs;
         }
 
-        /// <summary>Whether a pass is due: something changed, the last was cut short, or a vessel has moved.</summary>
-        private bool NeedPass()
+        /// <summary>
+        /// Whether a walk is due: something changed, the last walk was cut short (budget, a quad not ready), or a vessel
+        /// has moved <see cref="ColliderRescanM"/> since the last full walk.
+        /// </summary>
+        private bool NeedWalk()
         {
-            if (colDirty || !colComplete || colTargets.Count != scanTargets.Count || colMakers != scanMakers) return true;
+            if (colDirty || !walked || colTargets.Count != scanTargets.Count || colMakers != scanMakers) return true;
             Transform st = sphere.transform;
             for (int t = 0; t < colTargets.Count; t++)
             {
@@ -239,14 +283,15 @@ namespace ProceduralGalaxies.Pool
         }
 
         /// <summary>
-        /// One collider pass: every quad near a vessel, every colliding class's cells within the drop range, every rock at
-        /// or above the size. Live colliders still wanted are kept; rocks within the create range of an unpacked vessel get
-        /// one (budget permitting); a complete pass releases the rest.
+        /// One walk: every quad near a vessel, every colliding class's cells within the drop range, every rock at or above
+        /// the size. Live colliders still wanted are stamped; rocks within the create range of an unpacked vessel that have
+        /// none (and are not skipped) become candidates, sorted nearest first. Quads and cells are readied within the
+        /// budget; a walk cut short is done again next frame.
         /// </summary>
-        private void Pass(RockColliderLevel level)
+        private void Walk(RockColliderLevel level)
         {
             colStamp++;
-            colCreates = colBuilds = 0;
+            colBuilds = 0;
             bool complete = true;
             float minSize = (float)RockColliders.MinSizeM(level);
             float create = (float)RockColliders.CreateRangeM, drop = (float)RockColliders.DropRangeM;
@@ -258,19 +303,19 @@ namespace ProceduralGalaxies.Pool
             }
             for (int t = 0; t < nt; t++) targetWorld[t] = colTargets[t].transform.position;
             ForgetLeftSkips();
-            shapesFrame = -1; // part bounds read again, once, if a collider is to be made
+            candidates.Clear();
+            pendingAt = 0;
 
             foreach (KeyValuePair<PQ, QuadData> kv in quads)
             {
                 PQ q = kv.Key;
                 QuadData qd = kv.Value;
-                if (q == null || !q.isBuilt || q.isSubdivided || !q.isVisible || !q.gameObject.activeInHierarchy)
+                if (!Usable(q))
                 {
                     qd.ColCells.Clear();
                     continue;
                 }
                 Vector3[] verts = q.verts;
-                if (verts == null || verts.Length < PQS.cacheVertCount) continue;
                 Transform qt = q.transform;
                 float span = (verts[PQS.vi(0, 0)] - verts[PQS.vi(res, res)]).magnitude;
                 Vector3 mid = verts[PQS.vi(res / 2, res / 2)];
@@ -306,7 +351,6 @@ namespace ProceduralGalaxies.Pool
                         (long)Math.Round(o.y)), (long)Math.Round(o.z));
                     qd.HasOriginKey = true;
                 }
-                Matrix4x4 l2w = qt.localToWorldMatrix;
                 for (int c = 0; c < Classes; c++)
                 {
                     var rc = (RockClass)c;
@@ -339,7 +383,7 @@ namespace ProceduralGalaxies.Pool
                                         qd.ColCells[key] = cell;
                                     }
                                     cell.ColStamp = colStamp;
-                                    if (!CellRocks(q, qd, cell, minSize, create, drop, nt, nc, ref l2w)) complete = false;
+                                    CellRocks(q, qd, cell, minSize, create, drop, nt, nc);
                                 }
                         }
                 }
@@ -349,16 +393,9 @@ namespace ProceduralGalaxies.Pool
                     if (ckv.Value.ColStamp != colStamp) gone.Add(ckv.Key);
                 foreach (int k in gone) qd.ColCells.Remove(k);
             }
+            if (candidates.Count > 1) candidates.Sort(ByDistance.Instance);
 
-            if (!complete)
-            {
-                colComplete = false; // again next frame; nothing is released from a partial pass
-                return;
-            }
-            keyScratch.Clear();
-            foreach (KeyValuePair<ulong, RockCollider> kv in live)
-                if (kv.Value.Stamp != colStamp) keyScratch.Add(kv.Key);
-            foreach (ulong k in keyScratch) Release(k);
+            // Where the vessels were, for the next NeedWalk.
             scanTargets.Clear();
             scanAt.Clear();
             Transform st = sphere.transform;
@@ -369,17 +406,21 @@ namespace ProceduralGalaxies.Pool
             }
             scanMakers = nc;
             colDirty = false;
-            colComplete = true;
+            walked = complete;
+            colComplete = false;
         }
 
+        /// <summary>A max-level quad that is built, a leaf, shown and active: rocks stand on it.</summary>
+        private static bool Usable(PQ q) =>
+            q != null && q.isBuilt && !q.isSubdivided && q.isVisible && q.gameObject.activeInHierarchy &&
+            q.verts != null && q.verts.Length >= PQS.cacheVertCount;
+
         /// <summary>
-        /// A cell's rocks at or above the size: live colliders within the drop range of any vessel kept, new ones within
-        /// the create range of an unpacked vessel made (or skipped, or held back). False when the budget or an unready
-        /// vessel left one undone.
+        /// A cell's rocks at or above the size: live colliders within the drop range of any vessel stamped, rocks within
+        /// the create range of an unpacked vessel (and not skipped) listed as candidates.
         /// </summary>
-        private bool CellRocks(PQ q, QuadData qd, Cell cell, float minSize, float create, float drop, int nt, int nc, ref Matrix4x4 l2w)
+        private void CellRocks(PQ q, QuadData qd, Cell cell, float minSize, float create, float drop, int nt, int nc)
         {
-            bool done = true;
             for (int g = 0; g < Groups; g++)
             {
                 int mesh = g % Meshes;
@@ -396,13 +437,52 @@ namespace ProceduralGalaxies.Pool
                         rc.Stamp = colStamp;
                         continue;
                     }
-                    if (d > create || skipped.ContainsKey(rk) || Nearest(p, nc) > create) continue;
-                    if (Over() && colCreates >= MinCreatesPerFrame) { done = false; continue; }
-                    colCreates++;
-                    if (Place(rk, q, qd, ref l2w, ref local, mesh) == Placed.Postponed) done = false;
+                    if (d > create || skipped.ContainsKey(rk)) continue;
+                    float dc = Nearest(p, nc);
+                    if (dc > create) continue;
+                    candidates.Add(new Candidate { D = dc, Key = rk, Q = q, Qd = qd, Local = local, Mesh = mesh });
                 }
             }
-            return done;
+        }
+
+        /// <summary>
+        /// Makes the walk's candidates, nearest first, within the budget (at least a few a frame) and up to
+        /// <see cref="MaxColliders"/>. True if a vessel's parts could not be read for one (it waits for the next walk).
+        /// </summary>
+        private bool MakePending()
+        {
+            bool postponed = false;
+            int made = 0;
+            double start = colWatch.Elapsed.TotalMilliseconds;
+            for (; pendingAt < candidates.Count; pendingAt++)
+            {
+                if (live.Count >= MaxColliders)
+                {
+                    pendingAt = candidates.Count; // the rest go without until the vessels move on
+                    break;
+                }
+                if (made >= MinCreatesPerFrame && colWatch.Elapsed.TotalMilliseconds - start > ColliderBudgetMs) break;
+                Candidate cd = candidates[pendingAt];
+                // The quad may have gone or been rebuilt since the walk.
+                if (live.ContainsKey(cd.Key) || skipped.ContainsKey(cd.Key)) continue;
+                if (!quads.TryGetValue(cd.Q, out QuadData now) || !ReferenceEquals(now, cd.Qd) || !Usable(cd.Q)) continue;
+                made++;
+                if (Place(cd.Key, cd.Q, cd.Qd, ref cd.Local, cd.Mesh) == Placed.Postponed) postponed = true;
+            }
+            if (pendingAt >= candidates.Count) candidates.Clear();
+            return postponed;
+        }
+
+        /// <summary>A complete walk whose colliders are all made: the colliders it did not stamp are released.</summary>
+        private void Finish()
+        {
+            keyScratch.Clear();
+            foreach (KeyValuePair<ulong, RockCollider> kv in live)
+                if (kv.Value.Stamp != colStamp) keyScratch.Add(kv.Key);
+            foreach (ulong k in keyScratch) Release(k);
+            candidates.Clear();
+            pendingAt = 0;
+            colComplete = true;
         }
 
         /// <summary>A rock's identity: its quad's place and the seed, and its own place on the quad to the centimetre.</summary>
@@ -416,9 +496,9 @@ namespace ProceduralGalaxies.Pool
         /// Makes a rock's collider unless its bounds touch a loaded vessel's parts (then the rock is skipped for the visit)
         /// or a vessel's parts are not readable yet (then it waits).
         /// </summary>
-        private Placed Place(ulong key, PQ q, QuadData qd, ref Matrix4x4 l2w, ref Matrix4x4 local, int mesh)
+        private Placed Place(ulong key, PQ q, QuadData qd, ref Matrix4x4 local, int mesh)
         {
-            Matrix4x4 world = l2w * local;
+            Matrix4x4 world = q.transform.localToWorldMatrix * local;
             Vector3[] pts = hullPoints[mesh];
             Vector3 min = world.MultiplyPoint3x4(pts[0]), max = min;
             for (int i = 1; i < pts.Length; i++)
@@ -494,7 +574,7 @@ namespace ProceduralGalaxies.Pool
         private Vessel Overlapping(Bounds rock, out bool unready)
         {
             unready = false;
-            ReadShapes();
+            ReadShapes(); // once a frame
             for (int s = 0; s < shapeList.Count; s++)
             {
                 VesselShape vs = shapeList[s];
@@ -513,14 +593,14 @@ namespace ProceduralGalaxies.Pool
 
         /// <summary>
         /// The part bounds of every loaded vessel on this body, packed or not, within reach of a rock that may get a
-        /// collider: once a pass, when first needed. A part's bounds are its colliders' (not triggers) and its mesh
+        /// collider: once a frame, when first needed. A part's bounds are its colliders' (not triggers) and its mesh
         /// renderers': KSP's wheels and legs touch the ground with raycast wheels (VehiclePhysics), not colliders, and
         /// their tyre and foot meshes show where.
         /// </summary>
         private void ReadShapes()
         {
-            if (shapesFrame == colStamp) return;
-            shapesFrame = colStamp;
+            if (shapesFrame == Time.frameCount) return;
+            shapesFrame = Time.frameCount;
             shapeList.Clear();
             List<Vessel> loaded = FlightGlobals.VesselsLoaded;
             float now = Time.time;
@@ -709,11 +789,33 @@ namespace ProceduralGalaxies.Pool
                 foreach (RockCollider r in live.Values) Unhook(r);
                 live.Clear();
             }
+            candidates.Clear();
+            pendingAt = 0;
             scanTargets.Clear();
             scanAt.Clear();
             scanMakers = -1;
-            colComplete = false;
+            walked = colComplete = false;
             colDirty = true;
+        }
+
+        /// <summary>
+        /// A max-level quad is built (or rebuilt): colliders on its old data go back to the pool, and a quad near a vessel
+        /// makes the next frame walk, so its rocks get theirs.
+        /// </summary>
+        private void ColliderQuadBuilt(PQ quad)
+        {
+            if (quads.TryGetValue(quad, out QuadData old)) ReleaseQuadColliders(old);
+            if (colDirty || quad == null) return;
+            Vector3 at = quad.transform.position;
+            for (int t = 0; t < scanTargets.Count; t++)
+            {
+                Vessel v = scanTargets[t];
+                if (v != null && (v.transform.position - at).sqrMagnitude < QuadReachM * QuadReachM)
+                {
+                    colDirty = true;
+                    return;
+                }
+            }
         }
 
         /// <summary>The colliders standing on a quad back to the pool (it is destroyed or rebuilt).</summary>

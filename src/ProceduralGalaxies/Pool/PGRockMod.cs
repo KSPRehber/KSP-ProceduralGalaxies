@@ -88,7 +88,7 @@ namespace ProceduralGalaxies.Pool
             public Matrix4x4 WorldFor;
             public bool HasWorld;
             public int Shown; // bit per bin: drawn this frame
-            public int ColStamp; // the last collider pass that wanted this cell
+            public int ColStamp; // the last collider walk that wanted this cell
         }
 
         private sealed class QuadData
@@ -313,7 +313,7 @@ namespace ProceduralGalaxies.Pool
         public override void OnQuadBuilt(PQ quad)
         {
             if (field == null || quad == null || quad.subdivision < sphere.maxLevel) return;
-            if (quads.TryGetValue(quad, out QuadData old)) ReleaseQuadColliders(old);
+            ColliderQuadBuilt(quad);
             quads[quad] = new QuadData(); // (re)built: its cells start over
             MarkAllDirty();
         }

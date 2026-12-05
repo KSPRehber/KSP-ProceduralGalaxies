@@ -255,13 +255,13 @@ namespace ProceduralGalaxies.Dev
         /// <summary>
         /// A slot's rock colliders: the level it last applied, live colliders, idle ones in the shared pool, rocks skipped
         /// because a vessel was in them (now, and this session), colliders made this session, main-thread ms spent on
-        /// collider passes (this session, and the last frame), vessels they are made around, and whether the last pass
-        /// finished (false while filling in).
+        /// colliders (walks and making, this session and the last frame), unpacked vessels they are made around, and whether
+        /// every collider the last walk asked for is made (false while filling in).
         /// </summary>
         private static object Colliders(PGRockMod r) => new Dictionary<string, object>
         {
-            { "level", RockColliders.Key(r.ColliderLevel) }, { "live", r.CollidersLive }, { "pooled", PGRockMod.CollidersPooled },
-            { "skipped", r.CollidersSkipped }, { "skippedTotal", r.CollidersSkippedTotal }, { "built", r.CollidersBuilt },
+            { "level", RockColliders.Key(r.ColliderLevel) }, { "live", r.CollidersLive }, { "max", PGRockMod.MaxColliders },
+            { "pooled", PGRockMod.CollidersPooled }, { "skipped", r.CollidersSkipped }, { "skippedTotal", r.CollidersSkippedTotal }, { "built", r.CollidersBuilt },
             { "buildMs", r.ColliderBuildMs }, { "frameMs", r.ColliderFrameMs }, { "vessels", r.ColliderVessels },
             { "settled", r.CollidersIdle }, { "hulls", PGRockMod.HullsReady },
         };
