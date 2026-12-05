@@ -16,7 +16,9 @@ namespace ProceduralGalaxies.StockFixes
     /// <para>
     /// The postfix runs after stock's <c>OnDestroy</c> and removes this module's handler; <c>EventData.Remove</c> takes one
     /// match per call, so it repeats for the Tracking Station subscription and the stray one. Harmless if another mod
-    /// already fixed it: a Remove with no match does nothing.
+    /// already fixed it: a Remove with no match does nothing. KSP Community Fixes fixes it too (its MemoryLeaks patch,
+    /// 1.18.0+, a skipping prefix; Harmony still runs our postfix), and RealAntennas' override re-adds it through
+    /// base.OnDestroy; research 27.
     /// </para>
     /// </summary>
     [HarmonyPatch(typeof(CommNetVessel), "OnDestroy")]
