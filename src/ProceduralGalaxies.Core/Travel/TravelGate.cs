@@ -34,6 +34,17 @@ namespace ProceduralGalaxies.Core.Travel
         public bool Splashed { get; set; }
         public bool InAtmosphere { get; set; }
 
+        /// <summary>The vessel's altitude above its reference body's surface (m); NaN when unknown.</summary>
+        public double AltitudeM { get; set; } = double.NaN;
+
+        /// <summary>
+        /// The altitude below which KSP moves the vessel with its reference body's rotation (KSP's
+        /// <c>CelestialBody.inverseRotThresholdAltitude</c>; 0 when the body does not rotate). A trip starts only above it
+        /// (owner, 2026-12-04, research 25 §4.6). NaN, the default, leaves the row out: callers that do not know KSP's
+        /// value get the five rows they had before.
+        /// </summary>
+        public double RotatingFrameAltitudeM { get; set; } = double.NaN;
+
         /// <summary><c>TimeWarp.CurrentRate</c>: 1 means no warp.</summary>
         public double WarpRate { get; set; } = 1;
 
@@ -95,6 +106,11 @@ namespace ProceduralGalaxies.Core.Travel
         NoNearbyVessels = 4,
         /// <summary>The cruise row: beyond the exit radius, or (O9) on an escape orbit. Its label says which rule is on.</summary>
         BeyondExitRadius = 5,
+        /// <summary>
+        /// Above the reference body's rotating-frame altitude (<see cref="TravelGateInput.RotatingFrameAltitudeM"/>); only
+        /// present when that value is known.
+        /// </summary>
+        AboveRotatingFrame = 6,
     }
 
     /// <summary>One "Before you go" row: label, pass/fail, muted detail line and an optional fix button.</summary>
@@ -138,7 +154,10 @@ namespace ProceduralGalaxies.Core.Travel
         /// </summary>
         public double ExitCoastS { get; }
 
-        /// <summary>The checklist rows in display order (the exit-radius row only for a cruise).</summary>
+        /// <summary>
+        /// The checklist rows in display order (the altitude row only when its threshold is known, the exit-radius row only
+        /// for a cruise).
+        /// </summary>
         public IReadOnlyList<TravelCheck> Checks { get; }
 
         /// <summary>Everything that stops the trip, as user-facing sentences. Empty when the trip may start.</summary>
@@ -177,7 +196,7 @@ namespace ProceduralGalaxies.Core.Travel
             if (input == null) throw new ArgumentNullException(nameof(input));
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             var inv = CultureInfo.InvariantCulture;
-            var checks = new List<TravelCheck>(6);
+            var checks = new List<TravelCheck>(7);
             var blocking = new List<string>();
             var warnings = new List<string>();
             string star = string.IsNullOrEmpty(input.CurrentStarName) ? "the star" : input.CurrentStarName!;
@@ -214,6 +233,19 @@ namespace ProceduralGalaxies.Core.Travel
 
             Add(checks, blocking, new TravelCheck(TravelCheckId.NotInAtmosphere, "Not in an atmosphere", !input.InAtmosphere,
                 input.InAtmosphere ? "Climb above the atmosphere first." : "Outside any atmosphere.", null));
+
+            double minAlt = input.RotatingFrameAltitudeM;
+            if (!double.IsNaN(minAlt))
+            {
+                double alt = input.AltitudeM;
+                bool known = !double.IsNaN(alt);
+                bool above = minAlt <= 0 || (known && alt > minAlt);
+                string detail = minAlt <= 0 ? "No minimum altitude here."
+                    : !known ? "The vessel's altitude is not known."
+                    : above ? "Altitude " + TravelFormat.Distance(alt) + "; the minimum here is " + TravelFormat.Distance(minAlt) + "."
+                    : "Altitude " + TravelFormat.Distance(alt) + ". Climb above " + TravelFormat.Distance(minAlt) + " first.";
+                Add(checks, blocking, new TravelCheck(TravelCheckId.AboveRotatingFrame, "Above the minimum altitude", above, detail, null));
+            }
 
             bool warpOk = input.WarpRate <= 1.0 + 1e-9;
             Add(checks, blocking, new TravelCheck(TravelCheckId.WarpAtOne, "Time warp at 1×", warpOk,
