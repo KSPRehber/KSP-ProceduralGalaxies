@@ -447,8 +447,11 @@ Dev routes in a new `Dev/TravelProbe.cs` (its own `Dispatch`, chained from `Agen
   It was not seen with a live vessel in G or near home. It only affects what is drawn: orbits are kept in doubles
   (P0.12). Likely cause: 32-bit positions about 1e13 m (the proxy distance) from the floating origin. Not fixed. Step
   7 (O15) decides links between systems anyway; hiding the other system's links belongs there.
-- **Not run usefully yet:** P0.16 (CommNet was off in `pgtravel`; it is on now, rerun), P0.2/P0.2c, P0.6, P0.8, P0.15,
-  `p015quit`, `p016looks`, the career probes.
+- **P0.2 passes (2026-12-05):** the Tracking Station skip by 1 day, 100 years and 1e10 s, and to UT 1e11 and 9.9e11
+  (about 107 000 Kerbin years): the clock and the saved UT right, every vessel on its orbit (worst drift 6.75 m at
+  9.9e11 against a 519 km budget from UT precision), no exceptions. Over +1e10 s stock removed an undiscovered comet
+  (unclaimed space objects expire); the check now counts that as expected. Larger UTs: research 26 (in progress).
+- **Not run usefully yet:** P0.2c (career), P0.6, P0.8, P0.15, `p015quit`, `p016looks`.
 - **For step 2, from these results:** teleport with `SetShipOrbit`, then `orbitDriver.updateFromParameters()`; never
   pre-pack a landed traveller; `ResetAndWait` on every shown slot after an in-flight apply; reset CommNet; cover the
   traveller with `AwayCrew`; guard the `ExitDetector` callers against NaN; pack every loaded vessel before a skip.

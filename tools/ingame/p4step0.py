@@ -557,7 +557,12 @@ def p02(career=False):
         log("%s.%s" % (tag, label), rec)
         verdict("%s.%s.clock" % (tag, label), r.get("ok") and c.get("ut") is not None and c["ut"] >= r.get("to", 0), "ut %s target %s" % (c.get("ut"), r.get("to")))
         verdict("%s.%s.savedUt" % (tag, label), saved_ut is not None and abs(saved_ut - c["ut"]) < 60, "file %s now %s" % (saved_ut, c.get("ut")))
-        verdict("%s.%s.vesselsOnTheirOrbits" % (tag, label), c.get("packedPass"), skip_failures(c))
+        # Stock removes unclaimed asteroids and comets when their lifetime runs out: expected over a long skip.
+        real = [f for f in (c.get("failed") or []) if not (f.get("class") == "gone" and (f.get("type") == "SpaceObject" or
+                str(f.get("name") or "").startswith(("Unknown", "Ast. "))))]
+        expired = [f.get("name") for f in (c.get("failed") or []) if f not in real]
+        verdict("%s.%s.vesselsOnTheirOrbits" % (tag, label), c.get("packedPass") or (c.get("failed") and not real),
+                skip_failures(c) + ("; expired space objects (stock): %s" % ", ".join(expired) if expired else ""))
         verdict("%s.%s.noExceptions" % (tag, label), not exceptions(errs), exceptions(errs)[:3])
         shot("%s-%s" % (tag, label))
     log(tag + ".errors", errors_since(mark))
