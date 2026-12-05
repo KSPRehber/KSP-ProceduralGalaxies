@@ -41,6 +41,7 @@ namespace ProceduralGalaxies.Compat
             public CloudLook Look;
             public byte[] Map;
             public byte[] Types; // the volumetric build's cloud-type map, or null
+            public byte[] Shade, Upper; // full-cover kinds: the deck's shade map and the streak layer's cover map, or null
             public int Width;
         }
 
@@ -90,13 +91,13 @@ namespace ProceduralGalaxies.Compat
         }
 
         /// <summary>A slot's clouds are ready (main thread). Null <paramref name="look"/> or map withdraws the slot.</summary>
-        internal static void Set(PoolSlot slot, Vbid id, CloudLook look, byte[] map, byte[] types, int width)
+        internal static void Set(PoolSlot slot, Vbid id, CloudLook look, byte[] map, byte[] types, int width, byte[] shade = null, byte[] upper = null)
         {
             if (slot == null || !Active) return;
             if (look == null || map == null) Remove(slot);
             else
             {
-                Offers[slot.Definition.Slot] = new Offer { Id = id, Look = look, Map = map, Types = types, Width = width };
+                Offers[slot.Definition.Slot] = new Offer { Id = id, Look = look, Map = map, Types = types, Width = width, Shade = shade, Upper = upper };
                 Touch();
             }
         }
@@ -169,7 +170,20 @@ namespace ProceduralGalaxies.Compat
                     typesUrl = TextureRoot + b.bodyName + "/types";
                     Register(typesUrl, o.Types, o.Width, true);
                 }
-                nodes.Add(Layer(b, o.Look, url, typesUrl));
+                if (typesUrl == null && o.Look.FullCover && o.Shade != null)
+                {
+                    // Full-cover kinds in 2D (looks B4 version 2): an opaque deck coloured by its shade map, a streak layer above.
+                    string deckUrl = TextureRoot + b.bodyName + "/deck";
+                    RegisterShade(deckUrl, o.Shade, o.Width, o.Look.ShadeDepth);
+                    nodes.Add(Layer(b, o.Look, deckUrl, null, colourMap: true, daysPerLap: DaysPerLap * 1.5));
+                    if (o.Look.Upper != null && o.Upper != null)
+                    {
+                        string upperUrl = TextureRoot + b.bodyName + "/upper";
+                        Register(upperUrl, o.Upper, o.Width, false);
+                        nodes.Add(Layer(b, o.Look.Upper, upperUrl, null, daysPerLap: DaysPerLap * 0.6));
+                    }
+                }
+                else nodes.Add(Layer(b, o.Look, url, typesUrl));
                 keys.Add(b.bodyName + ":" + o.Id + ":" + CloudLook.Version);
             }
             keys.Sort(StringComparer.Ordinal);
@@ -183,11 +197,12 @@ namespace ProceduralGalaxies.Compat
             Retired.Clear();
         }
 
-        private static ConfigNode Layer(CelestialBody b, CloudLook look, string url, string typesUrl)
+        private static ConfigNode Layer(CelestialBody b, CloudLook look, string url, string typesUrl, bool colourMap = false,
+                                        double daysPerLap = DaysPerLap)
         {
             double alt = Math.Min(look.AltitudeM, MaxAltitudeShare * b.Radius);
             double day = b.rotationPeriod > 0 ? b.rotationPeriod : 21600;
-            double speed = 2 * Math.PI * (b.Radius + alt) / (DaysPerLap * day);
+            double speed = 2 * Math.PI * (b.Radius + alt) / (daysPerLap * day);
             var n = new ConfigNode("OBJECT");
             n.AddValue("name", "Generated clouds");
             n.AddValue("body", b.bodyName);
@@ -198,8 +213,11 @@ namespace ProceduralGalaxies.Compat
             settings.AddValue("_Color", F(255 * look.Color.R) + "," + F(255 * look.Color.G) + "," + F(255 * look.Color.B) + "," + F(255 * look.Opacity));
             ConfigNode tex = settings.AddNode("_MainTex");
             tex.AddValue("value", url);
-            tex.AddValue("type", "AlphaMap");
-            tex.AddValue("alphaMask", "ALPHAMAP_R");
+            if (!colourMap)
+            {
+                tex.AddValue("type", "AlphaMap");
+                tex.AddValue("alphaMask", "ALPHAMAP_R");
+            }
             ConfigNode layer = n.AddNode("layer2D");
             layer.AddNode("macroCloudMaterial");
             layer.AddNode("shadowMaterial").AddValue("_ShadowFactor", F(0.5 * look.Opacity));
@@ -277,6 +295,38 @@ namespace ProceduralGalaxies.Compat
                 return;
             }
             info = new GameDatabase.TextureInfo(null, tex, false, readable, false) { name = url };
+            GameDatabase.Instance.databaseTexture.Add(info);
+            Registered[url] = info;
+        }
+
+        /// <summary>
+        /// A full-cover deck's colour map under <paramref name="url"/>: RGBA, grey = 1 - depth × (1 - shade), opaque, with the
+        /// shade map's mip chain; EVE multiplies it by the layer colour.
+        /// </summary>
+        private static void RegisterShade(string url, byte[] shade, int width, double depth)
+        {
+            var rgba = new byte[shade.Length * 4];
+            for (int k = 0; k < shade.Length; k++)
+            {
+                byte g = (byte)(255 * (1 - depth * (1 - shade[k] / 255.0)) + 0.5);
+                rgba[4 * k] = g;
+                rgba[4 * k + 1] = g;
+                rgba[4 * k + 2] = g;
+                rgba[4 * k + 3] = 255;
+            }
+            var tex = new Texture2D(width, width / 2, TextureFormat.RGBA32, true, false)
+            {
+                name = url, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, anisoLevel = 4,
+            };
+            tex.LoadRawTextureData(rgba);
+            tex.Apply(false, true);
+            if (Registered.TryGetValue(url, out GameDatabase.TextureInfo info))
+            {
+                if (info.texture != null) Retired.Add(info.texture);
+                info.texture = tex;
+                return;
+            }
+            info = new GameDatabase.TextureInfo(null, tex, false, false, false) { name = url };
             GameDatabase.Instance.databaseTexture.Add(info);
             Registered[url] = info;
         }

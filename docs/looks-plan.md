@@ -193,8 +193,10 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
     `ShadeDepth`: 0.32 Deck, 0.22 Haze), shell lifted 0.15 % above the highest scaled vertex, 12 days a lap;
   - above it `CloudLook.Upper`, a lighter, softer streak layer (coverage 0.4–0.6, opacity 0.35–0.45, 7× / 5× stretched
     east–west), 5 days a lap, so the two drift apart.
-  - The cover map (`Build`) is unchanged, so EVE's volumetric deck and the EVE 2D emit are as before. Not yet: the same
-    two layers for EVE's 2D clouds (it needs an RGBA shade texture for the deck).
+  - The cover map (`Build`) is unchanged, so EVE's volumetric deck is as before.
+  - EVE's 2D clouds get the same two layers: the deck as an RGBA colour map (grey = 1 − depth × (1 − shade), opaque) at
+    1.5× EVE's lap time, the streak layer as an alpha map at 0.6×. Seen on Looks-EVE: 7 layers for PG 420.0.0-2 (one
+    scattered, three decks with streaks), decks shaded and clean.
 
 ## C. Visual mods (research 21–23)
 

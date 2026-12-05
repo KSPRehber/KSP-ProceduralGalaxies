@@ -442,7 +442,7 @@ namespace ProceduralGalaxies.Pool
             {
                 // Null without air: removed. With EVE active the layer goes to EVE instead (CloudLayerScaled.Wanted is false).
                 CloudLayerScaled.Apply(job.Slot, job.Clouds, job.CloudMap, job.CloudShade, job.CloudUpper, job.CloudWidth);
-                Compat.EveClouds.Set(job.Slot, job.Id, job.Clouds, job.CloudMap, job.CloudTypes, job.CloudWidth);
+                Compat.EveClouds.Set(job.Slot, job.Id, job.Clouds, job.CloudMap, job.CloudTypes, job.CloudWidth, job.CloudShade, job.CloudUpper);
             }
             if (job.Sky != null && m.HasProperty("_rimColorRamp"))
             {
