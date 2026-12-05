@@ -99,6 +99,7 @@ namespace ProceduralGalaxies.Dev
                 switch (key)
                 {
                     case "GET /travel/probe/state": return State();
+                    case "GET /travel/probe/clock": return Clock();
                     case "GET /travel/probe/world": return World();
                     case "GET /travel/probe/roster": return Roster();
                     case "GET /travel/probe/last": return Last();
@@ -137,6 +138,20 @@ namespace ProceduralGalaxies.Dev
         }
 
         // ================================================================== reads
+
+        /// <summary>
+        /// GET /travel/probe/clock: the UT and the host's physics tick count read together, the warp rate and fixed step, so
+        /// a script can measure the clock's step per tick at any UT (research 26 test T1).
+        /// </summary>
+        private static object Clock()
+        {
+            TravelProbeHost h = TravelProbeHost.Instance;
+            return new Dictionary<string, object>
+            {
+                { "ok", h != null }, { "ut", Planetarium.GetUniversalTime() }, { "tick", h != null ? h.FixedTicks : -1 },
+                { "warpRate", TimeWarp.CurrentRate }, { "fixedDeltaTime", Time.fixedDeltaTime },
+            };
+        }
 
         private static object State()
         {
@@ -2964,6 +2979,8 @@ namespace ProceduralGalaxies.Dev
         }
 
         private void FixedUpdate() => fixedTicks++;
+
+        internal int FixedTicks => fixedTicks;
 
         private void Record(string kind, string text)
         {

@@ -25,7 +25,10 @@ namespace ProceduralGalaxies.Core.Travel
         /// <summary>Speed of light (m/s), used for cruise speed given as a fraction of c.</summary>
         public const double SpeedOfLight = 299_792_458.0;
 
-        /// <summary>Hard UT ceiling (s): above about 1e12 s the UT spacing starts to hurt physics (research 09 §7).</summary>
+        /// <summary>
+        /// Hard UT ceiling (s). Research 26: nothing in stock breaks below it; the 1× clock already runs 0.098 % fast from
+        /// 2.75e11 s (2.3 % from 4.4e12 s) and stops at 2.81e14 s, confirmed in game (T1).
+        /// </summary>
         public const double KspUniversalTimeLimitS = 1e12;
 
         /// <summary>One KSP day (6 h).</summary>
