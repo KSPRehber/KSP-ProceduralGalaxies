@@ -123,6 +123,43 @@ namespace ProceduralGalaxies.Pool
         // Shared by every slot: the hulls, and idle colliders by mesh.
         private static Task<RockHull[]> hullJob;
         private static Mesh[] hullMeshes;
+
+        /// <summary>
+        /// Draws every live rock collider within <see cref="ShapeViewM"/> of the camera as a translucent green hull, for
+        /// comparing collision shapes with the drawn rocks (Settings, Ground card; this session only, owner 2026-12-05).
+        /// </summary>
+        internal static bool ShowColliderShapes;
+
+        private const float ShapeViewM = 80;
+        private static Material shapeMaterial;
+
+        private void DrawColliderShapes()
+        {
+            if (!ShowColliderShapes || live.Count == 0 || hullMeshes == null || !HighLogic.LoadedSceneIsFlight || MapView.MapIsEnabled) return;
+            Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
+            if (cam == null) return;
+            if (shapeMaterial == null)
+            {
+                // Unity's own debug shader, always in a build: plain colour with settable blending, culling and depth.
+                Shader s = Shader.Find("Hidden/Internal-Colored");
+                if (s == null) return;
+                shapeMaterial = new Material(s) { name = "PG rock collider shapes", hideFlags = HideFlags.HideAndDontSave };
+                shapeMaterial.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                shapeMaterial.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                shapeMaterial.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+                shapeMaterial.SetInt("_ZWrite", 0);
+                shapeMaterial.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.Always);
+                shapeMaterial.SetColor("_Color", new Color(0.1f, 1f, 0.35f, 0.35f));
+            }
+            Vector3 eye = cam.transform.position;
+            float r2 = ShapeViewM * ShapeViewM;
+            foreach (RockCollider rc in live.Values)
+            {
+                if (rc == null || rc.T == null || rc.Mesh < 0 || rc.Mesh >= hullMeshes.Length) continue;
+                if ((rc.T.position - eye).sqrMagnitude > r2) continue;
+                Graphics.DrawMesh(hullMeshes[rc.Mesh], rc.T.localToWorldMatrix, shapeMaterial, 15);
+            }
+        }
         private static Vector3[][] hullPoints;
         private static bool hullsFailed;
         private static GameObject idleRoot;

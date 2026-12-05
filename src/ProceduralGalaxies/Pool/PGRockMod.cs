@@ -367,6 +367,7 @@ namespace ProceduralGalaxies.Pool
         private void LateUpdate()
         {
             UpdateColliders(); // around vessels, not the camera, and in map view too
+            DrawColliderShapes();
             for (int c = 0; c < Classes; c++) Drawn[c] = 0;
             CellsLive = 0;
             Batches = 0;

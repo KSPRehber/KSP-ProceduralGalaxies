@@ -120,6 +120,12 @@ namespace ProceduralGalaxies.UI
                 b.E.PrefW(0).Flex(1f);
             }
             UIF.Muted(rocks, "A rock that appears inside a vessel stays passable until that vessel leaves.").Body();
+            UIF.Switch(card, "Show collision shapes", "Draws each rock's collision shape in green, within 80 m. Not saved.",
+                       Pool.PGRockMod.ShowColliderShapes, on =>
+                       {
+                           Pool.PGRockMod.ShowColliderShapes = on;
+                           MarkDirty();
+                       });
         }
 
         private void BuildListsCard(El parent)
