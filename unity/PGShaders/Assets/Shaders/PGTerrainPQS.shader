@@ -195,6 +195,24 @@ Shader "ProceduralGalaxies/TerrainPQS"
             sl = OrientBack(s * norm);
         }
 
+        // Bombed's albedo-height alone, for the large-scale texture's middle layer.
+        float4 BombedAlbedo(float2 g, float2 gx, float2 gy, float cells, float salt)
+        {
+            float rows = 2 * round(cells * 0.57735027), h = cells / rows;
+            float lv = g.y / h;
+            float2 l = float2(g.x - 0.5 * lv, lv);
+            float2 c = floor(l), f = l - c;
+            float2 c1 = c + (f.y > f.x ? float2(0, 1) : float2(1, 0));
+            float3 b = float3(1 - max(f.x, f.y), abs(f.x - f.y), min(f.x, f.y));
+            b *= b;
+            b /= max(b.x + b.y + b.z, 1e-5);
+            float norm = rsqrt(max(dot(b, b), 1e-4));
+            float2 dx = Orient(gx), dy = Orient(gy);
+            return 0.5 + ((tex2Dgrad(_MacroTex, Orient(g + LatticeOffset(c, cells, rows, salt)), dx, dy) - 0.5) * b.x +
+                          (tex2Dgrad(_MacroTex, Orient(g + LatticeOffset(c1, cells, rows, salt)), dx, dy) - 0.5) * b.y +
+                          (tex2Dgrad(_MacroTex, Orient(g + LatticeOffset(c + 1, cells, rows, salt)), dx, dy) - 0.5) * b.z) * norm;
+        }
+
         // One family at one tiling: albedo-height (rgb, a) and the normal offset in planet axes, over the projection
         // planes the geometry normal faces (weights sharpen toward the dominant one; planes it hardly faces are skipped).
         // dpx, dpy: the planet coordinate's screen derivatives, taken by the caller outside any branch.
@@ -229,12 +247,18 @@ Shader "ProceduralGalaxies/TerrainPQS"
             }
         }
 
-        // A large-scale layer's albedo-height alone (no normal), biplanar like Family.
-        float4 MacroAlbedo(float3 p, float3 n, float tile)
+        // A large-scale layer's albedo-height alone (no normal), over the planes the normal faces like Family; bombed when
+        // the layer has more than one cell per period.
+        float4 MacroAlbedo(float3 p, float3 n, float tile, float3 dpx, float3 dpy)
         {
-            float3 w = pow(abs(n), 4.0);
+            float3 w = saturate(pow(abs(n), 4.0) - 0.02);
             w /= max(w.x + w.y + w.z, 1e-5);
-            return tex2D(_MacroTex, Orient(p.zy / tile)) * w.x + tex2D(_MacroTex, Orient(p.xz / tile)) * w.y + tex2D(_MacroTex, Orient(p.xy / tile)) * w.z;
+            float inv = 1 / tile, cells = round(_PeriodM / tile);
+            float4 a = 0;
+            [branch] if (w.x > 0) a += (cells > 1.5 ? BombedAlbedo(p.zy * inv, dpx.zy * inv, dpy.zy * inv, cells, 11) : tex2Dgrad(_MacroTex, Orient(p.zy * inv), Orient(dpx.zy * inv), Orient(dpy.zy * inv))) * w.x;
+            [branch] if (w.y > 0) a += (cells > 1.5 ? BombedAlbedo(p.xz * inv, dpx.xz * inv, dpy.xz * inv, cells, 12) : tex2Dgrad(_MacroTex, Orient(p.xz * inv), Orient(dpx.xz * inv), Orient(dpy.xz * inv))) * w.y;
+            [branch] if (w.z > 0) a += (cells > 1.5 ? BombedAlbedo(p.xy * inv, dpx.xy * inv, dpy.xy * inv, cells, 13) : tex2Dgrad(_MacroTex, Orient(p.xy * inv), Orient(dpx.xy * inv), Orient(dpy.xy * inv))) * w.z;
+            return a;
         }
 
         void surf(Input IN, inout SurfaceOutput o)
@@ -254,8 +278,8 @@ Shader "ProceduralGalaxies/TerrainPQS"
             float4 mNear;
             float3 mnNear;
             Family(_MacroTex, _MacroNrm, IN.coords, n, _MacroTileM, round(_PeriodM / _MacroTileM), 7, dpx, dpy, mNear, mnNear);
-            float4 mMid = MacroAlbedo(IN.coords.zxy, n.zxy, _MacroMidTileM);
-            float4 mFar = MacroAlbedo(IN.coords.yzx, n.yzx, _MacroFarTileM);
+            float4 mMid = MacroAlbedo(IN.coords.zxy, n.zxy, _MacroMidTileM, dpx.zxy, dpy.zxy);
+            float4 mFar = MacroAlbedo(IN.coords.yzx, n.yzx, _MacroFarTileM, dpx.yzx, dpy.yzx);
             // The weight between the two detail tilings wanders with the near layer's height (0.5 where the texture is
             // missing), so stretches of ground differ in grain instead of one pattern repeating every couple of metres.
             float kf = saturate(0.5 + (mNear.a - 0.5) * 2.5);
@@ -293,7 +317,7 @@ Shader "ProceduralGalaxies/TerrainPQS"
             // Albedo around neutral 0.5 multiplies the palette; contrast scales the departure; fades out far away. The
             // large-scale layers (each mean 0.5) multiply it in turn.
             float3 mult = 1 + (albedo / 0.5 - 1) * _Contrast * detail;
-            float3 macro = 1 + ((mNear.rgb - 0.5) * 0.85 + (mMid.rgb - 0.5) * 0.8 + (mFar.rgb - 0.5) * 0.6) * 2 * _MacroContrast * detail;
+            float3 macro = 1 + ((mNear.rgb - 0.5) * 0.65 + (mMid.rgb - 0.5) * 0.9 + (mFar.rgb - 0.5) * 0.6) * 2 * _MacroContrast * detail;
             o.Albedo = saturate(IN.color.rgb * mult * macro);
 
             // Normal: perturb the planet-axes normal, then express it in the tangent frame the vertex stage built.

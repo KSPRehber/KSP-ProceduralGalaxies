@@ -87,8 +87,8 @@ internal static class GroundZoom
         const double tile = 2.0;
         double period = WrappedCoords.PeriodFor(tile);
         double tile2 = period / 379, macroNear = period / 8, macroMid = period / 3, macroFar = period;
-        double[] heights = { 2.5, 20, 60, 300, 900 };
-        double[] pitches = { 20, 50, 30, 35, 55 };
+        double[] heights = { 2.5, 20, 60, 600, 900 };
+        double[] pitches = { 20, 50, 30, 12, 55 };
         var sheet = new Image(W * heights.Length, H * 3);
         for (int row = 0; row < 3; row++)
             for (int col = 0; col < heights.Length; col++)
@@ -121,6 +121,7 @@ internal static class GroundZoom
             var m1 = new float[4];
             var mn = new float[4];
             var mm = new float[4];
+            var scratch = new float[4];
             for (int x = 0; x < W; x++)
             {
                 // Camera at (0, camH, 0) looking along +z, pitched down; ray in world.
@@ -154,10 +155,19 @@ internal static class GroundZoom
                 }
                 else
                 {
-                    malb.Sample(gx / macroNear, gz / macroNear, foot / macroNear * malb.Size, m0);
                     malb.Sample(gx / macroFar, gz / macroFar, foot / macroFar * malb.Size, m1);
-                    malb.Sample(gz / macroMid, gx / macroMid, foot / macroMid * malb.Size, mm); // axes swapped, as the shader permutes them
-                    mnrm.Sample(gx / macroNear, gz / macroNear, foot / macroNear * mnrm.Size, mn);
+                    if (mode == 2)
+                    {
+                        // As the shader: the near and middle large-scale layers bombed (8 and 3 lattice cells a period).
+                        Bombed(malb, mnrm, gx / macroNear, gz / macroNear, foot / macroNear, 8, 7, m0, mn);
+                        Bombed(malb, mnrm, gz / macroMid, gx / macroMid, foot / macroMid, 3, 11, mm, scratch);
+                    }
+                    else
+                    {
+                        malb.Sample(gx / macroNear, gz / macroNear, foot / macroNear * malb.Size, m0);
+                        malb.Sample(gz / macroMid, gx / macroMid, foot / macroMid * malb.Size, mm); // axes swapped, as the shader permutes them
+                        mnrm.Sample(gx / macroNear, gz / macroNear, foot / macroNear * mnrm.Size, mn);
+                    }
                     double kf = Math.Clamp(0.5 + (m0[3] - 0.5) * 2.5, 0, 1);
                     if (mode == 2)
                     {
@@ -174,7 +184,8 @@ internal static class GroundZoom
                     }
                     r = a[0] + (b[0] - a[0]) * kf; g = a[1] + (b[1] - a[1]) * kf; bl = a[2] + (b[2] - a[2]) * kf;
                     const double mc = 0.45;
-                    double Dev(int c) => ((m0[c] - 0.5) * 0.85 + (mm[c] - 0.5) * 0.8 + (m1[c] - 0.5) * 0.6) * 2 * mc;
+                    double wn = mode == 2 ? 0.65 : 0.85, wm = mode == 2 ? 0.9 : 0.8;
+                    double Dev(int c) => ((m0[c] - 0.5) * wn + (mm[c] - 0.5) * wm + (m1[c] - 0.5) * 0.6) * 2 * mc;
                     double mr = 1 + Dev(0), mg = 1 + Dev(1), mb = 1 + Dev(2);
                     nx = (n0[3] + (n1[3] - n0[3]) * kf) * 2 - 1 + (mn[3] * 2 - 1);
                     nz = (n0[1] + (n1[1] - n0[1]) * kf) * 2 - 1 + (mn[1] * 2 - 1);
