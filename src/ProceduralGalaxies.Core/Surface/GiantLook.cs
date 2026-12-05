@@ -174,6 +174,33 @@ namespace ProceduralGalaxies.Core.Surface
         }
 
         /// <summary>
+        /// The colour of a giant's atmosphere rim as drawn (scaled space and both maps), brightness included. Bright
+        /// classes keep their sky colour (<see cref="SkyColor"/>, brightest channel 1). A dark class (its bright zone under 0.7,
+        /// the alkali and silicate giants) takes the hue of its upper bands and stays dusky (at most 1.8 × their
+        /// brightness): normalising its dim purple zone to full brightness drew a lavender glow around a dark brown disk
+        /// (owner, 2026-12-05). Cosmetic and not stored: <see cref="SkyColor"/>, which also sets the scattering, is unchanged.
+        /// </summary>
+        public static SurfaceColor RimColor(Model.Vbid id, BodyKind kind, double temperatureK)
+        {
+            if (id == null) throw new ArgumentNullException(nameof(id));
+            Draws r = DrawFor(id);
+            SurfaceColor[] stops = Palette(ClassOf(kind, temperatureK), r.Family, r.Tone, r.Hue);
+            SurfaceColor zone = stops[3];
+            double zm = Math.Max(zone.R, Math.Max(zone.G, zone.B));
+            if (zm >= 0.7) return SkyColor(id, kind, temperatureK);
+            double mr = (stops[2].R + stops[3].R + stops[4].R) / 3, mg = (stops[2].G + stops[3].G + stops[4].G) / 3,
+                   mb = (stops[2].B + stops[3].B + stops[4].B) / 3;
+            double m = Math.Max(mr, Math.Max(mg, mb));
+            if (m <= 0) return new SurfaceColor(0, 0, 0);
+            double k = Math.Min(1, 1.8 * m) / m;
+            return new SurfaceColor(mr * k, mg * k, mb * k);
+        }
+
+        /// <summary>True for the body kinds drawn as giants (bands, no surface).</summary>
+        public static bool IsGiant(BodyKind kind) =>
+            kind == BodyKind.GasGiant || kind == BodyKind.IceGiant || kind == BodyKind.MiniNeptune || kind == BodyKind.HotJupiter;
+
+        /// <summary>
         /// What a giant looks like (looks phase B1): gas giants and warm mini-Neptunes follow Sudarsky's temperature classes;
         /// ice giants and cold mini-Neptunes take one of several ice-giant colour families.
         /// </summary>

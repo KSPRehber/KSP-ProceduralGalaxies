@@ -6,6 +6,7 @@ using ProceduralGalaxies.Core.Map;
 using ProceduralGalaxies.Core.MapData;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Sky;
+using ProceduralGalaxies.Core.Surface;
 using KSP.UI;
 using ProceduralGalaxies.Swap;
 using UnityEngine;
@@ -1454,6 +1455,9 @@ namespace ProceduralGalaxies.GalaxyMap
                 if (r != null && r.sharedMaterial != null && r.sharedMaterial.HasProperty("_MainTex")) tex = r.sharedMaterial.mainTexture;
                 if (tex != null && tex.name.EndsWith("_bands", StringComparison.Ordinal)) tex = null;
                 Color rim = b.atmosphere ? Rim(Color.Lerp(sys.BodyColor(i), Color.white, 0.35f)) : Color.clear;
+                KspBodySpec gs = PoolSpec(b);
+                if (b.atmosphere && gs?.BodyKind != null && GiantLook.IsGiant(gs.BodyKind.Value) && gs.Atmosphere != null)
+                    rim = Rim(ToColor(GiantLook.RimColor(gs.Id, gs.BodyKind.Value, gs.Atmosphere.TemperatureSeaLevelK)));
                 sys.SetLook(i, tex, rim);
                 // The orbit line's visible range, as KSP's own renderer has it (step 7c fix: the same lines on both maps).
                 OrbitRendererBase or = b.orbitDriver != null ? b.orbitDriver.Renderer : null;
@@ -1465,6 +1469,8 @@ namespace ProceduralGalaxies.GalaxyMap
 
         private static Color Rim(Color c) => new Color(c.r, c.g, c.b, 0.8f);
 
+        private static Color ToColor(SurfaceColor c) => new Color((float)c.R, (float)c.G, (float)c.B);
+
         /// <summary>A generated body's look: its colour map once built, and a rim in its sky colour.</summary>
         private void ApplyGeneratedLook(MapSystemView sys, int i)
         {
@@ -1475,6 +1481,8 @@ namespace ProceduralGalaxies.GalaxyMap
             {
                 var sky = spec.Appearance?.Atmosphere?.SkyColor;
                 rim = sky != null ? Rim(new Color((float)sky.Value.R, (float)sky.Value.G, (float)sky.Value.B)) : Rim(Color.Lerp(sys.BodyColor(i), Color.white, 0.35f));
+                if (spec.BodyKind != null && GiantLook.IsGiant(spec.BodyKind.Value))
+                    rim = Rim(ToColor(GiantLook.RimColor(spec.Id, spec.BodyKind.Value, spec.Atmosphere.TemperatureSeaLevelK)));
             }
             Texture tex = b.Id != null && b.Id.Equals(closeUpId) && closeUpTexture != null ? closeUpTexture
                         : b.Id != null && bodyTextures.TryGetValue(b.Id, out Texture2D made) ? made : null;

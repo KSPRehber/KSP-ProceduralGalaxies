@@ -70,5 +70,30 @@ namespace ProceduralGalaxies.Core.Tests.Surface
             Assert.Equal(a.Pattern, b.Pattern);
             Assert.Equal(a.Ramps[0], b.Ramps[0]);
         }
+            [Theory]
+        [InlineData(BodyKind.HotJupiter, 1000)] // alkali: dark brown to purple
+        [InlineData(BodyKind.MiniNeptune, 1000)]
+        [InlineData(BodyKind.HotJupiter, 1600)] // silicate: dark grey-red
+        public void DarkGiants_GetADuskyRimInTheirBandHue(BodyKind kind, double tempK)
+        {
+            for (int p = 0; p < 12; p++)
+            {
+                SurfaceColor rim = GiantLook.RimColor(Id(p), kind, tempK);
+                double max = Math.Max(rim.R, Math.Max(rim.G, rim.B));
+                Assert.InRange(max, 0.3, 0.95);
+                Assert.True(rim.R >= rim.B, "rim leans red like the bands, not lavender: " + rim);
+            }
+        }
+
+        [Theory]
+        [InlineData(BodyKind.GasGiant, 100)]
+        [InlineData(BodyKind.GasGiant, 200)]
+        [InlineData(BodyKind.HotJupiter, 600)]
+        [InlineData(BodyKind.IceGiant, 60)]
+        public void BrightGiants_KeepTheirSkyColourAsRim(BodyKind kind, double tempK)
+        {
+            for (int p = 0; p < 12; p++)
+                Assert.Equal(GiantLook.SkyColor(Id(p), kind, tempK), GiantLook.RimColor(Id(p), kind, tempK));
+        }
     }
 }

@@ -446,7 +446,8 @@ namespace ProceduralGalaxies.Pool
             }
             if (job.Sky != null && m.HasProperty("_rimColorRamp"))
             {
-                Texture2D rim = RimRamp(job.Sky.SkyColor, name);
+                // Giants: a rim that matches their bands (dark classes stay dusky); others: the sky colour.
+                Texture2D rim = RimRamp(job.Giant ? GiantLook.RimColor(job.Id, job.Kind, job.TemperatureK) : job.Sky.SkyColor, name);
                 ours.Textures.Add(rim);
                 m.SetTexture("_rimColorRamp", rim);
             }
