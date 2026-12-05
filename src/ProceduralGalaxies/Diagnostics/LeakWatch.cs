@@ -8,8 +8,9 @@ namespace ProceduralGalaxies.Diagnostics
     /// <summary>
     /// Dev-build leak census (the Mono heap growth noted in docs/looks-plan.md, "Open: Mono heap size"): a weak reference
     /// to each object a system swap produces, tagged by kind and by the swap that made it, so the agent bridge can count
-    /// which are still alive after a full collection. Objects from earlier swaps that stay alive are the leak. The calls
-    /// compile away unless <c>PG_AGENT_BRIDGE</c> is defined. Any thread.
+    /// which are still alive after a full collection. Objects from earlier swaps that stay alive are the leak. The
+    /// tracking calls compile away unless <c>PG_AGENT_BRIDGE</c> is defined, so in other builds the census is empty. Any
+    /// thread.
     /// </summary>
     internal static class LeakWatch
     {
@@ -43,7 +44,6 @@ namespace ProceduralGalaxies.Diagnostics
             lock (Gate) swap++;
         }
 
-#if PG_AGENT_BRIDGE
         /// <summary>
         /// Collects fully, then per tag: objects alive, of which made before the current swap, and their size (arrays
         /// exactly; other objects by the arrays they hold, one level deep). Main thread (it blocks for the collection).
@@ -226,6 +226,5 @@ namespace ProceduralGalaxies.Diagnostics
             }
             return (long)a.Length * IntPtr.Size;
         }
-#endif
     }
 }
