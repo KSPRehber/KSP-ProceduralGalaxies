@@ -1,0 +1,290 @@
+#if PG_AGENT_BRIDGE
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Sky;
+using ProceduralGalaxies.Core.Travel;
+using ProceduralGalaxies.Persistence;
+using ProceduralGalaxies.Pool;
+using ProceduralGalaxies.Stars;
+using ProceduralGalaxies.Swap;
+
+namespace ProceduralGalaxies.Dev
+{
+    /// <summary>
+    /// P4 step 2 routes for the travel transaction (<see cref="TravelTransaction"/>), driven by <c>tools/ingame/p4step2.py</c>.
+    /// Dev only (agent-bridge build). Refusals are <c>{ok:false, reason}</c>.
+    /// <list type="bullet">
+    /// <item>GET /travel: the step, the planned destination and its gate (rows, reasons, trip kind, exit status), the plan
+    /// (skip, departure and arrival UT, arrival orbit values and REF), the active vessel (pid, persistentId, body, orbit, the
+    /// stamp the next save writes), the last trip's log and the scenario's TRAVELLER record.</item>
+    /// <item>POST /travel/plan {star | "kerbol"}: the destination for the next /travel/start; starts generating it on a worker
+    /// when the trip re-skins (<c>pending</c> until it is done). Answers as GET /travel.</item>
+    /// <item>POST /travel/start {star?}: starts the trip (the planned destination unless <c>star</c> is given). An Insert trip
+    /// has arrived when this answers; a re-skin trip answers "reloading", and a failed one "recovering": poll GET /travel
+    /// until <c>last.state</c> is arrived, recovered or failed.</item>
+    /// <item>POST /travel/fail {step}: the next trip throws once at that step (backup, pack, hop, park, apply, terrain,
+    /// restore, skip, insert, commit; "none" clears). "apply" also hides every slot first, as a failed apply does.</item>
+    /// </list>
+    /// </summary>
+    internal static class TravelRoutes
+    {
+        private static readonly string[] Steps = { "backup", "pack", "hop", "park", "apply", "terrain", "restore", "skip", "insert", "commit" };
+
+        private static Vbid planned;
+
+        public static object Dispatch(string method, string path, IDictionary<string, object> body)
+        {
+            string key = method + " " + path;
+            try
+            {
+                switch (key)
+                {
+                    case "GET /travel": return Get();
+                    case "POST /travel/plan": return Plan(body);
+                    case "POST /travel/start": return Start(body);
+                    case "POST /travel/fail": return Fail(body);
+                    default: return null;
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Error("Travel route " + key + " threw: " + e);
+                return Refuse(e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        private static TravelTransaction Tx => TravelTransaction.Instance;
+
+        private static object Get()
+        {
+            var d = Ok("travel");
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            d["scene"] = HighLogic.LoadedScene.ToString();
+            d["ut"] = Planetarium.fetch != null ? Planetarium.GetUniversalTime() : (object)null;
+            d["step"] = Tx?.Step.ToString();
+            d["busy"] = Tx != null && Tx.Busy;
+            d["failArmed"] = Tx?.FailAt;
+            d["planned"] = planned?.ToString();
+            d["jumpDurationS"] = TravelSettings.Default.JumpDurationS;
+            d["currentSystem"] = sc?.CurrentSystem?.ToString();
+            d["revertBlocked"] = sc?.RevertBlocked;
+            d["canRevertToLaunch"] = HighLogic.LoadedSceneIsFlight ? (object)FlightDriver.CanRevertToPostInit : null;
+            var parked = new Dictionary<string, object>();
+            if (sc != null)
+                foreach (string system in sc.Parked.Systems)
+                    if (Vbid.TryParse(system, out Vbid id)) parked[system] = sc.Parked.Get(id).Count;
+            d["parkedBySystem"] = parked;
+            d["active"] = HighLogic.LoadedSceneIsFlight ? Active(FlightGlobals.ActiveVessel) : null;
+            if (Tx != null && planned != null && HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null && !Tx.Busy)
+                d["check"] = Check(Tx.Check(planned));
+            d["last"] = Tx?.Last != null ? LogRow(Tx.Last) : null;
+            d["record"] = sc?.LastTrip != null ? Values(sc.LastTrip.ToValues()) : null;
+            return d;
+        }
+
+        private static object Plan(IDictionary<string, object> body)
+        {
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (sc == null || !sc.IsInitialized) return Refuse("No galaxy in this save.");
+            if (Tx == null) return Refuse("The TravelTransaction addon is missing.");
+            Vbid star = ParseStar(sc, Str(body, "star"), out string why);
+            if (star == null) return Refuse(why);
+            planned = star;
+            Tx.Prepared(star, out bool pending, out string error);
+            Log.Info("Travel route: planned " + star + (pending ? " (generating)" : ""));
+            var d = (Dictionary<string, object>)Get();
+            d["pending"] = pending;
+            if (error != null) d["prepareError"] = error;
+            return d;
+        }
+
+        private static object Start(IDictionary<string, object> body)
+        {
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (sc == null || !sc.IsInitialized) return Refuse("No galaxy in this save.");
+            if (Tx == null) return Refuse("The TravelTransaction addon is missing.");
+            Vbid star = planned;
+            string text = Str(body, "star");
+            if (text != null)
+            {
+                star = ParseStar(sc, text, out string why);
+                if (star == null) return Refuse(why);
+            }
+            if (star == null) return Refuse("No destination: POST /travel/plan first, or pass star.");
+            if (!Tx.TryStart(star, out string reason, out bool pending))
+            {
+                var r = Refuse(reason);
+                r["pending"] = pending;
+                if (HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null && !Tx.Busy) r["check"] = Check(Tx.Check(star));
+                return r;
+            }
+            var d = Ok("Trip started: " + Tx.Last.State);
+            d["state"] = Tx.Last.State;
+            d["last"] = LogRow(Tx.Last);
+            return d;
+        }
+
+        private static object Fail(IDictionary<string, object> body)
+        {
+            if (Tx == null) return Refuse("The TravelTransaction addon is missing.");
+            string step = (Str(body, "step") ?? "").Trim().ToLowerInvariant();
+            if (step == "" || step == "none")
+            {
+                Tx.FailAt = null;
+                return Ok("No failure armed");
+            }
+            if (Array.IndexOf(Steps, step) < 0) return Refuse("step must be one of " + string.Join(", ", Steps) + " (or none).");
+            Tx.FailAt = step;
+            Log.Info("Travel route: the next trip fails at " + step);
+            return Ok("The next trip fails at " + step);
+        }
+
+        // ------------------------------------------------------------------ rows
+
+        private static Dictionary<string, object> Check(TripCheck c)
+        {
+            var rows = new List<object>();
+            if (c.Gate != null)
+                foreach (TravelCheck r in c.Gate.Checks)
+                    rows.Add(new Dictionary<string, object> { { "id", r.Id.ToString() }, { "label", r.Label }, { "passed", r.Passed }, { "detail", r.Detail } });
+            var toPark = new List<object>();
+            foreach (Vessel v in c.ToPark) toPark.Add(new Dictionary<string, object> { { "pid", v.id.ToString("N") }, { "name", v.vesselName } });
+            var d = new Dictionary<string, object>
+            {
+                { "destination", c.Destination?.ToString() }, { "destinationName", c.DestinationName }, { "origin", c.Origin?.ToString() },
+                { "route", c.Route?.ToString() }, { "kind", c.Route?.Kind.ToString() }, { "reskins", c.Route != null && c.Route.Reskins },
+                { "canStart", c.CanStart }, { "pending", c.Pending }, { "reasons", new List<object>(c.Reasons) }, { "problems", new List<object>(c.Problems) },
+                { "rows", rows }, { "gateWarnings", c.Gate != null ? new List<object>(c.Gate.Warnings) : null }, { "toPark", toPark },
+                { "distanceLy", double.IsNaN(c.DistanceLy) ? (object)null : c.DistanceLy }, { "planProblem", c.PlanProblem },
+            };
+            if (c.Exit.HasValue)
+            {
+                ExitStatus s = c.Exit.Value;
+                d["exit"] = new Dictionary<string, object>
+                {
+                    { "state", s.State.ToString() }, { "distanceM", s.DistanceM }, { "isEscaping", s.IsEscaping }, { "timeToExitS", Num(s.TimeToExitS) },
+                };
+            }
+            if (c.Plan != null)
+            {
+                TripPlan p = c.Plan;
+                var plan = new Dictionary<string, object>
+                {
+                    { "valid", p.IsValid }, { "issues", new List<object>(p.Issues) }, { "warnings", new List<object>(p.Warnings) },
+                    { "mode", p.Mode.ToString() }, { "departureUt", p.DepartureUt }, { "arrivalUt", p.ArrivalUt }, { "durationS", p.DurationS },
+                    { "distanceLy", p.DistanceLy }, { "clearance", p.Clearance.IsClear ? "clear" : p.Clearance.Warning },
+                };
+                if (p.Arrival != null && c.Route != null && !c.Route.IsRefused)
+                {
+                    ArrivalOrbit a = ArrivalOrbit.FromPlan(p.Arrival, c.Route);
+                    plan["arrival"] = new Dictionary<string, object>
+                    {
+                        { "reference", a.Reference.ToString() }, { "referenceBody", a.ReferenceBody.ToString() }, { "values", a.Values.ToString() },
+                        { "sma", a.Values.SemiMajorAxisM }, { "ecc", a.Values.Eccentricity }, { "periapsisM", a.Values.PeriapsisM },
+                        { "entryRadiusM", p.Arrival.EntryRadiusM }, { "timeToPeriapsisS", p.Arrival.TimeToPeriapsisS }, { "situation", a.SituationName },
+                    };
+                }
+                d["plan"] = plan;
+            }
+            return d;
+        }
+
+        private static Dictionary<string, object> Active(Vessel v)
+        {
+            if (v == null) return null;
+            Orbit o = v.orbit;
+            CelestialBody body = v.mainBody;
+            int refIndex = body != null ? body.flightGlobalsIndex : -1;
+            var d = new Dictionary<string, object>
+            {
+                { "pid", v.id.ToString("N") }, { "persistentId", v.persistentId }, { "name", v.vesselName }, { "situation", v.situation.ToString() },
+                { "packed", v.packed }, { "loaded", v.loaded }, { "mainBody", body != null ? body.bodyName : null }, { "ref", refIndex },
+                { "star", body != null ? ActiveStar.StarOf(body).bodyName : null }, { "inPoolSystem", VesselParking.InPoolSystem(v) },
+                { "altitude", v.altitude }, { "crew", v.GetCrewCount() },
+                // What the next save writes as PG_BODY for this REF (VbidStamping on a scratch node; the vessel is not touched).
+                { "stampNow", refIndex >= 0 ? VbidStamping.Stamp(new ConfigNode("ORBIT"), refIndex, "'" + v.vesselName + "' (route check)") : null },
+            };
+            if (o != null) d["orbit"] = Orbit(TravelTransaction.OrbitOf(v));
+            return d;
+        }
+
+        private static Dictionary<string, object> LogRow(TripLog l)
+        {
+            var d = new Dictionary<string, object>
+            {
+                { "state", l.State }, { "destination", l.Destination?.ToString() }, { "destinationName", l.DestinationName }, { "origin", l.Origin?.ToString() },
+                { "kind", l.Kind.ToString() }, { "route", l.Route }, { "mode", l.Mode }, { "vessel", l.VesselName }, { "pid", l.Pid.ToString("N") },
+                { "persistentId", l.PersistentId }, { "originBody", l.OriginBody }, { "hopBody", l.HopBody }, { "targetsCleared", l.TargetsCleared },
+                { "departureUt", l.DepartureUt }, { "plannedArrivalUt", l.PlannedArrivalUt }, { "durationS", l.DurationS },
+                { "skippedFrom", Num(l.SkippedFrom) }, { "skippedTo", Num(l.SkippedTo) },
+                { "refIndex", l.RefIndex }, { "expectedStamp", l.ExpectedStamp }, { "warnings", new List<object>(l.Warnings) },
+                { "backupFile", l.BackupFile }, { "backupIndex", l.BackupIndex }, { "commitFile", l.CommitFile }, { "reloadIndex", l.ReloadIndex },
+                { "packed", l.Packed }, { "expectedToPark", l.ExpectedToPark }, { "parked", l.Parked },
+                { "parkedInDestinationBefore", l.ParkedInDestinationBefore }, { "restored", l.Restored }, { "expectedToRestore", l.ExpectedToRestore },
+                { "pqsReset", l.PqsReset }, { "commNetReset", l.CommNetReset },
+                { "failAt", l.FailAt }, { "failedStep", l.FailedStep }, { "failure", l.Failure }, { "injected", l.Injected },
+                { "recovering", l.Recovering }, { "recovered", l.Recovered },
+                { "totalMs", l.TotalMs }, { "loadMs", Num(l.LoadMs) },
+                { "arrivedUt", Num(l.ArrivedUt) }, { "arrivedPid", l.ArrivedPid == Guid.Empty ? null : l.ArrivedPid.ToString("N") },
+                { "arrivedPersistentId", l.ArrivedPersistentId }, { "arrivedBody", l.ArrivedBody }, { "arrivedPacked", l.ArrivedPacked },
+                { "pidMatches", l.ArrivedPid == l.Pid }, { "persistentIdMatches", l.ArrivedPersistentId == l.PersistentId },
+            };
+            var ms = new Dictionary<string, object>();
+            foreach (KeyValuePair<string, double> kv in l.StepMs) ms[kv.Key] = kv.Value;
+            d["stepMs"] = ms;
+            if (l.RefIndex >= 0)
+                d["values"] = new Dictionary<string, object>
+                {
+                    { "text", l.Values.ToString() }, { "sma", l.Values.SemiMajorAxisM }, { "ecc", l.Values.Eccentricity },
+                    { "periapsisM", l.Values.PeriapsisM }, { "inc", l.Values.InclinationDeg }, { "lan", l.Values.AscendingNodeDeg },
+                    { "argPe", l.Values.ArgPeriapsisDeg }, { "mna", l.Values.MeanAnomalyAtEpochRad }, { "epoch", l.Values.EpochS },
+                };
+            d["arrivalOrbit"] = l.ArrivalAtInsert != null ? Orbit(l.ArrivalAtInsert) : null;
+            d["record"] = l.Record != null ? Values(l.Record.ToValues()) : null;
+            return d;
+        }
+
+        private static Dictionary<string, object> Orbit(TripLog.OrbitRow o) => o == null ? null : new Dictionary<string, object>
+        {
+            { "body", o.Body }, { "ref", o.Ref }, { "sma", o.Sma }, { "ecc", o.Ecc }, { "peR", o.PeR }, { "inc", o.Inc }, { "lan", o.Lan },
+            { "argPe", o.ArgPe }, { "mEp", o.MeanAnomalyAtEpoch }, { "epoch", o.Epoch }, { "packed", o.Packed }, { "ut", o.Ut },
+        };
+
+        private static Dictionary<string, object> Values(IReadOnlyList<KeyValuePair<string, string>> values)
+        {
+            var d = new Dictionary<string, object>();
+            foreach (KeyValuePair<string, string> kv in values) d[kv.Key] = kv.Value;
+            return d;
+        }
+
+        private static Vbid ParseStar(GalaxyScenario sc, string text, out string why)
+        {
+            why = null;
+            if (string.IsNullOrEmpty(text))
+            {
+                why = "star is required (a star VBID, or kerbol).";
+                return null;
+            }
+            if (text.Equals("kerbol", StringComparison.OrdinalIgnoreCase) || text.Equals("home", StringComparison.OrdinalIgnoreCase))
+                return HomeSystem.Id(sc.Seed);
+            if (!Vbid.TryParse(text, out Vbid star) || star.Depth != 0)
+            {
+                why = "Bad star VBID '" + text + "'.";
+                return null;
+            }
+            return star;
+        }
+
+        private static object Num(double x) => double.IsNaN(x) || double.IsInfinity(x) ? null : (object)x;
+
+        private static string Str(IDictionary<string, object> body, string key) =>
+            body != null && body.TryGetValue(key, out object v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture) : null;
+
+        private static Dictionary<string, object> Ok(string message) => new Dictionary<string, object> { { "ok", true }, { "message", message } };
+
+        private static Dictionary<string, object> Refuse(string reason) => new Dictionary<string, object> { { "ok", false }, { "reason", reason } };
+    }
+}
+#endif

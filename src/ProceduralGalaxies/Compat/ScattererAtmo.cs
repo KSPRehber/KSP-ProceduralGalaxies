@@ -20,7 +20,11 @@ namespace ProceduralGalaxies.Compat
     /// is written from <see cref="ScatterSky"/> at once (Scatterer drops a body for the scene if the node is missing
     /// when it loads), and its entry gets stock-like load distances.</item>
     /// <item>In the Tracking Station the entries stay off: a system swap there re-skins slots mid-scene, and Scatterer's
-    /// cached meshes, radii and tables would go stale (research 22 §5). Elsewhere no swap happens.</item>
+    /// cached meshes, radii and tables would go stale (research 22 §5). In flight a swap (a trip, or a load from the galaxy
+    /// map) runs only while the active vessel is outside the loaded system, about 1e13 m from every slot, so no slot's
+    /// effects are loaded when it happens and the entries can stay on (research 25 §1.2 item 5: "no swap near a loaded
+    /// slot"). M1-VERIFY: that Scatterer reads the new Atmo node when such a body loads later in the same scene (P0.16
+    /// looks run).</item>
     /// <item>No oceans yet (the stock ocean stays) and no tables pre-warmed: Scatterer builds a table on a planet's
     /// first visit and caches it on disk (about 20 MiB each).</item>
     /// </list>

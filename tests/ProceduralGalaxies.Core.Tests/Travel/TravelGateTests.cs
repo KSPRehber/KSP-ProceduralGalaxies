@@ -126,6 +126,83 @@ namespace ProceduralGalaxies.Core.Tests.Travel
         }
 
         [Fact]
+        public void AltitudeRow_AbsentWhenTheThresholdIsUnknown()
+        {
+            TravelGateInput input = Ready(TravelMode.Jump);
+            input.AltitudeM = 10;
+            TravelGateResult r = TravelGate.Evaluate(input, TravelSettings.Default);
+            Assert.DoesNotContain(r.Checks, c => c.Id == TravelCheckId.AboveRotatingFrame);
+            Assert.Equal(5, r.Checks.Count);
+        }
+
+        [Fact]
+        public void AltitudeRow_BlocksBelowTheRotatingFrame()
+        {
+            TravelGateInput input = Ready(TravelMode.Jump);
+            input.AltitudeM = 85_000;
+            input.RotatingFrameAltitudeM = 100_000;
+            TravelGateResult r = TravelGate.Evaluate(input, TravelSettings.Default);
+            Assert.False(r.CanTravel);
+            TravelCheck row = r.Checks.Single(c => c.Id == TravelCheckId.AboveRotatingFrame);
+            Assert.False(row.Passed);
+            Assert.Null(row.FixLabel);
+            Assert.Equal("Above the minimum altitude", row.Label);
+            Assert.Equal("Altitude 85.0 km. Climb above 100.0 km first.", row.Detail);
+            Assert.Equal("Altitude 85.0 km. Climb above 100.0 km first.", r.BlockingReasons.Single());
+            // Shown right after the atmosphere row.
+            Assert.Equal(new[] { TravelCheckId.NotLanded, TravelCheckId.NotInAtmosphere, TravelCheckId.AboveRotatingFrame },
+                r.Checks.Take(3).Select(c => c.Id).ToArray());
+        }
+
+        [Fact]
+        public void AltitudeRow_PassesAboveIt_AndOnBodiesThatDoNotRotate()
+        {
+            TravelGateInput input = Ready(TravelMode.Jump);
+            input.AltitudeM = 150_000;
+            input.RotatingFrameAltitudeM = 100_000;
+            TravelGateResult r = TravelGate.Evaluate(input, TravelSettings.Default);
+            Assert.True(r.CanTravel);
+            Assert.Equal("Altitude 150.0 km; the minimum here is 100.0 km.",
+                r.Checks.Single(c => c.Id == TravelCheckId.AboveRotatingFrame).Detail);
+
+            input.AltitudeM = 100_000; // at the threshold is still in the rotating frame
+            Assert.False(TravelGate.Evaluate(input, TravelSettings.Default).CanTravel);
+
+            input.RotatingFrameAltitudeM = 0;
+            input.AltitudeM = 5;
+            r = TravelGate.Evaluate(input, TravelSettings.Default);
+            Assert.True(r.CanTravel);
+            Assert.Equal("No minimum altitude here.", r.Checks.Single(c => c.Id == TravelCheckId.AboveRotatingFrame).Detail);
+        }
+
+        [Fact]
+        public void AltitudeRow_BlocksWhenTheAltitudeIsUnknown()
+        {
+            TravelGateInput input = Ready(TravelMode.Jump);
+            input.RotatingFrameAltitudeM = 100_000;
+            TravelGateResult r = TravelGate.Evaluate(input, TravelSettings.Default);
+            Assert.False(r.CanTravel);
+            Assert.Equal("The vessel's altitude is not known.", r.BlockingReasons.Single());
+        }
+
+        [Fact]
+        public void AltitudeRow_ChangesTheSignature()
+        {
+            TravelGateInput input = Ready(TravelMode.Jump);
+            int none = TravelGate.Evaluate(input, TravelSettings.Default).Signature;
+            input.RotatingFrameAltitudeM = 100_000;
+            input.AltitudeM = 150_000;
+            int above = TravelGate.Evaluate(input, TravelSettings.Default).Signature;
+            input.AltitudeM = 120_000;
+            Assert.Equal(above, TravelGate.Evaluate(input, TravelSettings.Default).Signature);
+            input.AltitudeM = 90_000;
+            int below = TravelGate.Evaluate(input, TravelSettings.Default).Signature;
+            Assert.NotEqual(none, above);
+            Assert.NotEqual(above, below);
+            Assert.NotEqual(none, below);
+        }
+
+        [Fact]
         public void ParkingWarning()
         {
             TravelGateInput input = Ready();

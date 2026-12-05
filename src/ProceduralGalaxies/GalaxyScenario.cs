@@ -3,6 +3,7 @@ using System.Globalization;
 using ProceduralGalaxies.Core.Delta;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Travel;
 using ProceduralGalaxies.Persistence;
 using ProceduralGalaxies.PhysicsFixes;
 using UnityEngine;
@@ -15,7 +16,7 @@ namespace ProceduralGalaxies
     /// either automatically (random seed) or from the setup window, and its seed and density never change after.
     /// <para>Pool state (M1): the slot→VBID map (<c>SLOTMAP</c>), the current system, the materialized system's exact
     /// body values (<c>MATERIALIZED</c>, re-applied on load), parked vessels per system (<c>PARKED</c>), the swap
-    /// journal (<c>SWAP</c>) and the revert block. See Persistence/ and Swap/.</para>
+    /// journal (<c>SWAP</c>), the last trip (<c>TRAVELLER</c>) and the revert block. See Persistence/ and Swap/.</para>
     /// </summary>
     [KSPScenario(ScenarioCreationOptions.AddToAllGames,
         GameScenes.SPACECENTER, GameScenes.TRACKSTATION, GameScenes.FLIGHT, GameScenes.EDITOR)]
@@ -43,6 +44,7 @@ namespace ProceduralGalaxies
 
         private const string SlotMapNode = "SLOTMAP";
         private const string SwapNode = "SWAP";
+        private const string TravellerNode = "TRAVELLER";
         private readonly Dictionary<int, Vbid> slotMap = new Dictionary<int, Vbid>();
 
         /// <summary>Which virtual body each pool slot shows in this save (absent = parked).</summary>
@@ -58,6 +60,25 @@ namespace ProceduralGalaxies
         public Vbid Destination { get; set; }
         /// <summary>Swap transaction journal (<c>SWAP</c> node), or null when no swap is in progress.</summary>
         public ConfigNode SwapJournal { get; set; }
+
+        /// <summary>
+        /// The last trip (<c>TRAVELLER</c> node: the Core <see cref="Traveller"/> values, format 2), written by
+        /// <see cref="Swap.TravelTransaction"/> at the trip's commit with phase Arrived. A log of the trip, not a resume
+        /// point: in-flight trips write one commit save and reload the pre-trip backup on any failure (research 25 §3.5).
+        /// </summary>
+        public Traveller LastTrip
+        {
+            get => lastTrip;
+            set
+            {
+                lastTrip = value;
+                rawLastTrip = null;
+            }
+        }
+
+        private Traveller lastTrip;
+        private ConfigNode rawLastTrip;
+
         /// <summary>
         /// True when the save's slots are this build's first slots (<see cref="Pool.PoolLayout.IsPrefix"/>): its vessels
         /// still point at the right bodies. Otherwise pool state is not applied (see <see cref="LoadPoolState"/>).
@@ -193,6 +214,7 @@ namespace ProceduralGalaxies
 
             Parked.Load(node);
             SwapJournal = node.GetNode(SwapNode)?.CreateCopy();
+            LoadLastTrip(node.GetNode(TravellerNode));
             bool blocked = false;
             node.TryGetValue("revertBlocked", ref blocked);
             RevertBlocked = blocked;
@@ -272,8 +294,30 @@ namespace ProceduralGalaxies
             else if (rawMaterialized != null) node.AddNode(rawMaterialized.CreateCopy());
             Parked.Save(node);
             if (SwapJournal != null) node.AddNode(SwapJournal.CreateCopy());
+            if (lastTrip != null)
+            {
+                ConfigNode t = node.AddNode(TravellerNode);
+                foreach (KeyValuePair<string, string> kv in lastTrip.ToValues()) t.AddValue(kv.Key, kv.Value);
+            }
+            else if (rawLastTrip != null) node.AddNode(rawLastTrip.CreateCopy());
             if (RevertBlocked) node.AddValue("revertBlocked", true);
             if (Destination != null) node.AddValue("destination", Destination.ToString());
+        }
+
+        private void LoadLastTrip(ConfigNode node)
+        {
+            lastTrip = null;
+            rawLastTrip = null;
+            if (node == null) return;
+            var values = new List<KeyValuePair<string, string>>();
+            foreach (ConfigNode.Value v in node.values) values.Add(new KeyValuePair<string, string>(v.name, v.value));
+            if (Traveller.TryFromValues(values, out Traveller t, out string error)) lastTrip = t;
+            else
+            {
+                // Kept as it is, so a record this build cannot read is never lost from the save.
+                rawLastTrip = node.CreateCopy();
+                Log.Warn("The last trip's record could not be read (" + error + "); kept unchanged.");
+            }
         }
 
         private static int ReadInt(ConfigNode node, string key, int fallback)

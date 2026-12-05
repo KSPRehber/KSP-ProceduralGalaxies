@@ -105,6 +105,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (sc == null || !sc.IsInitialized) return "No galaxy in this save.";
             if (!GalaxyMapScene.ShadersReady()) return "The map shaders did not load: " + (Rendering.ShaderLibrary.Problem ?? "unsupported on this graphics API") + ".";
             if (SwapTransaction.Instance != null && SwapTransaction.Instance.Busy) return "A system change is in progress.";
+            if (TravelTransaction.Instance != null && TravelTransaction.Instance.Busy) return "A trip is in progress.";
             if (FlightDriver.Pause) return "The game is paused.";
             return null;
         }
