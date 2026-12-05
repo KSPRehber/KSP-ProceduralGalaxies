@@ -25,6 +25,7 @@ namespace ProceduralGalaxies
 
             // No patches exist yet; this keeps the patching path exercised from the first build.
             new Harmony(HarmonyId).PatchAll(Assembly.GetExecutingAssembly());
+            StockFixes.SceneSwitchLeaks.Register();
         }
     }
 

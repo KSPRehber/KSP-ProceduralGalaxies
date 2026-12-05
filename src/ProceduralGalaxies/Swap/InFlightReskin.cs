@@ -161,6 +161,8 @@ namespace ProceduralGalaxies.Swap
         {
             if (!CommNet.CommNetNetwork.Initialized) return false;
             CommNet.CommNetNetwork.Reset();
+            // The scene's first network is tracked at GUI ready (Diagnostics.LeakScanDriver); each reset makes a new one.
+            Diagnostics.LeakWatch.Track(CommNet.CommNetNetwork.Instance.CommNet, "commnet.network");
             return true;
         }
 

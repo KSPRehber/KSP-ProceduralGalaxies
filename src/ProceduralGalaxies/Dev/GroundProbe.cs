@@ -20,8 +20,13 @@ namespace ProceduralGalaxies.Dev
     /// timing (P1, P5); restore the values GET /gpu reported.</item>
     /// <item>POST /max-level {slot, delta}: raises or lowers a slot's PQS max level and rebuilds it (P9).</item>
     /// <item>POST /fog {slot, aerial, strength}: aerial fog on or off on the slot's live terrain material, our fog strength.</item>
-    /// <item>GET /leaks: after a full collection, the objects swaps produced that are still alive, by kind and by whether an
-    /// earlier swap made them (<see cref="Diagnostics.LeakWatch"/>).</item>
+    /// <item>GET /leaks: after a full collection, the tracked objects still alive, by kind and by whether an earlier swap or
+    /// an earlier scene made them (<see cref="Diagnostics.LeakWatch"/>).</item>
+    /// <item>POST /leak-holders {tags, scope: swaps|scenes|all, depth, gameDepth, system, rootTags, maxSteps}: queues a holder
+    /// scan for the next frame; GET /leak-holders returns it (<see cref="Diagnostics.LeakWatch.Holders"/>).</item>
+    /// <item>GET/POST /leak-fixes {partSets, commNodes, tripRelease, flightStateCache, activeVesselFI: on|off, sweep: true,
+    /// dropTrip: true}: the leak fixes' dev switches and counters; sweep runs the PartSet sweep and the dead-integrator clear
+    /// now (destroyed owners only, safe in any scene), dropTrip frees the finished trip's objects.</item>
     /// </list>
     /// </summary>
     internal static class GroundProbe
@@ -45,8 +50,9 @@ namespace ProceduralGalaxies.Dev
                 case "POST /fog": return SetFog(body);
                 case "GET /leaks": return Diagnostics.LeakWatch.Census();
                 case "GET /leak-holders": return Diagnostics.LeakWatch.HoldersResult();
-                case "POST /leak-holders": return Diagnostics.LeakWatch.RequestHolders(
-                    new HashSet<string>((Str(body, "tags") ?? "parking.parkedVessel,parking.parkedProto").Split(',')), (int)Num(body, "depth", 6));
+                case "POST /leak-holders": return Diagnostics.LeakWatch.RequestHolders(HolderQuery(body));
+                case "GET /leak-fixes": return LeakFixes(null);
+                case "POST /leak-fixes": return LeakFixes(body);
                 default: return null;
             }
         }
@@ -199,6 +205,59 @@ namespace ProceduralGalaxies.Dev
             if (pqs.isActive) pqs.RebuildSphere();
             return Status();
         }
+
+        private static Diagnostics.LeakWatch.HolderQuery HolderQuery(IDictionary<string, object> body)
+        {
+            var q = new Diagnostics.LeakWatch.HolderQuery
+            {
+                Tags = new HashSet<string>((Str(body, "tags") ?? "parking.parkedVessel,parking.parkedProto,parking.restoredProto").Split(',')),
+                Scope = Str(body, "scope") ?? "swaps",
+                Depth = (int)Num(body, "depth", 6),
+                GameDepth = (int)Num(body, "gameDepth", 12),
+                System = Str(body, "system") == "true",
+                MaxSteps = (int)Num(body, "maxSteps", 80000000),
+            };
+            string roots = Str(body, "rootTags");
+            if (!string.IsNullOrEmpty(roots)) q.RootTags = new HashSet<string>(roots.Split(','));
+            return q;
+        }
+
+        /// <summary>The leak fixes' dev switches (to compare with and without in one session) and what they did.</summary>
+        private static object LeakFixes(IDictionary<string, object> body)
+        {
+            bool? Switch(string key)
+            {
+                string v = Str(body, key);
+                if (v == null) return null;
+                return v == "on" || v == "true";
+            }
+            StockFixes.SceneSwitchLeaks.SweepPartSets = Switch("partSets") ?? StockFixes.SceneSwitchLeaks.SweepPartSets;
+            StockFixes.SceneSwitchLeaks.ClearFlightStateCache = Switch("flightStateCache") ?? StockFixes.SceneSwitchLeaks.ClearFlightStateCache;
+            StockFixes.CommNetVesselLeak.CutNodeCallbacks = Switch("commNodes") ?? StockFixes.CommNetVesselLeak.CutNodeCallbacks;
+            Swap.TravelTransaction.ReleaseAfterTrip = Switch("tripRelease") ?? Swap.TravelTransaction.ReleaseAfterTrip;
+            StockFixes.SceneSwitchLeaks.ClearActiveVesselFI = Switch("activeVesselFI") ?? StockFixes.SceneSwitchLeaks.ClearActiveVesselFI;
+            // Actions, to free in this session what ran with a switch off: the PartSet sweep and the dead-integrator clear (both
+            // touch destroyed owners only), and the finished trip's objects.
+            int swept = Str(body, "sweep") == "true" ? StockFixes.SceneSwitchLeaks.Sweep("dev route") : -1;
+            bool fiCleared = Str(body, "sweep") == "true" && StockFixes.SceneSwitchLeaks.ClearDeadFlightIntegrator();
+            object dropped = Str(body, "dropTrip") == "true" ? (object)(Swap.TravelTransaction.Instance?.DropTripObjects() ?? false) : null;
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "partSets", StockFixes.SceneSwitchLeaks.SweepPartSets }, { "flightStateCache", StockFixes.SceneSwitchLeaks.ClearFlightStateCache },
+                { "activeVesselFI", StockFixes.SceneSwitchLeaks.ClearActiveVesselFI }, { "activeVesselFICleared", fiCleared },
+                { "activeVesselFISet", !ReferenceEquals(FlightIntegrator.ActiveVesselFI, null) }, { "tripDropped", dropped },
+                { "commNodes", StockFixes.CommNetVesselLeak.CutNodeCallbacks }, { "tripRelease", Swap.TravelTransaction.ReleaseAfterTrip },
+                { "partSetsRemoved", StockFixes.SceneSwitchLeaks.PartSetsRemoved }, { "lastSweepRemoved", StockFixes.SceneSwitchLeaks.LastSweepRemoved },
+                { "lastSweepKept", StockFixes.SceneSwitchLeaks.LastSweepKept }, { "sweptNow", swept },
+                { "flightStateCacheSet", FlightDriver.FlightStateCache != null },
+                { "partSetSubscribers", SubscriberCount(GameEvents.onPartResourceFlowStateChange) },
+            };
+        }
+
+        /// <summary>How many handlers an event has (its private events list).</summary>
+        private static int SubscriberCount<T>(EventData<T> evt) =>
+            typeof(EventData<T>).GetField("events", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(evt) is System.Collections.IList l ? l.Count : -1;
 
         private static string Str(IDictionary<string, object> body, string key) =>
             body != null && body.TryGetValue(key, out object v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture) : null;

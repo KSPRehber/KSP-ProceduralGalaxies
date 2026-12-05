@@ -202,6 +202,9 @@ Read in `Diagnostics/LeakWatch.cs`, `Holders` and `Walk`.
    continuations, `SynchronizationContext` posts and AppDomain events.
 4. **Thread stacks**, including the main thread's. Mono's Boehm collector scans stacks conservatively.
 5. **Other fields of a class that implements the non-generic `ICollection`.** The scan walks its items and returns.
+   This was the gap (2026-12-05): CommNet's `CommNode` is a `Dictionary<CommNode, CommLink>`, so its network (`Net`) and the
+   callbacks bound to its `CommNetVessel` were never read. With KSPCF's PartSet leak (§5.2, `:159-183`) they explain the
+   trip leak; see `docs/looks-plan.md`, "Mono heap size". The scan now walks those fields.
 6. **Paths deeper than `maxDepth`.**
 
 ### 5.4 Suggested next steps (cheapest first)

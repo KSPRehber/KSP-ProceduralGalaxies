@@ -109,6 +109,12 @@ namespace ProceduralGalaxies.Swap
         private EventData<GameScenes>.OnEvent guiReadyHandler;
         private EventData<GameScenes>.OnEvent sceneRequestHandler;
 
+        /// <summary>Dev switch (POST /leak-fixes): <see cref="ReleaseSceneObjects"/> on or off, to compare in one session.</summary>
+        internal static bool ReleaseAfterTrip = true;
+
+        /// <summary>Re-skin trips reload flight (they set <see cref="reloadGame"/> before the commit).</summary>
+        private bool Reloads => route != null && route.Reskins;
+
         private void Awake()
         {
             if (Instance != null && Instance != this)
@@ -221,6 +227,7 @@ namespace ProceduralGalaxies.Swap
         {
             sc = GalaxyScenario.Instance;
             traveller = check.Vessel;
+            Diagnostics.LeakWatch.TrackOnce(traveller, "trip.traveller");
             pid = traveller.id;
             persistentId = traveller.persistentId;
             route = check.Route;
@@ -481,6 +488,7 @@ namespace ProceduralGalaxies.Swap
             // flightState.universalTime (Assembly-CSharp:FlightDriver.cs:340).
             game.flightState.universalTime = val.EpochS;
             reloadGame = game;
+            Diagnostics.LeakWatch.TrackOnce(game, "trip.reloadGame");
             reloadIndex = index;
             Last.ReloadIndex = index;
         }
@@ -542,6 +550,35 @@ namespace ProceduralGalaxies.Swap
             Log.Info("Trip: committed '" + Last.CommitFile + "'; reloading flight on vessel index " + reloadIndex + " at UT " +
                      reloadGame.flightState.universalTime.ToString("R", CultureInfo.InvariantCulture));
             FlightDriver.StartAndFocusVessel(reloadGame, reloadIndex);
+            // FlightDriver keeps the Game (FlightStateCache) for the flight start; this object does not need it any more.
+            ReleaseSceneObjects();
+        }
+
+        /// <summary>
+        /// Drops the trip's KSP objects: the departing scene's traveller Vessel, the reload Game, the scenario module and the
+        /// destination spec. This object outlives scenes and kept them until the next trip: the old Vessel holds its parts
+        /// and its CommNet node, whose network still lists every vessel of the departing scene (StockFixes.CommNetVesselLeak),
+        /// and the Game holds the whole save (<c>Game.config</c>) and the flight state with every vessel the trip restored.
+        /// Called once flight is reloading (the scene is about to go) and when a trip ends. Core state (route, plan, pid,
+        /// <see cref="Last"/>) stays for the dev routes.
+        /// </summary>
+        private void ReleaseSceneObjects()
+        {
+            if (ReleaseAfterTrip) DropTripObjects();
+        }
+
+        /// <summary>
+        /// The release itself, whatever <see cref="ReleaseAfterTrip"/> says (dev route POST /leak-fixes {dropTrip}, to free what
+        /// a trip made with the switch off still holds). Refused while a trip runs. Returns false then.
+        /// </summary>
+        internal bool DropTripObjects()
+        {
+            if (Busy && Step != TravelStep.Reloading && Step != TravelStep.Recovering) return false;
+            traveller = null;
+            reloadGame = null;
+            sc = null;
+            spec = null;
+            return true;
         }
 
         // ------------------------------------------------------------------ arrival and failure
@@ -577,6 +614,7 @@ namespace ProceduralGalaxies.Swap
                          v.orbit.eccentricity.ToString("R", CultureInfo.InvariantCulture) + ", UT " +
                          Last.ArrivedUt.ToString("R", CultureInfo.InvariantCulture) + ", " + Last.TotalMs.ToString("0", CultureInfo.InvariantCulture) + " ms");
             Toast("Arrived", (v != null ? v.vesselName : Last.VesselName) + " is near " + Last.DestinationName + ".");
+            ReleaseSceneObjects();
         }
 
         /// <summary>
@@ -596,7 +634,7 @@ namespace ProceduralGalaxies.Swap
             {
                 if (committed)
                 {
-                    if (reloadGame == null)
+                    if (!Reloads)
                     {
                         // The scene path's last step is the commit; it is done, so the trip is.
                         Arrived(FlightGlobals.ActiveVessel);
@@ -609,6 +647,7 @@ namespace ProceduralGalaxies.Swap
                     // M1-VERIFY: the string overload reads saves/<folder>/<file>.sfs (Assembly-CSharp:FlightDriver.cs:1141-1147); the
                     // M1 swap enters flight this way (SwapTransaction.EnterFlight).
                     FlightDriver.StartAndFocusVessel(CommitSave, reloadIndex);
+                    ReleaseSceneObjects();
                     return;
                 }
                 if (Last.BackupFile != null && Last.BackupIndex >= 0 && HighLogic.LoadedSceneIsFlight)
@@ -620,6 +659,7 @@ namespace ProceduralGalaxies.Swap
                     Log.Warn("Trip: loading the backup '" + Last.BackupFile + "' on vessel index " + Last.BackupIndex);
                     // M1-VERIFY: as above, for the backup file (P0.15's backup reload has not run usefully yet).
                     FlightDriver.StartAndFocusVessel(Last.BackupFile, Last.BackupIndex);
+                    ReleaseSceneObjects();
                     return;
                 }
             }
@@ -631,6 +671,7 @@ namespace ProceduralGalaxies.Swap
             Last.State = "failed";
             total.Stop();
             Last.TotalMs = total.Elapsed.TotalMilliseconds;
+            ReleaseSceneObjects();
             Toast("Trip failed", committed ? "The trip is saved, but flight could not be reloaded. Load the game to continue."
                 : Last.BackupFile != null ? "The pre-trip save could not be loaded. Load " + BackupSave + " to go back."
                 : "Nothing changed. See KSP.log.");
@@ -663,6 +704,7 @@ namespace ProceduralGalaxies.Swap
             Step = TravelStep.Failed;
             Log.Warn("Trip failed at " + Last.FailedStep + " and the pre-trip save was loaded; flight is on '" + v?.vesselName + "' around " + Last.ArrivedBody);
             Toast("Trip failed", "The game was loaded from before the trip. See KSP.log.");
+            ReleaseSceneObjects();
         }
 
         // ------------------------------------------------------------------ events
@@ -676,6 +718,7 @@ namespace ProceduralGalaxies.Swap
                 Last.Failure = (Last.Failure != null ? Last.Failure + "; " : "") + "scene " + scene + " loaded instead of flight";
                 Last.State = "failed";
                 Step = TravelStep.Failed;
+                ReleaseSceneObjects();
                 return;
             }
             try
@@ -688,6 +731,7 @@ namespace ProceduralGalaxies.Swap
                 Log.Error("Trip: finishing in flight threw: " + e);
                 Last.Failure = (Last.Failure != null ? Last.Failure + "; " : "") + "finishing threw: " + e.Message;
                 Step = TravelStep.Failed;
+                ReleaseSceneObjects();
             }
         }
 
