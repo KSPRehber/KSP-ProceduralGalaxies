@@ -56,6 +56,9 @@ namespace ProceduralGalaxies.Pool
         /// <summary>A quad's cells are walked again once the camera has moved this far in it (metres).</summary>
         private const float RescanM = 2;
 
+        /// <summary>Quads whose cells are walked per frame, at most (each walk is a few hundred grid cells per class).</summary>
+        private const int MaxScansPerFrame = 2;
+
         /// <summary>Most rocks in one cell, whatever the density scale.</summary>
         private const int MaxPerCell = 2048;
 
@@ -98,6 +101,8 @@ namespace ProceduralGalaxies.Pool
             public Vector3 ScanAt, CamLocal;
             public Matrix4x4 L2W;
             public bool HasL2W;
+            public PQ Quad;
+            public int ScannedFrame = -1;
         }
 
         private sealed class Page
@@ -330,7 +335,6 @@ namespace ProceduralGalaxies.Pool
                     if (!ok) continue;
                 }
                 if (!BiomeReady(q, qd, sw)) continue;
-                if (!qd.ScanDone || (camLocal - qd.ScanAt).sqrMagnitude > RescanM * RescanM) Scan(q, qd, camLocal, sw);
                 // M1-VERIFY: near the ground KSP's frame turns with the planet, so a max-level quad's transform changes only
                 // on a floating-origin shift (translation only: cheap). If it turned every frame, every class would be
                 // remade every frame (about 5 000 matrix products); GET /scatter's frameMs shows it.
@@ -342,10 +346,27 @@ namespace ProceduralGalaxies.Pool
                     MarkAllDirty();
                 }
                 qd.CamLocal = camLocal;
-                Visibility(qd);
+                qd.Quad = q;
                 drawable.Add(qd);
                 signature += q.GetInstanceID() * 7919 ^ 0x5bd1e995;
             }
+            // Walk the cells of at most a few quads a frame: those never walked (or cut short by the budget) first, then
+            // those the camera has moved farthest in. Walking every quad at once each time the camera moves would spike.
+            for (int s = 0; s < MaxScansPerFrame; s++)
+            {
+                QuadData next = null;
+                float best = RescanM * RescanM;
+                foreach (QuadData qd in drawable)
+                {
+                    if (qd.ScannedFrame == Time.frameCount) continue;
+                    float moved = qd.ScanDone ? (qd.CamLocal - qd.ScanAt).sqrMagnitude : float.MaxValue;
+                    if (moved > best) { best = moved; next = qd; }
+                }
+                if (next == null) break;
+                next.ScannedFrame = Time.frameCount;
+                Scan(next.Quad, next, next.CamLocal, sw);
+            }
+            foreach (QuadData qd in drawable) Visibility(qd);
             if (signature != drawSignature || drawable.Count != drawCount)
             {
                 drawSignature = signature;
@@ -651,7 +672,7 @@ namespace ProceduralGalaxies.Pool
             ulong key = AddressHash.Combine(AddressHash.Combine(AddressHash.Combine(AddressHash.Combine(field.Spec.Seed, (long)Math.Round(origin.x)),
                 (long)Math.Round(origin.y)), (long)Math.Round(origin.z)), ((((long)rc * 4096 + j) * 4096 + i) << 8) | (long)(sj << 4) | (long)si);
             var d = new Draw(AddressHash.Combine(key, Rocks.Version));
-            int count = Math.Min(MaxPerCell, CountOf(d, mean));
+            int count = Math.Min(MaxPerCell, CountOf(ref d, mean));
             for (int g = 0; g < Groups; g++) { groupM[g].Clear(); groupTint[g].Clear(); groupFade[g].Clear(); }
             bool ocean = field.Spec.HasOcean;
             double sea = sphere.radius;
@@ -716,7 +737,7 @@ namespace ProceduralGalaxies.Pool
         }
 
         /// <summary>A whole number of rocks with the expected value <paramref name="mean"/>.</summary>
-        private static int CountOf(Draw d, double mean)
+        private static int CountOf(ref Draw d, double mean)
         {
             if (!(mean > 0)) { d.Uniform(); return 0; }
             int n = (int)Math.Floor(mean);
