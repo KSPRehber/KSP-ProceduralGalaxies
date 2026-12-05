@@ -236,6 +236,7 @@ namespace ProceduralGalaxies.Dev
             StockFixes.CommNetVesselLeak.CutNodeCallbacks = Switch("commNodes") ?? StockFixes.CommNetVesselLeak.CutNodeCallbacks;
             Swap.TravelTransaction.ReleaseAfterTrip = Switch("tripRelease") ?? Swap.TravelTransaction.ReleaseAfterTrip;
             StockFixes.SceneSwitchLeaks.ClearActiveVesselFI = Switch("activeVesselFI") ?? StockFixes.SceneSwitchLeaks.ClearActiveVesselFI;
+            StockFixes.SceneSwitchLeaks.SweepDeadHandlers = Switch("deadHandlers") ?? StockFixes.SceneSwitchLeaks.SweepDeadHandlers;
             // Actions, to free in this session what ran with a switch off: the PartSet sweep and the dead-integrator clear (both
             // touch destroyed owners only), and the finished trip's objects.
             int swept = Str(body, "sweep") == "true" ? StockFixes.SceneSwitchLeaks.Sweep("dev route") : -1;
@@ -246,6 +247,7 @@ namespace ProceduralGalaxies.Dev
                 { "ok", true },
                 { "partSets", StockFixes.SceneSwitchLeaks.SweepPartSets }, { "flightStateCache", StockFixes.SceneSwitchLeaks.ClearFlightStateCache },
                 { "activeVesselFI", StockFixes.SceneSwitchLeaks.ClearActiveVesselFI }, { "activeVesselFICleared", fiCleared },
+                { "deadHandlers", StockFixes.SceneSwitchLeaks.SweepDeadHandlers }, { "deadHandlersRemoved", StockFixes.SceneSwitchLeaks.DeadHandlersRemoved },
                 { "activeVesselFISet", !ReferenceEquals(FlightIntegrator.ActiveVesselFI, null) }, { "tripDropped", dropped },
                 { "commNodes", StockFixes.CommNetVesselLeak.CutNodeCallbacks }, { "tripRelease", Swap.TravelTransaction.ReleaseAfterTrip },
                 { "partSetsRemoved", StockFixes.SceneSwitchLeaks.PartSetsRemoved }, { "lastSweepRemoved", StockFixes.SceneSwitchLeaks.LastSweepRemoved },

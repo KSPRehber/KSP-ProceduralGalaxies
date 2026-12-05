@@ -49,6 +49,10 @@ namespace ProceduralGalaxies.StockFixes
         internal static bool SweepPartSets = true;
         internal static bool ClearFlightStateCache = true;
         internal static bool ClearActiveVesselFI = true;
+        internal static bool SweepDeadHandlers = true;
+
+        /// <summary>Dead GameEvents and TimingManager handlers removed so far (<see cref="DeadHandlerSweep"/>).</summary>
+        internal static int DeadHandlersRemoved { get; private set; }
 
         /// <summary>PartSet subscriptions removed so far, and by the last sweep.</summary>
         internal static int PartSetsRemoved { get; private set; }
@@ -80,6 +84,12 @@ namespace ProceduralGalaxies.StockFixes
             // loading "loadingBuffer" first (HighLogic.bufferedLoad), which leaves a gap in any case.
             if (SweepPartSets) Sweep("unloaded " + s);
             if (ClearActiveVesselFI) ClearDeadFlightIntegrator();
+            if (SweepDeadHandlers)
+            {
+                (int ev, int tm) = DeadHandlerSweep.Run();
+                DeadHandlersRemoved += ev + tm;
+                if (ev + tm > 0) Log.Info("Dead handler sweep (unloaded " + s + "): removed " + ev + " GameEvents and " + tm + " TimingManager handlers of destroyed objects");
+            }
         }
 
         /// <summary>Nulls FlightIntegrator.ActiveVesselFI when its integrator is destroyed. Returns true when it did.</summary>

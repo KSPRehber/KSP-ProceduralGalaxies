@@ -350,7 +350,7 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
   it, the heap after each scene change stayed at 1100, 1131 and 1135 MB over three rounds (before: 1218, 1413, 1583).
 - **Still open:**
   - Within one scene, 20 swaps still add 150–250 MB that the next scene change gives back (bounded).
-  - **P4 reload trips leak** (found 2026-12-05): each trip with a flight reload keeps every vessel it restored in flight
+  - **P4 reload trips leaked (found and fixed 2026-12-05, see below):** each trip with a flight reload kept every vessel it restored in flight
     and some it parked (per round of `p4step2.py trips`: +11 restored ProtoVessels, +2 parked vessels, Mono +160–345 MB
     after a GC in the Tracking Station; four rounds: 1683, 1841, 2004, 2348 MB). In-flight re-skins without a reload
     leak nothing (8 re-skins: 0 stale). The holder scan (`POST /leak-holders`, now queued and run on the next frame;
@@ -377,6 +377,15 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
       vessel), `StockFixes/CommNetVesselLeak.cs` (a destroyed vessel's node callbacks cut), and
       `TravelTransaction` dropping its traveller, Game and scenario once flight reloads. Each has a dev switch
       (`POST /leak-fixes`). The scan now walks those fields, closed-generic statics, and deeper explicit roots.
+  - **Fixed and measured (2026-12-05).** With those fixes the restored and parked protos were freed, but old vessels,
+    travellers and PartSets still piled up (+70 MB a round). The deeper scan reached all of them through stock components
+    that subscribe and never unsubscribe: part modules on `OnEVAConstructionMode`, delta-v stage data on
+    `onDeltaVAppAtmosphereChanged`, `onVesselChange`, `onVesselReferenceTransformSwitch`, and scaled-space vessel objects
+    on `TimingManager`'s late update. `StockFixes/DeadHandlerSweep.cs` (run at scene unload by `SceneSwitchLeaks`) removes
+    every GameEvents and TimingManager handler whose owner is a destroyed Unity object (20–150 per flight unload).
+    Fresh KSP, four rounds of `p4step2.py trips` (all pass), Mono after a GC in the Tracking Station: 1264, 1321, 1237,
+    1263 MB (before any fix 1683 → 2348; with the first fixes only 1318 → 1536). Old vessels steady at 3, travellers at
+    2, PartSets +4 a round. KSP Community Fixes' MemoryLeaks patch sweeps the same way; with both, ours finds less.
 
 ## D. Test installs
 - Fresh copies of the Almost-Stock install, one per visual mod: "Looks-EVE", "Looks-Scatterer", "Looks-Volumetric"

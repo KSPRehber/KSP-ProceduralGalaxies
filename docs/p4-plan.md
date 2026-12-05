@@ -607,8 +607,10 @@ D7's "Finish the trip") is not built; the M1 `SwapTransaction` stays as the debu
   - Every parked vessel stayed in memory (stock `CommNetVessel.OnDestroy` bug; `StockFixes/CommNetVesselLeak.cs`).
   - The script's saved-UT check: after a reload trip the game saves again about 0.3 s after arrival.
 - **Run of the first build** (before the pressure fix) also passed everything except those two checks.
-- **Open, memory:** each trip with a reload leaks the vessels it restored in flight (about 80–170 MB of Mono per trip;
-  `docs/looks-plan.md`, "Mono heap size"). To fix before step 8's repetition tests. p09's in-flight re-skins without a
+- **Memory (fixed 2026-12-05):** trips with a reload leaked the vessels they restored in flight (80–170 MB of Mono per
+  trip): stock PartSet subscriptions, frozen CommNet networks and stock components that never unsubscribe from GameEvents
+  and TimingManager. With `StockFixes/SceneSwitchLeaks.cs`, `DeadHandlerSweep.cs` and the trip release, four rounds of
+  trips keep Mono flat (1264, 1321, 1237, 1263 MB; `docs/looks-plan.md`, "Mono heap size"). p09's in-flight re-skins without a
   reload leak no vessels; its 40-trip Mono check still fails on the within-scene growth (14, then 26 MB per re-skin in
   one flight scene), which a scene change releases.
 - **P0.16 passes** with CommNet on: without the reset 5 of 17 occluders keep the old radius; after
