@@ -46,10 +46,11 @@ namespace ProceduralGalaxies.Core.Surface
             SurfaceColor lowColor, SurfaceColor midColor, SurfaceColor highColor, SurfaceColor accentColor, SurfaceColor polarColor,
             SurfaceColor seabedColor, double accentAmount,
             double minHeightM, double maxHeightM, double bandLowM, double bandHighM, int biomeMask,
-            SurfaceStyle style = SurfaceStyle.Classic, SurfaceFeatures? features = null)
+            SurfaceStyle style = SurfaceStyle.Classic, SurfaceFeatures? features = null, SurfaceLandforms? landforms = null)
         {
             Style = style;
             Features = features ?? SurfaceFeatures.None;
+            Landforms = landforms ?? SurfaceLandforms.None;
             BiomeMask = biomeMask;
             Version = version;
             Kind = kind;
@@ -154,6 +155,8 @@ namespace ProceduralGalaxies.Core.Surface
                          SurfaceGenerator.Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
             else if (!Enum.IsDefined(typeof(SurfaceStyle), Style) || (Version < 2 && Style != SurfaceStyle.Classic)) reason = "style";
             else if (!Features.IsValid(maxAmplitudeM) || (Version < 2 && Features.Any)) reason = "features";
+            else if (!Landforms.IsValid(maxAmplitudeM) || (Version < 2 && Landforms.Any) || Landforms.LavaLakeCount > Features.VolcanoCount)
+                reason = "landforms";
             else if (!InRange(RadiusM, 1, 1e9)) reason = "radius";
             else if (!InRange(ContinentFrequency, 1e-6, maxFrequency) || ContinentOctaves < 1 || ContinentOctaves > 12 ||
                      !InRange(ContinentGain, 0, 1) || !InRange(ContinentAmplitudeM, 0, maxAmplitudeM)) reason = "continents";
@@ -188,8 +191,14 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>Volcanoes, basins and canyons (looks phase B3); <see cref="SurfaceFeatures.None"/> for version 1 surfaces.</summary>
         public SurfaceFeatures Features { get; }
 
-        /// <summary>True when <see cref="SurfaceSample.Glow"/> can be above zero: lava worlds, and sulfur calderas.</summary>
-        public bool Glows => Kind == BodyKind.Lava || Style == SurfaceStyle.Sulfur;
+        /// <summary>
+        /// Landform candidates (looks phase B6, opt-in); <see cref="SurfaceLandforms.None"/> unless the generator was asked
+        /// for them.
+        /// </summary>
+        public SurfaceLandforms Landforms { get; }
+
+        /// <summary>True when <see cref="SurfaceSample.Glow"/> can be above zero: lava worlds, sulfur calderas and lava lakes.</summary>
+        public bool Glows => Kind == BodyKind.Lava || Style == SurfaceStyle.Sulfur || Landforms.LavaLakeCount > 0;
 
         public bool HasMountains => MountainAmplitudeM > 0 && MountainOctaves > 0;
         public bool HasCraters => CraterScales > 0 && CraterPresence > 0 && CraterDepthScale > 0;

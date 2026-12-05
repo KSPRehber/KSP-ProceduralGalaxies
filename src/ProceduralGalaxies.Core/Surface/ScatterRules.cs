@@ -94,6 +94,12 @@ namespace ProceduralGalaxies.Core.Surface
                 case BiomeCategory.Canyons: b = 1.0; break;   // rock fall under the walls
                 case BiomeCategory.Volcanoes: b = 0.7; break;
                 case BiomeCategory.Basins: b = 0.45; break;   // smooth floors, like lowlands
+                case BiomeCategory.Dunes: b = 0.05; break;    // loose sand buries rocks
+                case BiomeCategory.Mesas: b = 0.9; break;     // talus under the cliffs
+                case BiomeCategory.RiftFloor: b = 0.6; break;
+                case BiomeCategory.Rays: b = 0.9; break;      // fresh ejecta blocks
+                case BiomeCategory.Vents: b = 0.5; break;
+                case BiomeCategory.LavaLake: return 0;        // molten
                 default: b = 0.5; break;
             }
             double s = slopeDeg <= 15 ? 1 + slopeDeg / 50

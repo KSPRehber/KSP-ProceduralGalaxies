@@ -129,7 +129,7 @@ namespace ProceduralGalaxies.Core.Surface
         /// </summary>
         private static void Pick(SurfaceSpec s, out GroundFamily low, out GroundFamily mid, out GroundFamily high, out GroundFamily steep)
         {
-            bool walls = s.HasMountains || s.Features.CanyonCount > 0;
+            bool walls = s.HasMountains || s.Features.CanyonCount > 0 || s.Landforms.MesaFieldCount > 0 || s.Landforms.RiftCount > 0;
             GroundFamily rockFace = walls ? GroundFamily.Cliff : GroundFamily.Scree;
             switch (s.Style)
             {

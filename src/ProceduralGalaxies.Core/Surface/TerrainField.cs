@@ -40,6 +40,18 @@ namespace ProceduralGalaxies.Core.Surface
         Volcanoes,
         /// <summary>Impact basin floors (looks phase B3).</summary>
         Basins,
+        /// <summary>Dune seas (looks phase B6 candidate).</summary>
+        Dunes,
+        /// <summary>Mesa fields: plateaus, cliffs and their aprons (looks phase B6 candidate).</summary>
+        Mesas,
+        /// <summary>Rift valley floors (looks phase B6 candidate).</summary>
+        RiftFloor,
+        /// <summary>Fresh rayed craters, their ejecta blankets and rays (looks phase B6 candidate).</summary>
+        Rays,
+        /// <summary>Vent fields on icy bodies (looks phase B6 candidate).</summary>
+        Vents,
+        /// <summary>Caldera lava lakes (looks phase B6 candidate).</summary>
+        LavaLake,
     }
 
     /// <summary>
@@ -50,7 +62,7 @@ namespace ProceduralGalaxies.Core.Surface
     /// <para>Immutable and thread-safe; no allocation per call; only <c>+ − × ÷</c>, floor and sqrt. Heights stay inside
     /// [<see cref="SurfaceSpec.MinHeightM"/>, <see cref="SurfaceSpec.MaxHeightM"/>].</para>
     /// </summary>
-    public sealed class TerrainField
+    public sealed partial class TerrainField
     {
         private const double Lacunarity = 2.0;
         private const double MountainGain = 0.5;
@@ -59,7 +71,7 @@ namespace ProceduralGalaxies.Core.Surface
         private const double PatternNoiseFrequency = 5;
         /// <summary>Every biome category; the mask of a spec built before its biomes were sampled.</summary>
         public const int AllBiomes = (1 << CategoryCount) - 1;
-        private const int CategoryCount = (int)BiomeCategory.Basins + 1;
+        private const int CategoryCount = (int)BiomeCategory.LavaLake + 1;
         /// <summary>
         /// Feature biomes are listed from this share of the sample directions (the others from the generator's 0.5 %): a
         /// canyon system covers well under 1 % of a body.
@@ -83,6 +95,8 @@ namespace ProceduralGalaxies.Core.Surface
         private readonly Dome[] _volcanoes;
         private readonly Bowl[] _basins;
         private readonly Trough[] _troughs;
+        /// <summary>Lava and sulfur worlds: every summit caldera glows (B3). Not lava lakes, which glow on their own.</summary>
+        private readonly bool _hotCalderas;
 
         public TerrainField(SurfaceSpec spec)
         {
@@ -102,6 +116,8 @@ namespace ProceduralGalaxies.Core.Surface
                 f *= 3;
             }
             PlaceFeatures(spec, out _volcanoes, out _basins, out _troughs);
+            _hotCalderas = spec.Kind == BodyKind.Lava || spec.Style == SurfaceStyle.Sulfur;
+            _lf = PlaceLandforms(spec);
             double band = spec.BandHighM - spec.BandLowM;
             _bandScale = band > 1 ? 1 / band : 1;
             _shoreM = Math.Max(15, 0.02 * Math.Max(0, spec.BandHighM));
@@ -141,7 +157,7 @@ namespace ProceduralGalaxies.Core.Surface
                 foreach (Bowl b in _basins) m -= b.D;
                 double canyon = 0;
                 foreach (Trough t in _troughs) if (t.D > canyon) canyon = t.D;
-                return m - canyon;
+                return m - canyon - (_lf != null ? _lf.Down : 0);
             }
         }
 
@@ -154,7 +170,7 @@ namespace ProceduralGalaxies.Core.Surface
                 foreach (CraterField c in _craters) m += CraterField.RimHeight * c.MaxDepth * _radius;
                 foreach (Dome v in _volcanoes) m += v.H;
                 foreach (Bowl b in _basins) m += BasinRing * b.D;
-                return m;
+                return m + (_lf != null ? _lf.Up : 0);
             }
         }
 
@@ -215,6 +231,7 @@ namespace ProceduralGalaxies.Core.Surface
             if (mk.Basin > 0) col = SurfaceColor.Lerp(col, _s.LowColor.Scaled(0.8), 0.45 * mk.Basin);   // mare-dark floors
             if (mk.Volcano > 0) col = SurfaceColor.Lerp(col, _s.LowColor.Scaled(0.7), 0.4 * mk.Volcano).Scaled(1 - 0.25 * mk.Caldera); // fresh basalt
             if (mk.Canyon > 0) col = col.Scaled(1 - 0.22 * mk.Canyon);                                 // shaded floors
+            if (_lf != null) col = LandformColor(col, mk, v);
             col = col.Scaled(1 + 0.07 * v);
 
             bool polar = false;
@@ -235,17 +252,29 @@ namespace ProceduralGalaxies.Core.Surface
                 if (depth > 1) depth = 1;
                 col = SurfaceColor.Lerp(col, _s.SeabedColor, 0.5 + 0.5 * depth);
             }
+            double lakeGlow = 0;
+            if (mk.Lake > 0) col = LakeColor(col, mk, x, y, z, out lakeGlow);
 
             if (_s.HasOcean && h < 0) cat = BiomeCategory.Water;
             else if (_s.HasOcean && h < _shoreM) cat = BiomeCategory.Shores;
             else if (polar) cat = BiomeCategory.Poles;
+            else if (mk.Lake > 0.5) cat = BiomeCategory.LavaLake;
+            else if (mk.RayCrater > 0.5) cat = BiomeCategory.Rays;
             else if (mk.Canyon > 0.5) cat = BiomeCategory.Canyons;
+            else if (mk.Rift > 0.5) cat = BiomeCategory.RiftFloor;
             else if (mk.Volcano > 0.3) cat = BiomeCategory.Volcanoes;
             else if (mk.Basin > 0.35) cat = BiomeCategory.Basins;
+            else if (mk.Vent > 0.5) cat = BiomeCategory.Vents;
+            else if (mk.Mesa > 0.5) cat = BiomeCategory.Mesas;
+            else if (mk.Dune > 0.5) cat = BiomeCategory.Dunes;
             else if (_s.HasCraters && bigBowl > 0.15) cat = BiomeCategory.Craters;
             else if (_s.HasMountains && ridge > 0.45) cat = BiomeCategory.Mountains;
+            else if (mk.Ray > 0.45) cat = BiomeCategory.Rays;
             else cat = BandCategory(band + 0.18 * n); // the low-frequency noise breaks up height-contour rings
 
+            double glow = Math.Max(_s.Kind == BodyKind.Lava ? LavaGlow(band, v, n) : _s.Style == SurfaceStyle.Sulfur ? CalderaGlow(v, n) : 0,
+                _hotCalderas ? 0.8 * mk.Caldera : 0); // volcanic worlds: lava lakes in the summit calderas
+            if (lakeGlow > glow) glow = lakeGlow;
             return new SurfaceSample
             {
                 Height = h,
@@ -253,8 +282,7 @@ namespace ProceduralGalaxies.Core.Surface
                 G = Channel(col.G),
                 B = Channel(col.B),
                 A = Channel(band),
-                Glow = (float)Math.Max(_s.Kind == BodyKind.Lava ? LavaGlow(band, v, n) : _s.Style == SurfaceStyle.Sulfur ? CalderaGlow(v, n) : 0,
-                    _s.Glows ? 0.8 * mk.Caldera : 0), // volcanic worlds: lava lakes in the summit calderas
+                Glow = (float)glow,
             };
         }
 
@@ -268,6 +296,14 @@ namespace ProceduralGalaxies.Core.Surface
             public double C, Ridge, Bowl, BigBowl;
             /// <summary>Feature presence, 0–1: on a volcano (1 at the summit), in its caldera, on a basin floor, in a canyon.</summary>
             public double Volcano, Caldera, Basin, Canyon;
+            /// <summary>
+            /// Landforms (B6), 0–1: sand cover and dune crest share; near a mesa, on its walls (and where in the cliff), on
+            /// its caprock; on a rift floor or scarp; ray brightness and fresh crater; vent field, fracture, fan; lava lake.
+            /// </summary>
+            public double Dune, DuneCrest, Mesa, MesaWall, MesaStrata, MesaCap, Rift, RiftScarp, Ray, RayCrater, Vent, Stripe, Fan, Lake;
+            /// <summary>Lava depth in metres; share of the detail relief flattened so far, and that relief once computed.</summary>
+            public double LakeDepth, Flat, DetailM;
+            public bool HasDetail;
         }
 
         /// <summary>Raw height (before the sea-level offset), plus what colour and biomes reuse.</summary>
@@ -295,15 +331,19 @@ namespace ProceduralGalaxies.Core.Surface
             if (_basins.Length > 0) h = Basins(x, y, z, h, ref mk);
             if (_volcanoes.Length > 0) h += Volcanoes(x, y, z, ref mk);
             if (_troughs.Length > 0) h -= Canyons(x, y, z, ref mk);
-            double bowl = 0, bigBowl = 0;
+            if (_lf != null) h = LandformsBeforeCraters(x, y, z, h, ref mk);
+            double bowl = 0, bigBowl = 0, craters = 0;
             for (int i = 0; i < _craters.Length; i++)
             {
-                h += _craters[i].Evaluate(x, y, z, out double b) * _radius;
+                double ch = _craters[i].Evaluate(x, y, z, out double b) * _radius;
+                h += ch;
+                craters += ch;
                 if (b > bowl) bowl = b;
                 if (i < BiomeCraterScales && b > bigBowl) bigBowl = b;
             }
             mk.Bowl = bowl;
             mk.BigBowl = bigBowl;
+            if (_lf != null) h = LandformsAfterCraters(x, y, z, h, craters, ref mk);
             return h;
         }
 
@@ -520,7 +560,9 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>
         /// Points where the features reach their extremes (volcano summits and caldera rims, basin centres and rims, trough
         /// centres), for the generator's height bounds (a 2 048-point sample can miss a narrow canyon or a summit) and for
-        /// tests and previews. Order: two per volcano, two per basin, one per trough.
+        /// tests and previews. Order: two per volcano, two per basin, one per trough; then the landforms' (B6), in placement
+        /// order: one per dune sea (its centre), one per mesa field (a plateau top), two per rift (floor, shoulder), one per
+        /// vent field (a fracture), two per rayed crater (centre, rim), one per lava lake (its centre).
         /// </summary>
         public IEnumerable<(double X, double Y, double Z)> FeatureProbes()
         {
@@ -535,6 +577,8 @@ namespace ProceduralGalaxies.Core.Surface
                 yield return Offset(b.X, b.Y, b.Z, b.R);
             }
             foreach (Trough t in _troughs) yield return (t.Cx, t.Cy, t.Cz);
+            if (_lf != null)
+                foreach (var p in _lf.Probes) yield return p;
         }
 
         private static (double, double, double) Offset(double x, double y, double z, double angle)
@@ -700,6 +744,12 @@ namespace ProceduralGalaxies.Core.Surface
                 case BiomeCategory.Canyons: return s.Features.CanyonCount > 0;
                 case BiomeCategory.Volcanoes: return s.Features.VolcanoCount > 0;
                 case BiomeCategory.Basins: return s.Features.BasinCount > 0;
+                case BiomeCategory.Dunes: return s.Landforms.DuneFieldCount > 0;
+                case BiomeCategory.Mesas: return s.Landforms.MesaFieldCount > 0;
+                case BiomeCategory.RiftFloor: return s.Landforms.RiftCount > 0;
+                case BiomeCategory.Rays: return s.Landforms.RayCraterCount > 0;
+                case BiomeCategory.Vents: return s.Landforms.VentFieldCount > 0;
+                case BiomeCategory.LavaLake: return s.Landforms.LavaLakeCount > 0 && s.Features.VolcanoCount > 0;
                 default: return true;
             }
         }
@@ -738,6 +788,12 @@ namespace ProceduralGalaxies.Core.Surface
                 case BiomeCategory.Canyons: return icy ? "Rifts" : "Canyons";
                 case BiomeCategory.Volcanoes: return "Volcanoes";
                 case BiomeCategory.Basins: return "Basins";
+                case BiomeCategory.Dunes: return "Dune Fields";
+                case BiomeCategory.Mesas: return "Mesas";
+                case BiomeCategory.RiftFloor: return "Rift Floor";
+                case BiomeCategory.Rays: return "Crater Rays";
+                case BiomeCategory.Vents: return "Vent Fields";
+                case BiomeCategory.LavaLake: return "Lava Lake";
                 default: return "Highlands";
             }
         }
