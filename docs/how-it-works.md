@@ -264,10 +264,14 @@ rock for lava).
   and zooming out only loses detail;
 - aerial fog runs under stock's `AERIAL_ON`, calibrated to stock.
 
-**Rocks and pebbles** follow KSP's Planet Scatter setting, have no colliders, and are seeded by quad and surface, so a
-spot always gets the same rocks: `Pool/PGScatterMod.cs` (tinted stock boulders), `Pool/PGPebbleMod.cs` (instanced
-pebbles near the camera) and `Pool/PGRockMod.cs` (rock fields from cobbles to 3 m boulders, drawn to 80, 250 and 600 m;
-`Core/Surface/Rocks.cs`). Where rock fields cover a body, the stock boulders stay off.
+**Rocks and pebbles** follow KSP's Planet Scatter setting and are seeded by quad and surface, so a spot always gets
+the same rocks: `Pool/PGScatterMod.cs` (tinted stock boulders), `Pool/PGPebbleMod.cs` (instanced pebbles near the
+camera) and `Pool/PGRockMod.cs` (rock fields from cobbles to 3 m boulders, drawn to 80, 250 and 600 m;
+`Core/Surface/Rocks.cs`). Where rock fields cover a body, the stock boulders stay off. Only rock-field rocks collide,
+by the Settings tab's "Rock collisions" (Off, Boulders 1.2 m and up, Rocks and boulders 0.4 m and up, the default; per
+install): `Pool/PGRockMod.Colliders.cs` gives each such rock within 150 m of a loaded, unpacked vessel a convex
+collider from its mesh's 48-vertex hull (`Core/Surface/RockColliders.cs`), on the quad like the ground, and skips any
+rock that would appear inside a loaded vessel for as long as that vessel stays loaded.
 
 **Scaled space** (`Pool/ScaledLooks.cs`). Solid bodies get colour and normal maps built on a worker from the field
 (DXT5 with mips); the body largest on screen gets a 4096-wide close-up map, one at a time. Giants get bands and colour
@@ -408,7 +412,8 @@ detail pane), build terrain fields and scaled meshes (`TerrainPrep`, in parallel
 the latest result, and the sky cancels builds it no longer needs.
 
 **Per-frame budgets:** stock-boulder scatter 1.0 ms; pebbles and rock fields 0.8 ms each (rock fields walk at most two
-quads' cells a frame); map uploads 2.0 ms; sky uploads one step a frame (worst measured 1.88 ms). Labels and live values
+quads' cells a frame); rock colliders 0.5 ms for making colliders (at least four a frame) plus a walk of the cells near
+the vessels each time one moves 4 m; map uploads 2.0 ms; sky uploads one step a frame (worst measured 1.88 ms). Labels and live values
 are written only when their rounded value changes.
 
 **GC during a re-skin.** Worker allocations during an apply set off Mono collections that stalled the main thread, so

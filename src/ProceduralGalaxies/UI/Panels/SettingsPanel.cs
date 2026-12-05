@@ -4,14 +4,16 @@ using System.IO;
 using ProceduralGalaxies.Core.Browse;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Surface;
 using UnityEngine;
 
 namespace ProceduralGalaxies.UI
 {
     /// <summary>
     /// The Settings tab (ui-design §6.6). Galaxy card: seed and density, read-only, because both are locked at
-    /// save creation (§12). Lists card: live update rate and "Favorites first", kept per install in
-    /// <see cref="NavigatorSettings"/>. About card: versions.
+    /// save creation (§12). Ground card: "Rock collisions" (which rock-field rocks vessels can hit). Lists card: live
+    /// update rate and "Favorites first". Ground and Lists are kept per install in <see cref="NavigatorSettings"/>.
+    /// About card: versions.
     ///
     /// Omitted on purpose: the "Map detail" steppers and "Open the galaxy map with this window" have no backing
     /// value until the galaxy map exists, and a control that changes nothing is worse than none.
@@ -20,7 +22,13 @@ namespace ProceduralGalaxies.UI
     {
         private static readonly int[] Rates = { 4, 5, 8, 10 };
 
+        private static readonly (RockColliderLevel Level, string Label)[] RockLevels =
+        {
+            (RockColliderLevel.Off, "Off"), (RockColliderLevel.Boulders, "Boulders"), (RockColliderLevel.RocksAndBoulders, "Rocks and boulders"),
+        };
+
         private bool builtWithGalaxy;
+        private int builtRevision;
 
         public override string Title => "Settings";
 
@@ -28,6 +36,7 @@ namespace ProceduralGalaxies.UI
         {
             var ctx = GalaxyContext.Get();
             builtWithGalaxy = ctx != null;
+            builtRevision = NavigatorSettings.Revision;
             if (ctx == null)
             {
                 GalaxyContext.BuildNoGalaxy(Host);
@@ -38,6 +47,7 @@ namespace ProceduralGalaxies.UI
             UIF.ScrollView(Host, out El col, "settings").Flex(1f, 1f);
 
             BuildGalaxyCard(col, ctx);
+            BuildGroundCard(col);
             BuildListsCard(col);
             BuildAboutCard(col);
         }
@@ -45,6 +55,7 @@ namespace ProceduralGalaxies.UI
         protected override void Poll()
         {
             if ((GalaxyContext.Get() != null) != builtWithGalaxy) MarkDirty();
+            if (NavigatorSettings.Revision != builtRevision) MarkDirty(); // changed elsewhere (dev routes)
         }
 
         private void BuildGalaxyCard(El parent, GalaxyContext ctx)
@@ -78,6 +89,37 @@ namespace ProceduralGalaxies.UI
             int stars = ctx.Stars.StarCount(sector);
             UIF.Muted(card, "Set when this save was created, together with the seed. " +
                             BrowseFormat.Count(stars, "star", "stars") + " in sector " + sector + ".").Body();
+        }
+
+        /// <summary>
+        /// Rock collisions: which rocks of the rock fields vessels and kerbals can hit. Takes effect at once, in flight too.
+        /// </summary>
+        private void BuildGroundCard(El parent)
+        {
+            var card = UIF.Card(parent, "Ground").Column(Theme.Space2).Pad(Theme.Space3);
+            UIF.Label(card, "Ground", Theme.FontSm).Bold();
+
+            var rocks = UIF.Box(card, "RockCollisions").Column(Theme.Space1).Pad(Theme.Space2);
+            UIF.Label(rocks, "Rock collisions", Theme.FontSm);
+            UIF.Muted(rocks, "Which rocks vessels and kerbals can hit. Boulders are 1.2 m and up, rocks 0.4 m and up. " +
+                             "Smaller stones never collide.").Body();
+            // UI-VERIFY: three chips share the narrow panel's width; "Rocks and boulders" must fit at FontXs.
+            var chips = UIF.Box(rocks, "Chips").Row(Theme.Space1).H(24);
+            RockColliderLevel current = NavigatorSettings.RockCollisions;
+            foreach (var (level, label) in RockLevels)
+            {
+                RockColliderLevel value = level;
+                bool on = current == level;
+                var b = UIF.Button(chips, label, () =>
+                {
+                    NavigatorSettings.RockCollisions = value;
+                    MarkDirty();
+                }, on ? BtnStyle.Selected : BtnStyle.Ghost, 24, Theme.Space1);
+                b.Label.Size(Theme.FontXs);
+                if (!on) b.Label.Color(Theme.MutedForeground);
+                b.E.PrefW(0).Flex(1f);
+            }
+            UIF.Muted(rocks, "A rock that appears inside a vessel stays passable until that vessel leaves.").Body();
         }
 
         private void BuildListsCard(El parent)
@@ -133,19 +175,22 @@ namespace ProceduralGalaxies.UI
     }
 
     /// <summary>
-    /// Presentation settings, per install rather than per save (ui-design §6.6): a two-value ConfigNode in
+    /// The Settings tab's settings, per install rather than per save (ui-design §6.6): ConfigNodes in
     /// GameData/ProceduralGalaxies/PluginData/Settings.cfg, read on first use and written on every change.
-    /// Main thread only (ConfigNode and KSPUtil are KSP API). <see cref="Revision"/> lets panels notice a change
-    /// without subscribing to anything.
+    /// <c>PG_NAVIGATOR</c> holds the list settings, <c>PG_GROUND</c> the rock collisions. Main thread only (ConfigNode and
+    /// KSPUtil are KSP API). <see cref="Revision"/> lets panels and the rock fields notice a change without subscribing
+    /// to anything.
     /// </summary>
     internal static class NavigatorSettings
     {
         private const string NodeName = "PG_NAVIGATOR";
+        private const string GroundNodeName = "PG_GROUND";
         private const int DefaultHz = 5;
 
         private static bool loaded;
         private static int liveHz = DefaultHz;
         private static bool favoritesFirst;
+        private static RockColliderLevel rockCollisions = RockColliders.DefaultLevel;
 
         /// <summary>Bumped on every change.</summary>
         public static int Revision { get; private set; }
@@ -185,6 +230,35 @@ namespace ProceduralGalaxies.UI
             }
         }
 
+        /// <summary>
+        /// Which rocks of the rock fields vessels and kerbals can hit: none, boulders (1.2 m and up), or rocks and boulders
+        /// (0.4 m and up, the default). Read every frame by <c>PGRockMod</c>, so a change takes effect at once.
+        /// </summary>
+        public static RockColliderLevel RockCollisions
+        {
+            get
+            {
+                Load();
+                return rockCollisions;
+            }
+            set
+            {
+                Load();
+                if (value == rockCollisions) return;
+                rockCollisions = value;
+                Changed();
+            }
+        }
+
+        /// <summary>Dev (agent bridge): sets <see cref="RockCollisions"/> for this session without writing the file.</summary>
+        public static void SetRockCollisionsForSession(RockColliderLevel level)
+        {
+            Load();
+            if (level == rockCollisions) return;
+            rockCollisions = level;
+            Revision++;
+        }
+
         private static string FilePath =>
             Path.Combine(KSPUtil.ApplicationRootPath, "GameData", "ProceduralGalaxies", "PluginData", "Settings.cfg");
 
@@ -198,12 +272,19 @@ namespace ProceduralGalaxies.UI
             {
                 string path = FilePath;
                 if (!File.Exists(path)) return;
-                ConfigNode node = ConfigNode.Load(path)?.GetNode(NodeName);
-                if (node == null) return;
-                int hz = DefaultHz;
-                if (node.TryGetValue("liveHz", ref hz)) liveHz = Clamp(hz);
-                bool fav = false;
-                if (node.TryGetValue("favoritesFirst", ref fav)) favoritesFirst = fav;
+                ConfigNode root = ConfigNode.Load(path);
+                ConfigNode node = root?.GetNode(NodeName);
+                if (node != null)
+                {
+                    int hz = DefaultHz;
+                    if (node.TryGetValue("liveHz", ref hz)) liveHz = Clamp(hz);
+                    bool fav = false;
+                    if (node.TryGetValue("favoritesFirst", ref fav)) favoritesFirst = fav;
+                }
+                ConfigNode ground = root?.GetNode(GroundNodeName);
+                string rocks = null;
+                if (ground != null && ground.TryGetValue("rockCollisions", ref rocks) && RockColliders.TryParse(rocks, out RockColliderLevel level))
+                    rockCollisions = level;
             }
             catch (Exception e)
             {
@@ -222,6 +303,8 @@ namespace ProceduralGalaxies.UI
                 ConfigNode node = root.AddNode(NodeName);
                 node.AddValue("liveHz", liveHz);
                 node.AddValue("favoritesFirst", favoritesFirst);
+                ConfigNode ground = root.AddNode(GroundNodeName);
+                ground.AddValue("rockCollisions", RockColliders.Key(rockCollisions));
                 root.Save(path);
             }
             catch (Exception e)

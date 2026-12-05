@@ -287,7 +287,7 @@ and the stock-boulder scatter (P5 step 8) is 20 copies of one mesh per quad; not
   Cap 8 000. Building: at most 0.8 ms a frame. Drawing: world matrices kept per cell, batches remade only for a class
   whose drawn cells changed, so a still camera costs about 27 draw calls; driving remakes some batches most frames
   (an array copy of a few thousand matrices). Rocks and boulders cast shadows with the body-shadows setting, cobbles do
-  not. No colliders.
+  not. Colliders: below.
 - **Look:** the terrain palette under each rock, brightness 0.62–1.12 per rock; detail from the slot's steep-ground
   textures (cliff, scree or basalt) triplanar in object space at 1.2 m × √size, the flat ground's texture as dust on
   upward faces and in the last 5 cm, so rocks sit in the ground. Without the rock shader (an older bundle) they draw in
@@ -298,6 +298,40 @@ and the stock-boulder scatter (P5 step 8) is 20 copies of one mesh per quad; not
 - **In game, to check:** the shader compiles in all three bundles; rocks sit on the ground on slopes and at quad edges
   (the triangle split is read from the quad's index buffer); `frameMs` while driving; that a landed quad's transform is
   steady (else matrices are remade every frame); shadows fade with the rocks.
+- **Colliders (2026-12-05, owner: "Can we make bigger than tiny rocks collideable with a setting?"; built, not yet seen
+  in game):** Settings tab, Ground card, "Rock collisions": Off, Boulders (1.2 m and up), Rocks and boulders (0.4 m and
+  up, the default). Per install in `PluginData/Settings.cfg` (`PG_GROUND { rockCollisions }`), not per save: rocks are
+  not part of the galaxy, and like stock Planet Scatter it is a choice about the machine; it takes effect at once, in
+  flight too. Cobbles and pebbles never collide; with Planet Scatter off nothing is drawn, so nothing collides.
+  - *Where:* rocks at or above the size within 150 m of any loaded, unpacked vessel on the body (an EVA kerbal or a
+    second rover counts; not the camera), released beyond 180 m. Packed vessels keep the colliders already around them
+    but get no new ones, so time warp on rails does not remake them. The same cells as the drawing (shared when drawn),
+    so collider and drawn rock are the same rock. Map view does not stop them.
+  - *Shape:* one convex `MeshCollider` per rock from a 48-vertex hull of its mesh (Core `RockColliders.Hull`,
+    farthest-point insertion, 92 triangles, cut flat 5 % below the ground). The drawn surface lies at most 2.9 % of the
+    rock's size outside it (1.7 % on average; under 9 cm on a 3 m boulder); hollows are bridged. The rock's own matrix
+    under the quad's transform, the quad's layer (15) and its collider's physics material, like stock's ground.
+  - *Reload safety:* before a collider is made, its bounds (plus 0.1 m) are tested against the part bounds of every
+    loaded vessel on the body, packed or not: colliders, and mesh renderers too, because KSP's wheels and legs are
+    raycast wheels whose tyres have no collider. On overlap the rock is skipped and stays skipped while that vessel
+    stays loaded on the body (the visit), so turning the setting on among rocks, a density change, or a save from before
+    rock fields never throws a vessel. Limits: the test is box against box, so a rock merely beside a part's box is
+    skipped too; a rock a vessel leans on when its quad is rebuilt (rare under a vessel) comes back passable.
+  - *Cost (estimates):* a dense field on flat rocky ground has about 1 740 colliders within 150 m of a rover (1 570
+    rocks, 165 boulders; 165 with Boulders only), up to 2 500 live with the 150–180 m band; crater rays on rough ground
+    reach 4 700, capped at 4 000 a slot (made nearest first). Colliders are pooled per mesh under one inactive root,
+    hulls built once on a worker thread and pre-cooked (`Physics.BakeMesh`). Making them: 0.5 ms a frame, a first fill
+    of 1 700 in roughly one to two seconds; driving at 30 m/s needs about 220 a second (four a frame). A walk of the
+    cells near the vessels runs every 4 m of travel. Memory: a few MB for 2 500. A floating-origin shift moves them all
+    with the quads, as it moves the quads' own colliders.
+  - *Dev:* `GET /scatter` → `rockFields.colliders` (level, live, max, pooled, skipped now and this session, built this
+    session, buildMs, frameMs, vessels, settled, hulls); `POST /rocks {colliders: off | boulders | rocks}` sets the
+    level for the session (not saved).
+  - *In game, to check (`M1-VERIFY` in `PGRockMod.Colliders.cs`):* wheels, legs and kerbals stand and drive on rocks
+    and parts crash on them at speed; the collider sits where the rock is drawn (non-uniform scale, lean, sink) and
+    follows floating-origin shifts; a vessel saved among rocks, or with the setting switched on under it, is not thrown
+    (`skipped` counts them); colliders are made in time ahead of a fast rover; `frameMs` and the first-fill time; that
+    the pre-cooked hull is not cooked again per collider.
 - **Open taste questions:** density (`PowerK`) and field share; rocks a little darker than the ground on average
   (fresh lunar rocks are brighter than regolith); cobble shadows; which texture the rocks wear (steep family now); more
   boulders on rims and rays only, or more of every class there; whether the clear ground should be emptier.

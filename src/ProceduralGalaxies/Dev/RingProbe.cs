@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using ProceduralGalaxies.Core.Surface;
 using ProceduralGalaxies.Pool;
+using ProceduralGalaxies.UI;
 using UnityEngine;
 
 namespace ProceduralGalaxies.Dev
@@ -20,9 +22,11 @@ namespace ProceduralGalaxies.Dev
     /// <item>GET /scatter: per shown pool body, its rocks (step 8): asset, max-level quads tracked, objects and rocks
     /// live, quads waiting, build time; and the settings. POST /scatter {on, factor, shadows}: changes KSP's settings for
     /// this session and fires the settings-applied event, as the settings screen would. Per slot also the pebbles and
-    /// the rock fields (looks B5 step 7: rocks drawn per class, cells, build and frame time).</item>
-    /// <item>POST /rocks {density, stockBoulders}: scales every rock-field density (0–10) for this session, or puts the
-    /// stock boulders back beside the rock fields; rebuilds live slots at once.</item>
+    /// the rock fields (looks B5 step 7: rocks drawn per class, cells, build and frame time, and their colliders: live,
+    /// pooled, skipped for overlap, built this session, build time).</item>
+    /// <item>POST /rocks {density, stockBoulders, colliders}: scales every rock-field density (0–10) for this session, or
+    /// puts the stock boulders back beside the rock fields; rebuilds live slots at once. <c>colliders</c> (off, boulders,
+    /// rocks) sets the Settings tab's "Rock collisions" for this session (not written to Settings.cfg).</item>
     /// <item>GET /glow: per shown pool body with lava glow (step 9): quads carrying the close-up overlay, the terrain fade
     /// KSP writes to it, the terrain's own fade, and the far overlay's state.</item>
     /// <item>POST /glow-spot {slot, lat, lon, radiusDeg, min}: the nearest point to (lat, lon) whose terrain glows at
@@ -227,6 +231,7 @@ namespace ProceduralGalaxies.Dev
                 { "ok", true }, { "on", GameSettings.PLANET_SCATTER }, { "factor", GameSettings.PLANET_SCATTER_FACTOR },
                 { "shadows", GameSettings.CELESTIAL_BODIES_CAST_SHADOWS }, { "slots", list },
                 { "rockDensity", PGRockMod.DebugDensity }, { "stockBoulders", !PGRockMod.ReplaceStockBoulders },
+                { "rockColliders", RockColliders.Key(NavigatorSettings.RockCollisions) },
             };
         }
 
@@ -243,8 +248,23 @@ namespace ProceduralGalaxies.Dev
                 { "quads", r.TrackedQuads }, { "biomeSamples", r.BiomeSamples }, { "buildMs", r.BuildMs }, { "frameMs", r.FrameMs },
                 { "plainColour", r.UsingFallback }, { "rockFamily", r.RockFamily }, { "dustFamily", r.DustFamily },
                 { "textures", r.TexturesReady }, { "inputs", Inputs(r.Inputs) },
+                { "colliders", Colliders(r) },
             };
         }
+
+        /// <summary>
+        /// A slot's rock colliders: the level it last applied, live colliders, idle ones in the shared pool, rocks skipped
+        /// because a vessel was in them (now, and this session), colliders made this session, main-thread ms spent on
+        /// colliders (walks and making, this session and the last frame), unpacked vessels they are made around, and whether
+        /// every collider the last walk asked for is made (false while filling in).
+        /// </summary>
+        private static object Colliders(PGRockMod r) => new Dictionary<string, object>
+        {
+            { "level", RockColliders.Key(r.ColliderLevel) }, { "live", r.CollidersLive }, { "max", PGRockMod.MaxColliders },
+            { "pooled", PGRockMod.CollidersPooled }, { "skipped", r.CollidersSkipped }, { "skippedTotal", r.CollidersSkippedTotal }, { "built", r.CollidersBuilt },
+            { "buildMs", r.ColliderBuildMs }, { "frameMs", r.ColliderFrameMs }, { "vessels", r.ColliderVessels },
+            { "settled", r.CollidersIdle }, { "hulls", PGRockMod.HullsReady },
+        };
 
         private static object Inputs(PGRockMod.InputStats st)
         {
@@ -255,11 +275,21 @@ namespace ProceduralGalaxies.Dev
         }
 
         /// <summary>
-        /// POST /rocks {density, stockBoulders}: scales every rock-field density (dev, this session), or puts the stock
-        /// boulders back beside the rock fields for comparison; live slots are rebuilt at once.
+        /// POST /rocks {density, stockBoulders, colliders}: scales every rock-field density (dev, this session), or puts the
+        /// stock boulders back beside the rock fields for comparison; live slots are rebuilt at once. <c>colliders</c>
+        /// (off, boulders, rocks) sets the rock collisions for this session; the rock fields apply it on their next frame.
         /// </summary>
         private static object SetRocks(IDictionary<string, object> body)
         {
+            string colliders = Str(body, "colliders");
+            if (colliders != null)
+            {
+                if (!RockColliders.TryParse(colliders, out RockColliderLevel level))
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "colliders: off, boulders or rocks" } };
+                NavigatorSettings.SetRockCollisionsForSession(level);
+                // Only the colliders change: the drawn rocks stay as they are unless density or stockBoulders came too.
+                if (Str(body, "density") == null && Str(body, "stockBoulders") == null) return Scatter();
+            }
             if (Str(body, "density") != null) PGRockMod.DebugDensity = Mathf.Clamp((float)Num(body, "density", 1), 0, 10);
             if (Str(body, "stockBoulders") != null) PGRockMod.ReplaceStockBoulders = Str(body, "stockBoulders") != "true";
             foreach (PoolSlot slot in PoolRegistry.Slots)

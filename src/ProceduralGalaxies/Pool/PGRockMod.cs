@@ -30,11 +30,13 @@ namespace ProceduralGalaxies.Pool
     /// At most <see cref="MaxInstances"/> are drawn. Rocks and boulders cast shadows when the body-shadows setting is on;
     /// cobbles only receive them.</item>
     /// <item>Follows Planet Scatter and its factor like <see cref="PGScatterMod"/> and the pebbles; slots with rock
-    /// fields leave the stock-boulder scatter off (<see cref="Covers"/>). No colliders. Without the rock shader (an
-    /// older bundle) the rocks draw in plain colour with the pebble shader; without either, none.</item>
+    /// fields leave the stock-boulder scatter off (<see cref="Covers"/>). Without the rock shader (an older bundle) the
+    /// rocks draw in plain colour with the pebble shader; without either, none.</item>
+    /// <item>Colliders (the Settings tab's "Rock collisions"): rocks and boulders near loaded vessels get convex
+    /// colliders, built beside the drawing in <c>PGRockMod.Colliders.cs</c>.</item>
     /// </list>
     /// </summary>
-    public sealed class PGRockMod : PQSMod
+    public sealed partial class PGRockMod : PQSMod
     {
         /// <summary>After the pebbles (52); it only reads built quads.</summary>
         public const int ModOrder = 53;
@@ -86,6 +88,7 @@ namespace ProceduralGalaxies.Pool
             public Matrix4x4 WorldFor;
             public bool HasWorld;
             public int Shown; // bit per bin: drawn this frame
+            public int ColStamp; // the last collider walk that wanted this cell
         }
 
         private sealed class QuadData
@@ -103,6 +106,12 @@ namespace ProceduralGalaxies.Pool
             public bool HasL2W;
             public PQ Quad;
             public int ScannedFrame = -1;
+            // Colliders (PGRockMod.Colliders.cs): the cells near vessels, by the same keys as Cells (the drawn cell when
+            // there is one), how many live colliders stand on this quad, and the quad's part of every rock's key.
+            public readonly Dictionary<int, Cell> ColCells = new Dictionary<int, Cell>();
+            public int Colliders;
+            public ulong OriginKey;
+            public bool HasOriginKey;
         }
 
         private sealed class Page
@@ -181,6 +190,7 @@ namespace ProceduralGalaxies.Pool
         private bool allowed, shadows, texturesSet;
         private float factor;
         private EventVoid.OnEvent settingsHandler;
+        private EventData<GameScenes>.OnEvent sceneHandler;
 
         // Readouts for dev tools.
         [NonSerialized] public long CellsBuilt, RocksBuilt, BiomeSamples;
@@ -235,12 +245,18 @@ namespace ProceduralGalaxies.Pool
         {
             settingsHandler = OnSettingsApplied;
             GameEvents.OnGameSettingsApplied.Add(settingsHandler);
+            sceneHandler = OnSceneLoadRequested;
+            GameEvents.onGameSceneLoadRequested.Add(sceneHandler);
         }
 
         private void OnDisable()
         {
             if (settingsHandler != null) GameEvents.OnGameSettingsApplied.Remove(settingsHandler);
+            if (sceneHandler != null) GameEvents.onGameSceneLoadRequested.Remove(sceneHandler);
+            ReleaseAllColliders(); // parked, or the body's objects switched off
         }
+
+        private void OnDestroy() => ReleaseAllColliders();
 
         /// <summary>
         /// Whether rock fields will draw on <paramref name="f"/>'s slot, so its stock-boulder scatter can stay off: an
@@ -254,6 +270,7 @@ namespace ProceduralGalaxies.Pool
         internal void Configure(TerrainField f, string name)
         {
             ClearAll();
+            ForgetSkips(); // a new surface: none of its rocks has met a vessel yet
             field = f;
             slotName = name;
             look = f != null ? GroundLook.For(f.Spec) : null;
@@ -296,12 +313,15 @@ namespace ProceduralGalaxies.Pool
         public override void OnQuadBuilt(PQ quad)
         {
             if (field == null || quad == null || quad.subdivision < sphere.maxLevel) return;
+            ColliderQuadBuilt(quad);
             quads[quad] = new QuadData(); // (re)built: its cells start over
             MarkAllDirty();
         }
 
         public override void OnQuadDestroy(PQ quad)
         {
+            // The quad goes back to PQS's pool and may come back anywhere: its colliders leave it first.
+            if (quad != null && quads.TryGetValue(quad, out QuadData qd)) ReleaseQuadColliders(qd);
             if (quad != null && quads.Remove(quad)) MarkAllDirty();
         }
 
@@ -311,6 +331,7 @@ namespace ProceduralGalaxies.Pool
 
         private void ClearAll()
         {
+            ReleaseAllColliders();
             quads.Clear();
             corners.Clear();
             foreach (Batch[] bs in batches) foreach (Batch b in bs) b.Clear();
@@ -329,6 +350,7 @@ namespace ProceduralGalaxies.Pool
 
         private void LateUpdate()
         {
+            UpdateColliders(); // around vessels, not the camera, and in map view too
             for (int c = 0; c < Classes; c++) Drawn[c] = 0;
             CellsLive = 0;
             Batches = 0;
@@ -669,9 +691,10 @@ namespace ProceduralGalaxies.Pool
 
         /// <summary>
         /// The rocks of class <paramref name="rc"/> in sub-cell (si, sj) of n × n in grid cell (i, j), grouped by half-class
-        /// and mesh. Density from the ground at the sub-cell's centre; each rock on the triangle drawn under it.
+        /// and mesh. Density from the ground at the sub-cell's centre; each rock on the triangle drawn under it. The
+        /// colliders build the same cells (the same rocks) without counting them in the drawing's readouts.
         /// </summary>
-        private Cell Build(PQ q, QuadData qd, RockClass rc, int i, int j, int si, int sj, int n, Vector3 a, Vector3 b, Vector3 c3, Vector3 e)
+        private Cell Build(PQ q, QuadData qd, RockClass rc, int i, int j, int si, int sj, int n, Vector3 a, Vector3 b, Vector3 c3, Vector3 e, bool stats = true)
         {
             var cell = new Cell();
             int res = PQS.cacheRes;
@@ -700,7 +723,7 @@ namespace ProceduralGalaxies.Pool
             double fieldAt = rockField.At(centreAt.x, centreAt.y, centreAt.z);
             double area = 0.5 * (Vector3.Cross(b - a, c3 - a).magnitude + Vector3.Cross(b - e, c3 - e).magnitude) / (n * n);
             double mean = Rocks.Density(rc, ground, biome, fieldAt, slope, bulge) * area * factor * DebugDensity;
-            Inputs.Add(ground, biome, fieldAt, slope, bulge, area, mean);
+            if (stats) Inputs.Add(ground, biome, fieldAt, slope, bulge, area, mean);
 
             ulong key = AddressHash.Combine(AddressHash.Combine(AddressHash.Combine(AddressHash.Combine(field.Spec.Seed, (long)Math.Round(origin.x)),
                 (long)Math.Round(origin.y)), (long)Math.Round(origin.z)), ((((long)rc * 4096 + j) * 4096 + i) << 8) | (long)(sj << 4) | (long)si);
@@ -764,8 +787,11 @@ namespace ProceduralGalaxies.Pool
                 k += groupM[g].Count;
             }
             cell.Start[Groups] = k;
-            CellsBuilt++;
-            RocksBuilt += total;
+            if (stats)
+            {
+                CellsBuilt++;
+                RocksBuilt += total;
+            }
             return cell;
         }
 
