@@ -12,7 +12,7 @@ using System.Text;
 using System.Threading.Tasks;
 using ProceduralGalaxies.Core.Surface;
 
-internal static class LandformSheets
+internal static partial class LandformSheets
 {
     private sealed class Def
     {
@@ -127,10 +127,10 @@ internal static class LandformSheets
             for (int r = 0; r < rows.Count; r++)
             {
                 var (c, spec, forced) = rows[r];
-                panels.Add(Row(o, d, r + 1, c, spec, forced, index));
+                panels.Add(o.Realism ? RealismRow(o, d, r + 1, c, spec, forced, index) : Row(o, d, r + 1, c, spec, forced, index));
                 Console.WriteLine($"{d.Name} row {r + 1}: {c.Body.Id}{(forced ? " (forced)" : "")}");
             }
-            Png.Write(Path.Combine(o.OutDir, $"landform-{d.Name}.png"), Sheet(panels));
+            Png.Write(Path.Combine(o.OutDir, $"{(o.Realism ? "realism" : "landform")}-{d.Name}.png"), Sheet(panels));
             index.AppendLine();
             Console.WriteLine($"{d.Name}: {rows.Count} rows in {watch.Elapsed.TotalSeconds:0.0} s");
         }
@@ -213,7 +213,16 @@ internal static class LandformSheets
         switch (d.Kind)
         {
             case LandformKinds.RiftValleys:
+            {
+                // The floor point nearest the centre (the lowest point across can be an old crater).
+                for (int i = 0; i <= 600; i++)
+                {
+                    double a = (i % 2 == 0 ? 1 : -1) * (i / 2) * 0.0002;
+                    Vec p = (centre + across * a).Normalized();
+                    if (f.Biomes[f.Sample(p.X, p.Y, p.Z).Biome] == "Rift Floor") return p;
+                }
                 return Seek(f, centre, across, 0.06, true);
+            }
             case LandformKinds.FrostVents:
                 return Seek(f, centre, across, 0.6 * info.ScaleM / R, true);
             case LandformKinds.Mesas:

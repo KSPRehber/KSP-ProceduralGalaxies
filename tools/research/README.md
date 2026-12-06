@@ -67,6 +67,14 @@ the biome's share of the map, the panel scales and the cost per `TerrainField.Sa
 `--per-kind 12` (720 candidates) takes about 90 seconds. `--landform-only mesas,rifts` draws only the named sheets
 (dunes, mesas, rifts, rays, vents, lavalakes); with `--globe-size 640` the panels are larger.
 
+`--landforms --realism` draws far views at true relief instead, to judge how the landforms read from orbit and from
+high up (the sheets above exaggerate slopes 1.5–8×): `realism-<name>.png`, one row per body, the orbit globe (sun about
+35° up over the landform, haze by the body's air thickening toward the limb, a limb glow), a low-orbit view, a far view
+from 15–50 km up looking toward the horizon and a near view from a few km up, both with aerial perspective (optical
+depth from the sea-level pressure, scale height a tenth of the atmosphere depth, haze in the sky colour). Each panel is
+also written alone (`-orbit`, `-low`, `-far`, `-near`). It uses only Core's public surface API, so for a before/after
+comparison the same tool can be built against an older Core.
+
 ## unity-assets (research 16)
 
 A minimal reader for Unity serialized files (format 21, no type tree), used to read stock prefab values out of

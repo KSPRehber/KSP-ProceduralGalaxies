@@ -52,6 +52,8 @@ internal static class Program
         public bool Landforms;
         /// <summary>With <see cref="Landforms"/>: draw only these sheets (dunes, mesas, rifts, rays, vents, lavalakes); empty = all.</summary>
         public List<string> LandformOnly = new List<string>();
+        /// <summary>With <see cref="Landforms"/>: far views at true relief with haze (orbit globe, low orbit, far and near obliques) instead.</summary>
+        public bool Realism;
         /// <summary>Ground texture scale check: a ground plane from several heights, old tiling against fixed sizes.</summary>
         public bool GroundZoom;
     }
@@ -93,7 +95,7 @@ internal static class Program
             Console.Error.WriteLine(e.Message);
             Console.Error.WriteLine("usage: TerrainPreview <outDir> [--per-kind 8] [--exaggeration 8] [--map-width 1024] [--globe-size 384]");
             Console.Error.WriteLine("                      [--seed 0x92678FBC1719A9CB] [--sector 420,0,0] [--max-stars 20000] [--kinds Ocean,Lava] [--per-style 4]");
-            Console.Error.WriteLine("                      [--ground] [--ground-size 1024] [--landforms] [--landform-only mesas,rifts] [--ground-zoom]");
+            Console.Error.WriteLine("                      [--ground] [--ground-size 1024] [--landforms] [--landform-only mesas,rifts] [--realism] [--ground-zoom]");
             return 2;
         }
         Directory.CreateDirectory(o.OutDir);
@@ -651,6 +653,11 @@ internal static class Program
             if (a == "--landforms")
             {
                 o.Landforms = true;
+                continue;
+            }
+            if (a == "--realism")
+            {
+                o.Realism = true;
                 continue;
             }
             if (a == "--ground-zoom")
