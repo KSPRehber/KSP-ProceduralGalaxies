@@ -30,6 +30,8 @@ namespace ProceduralGalaxies.Pool
         /// The two stars have the same semi-major axis around Kerbol. Stock's <c>SentinelUtilities.FindInnerAndOuterBodies</c>
         /// keys Kerbol's children by it and would throw on the duplicate; <c>HomeGuard_SentinelBodies</c> leaves pool bodies
         /// out, so this only matters with the home guards off (dev switch) or unpatched.
+        /// M1-VERIFY: no other stock code keys or sorts Kerbol's children by SMA in a way that fails on two equal values
+        /// (startup and every scene with 97 bodies log no new exceptions).
         /// </summary>
         public const double SecondProxyPhaseRad = Math.PI;
 
