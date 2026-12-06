@@ -1,0 +1,177 @@
+"""Texture plan steps 0 and 1 (docs/texture-plan.md §5): fixed shots and frame times on four world types, before and
+after a ground shader change, plus the step 0 probes (PQS level of detail per slot, quads per level, TerrainField cost
+under Mono, texture arrays with CopyTexture and shared samplers, uv5 on pooled quad meshes, FrameTimingManager).
+
+Save pgland (a copy of pgtravel with terrain version 4 targets; never pgtest or pgrings). For each target: load its
+system, set noon at the spot, launch a Bug-E Buggy, land it there and shoot from 6, 40, 400 m and the b6landforms4 20 km
+camera; then put the vessel 2, 5, 10 and 20 km above the spot (it falls from there; stock LOD follows the vessel) and
+shoot looking 35 deg and 7 deg down from 400 m behind it. Frame times with the frame cap off at the 400 m landed view and
+the 10 km flying view, with nvidia-smi's GPU busy share, then the owner's cap back. On the mesa spot also ours against
+the stock donor (Terrain Detail 1). Nothing is saved: scene changes discard the flight.
+
+Writes texbaseline.json and shots/ to PG_TEST_OUT (default tools/ingame/out/texbaseline/<phase>).
+Usage: python3 texbaseline.py <phase> [tag ...]   (phase: before | after | any name; tags: mesa crater ice lava)
+"""
+import json, os, subprocess, sys, threading, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PHASE = sys.argv[1] if len(sys.argv) > 1 else "before"
+OUT = os.environ.get("PG_TEST_OUT", os.path.join(HERE, "out", "texbaseline", PHASE))
+os.makedirs(OUT + "/shots", exist_ok=True)
+sys.path.insert(0, HERE)
+from pgtest import ksp, pg, status  # noqa: E402
+
+SAVE = "pgland"
+S = lambda i: "G92678FBC1719A9CB/S420.0.0/" + str(i)
+# (tag, star, body, lat, lon, biome to snap to (the landform's own probe within 3 deg) or None, what)
+TARGETS = [
+    ("mesa", S(6), "PG 420.0.0-6 b", -24.79, 161.19, "Mesas", "desert, mesa field 336 m tall, 3 terraces (b6landforms4 probe)"),
+    ("crater", S(6), "PG 420.0.0-6 d II", 13.86, -10.79, None, "airless cratered moon, on the rim of a rayed crater r 6.4 km"),
+    ("ice", S(8), "Jeivon", -42.45, 9.23, "Vent Fields", "ice world, vent fracture (b6landforms4 probe)"),
+    ("lava", S(31), "PG 420.0.0-31 b", 51.0, -173.31, None, "airless lava world, 5 km from a caldera lava lake"),
+]
+LANDED = ((6, 20), (40, 15), (400, 18), (20000, 35))
+FLYING = (2000, 5000, 10000, 20000)
+WANT = set(sys.argv[2:]) or {t[0] for t in TARGETS}
+R = {"phase": PHASE}
+
+
+def log(key, value):
+    R[key] = value
+    print(key, json.dumps(value, default=str)[:600], flush=True)
+    json.dump(R, open(os.path.join(OUT, "texbaseline.json"), "w"), indent=1, default=str)
+
+
+def scene(name, save=None):
+    for attempt in range(10):
+        try:
+            return ksp.change_scene(name, save=save) if save is not None else ksp.change_scene(name)
+        except Exception as e:
+            if "busy" not in str(e) or attempt == 9: raise
+            time.sleep(3)
+
+
+def angle(lat1, lon1, lat2, lon2):
+    import math
+    a, b = math.radians(lat1), math.radians(lat2)
+    c = math.sin(a) * math.sin(b) + math.cos(a) * math.cos(b) * math.cos(math.radians(lon2 - lon1))
+    return math.degrees(math.acos(max(-1.0, min(1.0, c))))
+
+
+def shot(name):
+    ksp.screenshot(f"{OUT}/shots/{name}.png", width=1280)
+
+
+def gpu_busy(seconds, out):
+    """nvidia-smi's GPU busy share, sampled every 100 ms (the desktop's share included)."""
+    try:
+        p = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits", "-lms", "100"],
+                           capture_output=True, text=True, timeout=seconds)
+        text = p.stdout
+    except subprocess.TimeoutExpired as e:
+        text = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+    vals = [float(x) for x in text.split() if x.strip().replace(".", "").isdigit()]
+    out["gpuBusy"] = round(sum(vals) / len(vals), 1) if vals else None
+    out["gpuSamples"] = len(vals)
+
+
+def timing(label, seconds=5):
+    """Frame interval and script time with the cap off, and the GPU busy share; GPU ms is busy share x mean interval."""
+    pg("/frame-cap", {"fps": -1, "vsync": 0}); time.sleep(2)
+    pg("/perf/start", {})
+    g = {}
+    th = threading.Thread(target=gpu_busy, args=(seconds, g)); th.start()
+    time.sleep(seconds)
+    th.join()
+    r = pg("/perf/stop", {})
+    pg("/frame-cap", CAP)
+    f, u = r.get("frames") or {}, r.get("update") or {}
+    mean = f.get("meanMs") or f.get("mean")
+    res = {"frameMeanMs": mean, "frameP95Ms": f.get("p95Ms") or f.get("p95"), "updateMeanMs": u.get("meanMs") or u.get("mean"),
+           "gpuBusyPct": g.get("gpuBusy"), "gpuMsEstimate": round(mean * g["gpuBusy"] / 100, 2) if mean and g.get("gpuBusy") else None,
+           "frames": f, "update": u}
+    log("timing." + label, res)
+    return res
+
+
+# ---------------------------------------------------------------------------------------------------------------- start
+if ksp.state().get("save") != SAVE:
+    if ksp.state().get("scene") == "FLIGHT": scene("TRACKSTATION", save=False); time.sleep(5)
+    ksp.load_save(SAVE, scene="TRACKSTATION"); time.sleep(8)
+ksp.guard_save([SAVE])
+gpu = pg("/gpu")
+CAP = {"fps": gpu.get("targetFrameRate", 120), "vsync": gpu.get("vSync", 1)}
+log("gpu", gpu)
+log("frametiming", pg("/tex/frametiming"))
+if ksp.state().get("scene") == "FLIGHT": scene("TRACKSTATION", save=False); time.sleep(5)
+
+for tag, star, name, lat, lon, biome, what in TARGETS:
+    if tag not in WANT: continue
+    if ksp.state().get("scene") != "TRACKSTATION": scene("TRACKSTATION", save=False); time.sleep(5)
+    pg("/materialize", {"star": star}); time.sleep(10)
+    rows = [s for s in status().get("slots", []) if not s.get("parked") and (s.get("displayName") or "").replace("^N", "") == name]
+    if not rows:
+        log(tag + ".error", "body not loaded"); continue
+    row = rows[0]
+    slot = row["slot"]
+    terrain = ((row.get("pqs") or {}).get("terrain") or {})
+    if biome:
+        probes = [p for p in terrain.get("featureProbes") or [] if p.get("biome") == biome]
+        if probes:
+            best = min(probes, key=lambda p: angle(lat, lon, p["lat"], p["lon"]))
+            if angle(lat, lon, best["lat"], best["lon"]) < 3.0: lat, lon = best["lat"], best["lon"]
+    # Noon at the spot; a body locked to its star has none to move to, so the spot moves to the noon longitude instead.
+    for _ in range(5):
+        r = pg("/tex/noon", {"slot": slot, "lon": lon}); time.sleep(1.5)
+        if r.get("lockedToStar"):
+            lon = r.get("noonLon", lon); break
+        if r.get("offDeg", 0) < 3: break
+    log(tag + ".noon", r)
+    log(tag + ".target", {"body": name, "slot": slot, "lat": lat, "lon": lon, "what": what, "version": terrain.get("version"),
+                          "landforms": terrain.get("landforms")})
+    scene("SPACECENTER"); time.sleep(4)
+    ksp.launch_craft("Bug-E Buggy", facility="SPH"); time.sleep(6)
+    pg("/orbit-planet-slot", {"slot": slot}); time.sleep(6)
+    pg("/land-on-planet-slot", {"slot": slot, "lat": lat, "lon": lon, "height": 10})
+    ksp.group("brakes", True); time.sleep(25)
+    log(tag + ".landed", pg("/ground-check"))
+    pg("/tex/uv5", {"slot": slot, "op": "mark"})
+    log(tag + ".pqsLanded", pg("/tex/pqs", {"slot": slot, "reset": "true"}))
+    for d, p in LANDED:
+        pg("/flight-camera", {"headingDeg": 40, "pitchDeg": p, "distance": d}); time.sleep(5)
+        shot(f"{tag}-landed-{d}m")
+        if d == 400: timing(tag + ".landed400")
+    if tag == "mesa":
+        # Ours (Terrain Detail 3) against the stock donor (1) at the 400 m view, then back.
+        pg("/flight-camera", {"headingDeg": 40, "pitchDeg": 18, "distance": 400}); time.sleep(3)
+        quality = pg("/terrain-probe").get("quality", 3)
+        pg("/terrain-quality", {"level": 1}); time.sleep(6)
+        shot(f"{tag}-landed-400m-donor")
+        timing(tag + ".landed400donor")
+        pg("/terrain-quality", {"level": quality}); time.sleep(6)
+        log("field." + tag, pg("/tex/field", {"slot": slot, "n": 20000, "lat": lat, "lon": lon, "spanDeg": 0.3}))
+        log("arrays", pg("/tex/arrays", {}))
+    else:
+        log("field." + tag, pg("/tex/field", {"slot": slot, "n": 20000, "lat": lat, "lon": lon, "spanDeg": 0.3}))
+    log(tag + ".quadTimeLanded", {k: v for k, v in pg("/tex/pqs", {"slot": slot, "reset": "true"}).items() if k in ("quadsBuilt", "quadMeanUs")})
+    for alt in FLYING:
+        for pitch in (35, 7):
+            pg("/tex/place", {"slot": slot, "lat": lat, "lon": lon, "alt": alt})
+            pg("/flight-camera", {"headingDeg": 40, "pitchDeg": pitch, "distance": 400}); time.sleep(5)
+            shot(f"{tag}-fly-{alt // 1000}km-{pitch}deg")
+        if alt == 10000:
+            pg("/tex/place", {"slot": slot, "lat": lat, "lon": lon, "alt": alt})
+            pg("/flight-camera", {"headingDeg": 40, "pitchDeg": 35, "distance": 400}); time.sleep(3)
+            timing(tag + ".fly10km")
+            log(tag + ".pqsFly10km", pg("/tex/pqs", {"slot": slot}))
+    log(tag + ".uv5", pg("/tex/uv5", {"slot": slot, "op": "check"}))
+    # Quad build time over a full rebuild of the sphere (same Terrain Detail, so the same material), vessel back on the spot.
+    pg("/land-on-planet-slot", {"slot": slot, "lat": lat, "lon": lon, "height": 10}); time.sleep(15)
+    pg("/tex/pqs", {"slot": slot, "reset": "true"})
+    pg("/terrain-quality", {"level": pg("/terrain-probe").get("quality", 3)}); time.sleep(8)
+    log(tag + ".quadTimeRebuild", {k: v for k, v in pg("/tex/pqs", {"slot": slot}).items() if k in ("quadsBuilt", "quadMeanUs", "visibleLeaves")})
+    scene("TRACKSTATION", save=False); time.sleep(5)
+
+if ksp.state().get("scene") != "TRACKSTATION": scene("TRACKSTATION", save=False); time.sleep(5)
+log("end", {"system": (status().get("galaxy") or {}).get("currentSystem")})
+print("DONE", PHASE, flush=True)
