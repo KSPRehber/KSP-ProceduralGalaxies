@@ -33,7 +33,10 @@ TARGETS = [
 LANDED = ((6, 20), (40, 15), (400, 18), (20000, 35))
 FLYING = (2000, 5000, 10000, 20000)
 WANT = set(sys.argv[2:]) or {t[0] for t in TARGETS}
-R = {"phase": PHASE}
+# A run of some tags adds to the phase's earlier results.
+_prev = os.path.join(OUT, "texbaseline.json")
+R = json.load(open(_prev)) if os.path.exists(_prev) else {}
+R["phase"] = PHASE
 
 
 def log(key, value):
@@ -60,6 +63,24 @@ def angle(lat1, lon1, lat2, lon2):
 
 def shot(name):
     ksp.screenshot(f"{OUT}/shots/{name}.png", width=1280)
+
+
+# Step 1's switches on the live ground material: the shader as before step 1 (large-scale layers fade, no far layers)
+# and as now. Phases other than "before" also take each far shot the old way in the same second, light and LOD alike.
+OLD = {"_MacroFade": 1, "_FarContrast": 0, "_LayerFadeStartPx": 0, "_LayerFadeEndPx": 0.001}
+NEW = {"_MacroFade": 0, "_FarContrast": 0.3, "_LayerFadeStartPx": 48, "_LayerFadeEndPx": 192}
+
+
+def ab_shot(slot, name, setup):
+    """The shot, and in phases after "before" the same shot with the old switches; setup() puts the vessel and the
+    camera back before each, so a falling vessel is at the same height in both."""
+    setup()
+    shot(name)
+    if PHASE == "before": return
+    pg("/tex/material", {"slot": slot, "set": OLD})
+    setup()
+    shot(name + "-old")
+    pg("/tex/material", {"slot": slot, "set": NEW})
 
 
 def gpu_busy(seconds, out):
@@ -120,11 +141,13 @@ for tag, star, name, lat, lon, biome, what in TARGETS:
         if probes:
             best = min(probes, key=lambda p: angle(lat, lon, p["lat"], p["lon"]))
             if angle(lat, lon, best["lat"], best["lon"]) < 3.0: lat, lon = best["lat"], best["lon"]
-    # Noon at the spot; a body locked to its star has none to move to, so the spot moves to the noon longitude instead.
+    # Noon at the spot; a body locked to its star has none to move to, so a spot far from noon moves to its longitude.
     for _ in range(5):
         r = pg("/tex/noon", {"slot": slot, "lon": lon}); time.sleep(1.5)
         if r.get("lockedToStar"):
-            lon = r.get("noonLon", lon); break
+            # Keep the spot (and its landform) while the sun stands high enough; only a spot past 60 deg moves to noon.
+            if r.get("offDeg", 0) > 60: lon = r.get("noonLon", lon)
+            break
         if r.get("offDeg", 0) < 3: break
     log(tag + ".noon", r)
     log(tag + ".target", {"body": name, "slot": slot, "lat": lat, "lon": lon, "what": what, "version": terrain.get("version"),
@@ -137,9 +160,13 @@ for tag, star, name, lat, lon, biome, what in TARGETS:
     log(tag + ".landed", pg("/ground-check"))
     pg("/tex/uv5", {"slot": slot, "op": "mark"})
     log(tag + ".pqsLanded", pg("/tex/pqs", {"slot": slot, "reset": "true"}))
+    if PHASE != "before": log(tag + ".material", pg("/tex/material", {"slot": slot, "set": NEW}).get("floats"))
     for d, p in LANDED:
-        pg("/flight-camera", {"headingDeg": 40, "pitchDeg": p, "distance": d}); time.sleep(5)
-        shot(f"{tag}-landed-{d}m")
+        cam = {"headingDeg": 40, "pitchDeg": p, "distance": d}
+        if d >= 400: ab_shot(slot, f"{tag}-landed-{d}m", lambda: (pg("/flight-camera", cam), time.sleep(5)))
+        else:
+            pg("/flight-camera", cam); time.sleep(5)
+            shot(f"{tag}-landed-{d}m")
         if d == 400: timing(tag + ".landed400")
     if tag == "mesa":
         # Ours (Terrain Detail 3) against the stock donor (1) at the 400 m view, then back.
@@ -149,6 +176,7 @@ for tag, star, name, lat, lon, biome, what in TARGETS:
         shot(f"{tag}-landed-400m-donor")
         timing(tag + ".landed400donor")
         pg("/terrain-quality", {"level": quality}); time.sleep(6)
+        if PHASE != "before": pg("/tex/material", {"slot": slot, "set": NEW})  # the re-apply made a fresh material
         log("field." + tag, pg("/tex/field", {"slot": slot, "n": 20000, "lat": lat, "lon": lon, "spanDeg": 0.3}))
         log("arrays", pg("/tex/arrays", {}))
     else:
@@ -156,9 +184,10 @@ for tag, star, name, lat, lon, biome, what in TARGETS:
     log(tag + ".quadTimeLanded", {k: v for k, v in pg("/tex/pqs", {"slot": slot, "reset": "true"}).items() if k in ("quadsBuilt", "quadMeanUs")})
     for alt in FLYING:
         for pitch in (35, 7):
-            pg("/tex/place", {"slot": slot, "lat": lat, "lon": lon, "alt": alt})
-            pg("/flight-camera", {"headingDeg": 40, "pitchDeg": pitch, "distance": 400}); time.sleep(5)
-            shot(f"{tag}-fly-{alt // 1000}km-{pitch}deg")
+            def setup(alt=alt, pitch=pitch):
+                pg("/tex/place", {"slot": slot, "lat": lat, "lon": lon, "alt": alt})
+                pg("/flight-camera", {"headingDeg": 40, "pitchDeg": pitch, "distance": 400}); time.sleep(5)
+            ab_shot(slot, f"{tag}-fly-{alt // 1000}km-{pitch}deg", setup)
         if alt == 10000:
             pg("/tex/place", {"slot": slot, "lat": lat, "lon": lon, "alt": alt})
             pg("/flight-camera", {"headingDeg": 40, "pitchDeg": 35, "distance": 400}); time.sleep(3)

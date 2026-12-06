@@ -299,7 +299,8 @@ rock for lava).
 - `Core/Surface/GroundTextures.cs` draws each family as tileable near-grey albedo, height and normal maps (the vertex
   colour gives the hue), cached on disk in `GameData/ProceduralGalaxies/PluginData/Ground/v<version>`;
 - `Core/Surface/GroundMacro.cs` adds a mottle at about 256 m and 2 km, so every layer keeps a fixed size in the world
-  and zooming out only loses detail;
+  and zooming out only loses detail; each large-scale layer fades by its size on screen, and two far layers at about 5
+  and 14 km on KSP's planet-relative coordinate vary the tone over tens of kilometres (`docs/texture-plan.md` step 1);
 - aerial fog runs under stock's `AERIAL_ON`, calibrated to stock.
 
 **Rocks and pebbles** follow KSP's Planet Scatter setting and are seeded by quad and surface, so a spot always gets

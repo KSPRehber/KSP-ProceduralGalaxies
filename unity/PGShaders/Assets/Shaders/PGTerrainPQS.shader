@@ -9,8 +9,11 @@
 // large-scale texture, each texture-bombed (random offsets on a lattice of tiles, blended) so it never repeats, and that
 // texture (_MacroTex: mottle in rgb, height in a, with its normal) at about 250 m,
 // 700 m and 2 km, each on its own axis order so the three never line up (one layer alone repeated visibly from a few
-// hundred metres up). Fine layers fade into their mean in the mips by themselves. Height blending between families; detail fading to
-// neutral far away. KSP's fade-out value _PlanetOpacity dithers the terrain away as scaled space takes over.
+// hundred metres up). Fine layers fade into their mean in the mips by themselves. Height blending between families; the fine
+// families fade to neutral far away. Since the texture plan's step 1 (docs/texture-plan.md, 2026-12-06) the large-scale
+// layers no longer fade by distance but each by its own size on screen (gone once a tile spans only a few pixels, where
+// its mottle would be pixel noise), and two far layers (about 5 and 14 km, on KSP's planet-relative coordinate in uv and
+// uv2.x) vary the tone over tens of kilometres. KSP's fade-out value _PlanetOpacity dithers the terrain away as scaled space takes over.
 // Aerial fog under AERIAL_ON, the keyword stock's terrain materials use and Scatterer switches off (research 24 §2.5):
 // stock's inputs (PQSMod_AerialPerspectiveMaterial's globals, PQSMod_MaterialSetDirection's _sunLightDirection in
 // planet axes, the material's _globalDensity and _fogColorRamp); the formula is our approximation, per vertex as stock.
@@ -38,6 +41,12 @@ Shader "ProceduralGalaxies/TerrainPQS"
         _MacroGrain ("Large-scale relief", Float) = 1
         _FadeStartM ("Detail fade start (m)", Float) = 2500
         _FadeEndM ("Detail fade end (m)", Float) = 9000
+        _MacroFade ("Large-scale layers fade with the detail (0 no, 1 as before step 1)", Float) = 0
+        _FarTileM ("Far layer tile (m)", Float) = 5300
+        _Far2TileM ("Second far layer tile (m)", Float) = 13900
+        _FarContrast ("Far layers' contrast", Float) = 0.3
+        _LayerFadeStartPx ("A large-scale layer fades out below this many pixels per tile", Float) = 48
+        _LayerFadeEndPx ("... and is whole above this many", Float) = 192
         _Contrast ("Albedo contrast", Float) = 1
         _Grain ("Normal strength", Float) = 1
         _Turns ("Quarter turns", Float) = 0
@@ -64,6 +73,15 @@ Shader "ProceduralGalaxies/TerrainPQS"
         sampler2D _LowTex, _LowNrm, _MidTex, _MidNrm, _HighTex, _HighNrm, _SteepTex, _SteepNrm, _MacroTex, _MacroNrm;
         float _TileM, _Tile2M, _PeriodM, _MacroTileM, _MacroMidTileM, _MacroFarTileM, _MacroContrast, _MacroGrain;
         float _FadeStartM, _FadeEndM, _Contrast, _Grain, _Turns, _Mirror;
+        float _MacroFade, _FarTileM, _Far2TileM, _FarContrast, _LayerFadeStartPx, _LayerFadeEndPx;
+
+        // How much of a large-scale layer of the given tile shows where a pixel covers fp metres: whole while a tile spans
+        // many pixels, gone once it shrinks to a few (then its mottle is only pixel noise). Losing detail with distance,
+        // never changing the pattern (the B5 rule); 0 and a tiny end give every layer always.
+        float Keep(float tile, float fp)
+        {
+            return smoothstep(_LayerFadeStartPx, _LayerFadeEndPx, tile / fp);
+        }
         float _BandLowEnd, _BandHighStart, _BandBlend, _SteepStart, _SteepEnd, _HeightBlend, _PlanetOpacity;
         sampler2D _fogColorRamp;
         float _globalDensity, _FogStrength;
@@ -77,7 +95,7 @@ Shader "ProceduralGalaxies/TerrainPQS"
             float3 coords;   // wrapped planet coordinate, metres
             float3 objN;     // geometry normal, planet axes
             float3 objT;     // the tangent the vertex stage built
-            float slope;
+            float4 planet;   // xyz planet-relative position (metres, float, not wrapped), w slope
             float4 screenPos;
             float3 worldPos;
             float4 fogMix;   // rgb fog colour, a amount
@@ -88,7 +106,8 @@ Shader "ProceduralGalaxies/TerrainPQS"
             UNITY_INITIALIZE_OUTPUT(Input, o);
             o.color = v.color;
             o.coords = v.texcoord3.yzw;
-            o.slope = v.texcoord1.y;
+            // KSP's planet-relative UV mod: uv = (x, y), uv2 = (z, slope), the vertex's planet position as float.
+            o.planet = float4(v.texcoord.xy, v.texcoord1.x, v.texcoord1.y);
             float3 n = normalize(v.normal);
             // PQS meshes carry no tangents: build one in planet axes, so Unity's tangent space is defined.
             float3 axis = abs(n.y) < 0.95 ? float3(0, 1, 0) : float3(1, 0, 0);
@@ -261,6 +280,22 @@ Shader "ProceduralGalaxies/TerrainPQS"
             return a;
         }
 
+        // A far layer (texture plan step 1): the large-scale texture's albedo at kilometres per tile, on the planet-relative
+        // coordinate. That coordinate is not wrapped (a tile this size cannot divide the period), and its float steps of
+        // 6-25 cm do not show at this size; it is continuous across quads, so there are no seams. Over the planes the
+        // normal faces, like the other layers; mips do the filtering.
+        float3 FarAlbedo(float3 p, float3 n, float tile, float3 dpx, float3 dpy)
+        {
+            float3 w = saturate(pow(abs(n), 4.0) - 0.02);
+            w /= max(w.x + w.y + w.z, 1e-5);
+            float inv = 1 / tile;
+            float3 a = 0;
+            [branch] if (w.x > 0) a += tex2Dgrad(_MacroTex, p.zy * inv, dpx.zy * inv, dpy.zy * inv).rgb * w.x;
+            [branch] if (w.y > 0) a += tex2Dgrad(_MacroTex, p.xz * inv, dpx.xz * inv, dpy.xz * inv).rgb * w.y;
+            [branch] if (w.z > 0) a += tex2Dgrad(_MacroTex, p.xy * inv, dpx.xy * inv, dpy.xy * inv).rgb * w.z;
+            return a;
+        }
+
         void surf(Input IN, inout SurfaceOutput o)
         {
             float2 px = IN.screenPos.xy / max(IN.screenPos.w, 1e-6) * _ScreenParams.xy;
@@ -269,8 +304,14 @@ Shader "ProceduralGalaxies/TerrainPQS"
             float3 n = normalize(IN.objN);
             // Screen derivatives of the planet coordinate, here in uniform control flow (the samplers below branch).
             float3 dpx = ddx(IN.coords), dpy = ddy(IN.coords);
+            float3 ppx = ddx(IN.planet.xyz), ppy = ddy(IN.planet.xyz);
             float dist = distance(IN.worldPos, _WorldSpaceCameraPos);
             float detail = 1 - saturate((dist - _FadeStartM) / max(_FadeEndM - _FadeStartM, 1));
+            // Texture plan step 1: only the fine families fade (their mips are near neutral by then anyway); the large-scale
+            // layers stay at every distance, so the ground keeps its tone variation from 10 to 50 km. _MacroFade 1 gives
+            // back the fade of before.
+            float macroFade = lerp(1, detail, saturate(_MacroFade));
+            float fp = max(max(length(ppx), length(ppy)), 1e-3); // metres per pixel on the ground
 
             // Large-scale layers, fixed in the world: near (patches of tens of metres, with relief), middle and far, the
             // last two on permuted axes (coordinates and normal alike: the period is the same on every axis, so the seams
@@ -291,7 +332,7 @@ Shader "ProceduralGalaxies/TerrainPQS"
             float wLow = 1 - smoothstep(_BandLowEnd - _BandBlend, _BandLowEnd + _BandBlend, band);
             float wHigh = smoothstep(_BandHighStart - _BandBlend, _BandHighStart + _BandBlend, band);
             float wMid = saturate(1 - wLow - wHigh);
-            float wSteep = smoothstep(_SteepStart, _SteepEnd, IN.slope);
+            float wSteep = smoothstep(_SteepStart, _SteepEnd, IN.planet.w);
             float4 w = float4(wLow, wMid, wHigh, 0) * (1 - wSteep);
             w.w = wSteep;
 
@@ -317,11 +358,18 @@ Shader "ProceduralGalaxies/TerrainPQS"
             // Albedo around neutral 0.5 multiplies the palette; contrast scales the departure; fades out far away. The
             // large-scale layers (each mean 0.5) multiply it in turn.
             float3 mult = 1 + (albedo / 0.5 - 1) * _Contrast * detail;
-            float3 macro = 1 + ((mNear.rgb - 0.5) * 0.65 + (mMid.rgb - 0.5) * 0.9 + (mFar.rgb - 0.5) * 0.6) * 2 * _MacroContrast * detail;
+            float kNear = Keep(_MacroTileM, fp);
+            float3 macro = 1 + ((mNear.rgb - 0.5) * 0.65 * kNear + (mMid.rgb - 0.5) * 0.9 * Keep(_MacroMidTileM, fp) +
+                                (mFar.rgb - 0.5) * 0.6 * Keep(_MacroFarTileM, fp)) * 2 * _MacroContrast * macroFade;
+            // Two far layers (about 5 and 14 km, axes permuted, neither a multiple of the other) vary the tone over tens of
+            // kilometres, where the wrapped layers would repeat every period.
+            float3 far = (FarAlbedo(IN.planet.xyz, n, _FarTileM, ppx, ppy) - 0.5) * 0.7 * Keep(_FarTileM, fp) +
+                         (FarAlbedo(IN.planet.yzx, n.yzx, _Far2TileM, ppx.yzx, ppy.yzx) - 0.5) * 0.9 * Keep(_Far2TileM, fp);
+            macro *= 1 + far * 2 * _FarContrast;
             o.Albedo = saturate(IN.color.rgb * mult * macro);
 
             // Normal: perturb the planet-axes normal, then express it in the tangent frame the vertex stage built.
-            float3 pn = normalize(n + (offset * _Grain + mnNear * _MacroGrain) * detail);
+            float3 pn = normalize(n + offset * _Grain * detail + mnNear * _MacroGrain * macroFade * kNear);
             float3 t = normalize(IN.objT - n * dot(IN.objT, n));
             float3 b = cross(n, t);
             o.Normal = normalize(float3(dot(pn, t), dot(pn, b), dot(pn, n)));

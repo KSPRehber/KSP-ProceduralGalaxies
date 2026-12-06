@@ -87,7 +87,7 @@ about 0.64 ×. For PG 420.0.0-6 b (R 660.2 km, desert, 13.7 kPa, max level 10):
 D is the arc distance from the **active vessel** to the quad centre and h the vessel's height above the ground
 (`acs/PQ.cs:397-398, 555-590`, `acs/PQS.cs:1137`). `minDetailDistance` is 8 on terrain detail High (4 Low, 6 Default,
 `acs/PQSCache.cs:620-669`; m1-results confirmed 8 for Duna). The prefab's `subdivisionThreshold` multiplies this and
-is assumed 1 (its `Reset` default, `acs/PQS.cs:649`; the per-body value is UNVERIFIED). So the level shown is
+is 1 (its `Reset` default, `acs/PQS.cs:649`; measured 1 on every slot in step 0). So the level shown is
 ceil(log2(8R / (1.3D + h))), clamped to 2 and `maxLevel`, and the spacing is 0.7-1.4 % of 1.3D + h. The camera does
 not enter the rule; it only feeds visibility and fades (`acs/PQS.cs:2504-2549`).
 
@@ -210,11 +210,12 @@ colour is still a 72 m blur there, but the textures carry the eye.
   | uv3.x | altitude ratio, only on slots whose template has `AltitudeUV` | stock |
   | uv4 (float4) | glow, wrapped planet x, y, z | `PGTerrainMod.OnQuadBuilt` |
   | tangent | a static flat-grid cache, only with `MeshAssignTangents` (we build ours in the vertex stage) | PQS |
-  | uv5-uv8 | never touched by PQS (`Mod_OnMeshBuild` writes uv to uv4 only, `acs/PQS.cs:4215-4345`) | free; UNVERIFIED that the pooled meshes keep them between builds |
+  | uv5-uv8 | never touched by PQS (`Mod_OnMeshBuild` writes uv to uv4 only, `acs/PQS.cs:4215-4345`) | free; step 0: PQS never clears them, so a reused mesh keeps stale values until written again |
 
 ### 2.2 Build time per quad [measured earlier]
-The field costs about 1.7 µs per sample under Mono (P3), plus 0.8-1.1 µs inside a mesa field (looks B6). A quad is
-225 samples, so 0.4-0.7 ms, on the main thread, against research 15's budget of 2 µs per vertex. Every extra sample
+The field costs about 1.7 µs per sample under Mono (P3), plus 0.8-1.1 µs inside a mesa field (looks B6); step 0
+measured 2.0-6.0 µs. A quad is 225 samples, so 0.4-1.4 ms of field alone, and step 0 measured 1.4-2.3 ms for the
+whole quad build, on the main thread, against research 15's budget of 2 µs per vertex. Every extra sample
 per vertex costs that again; PQS builds hundreds of quads at a scene start in one go (`UpdateQuadsInit`). **Anything
 that needs more field samples belongs on a worker**, not in the quad build.
 
@@ -231,7 +232,7 @@ that needs more field samples belongs on a worker**, not in the quad build.
   plus the macro layers: well over 100 fetches a pixel before the `[branch]` skips. GPU time was never measured alone
   (the game is CPU-bound at 6-7 ms; research 24 §5.1b). Measure before adding.
 - `Graphics.CopyTexture` for partial updates: D3D11, Vulkan and Metal yes; OpenGL Core needs 4.3, so macOS OpenGL
-  4.1 has none (check `SystemInfo.copyTextureSupport`; UNVERIFIED in KSP).
+  4.1 has none (check `SystemInfo.copyTextureSupport`). Step 0: full support on D3D11 and OpenGL Core 4.5 in KSP.
 - Colour space is Gamma; height, normal and weight maps are linear data.
 - The contract from research 24 §2.5 stays: `_PlanetOpacity` dither, opaque queue with depth, shadow caster,
   `AERIAL_ON/OFF`, stock donors at low and medium terrain detail.
@@ -334,7 +335,7 @@ that needs more field samples belongs on a worker**, not in the quad build.
   order).
 - **For:** resolution follows PQS's own LOD; no projection or window logic.
 - **Against:** about 500-1 300 live quads (about 145 per level over 9 levels; a rough estimate from the thresholds,
-  UNVERIFIED until counted in step 0), 4 k samples each at 64²: 2-5 M samples cold, plus a bake for every new quad
+  step 0 counted 720-1 460 visible, 98-300 per level), 4 k samples each at 64²: 2-5 M samples cold, plus a bake for every new quad
   (latency shows as a colour pop); seams at level changes; tied to quad pooling, reuse and `LocalSpace/PQStorage`
   quirks. At 32² it is only 4.6 × finer than the vertices.
 
@@ -461,6 +462,49 @@ from the landed rover. Frame cap off for timings; `GET /scatter` and `PGTerrainM
 - **Done:** the shot set and numbers in a results file, the probe answers in this plan.
 - **Risk:** none to the game. KSP must not run while bundles are built.
 
+**Step 0 done (2026-12-06).** Almost-Stock, D3D11 through DXVK, RTX 4080, Terrain Detail 3, save `pgland`, this branch
+with `landforms-preview` merged (terrain version 4). Dev routes `/tex/*` (`Dev/TextureProbe.cs`), probe shader
+`ProceduralGalaxies/ArrayProbe`, script `tools/ingame/texbaseline.py <phase> [tags]`. Shots and `texbaseline.json` in
+`/tmp/claude-1000/s/710894806420/scratchpad/textureplan/ingame/before/` (scratch, wiped on reboot).
+- **Fixed spots used:** mesa probe on PG 420.0.0-6 b (−24.79, 161.19); the rim of the rayed crater on PG 420.0.0-6 d II
+  (13.86, −10.79; airless moon, 183 km); Jeivon's vent fracture (−42.45, 9.23; ice, 391 km); PG 420.0.0-31 b (lava,
+  384 km, airless) at 51.0, −10.6. The desert and lava planets are locked to their star: the mesa spot sits 18-21° from
+  noon (kept), the lava lake is on the night side, so that target moved to the noon longitude (lava plains, no lake).
+  `/tex/noon` moves the clock for moons locked to their planet.
+- **Level of detail [measured]:** `subdivisionThreshold` 1, `minDetailDistance` 8, collapse 2 / 16 / 1e7 on every slot,
+  the code defaults: §1.1's rule holds. Max level 10 (660 km), 9 (384-391 km), 8 (183 km). Visible leaf quads: 720-1 460
+  per body, 98-300 per level (mesa, landed: 8, 51, 156, 175, 147, 148, 148, 129, 188 for levels 2-10).
+- **Hysteresis matters [measured]:** after the vessel goes from the ground to 10 km, levels 8-10 keep their quads (188 at
+  level 10), because a quad collapses only past about twice its subdivide distance. A descending vessel sees coarser
+  ground than a climbing one at the same height; §1.1's table is the descending case. Future flying shots should place
+  the vessel above the target height first.
+- **Quad build time [measured]:** 1.4-2.3 ms per quad, mean over a full rebuild (800-1 800 quads), main thread. That is
+  PQS's whole build (every mod's callbacks, normals, mesh), 3-5 × research 15's 0.45 ms budget. Any extra field sample
+  per vertex (3.1, 3.2) would add about 0.5-1.3 ms a quad: ruled out.
+- **TerrainField.Sample under Mono [measured]:** 2.0-4.8 µs over the sphere, 1.8-6.0 µs around the spots (mesa field
+  3.0-6.0), main thread and worker alike within run-to-run noise. §3.4 assumed 2.6 µs, so the ground map's bake costs
+  up to 2.3 × that: N = 512 cold about 4-11 s of CPU (1.5-4 s on three workers), N = 1 024 at 8 m about 15-45 s.
+- **Texture arrays [measured]:** `copyTextureSupport` Basic, Copy3D, DifferentTypes, TextureToRT, RTToTexture on
+  D3D11 and on OpenGL Core 4.5 (`-force-glcore`); 2D arrays supported; 16 of 16 probe pixels right on both: an RGBA32
+  and a DXT1 array filled slice by slice with `CopyTexture`, plus a 32 × 32 block-aligned region (a strip update), the
+  DXT1 one read through the RGBA one's sampler. The probe compiles for Vulkan and Metal too (the bundle build fails on
+  any error); their runtime is still UNVERIFIED.
+- **uv5 [measured]:** PQS never clears extra UV sets: 983 quads rebuilt from the pool still held the marker, none lost
+  one. Anything kept there must be written on every build.
+- **GPU time [measured]:** KSP's build has no `FrameTimingManager` data (0 timings). From nvidia-smi's busy share times
+  the frame interval, frame cap off: 2.1-3.5 ms of GPU a frame at the fixed views; ours against the stock donor at the
+  mesa 400 m view 2.9 against 3.0 ms in one run, 4.8 against 3.8 ms in another, so the method's noise is about ±1 ms.
+  Frames are CPU-bound: 6-10 ms, of which 3.3-5.8 ms scripts.
+- **For the later steps:**
+  - Step 2/3: the bake is 1.5-2.3 × dearer than §3.4 assumed; measure N = 512 at 8 m first, and N = 1 024 at 16 m
+    (the same CPU as 512 at 8 m) against it, before the default (owner's answer 2 stands: decide after step 3).
+  - Step 3: arrays, region copies and shared samplers work on D3D11 and OpenGL Core, so the design holds; Vulkan and
+    Metal need a run on those APIs.
+  - Step 3's level blend should weigh levels by pixels per texel, as step 1 weighs layers by pixels per tile.
+  - Step 6 (geometry) stays last: quad builds already take 1.4-2.3 ms.
+  - Budgets (§4.4): GPU differences under 1 ms cannot be seen with this method; a GPU-bound view (a larger window or
+    the frame cap off with more terrain on screen) or DXVK's own timing is needed for step 3.
+
 ### Step 1: shader quick wins (no version)
 - **Changes:** large-scale layers no longer faded (only the fine families fade, by their mips); a far albedo layer at
   4-16 km on the unwrapped planet coordinate. Nothing here can bring back the steep texture at coarse levels: the slope
@@ -470,6 +514,29 @@ from the landed rover. Frame cap off for timings; `GET /scatter` and `PGTerrainM
 - **Test:** the full shot set; owner judges 10 and 20 km shots.
 - **Risk:** visible tiling of the large layers from high up (B5's reason for the fade). Mitigation: contrast by
   distance, permuted axes as now.
+
+**Step 1 done (2026-12-06).** `PGTerrainPQS.shader`, bundles rebuilt; no plugin or Core change, no version.
+- **Changes:**
+  - The large-scale layers (P/8, P/3, P) no longer fade from 2.5 to 9 km. Un-faded, they turned the ground into pixel
+    noise from 10-20 km (first try, `ingame/after-first/`), so each now fades by its own size on screen instead: whole
+    while a tile spans 192 pixels or more, gone below 48 (`_LayerFadeStartPx`, `_LayerFadeEndPx`). Zooming out only
+    loses detail; the pattern never changes. The near layer's normal follows the same weight.
+  - Two far albedo layers from the large-scale texture at 5.3 and 13.9 km (`_FarTileM`, `_Far2TileM`, axes permuted,
+    contrast `_FarContrast` 0.3), on KSP's planet-relative coordinate (uv, uv2.x; continuous across quads, float steps
+    of centimetres that do not show at this size), with the same screen-size weight.
+  - `_MacroFade` 1, `_FarContrast` 0, `_LayerFadeStartPx` 0 and `_LayerFadeEndPx` 0.001 give the old shader exactly;
+    the dev route `/tex/material` sets them on the live material. The after run takes every far shot both ways in the
+    same second (`-old` files), so light and LOD match.
+  - The slope moved into the planet coordinate's fourth component: no new interpolator.
+- **Result:** tone variation on plains, plateaus and ice from 2 to 20 km on all four bodies (mean change 0.3-5 of 255
+  per pixel against the old switches); the saw-teeth and the hard caprock borders are unchanged, as expected (steps
+  2-4). Frame time and GPU time unchanged within noise: before / after, frame 6.0-9.8 / 6.1-9.2 ms, GPU 2.2-3.5 /
+  2.1-3.3 ms.
+- **Pictures:** `/tmp/claude-1000/s/710894806420/scratchpad/textureplan/ingame/pairs/<body>-before-old-new.png` (rows:
+  20 km camera, 400 m landed, 10 km flying 35° down, 20 km flying 7° down; columns: before run, after run with the old
+  switches, after run new) and `<body>-<view>-crop-old-new.png` (full-size centre crops); bodies mesa, crater, ice,
+  lava. Tuning shots in `ingame/tune/`.
+- **Owner to judge:** the far layers' strength (0.3) and the fade window (48-192 pixels per tile).
 
 ### Step 2: Core ground map and material weights (no `SurfaceGenerator.Version`)
 - **Changes:** `Core/Surface/GroundMap.cs` (window maths on the cube face, strip bake, downsampling, BC encode),
