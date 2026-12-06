@@ -530,8 +530,11 @@ namespace ProceduralGalaxies.Pool
             if (slot.Definition.ParentSlot < 0)
                 return b.referenceBody; // ProxyStar: keep Kerbol (root)
 
+            // The parent in the slot's own group: a system's bodies never span groups. DP4 keeps the system out of the other
+            // group, so this is the slot a global search would find; searching the group alone means a mistake elsewhere
+            // can never parent a body across groups.
             PoolSlot p = null;
-            if (spec.Parent != null) p = PoolRegistry.FindShowing(spec.Parent);
+            if (spec.Parent != null) p = PoolRegistry.FindShowing(spec.Parent, slot.Definition.Group);
             if (p == null)
             {
                 p = PoolRegistry.Get(slot.Definition.ParentSlot);

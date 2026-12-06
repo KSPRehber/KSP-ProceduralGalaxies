@@ -97,7 +97,7 @@ namespace ProceduralGalaxies.Swap
                 if (GUILayout.Button(sc.CurrentSystem == null ? "Materialize test system A" : "Materialize another test system"))
                     Guard(() => status = MaterializeTest(sc));
                 if (GUILayout.Button("Park vessels at pool slots"))
-                    Guard(() => status = "Parked " + VesselParking.ParkPoolVessels(sc));
+                    Guard(() => status = "Parked " + VesselParking.ParkPoolVessels(sc, SkinApplier.LoadGroup)); // the M1 window stays on group 0
                 GUI.enabled = sc.CurrentSystem != null && (tx == null || !tx.Busy);
                 if (GUILayout.Button("Restore parked vessels of current system"))
                     Guard(() => status = "Restored " + VesselParking.RestoreSystem(sc.CurrentSystem, sc));
@@ -144,19 +144,31 @@ namespace ProceduralGalaxies.Swap
             }
         }
 
-        /// <summary>Shared with the dev agent-bridge routes (Dev/AgentBridgeHost.cs). Returns the status line.</summary>
-        internal static string MaterializeTest(GalaxyScenario sc, TestSystems.Want want = TestSystems.Want.AnyPlanet, Vbid star = null)
+        /// <summary>
+        /// Shared with the dev agent-bridge routes (Dev/AgentBridgeHost.cs): loads <paramref name="star"/>'s system (or the first
+        /// test system with <paramref name="want"/>) into slot group <paramref name="group"/>, parking that group's vessels
+        /// first and restoring the new system's. The other group is not touched; a system it shows is refused (DP4), and a
+        /// test system is never one it shows. Returns the status line; throws for a refusal.
+        /// </summary>
+        internal static string MaterializeTest(GalaxyScenario sc, TestSystems.Want want = TestSystems.Want.AnyPlanet, Vbid star = null, int group = 0)
         {
-            // Only safe with no vessel around the pool; park them first so they are not dragged onto the new bodies.
-            int parked = VesselParking.ParkPoolVessels(sc);
-            MaterializeSpec spec = star != null ? TestSystems.Regenerate(star, sc.DensityPerMille, SurfacePins.For(sc, star)) : TestSystems.Find(sc.Seed, sc.DensityPerMille, sc.CurrentSystem, want);
+            if (PoolRegistry.SlotsOf(group).Count == 0) throw new InvalidOperationException("This build has no slot group " + group + ".");
+            if (star != null && sc.WhyNotShow(group, star) is string refused) throw new InvalidOperationException(refused);
+            Vbid other = null;
+            for (int g = 0; g < sc.GroupCount; g++) if (g != group && sc.SystemIn(g) != null) other = sc.SystemIn(g);
+            MaterializeSpec spec = star != null ? TestSystems.Regenerate(star, sc.DensityPerMille, SurfacePins.For(sc, star))
+                : TestSystems.Find(sc.Seed, sc.DensityPerMille, sc.SystemIn(group), want, other);
             if (spec == null) return "No test system found";
             foreach (MaterializeIssue i in spec.Issues)
                 if (i.Severity == IssueSeverity.Invalid) return "Refused: " + spec.Source.Star.Id + " maps with an invalid value: " + i;
-            MaterializedSystem sys = SkinApplier.Build(spec.Source.Star.Id, spec.Bodies, spec.Profile.Name);
-            bool ok = sys != null && SkinApplier.Apply(sc, sys, "debug");
-            int restored = sc.CurrentSystem != null ? VesselParking.RestoreSystem(sc.CurrentSystem, sc) : 0;
-            return (ok ? "Materialized " : "Errors materializing ") + spec.Source.DisplayName + "; parked " + parked + ", restored " + restored;
+            // Only safe with no vessel around the group's slots; park them first so they are not dragged onto the new bodies.
+            int parked = VesselParking.ParkPoolVessels(sc, group);
+            MaterializedSystem sys = SkinApplier.Build(spec.Source.Star.Id, spec.Bodies, spec.Profile.Name, group);
+            bool ok = sys != null && SkinApplier.Apply(sc, group, sys, "debug");
+            Vbid now = sc.SystemIn(group);
+            int restored = now != null ? VesselParking.RestoreSystem(now, sc) : 0;
+            return (ok ? "Materialized " : "Errors materializing ") + spec.Source.DisplayName + (group != 0 ? " in group " + group : "") +
+                   "; parked " + parked + ", restored " + restored;
         }
 
         /// <summary>

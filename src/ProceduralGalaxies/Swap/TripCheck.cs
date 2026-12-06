@@ -92,9 +92,15 @@ namespace ProceduralGalaxies.Swap
             Vbid home = HomeSystem.Id(sc.Seed);
             CelestialBody star = ActiveStar.ForVessel(v);
             bool inPool = PoolRegistry.IsPoolBody(star);
+            // Double pool step 5: the origin is the system of the star's group, the route classifies against both loaded
+            // systems, and trips from and to group 1 are planned. Until then trips work on group 0 alone and refuse the rest.
             c.Origin = inPool ? sc.CurrentSystem : home;
             c.DestinationName = NameOf(sc, destination, destinationSpec);
-            if (c.Origin == null)
+            if (inPool && PoolRegistry.GroupOf(star) != SkinApplier.LoadGroup)
+                c.Problems.Add("Trips from the second loaded system are not available yet.");
+            else if (sc.GroupShowing(destination) > SkinApplier.LoadGroup)
+                c.Problems.Add("Trips to the second loaded system are not available yet.");
+            else if (c.Origin == null)
                 c.Problems.Add("The vessel orbits a star that is not loaded.");
             else
                 c.Route = TripRoute.Classify(c.Origin, destination, sc.CurrentSystem);
@@ -126,7 +132,7 @@ namespace ProceduralGalaxies.Swap
             }
             if (c.Route != null && c.Route.Reskins)
             {
-                c.ToPark = VesselParking.PoolSystemVessels(v);
+                c.ToPark = VesselParking.GroupVessels(SkinApplier.LoadGroup, v); // the vessels of the group the trip re-skins
                 input.VesselsToParkCount = c.ToPark.Count;
                 input.ParkedSystemName = sc.CurrentSystem != null ? NameOf(sc, sc.CurrentSystem, null) : null;
                 // A loaded vessel cannot be parked (the gate's neighbour row covers 2.5 km; physics range mods reach further).

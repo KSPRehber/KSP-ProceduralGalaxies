@@ -128,6 +128,8 @@ namespace ProceduralGalaxies.Swap
             if (v.situation != Vessel.Situations.ORBITING) return "Vessel must be ORBITING (is " + v.situation + ").";
             PoolSlot slot = PoolRegistry.Find(v.mainBody);
             if (slot == null || slot.IsParked) return "Vessel must orbit a materialized pool body (orbits " + v.mainBody?.bodyName + ").";
+            // The M1 debug swap stays on group 0 (docs/double-pool-plan.md §3).
+            if (slot.Definition.Group != SkinApplier.LoadGroup) return "The debug swap works on slot group " + SkinApplier.LoadGroup + " only.";
             if (mode == SwapMode.SwapABA && slot.Definition.Role != SlotRole.Planet) return "Vessel must orbit the pool planet slot.";
             return null;
         }
@@ -206,7 +208,7 @@ namespace ProceduralGalaxies.Swap
 
         private bool Park(GalaxyScenario sc)
         {
-            int parked = VesselParking.ParkPoolVessels(sc);
+            int parked = VesselParking.ParkPoolVessels(sc, SkinApplier.LoadGroup);
             bool travellerParked = false;
             foreach (string system in sc.Parked.Systems)
             foreach (ConfigNode n in sc.Parked.Get(Core.Model.Vbid.TryParse(system, out Core.Model.Vbid id) ? id : null))
@@ -218,10 +220,10 @@ namespace ProceduralGalaxies.Swap
 
         private bool SkinToB(GalaxyScenario sc, MaterializedSystem a)
         {
-            MaterializeSpec b = TestSystems.Find(sc.Seed, sc.DensityPerMille, a.SystemId);
+            MaterializeSpec b = TestSystems.Find(sc.Seed, sc.DensityPerMille, a.SystemId, alsoExclude: sc.SystemIn(1));
             if (b == null) return false;
-            MaterializedSystem sysB = SkinApplier.Build(b.Source.Star.Id, b.Bodies, b.Profile.Name);
-            return sysB != null && SkinApplier.Apply(sc, sysB, "B");
+            MaterializedSystem sysB = SkinApplier.Build(b.Source.Star.Id, b.Bodies, b.Profile.Name, SkinApplier.LoadGroup);
+            return sysB != null && SkinApplier.Apply(sc, SkinApplier.LoadGroup, sysB, "B");
         }
 
         private bool SkinBackToA(GalaxyScenario sc, MaterializedSystem a, ConfigNode aStored)
@@ -233,7 +235,7 @@ namespace ProceduralGalaxies.Swap
                 if (!BodySpecCodec.SameBits(a.Bodies[i].Spec, back.Bodies[i].Spec))
                     Log.Error("Swap: stored body " + a.Bodies[i].Spec.Id + " did not round-trip bit-exactly");
             CompareWithRegeneration(sc, back);
-            return SkinApplier.Apply(sc, back, "A");
+            return SkinApplier.Apply(sc, SkinApplier.LoadGroup, back, "A");
         }
 
         /// <summary>Diagnostic only: stored values are authoritative; a difference means the generator drifted.</summary>

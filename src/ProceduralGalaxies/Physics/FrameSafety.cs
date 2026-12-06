@@ -42,11 +42,17 @@ namespace ProceduralGalaxies.PhysicsFixes
         }
 
         /// <summary>
-        /// Clears <c>inverseRotation</c> on every pool body (or every body when <paramref name="allBodies"/>) except the
-        /// current dominant body while the frame is rotating. Call before re-skinning (research 02 §4.3 step 5).
-        /// Returns how many flags were actually cleared.
+        /// As <see cref="ClearStaleInverseRotation(bool)"/>, for the slots of one pool group only: the one about to be
+        /// re-skinned (docs/double-pool-plan.md §3). The other group may hold the vessel's own frame.
         /// </summary>
-        public static int ClearStaleInverseRotation(bool allBodies = false)
+        public static int ClearStaleInverseRotation(int group) => ClearStaleInverseRotation(false, group);
+
+        /// <summary>
+        /// Clears <c>inverseRotation</c> on every pool body (or every body when <paramref name="allBodies"/>; or the slots of
+        /// pool group <paramref name="group"/> when it is 0 or more) except the current dominant body while the frame is
+        /// rotating. Call before re-skinning (research 02 §4.3 step 5). Returns how many flags were actually cleared.
+        /// </summary>
+        public static int ClearStaleInverseRotation(bool allBodies = false, int group = -1)
         {
             CelestialBody keep = null;
             if (HighLogic.LoadedSceneIsFlight)
@@ -66,13 +72,13 @@ namespace ProceduralGalaxies.PhysicsFixes
             }
             else
             {
-                foreach (PoolSlot slot in PoolRegistry.Slots)
+                foreach (PoolSlot slot in group >= 0 ? PoolRegistry.SlotsOf(group) : PoolRegistry.Slots)
                 {
                     CelestialBody b = slot.Body;
                     if (b != null && b != keep && b.inverseRotation) { b.inverseRotation = false; cleared++; }
                 }
             }
-            if (keep != null && PoolRegistry.IsPoolBody(keep))
+            if (keep != null && (group >= 0 ? PoolRegistry.GroupOf(keep) == group : PoolRegistry.IsPoolBody(keep)))
                 Log.Warn("FrameSafety: pool body " + keep.bodyName + " is the dominant body in the rotating frame; " +
                          "its inverseRotation was left set. The swap gate should not allow this.");
             if (cleared > 0) Log.Info("FrameSafety: cleared stale inverseRotation on " + cleared + " body(ies).");

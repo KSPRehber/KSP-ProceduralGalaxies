@@ -83,6 +83,14 @@ namespace ProceduralGalaxies.Pool
             return null;
         }
 
+        /// <summary>The slot of <paramref name="group"/> showing <paramref name="id"/>, or null.</summary>
+        public static PoolSlot FindShowing(Vbid id, int group)
+        {
+            if (id == null) return null;
+            foreach (var s in SlotsOf(group)) if (id.Equals(s.CurrentId)) return s;
+            return null;
+        }
+
         public static bool IsPoolBody(CelestialBody body) => Find(body) != null;
 
         /// <summary>The group of slot number <paramref name="slot"/>, or -1 when there is no such slot.</summary>

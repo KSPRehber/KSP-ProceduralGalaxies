@@ -1,7 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using ProceduralGalaxies.Core.Delta;
 using ProceduralGalaxies.Core.Determinism;
+using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Travel;
 using ProceduralGalaxies.Persistence;
@@ -14,9 +16,13 @@ namespace ProceduralGalaxies
     /// Per-save galaxy state: seed, density, versions and the player's edits. The galaxy itself is never
     /// saved; it is regenerated from the seed. A new save starts uninitialized; the galaxy is created once,
     /// either automatically (random seed) or from the setup window, and its seed and density never change after.
-    /// <para>Pool state (M1): the slot→VBID map (<c>SLOTMAP</c>), the current system, the materialized system's exact
-    /// body values (<c>MATERIALIZED</c>, re-applied on load), parked vessels per system (<c>PARKED</c>), the swap
-    /// journal (<c>SWAP</c>), the last trip (<c>TRAVELLER</c>) and the revert block. See Persistence/ and Swap/.</para>
+    /// <para>Pool state (M1): per slot group, the slot→VBID map (<c>SLOTMAP</c>), the system it shows, the materialized
+    /// system's exact body values (<c>MATERIALIZED</c>, re-applied on load) and its load order; parked vessels per system
+    /// (<c>PARKED</c>), the swap journal (<c>SWAP</c>), the last trip (<c>TRAVELLER</c>) and the revert block. See
+    /// Persistence/ and Swap/.</para>
+    /// <para>Double pool (docs/double-pool-plan.md §2, DP5): group 0's keys stay where layout v2 writes them, at the top
+    /// level, so a v2 save is already a valid v3 save; each other group is a <c>GROUP { index = g }</c> node with the same
+    /// keys. A system is shown by at most one group (DP4).</para>
     /// </summary>
     [KSPScenario(ScenarioCreationOptions.AddToAllGames,
         GameScenes.SPACECENTER, GameScenes.TRACKSTATION, GameScenes.FLIGHT, GameScenes.EDITOR)]
@@ -43,19 +49,97 @@ namespace ProceduralGalaxies
         public DeltaLayer Edits { get; } = new DeltaLayer();
 
         private const string SlotMapNode = "SLOTMAP";
+        private const string GroupNode = "GROUP";
         private const string SwapNode = "SWAP";
         private const string TravellerNode = "TRAVELLER";
-        private readonly Dictionary<int, Vbid> slotMap = new Dictionary<int, Vbid>();
+
+        /// <summary>One slot group's pool state: what its slots show, and when it was loaded.</summary>
+        private sealed class GroupState
+        {
+            /// <summary>Which virtual body each of the group's slots shows (absent = parked).</summary>
+            public readonly Dictionary<int, Vbid> SlotMap = new Dictionary<int, Vbid>();
+            /// <summary>Exact values of the system the group shows; null when it shows none.</summary>
+            public MaterializedSystem Materialized;
+            /// <summary>
+            /// A stored system this build cannot use (undecodable, or naming slots outside the group), kept as read so a
+            /// bad decode never erases it from the save.
+            /// </summary>
+            public ConfigNode RawMaterialized;
+            /// <summary>The group's load sequence number (DP6: "the group loaded longer ago" has the smaller one); 0 when empty.</summary>
+            public long LoadOrder;
+
+            public bool HasState => Materialized != null || RawMaterialized != null || SlotMap.Count > 0 || LoadOrder != 0;
+
+            public void Clear()
+            {
+                SlotMap.Clear();
+                Materialized = null;
+                RawMaterialized = null;
+                LoadOrder = 0;
+            }
+        }
 
         /// <summary>
-        /// Which virtual body each pool slot shows in this save (absent = parked). Group 0's slots only: nothing loads into
-        /// group 1 yet (docs/double-pool-plan.md step 1).
+        /// Every group of the full layout, whatever <c>PG_POOL_GROUPS</c> injected: the state of a group this build lacks is
+        /// kept and written back, never applied.
         /// </summary>
-        public IReadOnlyDictionary<int, Vbid> SlotMap => slotMap;
-        /// <summary>Star VBID of the materialized system, or null when the pool is parked.</summary>
-        public Vbid CurrentSystem => Materialized?.SystemId;
-        /// <summary>Exact values of the system the pool shows; null when parked.</summary>
-        public MaterializedSystem Materialized { get; private set; }
+        private readonly GroupState[] groups = NewGroups();
+        /// <summary>Each group's system (index = group), kept in step with <see cref="groups"/> for allocation-free lookups.</summary>
+        private readonly Vbid[] systemIds = new Vbid[PoolTable.MaxGroups];
+        /// <summary><c>GROUP</c> nodes this build does not read (an unknown or repeated index, or a newer layout), written back unchanged.</summary>
+        private readonly List<ConfigNode> rawGroupNodes = new List<ConfigNode>();
+        private static readonly Dictionary<int, Vbid> EmptyMap = new Dictionary<int, Vbid>();
+
+        private static GroupState[] NewGroups()
+        {
+            var g = new GroupState[PoolTable.MaxGroups];
+            for (int i = 0; i < g.Length; i++) g[i] = new GroupState();
+            return g;
+        }
+
+        /// <summary>Slot groups the save can hold (the full layout's, <see cref="PoolTable.MaxGroups"/>).</summary>
+        public int GroupCount => groups.Length;
+
+        /// <summary>Exact values of the system <paramref name="group"/> shows; null when it shows none (or there is no such group).</summary>
+        public MaterializedSystem MaterializedIn(int group) => Group(group)?.Materialized;
+
+        /// <summary>Star VBID of the system <paramref name="group"/> shows, or null.</summary>
+        public Vbid SystemIn(int group) => group >= 0 && group < systemIds.Length ? systemIds[group] : null;
+
+        /// <summary><paramref name="group"/>'s load sequence number (0 when it shows nothing or was loaded before the double pool).</summary>
+        public long LoadOrderOf(int group) => Group(group)?.LoadOrder ?? 0;
+
+        /// <summary>Which virtual body each slot of <paramref name="group"/> shows in this save (absent = parked).</summary>
+        public IReadOnlyDictionary<int, Vbid> SlotMapOf(int group) => Group(group)?.SlotMap ?? EmptyMap;
+
+        /// <summary>The group showing <paramref name="star"/>'s system, or -1.</summary>
+        public int GroupShowing(Vbid star) => PoolGroups.GroupShowing(systemIds, star);
+
+        /// <summary>True when some group shows <paramref name="star"/>'s system (it is loaded in KSP).</summary>
+        public bool IsLoaded(Vbid star) => GroupShowing(star) >= 0;
+
+        /// <summary>Why <paramref name="group"/> may not show <paramref name="star"/>'s system (DP4), or null.</summary>
+        public string WhyNotShow(int group, Vbid star) => PoolGroups.WhyNotShow(systemIds, group, star);
+
+        /// <summary>Every group's system (index = group; null = empty). A copy.</summary>
+        public Vbid[] Systems() => (Vbid[])systemIds.Clone();
+
+        /// <summary>Every group's load order (index = group). A copy.</summary>
+        public long[] LoadOrders()
+        {
+            var r = new long[groups.Length];
+            for (int g = 0; g < r.Length; g++) r[g] = groups[g].LoadOrder;
+            return r;
+        }
+
+        /// <summary>
+        /// Group 0's system: the group systems load into from the galaxy map, trips and the debug swap until the double pool's
+        /// steps 3-5 choose one. Double pool step 3/4/5: callers move to <see cref="SystemIn"/>, <see cref="IsLoaded"/> and
+        /// <see cref="GroupShowing"/>.
+        /// </summary>
+        public Vbid CurrentSystem => SystemIn(0);
+        /// <summary>Group 0's stored system (see <see cref="CurrentSystem"/>). Double pool step 3/4/5: per group.</summary>
+        public MaterializedSystem Materialized => MaterializedIn(0);
         public ParkedVesselStore Parked { get; } = new ParkedVesselStore();
         /// <summary>Set by a swap; blocks revert in the flight that follows it, cleared by the next rollout.</summary>
         public bool RevertBlocked { get; set; }
@@ -88,16 +172,51 @@ namespace ProceduralGalaxies
         /// </summary>
         public bool PoolCompatible => Pool.PoolLayout.IsPrefix(SavePoolVersion);
 
-        public Vbid SlotVbid(int slot) => slotMap.TryGetValue(slot, out Vbid id) ? id : null;
-
-        /// <summary>Records what the pool now shows (called by the swap code after re-skinning).</summary>
-        public void SetMaterialized(MaterializedSystem system)
+        /// <summary>The virtual body the save says slot <paramref name="slot"/> shows (in its own group's map), or null.</summary>
+        public Vbid SlotVbid(int slot)
         {
-            Materialized = system;
-            rawMaterialized = null;
-            slotMap.Clear();
-            if (system == null) return;
-            foreach (SlotAssignment a in system.Bodies) slotMap[a.Slot] = a.Spec.Id;
+            GroupState g = Group(GroupOfSlot(slot));
+            return g != null && g.SlotMap.TryGetValue(slot, out Vbid id) ? id : null;
+        }
+
+        /// <summary>The stored spec of the body slot <paramref name="slot"/> shows, from its own group's system; null when none.</summary>
+        public KspBodySpec SpecAt(int slot)
+        {
+            MaterializedSystem sys = MaterializedIn(GroupOfSlot(slot));
+            if (sys == null) return null;
+            foreach (SlotAssignment a in sys.Bodies)
+                if (a.Slot == slot) return a.Spec;
+            return null;
+        }
+
+        private static int GroupOfSlot(int slot) => PoolTable.GroupOfSlot(slot, Pool.PoolLayout.SlotsPerGroup);
+
+        private GroupState Group(int group) => group >= 0 && group < groups.Length ? groups[group] : null;
+
+        /// <summary>
+        /// Records what <paramref name="group"/> now shows (called by the swap code after re-skinning it; null = parked). Only
+        /// that group's slot map changes. A new system takes the next load order; the same system again keeps its order (a
+        /// re-apply on load is not a new load). Throws for a system another group shows (DP4: the callers check first).
+        /// </summary>
+        public void SetMaterialized(int group, MaterializedSystem system)
+        {
+            GroupState g = Group(group) ?? throw new ArgumentOutOfRangeException(nameof(group), "No slot group " + group + ".");
+            if (system != null)
+            {
+                string why = WhyNotShow(group, system.SystemId);
+                if (why != null) throw new InvalidOperationException("Group " + group + " cannot show " + system.SystemId + ": " + why);
+            }
+            Vbid before = g.Materialized?.SystemId;
+            g.Materialized = system;
+            g.RawMaterialized = null;
+            g.SlotMap.Clear();
+            if (system == null) g.LoadOrder = 0;
+            else
+            {
+                if (!system.SystemId.Equals(before)) g.LoadOrder = PoolGroups.NextLoadOrder(LoadOrders());
+                foreach (SlotAssignment a in system.Bodies) g.SlotMap[a.Slot] = a.Spec.Id;
+            }
+            systemIds[group] = system?.SystemId;
         }
 
         public static event System.Action<GalaxyScenario> GalaxyCreated;
@@ -180,39 +299,33 @@ namespace ProceduralGalaxies
 
         private void LoadPoolState(ConfigNode node)
         {
-            slotMap.Clear();
-            Materialized = null;
-            ConfigNode map = node.GetNode(SlotMapNode);
-            if (map != null)
+            foreach (GroupState g in groups) g.Clear();
+            for (int g = 0; g < systemIds.Length; g++) systemIds[g] = null;
+            rawGroupNodes.Clear();
+            ReadGroup(0, node);
+            bool newer = SavePoolVersion > Pool.PoolLayout.Version;
+            foreach (ConfigNode gn in node.GetNodes(GroupNode))
             {
-                foreach (ConfigNode slot in map.GetNodes("SLOT"))
+                int index = -1;
+                if (newer || !gn.TryGetValue("index", ref index) || index < 1 || index >= groups.Length || groups[index].HasState)
                 {
-                    int index = -1;
-                    if (slot.TryGetValue("index", ref index) && Vbid.TryParse(slot.GetValue("vbid"), out Vbid id)) slotMap[index] = id;
-                    else Log.Error("SLOTMAP: unreadable entry " + slot.GetValue("index") + " = " + slot.GetValue("vbid"));
+                    // A newer layout's groups (case (c) below), an index with no group in this layout, or a repeat: kept as
+                    // it is and written back, never applied.
+                    if (!newer)
+                        Log.Error("GROUP node with index '" + gn.GetValue("index") + "' is not a slot group of this layout, or is repeated; " +
+                                  "kept unchanged in the save, not applied.");
+                    rawGroupNodes.Add(gn.CreateCopy());
+                    continue;
                 }
+                ReadGroup(index, gn);
             }
-
-            ConfigNode mat = node.GetNode(MaterializedSystem.NodeName);
-            if (mat != null)
+            foreach (int g in PoolGroups.Duplicates(systemIds))
             {
-                Materialized = MaterializedSystem.Load(mat);
-                if (Materialized == null)
-                {
-                    // Keep the raw node so a bad decode never erases the stored skin from the save.
-                    rawMaterialized = mat.CreateCopy();
-                    Log.Error("Stored system could not be decoded; the pool will not be re-skinned from this save");
-                }
-                else
-                {
-                    rawMaterialized = null;
-                    string current = node.GetValue("currentSystem");
-                    if (current != null && current != Materialized.SystemId.ToString())
-                        Log.Error("currentSystem " + current + " differs from MATERIALIZED system " + Materialized.SystemId);
-                    foreach (SlotAssignment a in Materialized.Bodies)
-                        if (!a.Spec.Id.Equals(SlotVbid(a.Slot)))
-                            Log.Error("SLOTMAP slot " + a.Slot + " = " + SlotVbid(a.Slot) + " disagrees with MATERIALIZED body " + a.Spec.Id);
-                }
+                // DP4 broken in the save (a hand edit or a bug): the first group keeps the system. Vessels stamped in this
+                // group's slots then fail the vessel check and are parked, never re-homed.
+                Log.Error("Group " + g + " shows " + systemIds[g] + ", which an earlier group shows too; group " + g + " is emptied.");
+                groups[g].Clear();
+                systemIds[g] = null;
             }
 
             Parked.Load(node);
@@ -226,8 +339,12 @@ namespace ProceduralGalaxies
             if (destination != null && Destination == null) Log.Error("Unreadable travel destination '" + destination + "'; cleared.");
             Navigation.DestinationLoaded();
 
+            var others = new System.Text.StringBuilder();
+            for (int g = 1; g < groups.Length; g++)
+                others.Append(", group ").Append(g).Append(' ').Append(systemIds[g]?.ToString() ?? "<none>").Append(" (")
+                      .Append(groups[g].SlotMap.Count).Append(" slots)");
             Log.Info("Pool state loaded: poolVersion " + SavePoolVersion + ", system " + (CurrentSystem?.ToString() ?? "<none>") +
-                     ", " + slotMap.Count + " slots mapped, " + Parked.Count + " vessels parked" +
+                     ", " + groups[0].SlotMap.Count + " slots mapped" + others + ", " + Parked.Count + " vessels parked" +
                      (SwapJournal != null ? ", swap journal step " + SwapJournal.GetValue("step") : ""));
 
             if (!PoolCompatible)
@@ -245,20 +362,79 @@ namespace ProceduralGalaxies
                 Log.Error("Pool layout changed since this save (poolVersion " + SavePoolVersion + " vs " + Pool.PoolLayout.Version +
                           "); parking its pool vessels by their stamps. Travel back to the system (or materialize it) to restore them.");
                 VbidStamping.ParkAllPending(this);
-                Materialized = null;
-                rawMaterialized = null;
-                slotMap.Clear();
+                foreach (GroupState g in groups) g.Clear();
+                for (int g = 0; g < systemIds.Length; g++) systemIds[g] = null;
+                rawGroupNodes.Clear();
                 SavePoolVersion = Pool.PoolLayout.Version;
                 return;
             }
             Swap.SkinApplier.EnsureApplied(this);
             VbidStamping.Reconcile(this);
-            // (a) A prefix layout (a v1 or v2 save under v3): its slots are this build's group 0, group 1 holds nothing, and
-            // from now on it is written as this build's layout. Double pool step 2: group 1's state (a GROUP node) loads here.
+            // (a) This layout, or a prefix of it (a v1 or v2 save under v3, which has no GROUP node: its slots are this
+            // build's group 0 and the other groups hold nothing). From now on it is written as this build's layout.
             SavePoolVersion = Pool.PoolLayout.Version;
         }
 
-        private ConfigNode rawMaterialized;
+        /// <summary>
+        /// Reads one group's keys (<c>currentSystem</c>, <c>loadOrder</c>, <c>SLOTMAP</c>, <c>MATERIALIZED</c>) from
+        /// <paramref name="node"/>: the scenario node for group 0, a <c>GROUP</c> node for the others. Every problem is logged
+        /// (<see cref="PoolGroups.Check"/>); slot map entries outside the group are dropped, and a stored system that cannot be
+        /// applied is kept as read.
+        /// </summary>
+        private void ReadGroup(int group, ConfigNode node)
+        {
+            GroupState state = groups[group];
+            var saved = new SavedGroup(group);
+            string label = group == 0 ? "" : "GROUP " + group + " ";
+            string current = node.GetValue("currentSystem");
+            if (current != null)
+            {
+                if (Vbid.TryParse(current, out Vbid c)) saved.CurrentSystem = c;
+                else Log.Error(label + "currentSystem '" + current + "' is unreadable.");
+            }
+            string order = node.GetValue("loadOrder");
+            if (order != null && long.TryParse(order, NumberStyles.Integer, CultureInfo.InvariantCulture, out long n)) saved.LoadOrder = n;
+            else if (order != null) Log.Error(label + "loadOrder '" + order + "' is unreadable; taken as 0.");
+
+            ConfigNode map = node.GetNode(SlotMapNode);
+            if (map != null)
+                foreach (ConfigNode slot in map.GetNodes("SLOT"))
+                {
+                    int index = -1;
+                    if (slot.TryGetValue("index", ref index) && Vbid.TryParse(slot.GetValue("vbid"), out Vbid id))
+                        saved.SlotMap.Add(new KeyValuePair<int, Vbid>(index, id));
+                    else Log.Error(label + "SLOTMAP: unreadable entry " + slot.GetValue("index") + " = " + slot.GetValue("vbid"));
+                }
+
+            MaterializedSystem stored = null;
+            ConfigNode mat = node.GetNode(MaterializedSystem.NodeName);
+            if (mat != null)
+            {
+                stored = MaterializedSystem.Load(mat);
+                if (stored == null)
+                {
+                    // Keep the raw node so a bad decode never erases the stored skin from the save.
+                    state.RawMaterialized = mat.CreateCopy();
+                    Log.Error(label + "Stored system could not be decoded; the pool will not be re-skinned from this save");
+                }
+                else
+                {
+                    saved.StoredSystem = stored.SystemId;
+                    foreach (SlotAssignment a in stored.Bodies) saved.StoredBodies.Add(new KeyValuePair<int, Vbid>(a.Slot, a.Spec.Id));
+                }
+            }
+
+            SavedGroupCheck check = PoolGroups.Check(saved, Pool.PoolLayout.SlotsPerGroup);
+            foreach (string p in check.Problems) Log.Error(p);
+            foreach (KeyValuePair<int, Vbid> e in check.SlotMap) state.SlotMap[e.Key] = e.Value;
+            if (stored != null)
+            {
+                if (check.StoredUsable) state.Materialized = stored;
+                else state.RawMaterialized = mat.CreateCopy();
+            }
+            state.LoadOrder = saved.LoadOrder;
+            systemIds[group] = state.Materialized?.SystemId;
+        }
 
         public override void OnSave(ConfigNode node)
         {
@@ -280,22 +456,15 @@ namespace ProceduralGalaxies
 
         private void SavePoolState(ConfigNode node)
         {
-            if (Materialized != null) node.AddValue("currentSystem", Materialized.SystemId.ToString());
-            if (slotMap.Count > 0)
+            WriteGroup(0, node);
+            for (int g = 1; g < groups.Length; g++)
             {
-                ConfigNode map = node.AddNode(SlotMapNode);
-                var keys = new List<int>(slotMap.Keys);
-                keys.Sort();
-                foreach (int k in keys)
-                {
-                    ConfigNode slot = map.AddNode("SLOT");
-                    slot.AddValue("index", k);
-                    slot.AddValue("name", Pool.PoolRegistry.Get(k)?.Definition.InternalName ?? "?");
-                    slot.AddValue("vbid", slotMap[k].ToString());
-                }
+                if (!groups[g].HasState) continue; // an empty group writes nothing: the save stays as v2 wrote it
+                ConfigNode gn = node.AddNode(GroupNode);
+                gn.AddValue("index", g);
+                WriteGroup(g, gn);
             }
-            if (Materialized != null) node.AddNode(Materialized.Save());
-            else if (rawMaterialized != null) node.AddNode(rawMaterialized.CreateCopy());
+            foreach (ConfigNode raw in rawGroupNodes) node.AddNode(raw.CreateCopy());
             Parked.Save(node);
             if (SwapJournal != null) node.AddNode(SwapJournal.CreateCopy());
             if (lastTrip != null)
@@ -306,6 +475,29 @@ namespace ProceduralGalaxies
             else if (rawLastTrip != null) node.AddNode(rawLastTrip.CreateCopy());
             if (RevertBlocked) node.AddValue("revertBlocked", true);
             if (Destination != null) node.AddValue("destination", Destination.ToString());
+        }
+
+        /// <summary>One group's keys, in the order layout v2 wrote group 0's, with <c>loadOrder</c> after <c>currentSystem</c>.</summary>
+        private void WriteGroup(int group, ConfigNode node)
+        {
+            GroupState g = groups[group];
+            if (g.Materialized != null) node.AddValue("currentSystem", g.Materialized.SystemId.ToString());
+            if (g.LoadOrder != 0) node.AddValue("loadOrder", g.LoadOrder.ToString(CultureInfo.InvariantCulture));
+            if (g.SlotMap.Count > 0)
+            {
+                ConfigNode map = node.AddNode(SlotMapNode);
+                var keys = new List<int>(g.SlotMap.Keys);
+                keys.Sort();
+                foreach (int k in keys)
+                {
+                    ConfigNode slot = map.AddNode("SLOT");
+                    slot.AddValue("index", k);
+                    slot.AddValue("name", Pool.PoolRegistry.Get(k)?.Definition.InternalName ?? "?");
+                    slot.AddValue("vbid", g.SlotMap[k].ToString());
+                }
+            }
+            if (g.Materialized != null) node.AddNode(g.Materialized.Save());
+            else if (g.RawMaterialized != null) node.AddNode(g.RawMaterialized.CreateCopy());
         }
 
         private void LoadLastTrip(ConfigNode node)

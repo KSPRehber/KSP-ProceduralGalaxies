@@ -32,10 +32,10 @@ namespace ProceduralGalaxies.Swap
 
         /// <summary>
         /// First system, scanning outward from the start sector, that has a planet, has everything in
-        /// <paramref name="want"/>, maps without Invalid issues, and whose star is not <paramref name="exclude"/>.
-        /// Null if none in the scan range.
+        /// <paramref name="want"/>, maps without Invalid issues, and whose star is neither <paramref name="exclude"/> nor
+        /// <paramref name="alsoExclude"/> (the other slot group's system). Null if none in the scan range.
         /// </summary>
-        public static MaterializeSpec Find(ulong seed, int densityPerMille, Vbid exclude, Want want = Want.AnyPlanet)
+        public static MaterializeSpec Find(ulong seed, int densityPerMille, Vbid exclude, Want want = Want.AnyPlanet, Vbid alsoExclude = null)
         {
             var sw = Stopwatch.StartNew();
             var parameters = new GalaxyParameters(densityPerMille: densityPerMille);
@@ -52,7 +52,7 @@ namespace ProceduralGalaxies.Swap
                 for (int s = 0; s < count && tried < MaxSystemsTried; s++)
                 {
                     StarRecord star = sectors.GenerateStar(sector, s);
-                    if (exclude != null && star.Id.Equals(exclude)) continue;
+                    if (star.Id.Equals(exclude) || star.Id.Equals(alsoExclude)) continue;
                     tried++;
                     StarSystemData system = systems.Generate(star);
                     if (!Fits(quick.Map(system), want)) continue;

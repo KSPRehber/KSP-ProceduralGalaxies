@@ -6,7 +6,7 @@ namespace ProceduralGalaxies.Persistence
 {
     /// <summary>
     /// Which terrain rules (<see cref="SurfaceGenerator.Version"/>) a system is generated at (looks phase B2). The ground
-    /// under a landed vessel must never change: the loaded system keeps its stored surfaces, and a system with vessels
+    /// under a landed vessel must never change: a loaded system (either group) keeps its stored surfaces, and a system with vessels
     /// parked on it is generated again at the version they were parked on (<see cref="ParkedVesselStore"/>). Every other
     /// system gets the current rules.
     /// </summary>
@@ -25,11 +25,12 @@ namespace ProceduralGalaxies.Persistence
             return Supported(v) ? v : SurfaceGenerator.Version;
         }
 
-        /// <summary>The terrain version to generate <paramref name="star"/>'s system at.</summary>
+        /// <summary>The terrain version to generate <paramref name="star"/>'s system at: the stored one while a group shows it.</summary>
         internal static int For(GalaxyScenario sc, Vbid star)
         {
             if (sc == null || star == null) return SurfaceGenerator.Version;
-            if (star.Equals(sc.CurrentSystem)) return Of(sc.Materialized);
+            int group = sc.GroupShowing(star);
+            if (group >= 0) return Of(sc.MaterializedIn(group));
             int? parked = sc.Parked.SurfaceVersionOf(star);
             return parked.HasValue && Supported(parked.Value) ? parked.Value : SurfaceGenerator.Version;
         }
