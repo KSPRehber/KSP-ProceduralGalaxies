@@ -118,7 +118,7 @@ namespace ProceduralGalaxies.Core.Tests.Travel
         {
             Double3 dir = new Double3(0.3, -0.8, 0.2).Normalized();
             ArrivalPlan plan = ArrivalAiming.Aim(Mu, 5_000, dir, 1.36e10, 5e11, 3.3e10);
-            TripRoute route = TripRoute.Classify(Home, TripPlannerTests.DestId, null);
+            TripRoute route = TripRoute.Classify(Home, TripPlannerTests.DestId, new Vbid?[] { null }, 0);
             ArrivalOrbit orbit = ArrivalOrbit.FromPlan(plan, route);
             KspOrbitValues v = orbit.Values;
 
@@ -139,11 +139,11 @@ namespace ProceduralGalaxies.Core.Tests.Travel
             Assert.True(Math.Abs(back.ExcessVelocity / 5_000 - 1) < 1e-12);
 
             // A trip home names Kerbol.
-            ArrivalOrbit home = ArrivalOrbit.FromPlan(plan, TripRoute.Classify(TripPlannerTests.DestId, Home, TripPlannerTests.DestId));
+            ArrivalOrbit home = ArrivalOrbit.FromPlan(plan, TripRoute.Classify(TripPlannerTests.DestId, Home, new Vbid?[] { TripPlannerTests.DestId }, -1));
             Assert.Equal(ArrivalReference.HomeStar, home.Reference);
             Assert.Equal(Home, home.ReferenceBody);
             Assert.Equal(v, home.Values);
-            Assert.Throws<ArgumentException>(() => ArrivalOrbit.FromPlan(plan, TripRoute.Classify(Home, Home, null)));
+            Assert.Throws<ArgumentException>(() => ArrivalOrbit.FromPlan(plan, TripRoute.Classify(Home, Home, new Vbid?[] { null }, 0)));
         }
 
         [Theory]
@@ -154,7 +154,7 @@ namespace ProceduralGalaxies.Core.Tests.Travel
         {
             const double q = 1.36e10;
             ArrivalPlan plan = ArrivalAiming.Aim(Mu, 5_000, Double3.UnitX, q, q * (1 + above), 7.7e9);
-            KspOrbitValues v = ArrivalOrbit.FromPlan(plan, TripRoute.Classify(Home, TripPlannerTests.DestId, null)).Values;
+            KspOrbitValues v = ArrivalOrbit.FromPlan(plan, TripRoute.Classify(Home, TripPlannerTests.DestId, new Vbid?[] { null }, 0)).Values;
             Assert.True(v.MeanAnomalyAtEpochRad < 0 && v.MeanAnomalyAtEpochRad > -1e-1);
             KeplerElements back = v.ToElements(Mu);
             // Time to periapsis from KSP's values: −M/n.

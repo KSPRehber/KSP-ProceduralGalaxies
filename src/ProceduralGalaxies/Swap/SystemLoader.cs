@@ -120,7 +120,17 @@ namespace ProceduralGalaxies.Swap
         /// The group a load of <paramref name="star"/> goes into now (<see cref="PoolGroups.LoadGroupFor"/>), or -1 with
         /// <paramref name="why"/>. Only groups this build injected count.
         /// </summary>
-        internal static int GroupFor(Vbid star, out string why)
+        internal static int GroupFor(Vbid star, out string why) => GroupFor(star, false, out why);
+
+        /// <summary>
+        /// The group a trip's re-skin of <paramref name="star"/> goes into (double pool step 5): <see cref="GroupFor"/>'s choice
+        /// (never the traveller's group; Q7's sticky group; the dev override), else, when only the traveller's own group could
+        /// take it (a single slot group: <c>PG_POOL_GROUPS=1</c>), that group. A trip that re-skins its own group hops out of
+        /// it first and reloads flight, as trips did before the double pool. -1 with <paramref name="why"/> otherwise.
+        /// </summary>
+        internal static int GroupForTrip(Vbid star, out string why) => GroupFor(star, true, out why);
+
+        private static int GroupFor(Vbid star, bool trip, out string why)
         {
             why = null;
             GalaxyScenario sc = GalaxyScenario.Instance;
@@ -146,8 +156,9 @@ namespace ProceduralGalaxies.Swap
             }
             int preferred = sc.LastGroupOf(star);
             int group = PoolGroups.LoadGroupFor(star, systems, orders, holds, here, preferred);
-            // In the Tracking Station "here" is only what the map looks at: with a single group (PG_POOL_GROUPS=1) it may go.
-            if (group < 0 && !HighLogic.LoadedSceneIsFlight) group = PoolGroups.LoadGroupFor(star, systems, orders, holds, -1, preferred);
+            // In the Tracking Station "here" is only what the map looks at: with a single group (PG_POOL_GROUPS=1) it may go. A
+            // trip may re-skin the traveller's own group too, after its hop out of it.
+            if (group < 0 && (trip || !HighLogic.LoadedSceneIsFlight)) group = PoolGroups.LoadGroupFor(star, systems, orders, holds, -1, preferred);
             if (group < 0)
                 why = "Your vessel is in " + NameOf(sc.SystemIn(here)) + ", and KSP has no other slot group to load a system into.";
             return group;

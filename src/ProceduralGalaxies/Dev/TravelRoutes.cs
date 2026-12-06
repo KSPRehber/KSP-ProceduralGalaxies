@@ -13,19 +13,23 @@ using ProceduralGalaxies.Swap;
 namespace ProceduralGalaxies.Dev
 {
     /// <summary>
-    /// P4 step 2 routes for the travel transaction (<see cref="TravelTransaction"/>), driven by <c>tools/ingame/p4step2.py</c>.
-    /// Dev only (agent-bridge build). Refusals are <c>{ok:false, reason}</c>.
+    /// P4 step 2 routes for the travel transaction (<see cref="TravelTransaction"/>), driven by <c>tools/ingame/p4step2.py</c>
+    /// and <c>tools/ingame/dpool.py trips</c>. Dev only (agent-bridge build). Refusals are <c>{ok:false, reason}</c>.
     /// <list type="bullet">
-    /// <item>GET /travel: the step, the planned destination and its gate (rows, reasons, trip kind, exit status), the plan
-    /// (skip, departure and arrival UT, arrival orbit values and REF), the active vessel (pid, persistentId, body, orbit, the
-    /// stamp the next save writes), the last trip's log and the scenario's TRAVELLER record.</item>
+    /// <item>GET /travel: the step, the planned destination and its gate (rows, reasons, trip kind, the groups, exit status),
+    /// the plan (skip, departure and arrival UT, arrival orbit values and REF), the active vessel (pid, persistentId, body,
+    /// orbit, its slot group, the stamp the next save writes), each slot group's system, the re-skin path, the last trip's
+    /// log and the scenario's TRAVELLER record.</item>
     /// <item>POST /travel/plan {star | "kerbol"}: the destination for the next /travel/start; starts generating it on a worker
     /// when the trip re-skins (<c>pending</c> until it is done). Answers as GET /travel.</item>
-    /// <item>POST /travel/start {star?}: starts the trip (the planned destination unless <c>star</c> is given). An Insert trip
-    /// has arrived when this answers; a re-skin trip answers "reloading", and a failed one "recovering": poll GET /travel
-    /// until <c>last.state</c> is arrived, recovered or failed.</item>
+    /// <item>POST /travel/start {star?}: starts the trip (the planned destination unless <c>star</c> is given). A trip in
+    /// scene (an Insert, a re-skin in scene) has arrived when this answers; a re-skin by reload answers "reloading", and a
+    /// failed one "recovering": poll GET /travel until <c>last.state</c> is arrived, recovered or failed.</item>
     /// <item>POST /travel/fail {step}: the next trip throws once at that step (backup, pack, hop, park, apply, terrain,
-    /// restore, skip, insert, commit; "none" clears). "apply" also hides every slot first, as a failed apply does.</item>
+    /// restore, skip, insert, commit; "none" clears). "apply" also hides the re-skinned group's slots first, as a failed apply
+    /// does.</item>
+    /// <item>POST /travel/reskin-path {path: scene | reload}: how re-skin trips run (double pool step 5, Q5: in scene; the
+    /// reload is the fallback). Trips that re-skin the traveller's own group always reload. Not saved; scene by default.</item>
     /// </list>
     /// </summary>
     internal static class TravelRoutes
@@ -45,6 +49,7 @@ namespace ProceduralGalaxies.Dev
                     case "POST /travel/plan": return Plan(body);
                     case "POST /travel/start": return Start(body);
                     case "POST /travel/fail": return Fail(body);
+                    case "POST /travel/reskin-path": return ReskinPath(body);
                     default: return null;
                 }
             }
@@ -69,6 +74,11 @@ namespace ProceduralGalaxies.Dev
             d["planned"] = planned?.ToString();
             d["jumpDurationS"] = TravelSettings.Default.JumpDurationS;
             d["currentSystem"] = sc?.CurrentSystem?.ToString();
+            var groups = new List<object>();
+            if (sc != null)
+                foreach (Vbid s in TripCheck.LoadedSystems(sc)) groups.Add(s?.ToString());
+            d["groups"] = groups; // each slot group's system, index = group (null: empty)
+            d["reskinPath"] = TravelTransaction.ReskinByReload ? "reload" : "scene";
             d["revertBlocked"] = sc?.RevertBlocked;
             d["canRevertToLaunch"] = HighLogic.LoadedSceneIsFlight ? (object)FlightDriver.CanRevertToPostInit : null;
             var parked = new Dictionary<string, object>();
@@ -141,6 +151,17 @@ namespace ProceduralGalaxies.Dev
             return Ok("The next trip fails at " + step);
         }
 
+        private static object ReskinPath(IDictionary<string, object> body)
+        {
+            string path = (Str(body, "path") ?? "").Trim().ToLowerInvariant();
+            if (path != "scene" && path != "reload") return Refuse("path must be scene or reload.");
+            TravelTransaction.ReskinByReload = path == "reload";
+            Log.Info("Travel route: re-skin trips run " + (path == "reload" ? "by reload (the fallback)" : "in scene"));
+            var d = Ok("Re-skin trips run " + (path == "reload" ? "by reload" : "in scene"));
+            d["reskinPath"] = path;
+            return d;
+        }
+
         // ------------------------------------------------------------------ rows
 
         private static Dictionary<string, object> Check(TripCheck c)
@@ -158,6 +179,11 @@ namespace ProceduralGalaxies.Dev
                 { "canStart", c.CanStart }, { "pending", c.Pending }, { "reasons", new List<object>(c.Reasons) }, { "problems", new List<object>(c.Problems) },
                 { "rows", rows }, { "gateWarnings", c.Gate != null ? new List<object>(c.Gate.Warnings) : null }, { "toPark", toPark },
                 { "distanceLy", double.IsNaN(c.DistanceLy) ? (object)null : c.DistanceLy }, { "planProblem", c.PlanProblem },
+                // Double pool step 5: the traveller's group, the group showing (or re-skinned to) the destination, what leaves KSP.
+                { "hereGroup", c.HereGroup }, { "destinationGroup", c.Route?.DestinationGroup }, { "tripGroup", c.Route?.TripGroup },
+                { "replaces", c.Route?.ParkedSystem?.ToString() }, { "replacedName", c.ReplacedName },
+                { "replacesOrigin", c.Route != null && c.Route.ReplacesOrigin },
+                { "path", c.Route == null || !c.Route.Reskins ? "scene" : c.Route.ReplacesOrigin || TravelTransaction.ReskinByReload ? "reload" : "scene" },
             };
             if (c.Exit.HasValue)
             {
@@ -202,6 +228,7 @@ namespace ProceduralGalaxies.Dev
                 { "pid", v.id.ToString("N") }, { "persistentId", v.persistentId }, { "name", v.vesselName }, { "situation", v.situation.ToString() },
                 { "packed", v.packed }, { "loaded", v.loaded }, { "mainBody", body != null ? body.bodyName : null }, { "ref", refIndex },
                 { "star", body != null ? ActiveStar.StarOf(body).bodyName : null }, { "inPoolSystem", VesselParking.InPoolSystem(v) },
+                { "group", body != null ? PoolRegistry.GroupOf(body) : -1 },
                 { "altitude", v.altitude }, { "crew", v.GetCrewCount() },
                 // What the next save writes as PG_BODY for this REF (VbidStamping on a scratch node; the vessel is not touched).
                 { "stampNow", refIndex >= 0 ? VbidStamping.Stamp(new ConfigNode("ORBIT"), refIndex, "'" + v.vesselName + "' (route check)") : null },
@@ -216,6 +243,9 @@ namespace ProceduralGalaxies.Dev
             {
                 { "state", l.State }, { "destination", l.Destination?.ToString() }, { "destinationName", l.DestinationName }, { "origin", l.Origin?.ToString() },
                 { "kind", l.Kind.ToString() }, { "route", l.Route }, { "mode", l.Mode }, { "vessel", l.VesselName }, { "pid", l.Pid.ToString("N") },
+                { "hereGroup", l.HereGroup }, { "destinationGroup", l.DestinationGroup }, { "reskinGroup", l.ReskinGroup },
+                { "arrivalGroup", l.ArrivalGroup }, { "replacesOrigin", l.ReplacesOrigin }, { "replaced", l.Replaced?.ToString() },
+                { "replacedName", l.ReplacedName },
                 { "persistentId", l.PersistentId }, { "originBody", l.OriginBody }, { "hopBody", l.HopBody }, { "targetsCleared", l.TargetsCleared },
                 { "departureUt", l.DepartureUt }, { "plannedArrivalUt", l.PlannedArrivalUt }, { "durationS", l.DurationS },
                 { "skippedFrom", Num(l.SkippedFrom) }, { "skippedTo", Num(l.SkippedTo) },

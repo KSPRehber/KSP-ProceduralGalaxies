@@ -38,26 +38,33 @@ namespace ProceduralGalaxies.Swap
     }
 
     /// <summary>
-    /// One trip in flight, jump only for now (docs/p4-plan.md step 2; research 25 §3.1 A1, §3.3 C, §3.5). The active vessel
-    /// (the traveller) goes from its system to the destination star:
+    /// One trip in flight, jump only for now (docs/p4-plan.md step 2; research 25 §3.1 A1, §3.3 C, §3.5; docs/double-pool-plan.md
+    /// §5, step 5). The active vessel (the traveller) goes from its system to the destination star. KSP shows up to two
+    /// generated systems, one per slot group; Y is the traveller's, X the other group's, G one no group shows:
     /// <list type="bullet">
-    /// <item><b>Insert trips</b> (home → the loaded system L, L → home), in scene: warp 1×, backup save, pack every loaded
-    /// vessel, clear the target, skip the clock to the arrival, <c>SetShipOrbit</c> onto the arrival hyperbola,
-    /// <c>FrameSafety.AfterSwap</c>, <c>updateFromParameters</c>, block revert, commit save. No loading screen.</item>
-    /// <item><b>Re-skin trips</b> (home → another system G, L → G): as above up to the pack, then hop out of L onto a Kerbol
-    /// holding orbit if the traveller is in L, park L's vessels (<c>BackupVessel</c> first), re-skin the pool to G,
-    /// <c>ResetAndWait</c> on every shown sphere, restore G's parked vessels, reset CommNet, then a soft reload:
-    /// <c>Game.Updated()</c>, the traveller's proto edited onto the arrival hyperbola with the clock at the arrival, commit
-    /// save, <c>FlightDriver.StartAndFocusVessel</c>. On the flight's GUI ready: <c>FrameSafety.AfterSwap</c>, the SOI
-    /// event from == to, revert block, "Arrived".</item>
+    /// <item><b>Insert trips</b> (home → X or Y, Y → X, Y → home), in scene: warp 1×, backup save, pack every loaded vessel,
+    /// clear the target, skip the clock to the arrival, <c>SetShipOrbit</c> onto the arrival hyperbola around the ProxyStar
+    /// of the group showing the destination (or Kerbol), <c>FrameSafety.AfterSwap</c>, <c>updateFromParameters</c>, block
+    /// revert, commit save. No loading screen.</item>
+    /// <item><b>Re-skin trips</b> (home → G, Y → G), in scene (Q5): G goes into the group <see cref="SystemLoader.GroupForTrip"/>
+    /// chose, which never holds the traveller (in flight the there group, so Y → G replaces X; no hop). As above up to the
+    /// pack, then park that group's vessels (<c>BackupVessel</c> first), re-skin it to G, <c>ResetAndWait</c> on its
+    /// spheres, restore G's parked vessels, reset CommNet, re-plan from G's applied specs, skip, insert, commit. The
+    /// traveller's own group, its vessels, targets and terrain are not touched.</item>
+    /// <item><b>Re-skin trips by reload</b> (the path before the double pool, kept as the fallback): when the group to
+    /// re-skin holds the traveller (a single slot group, <c>PG_POOL_GROUPS=1</c>, or a dev override), or when
+    /// <see cref="ReskinByReload"/> is on. As the re-skin above up to the restore, with a hop out of the group onto a Kerbol
+    /// holding orbit first when the traveller is in it; then a soft reload: <c>Game.Updated()</c>, the traveller's proto
+    /// edited onto the arrival hyperbola with the clock at the arrival, commit save, <c>FlightDriver.StartAndFocusVessel</c>.
+    /// On the flight's GUI ready: <c>FrameSafety.AfterSwap</c>, the SOI event from == to, revert block, "Arrived".</item>
     /// </list>
     /// Everything up to the commit runs in one frame inside <see cref="TryStart"/>. Nothing is written between the backup
     /// (<c>pg-before-trip</c>) and the commit (<c>persistent</c>), and there is no mid-trip record to resume from: any
-    /// failure in between reloads the backup (research 25 §3.5), including the apply's own rollback (every slot hidden).
-    /// The Core <see cref="Traveller"/> record (format 2, phase Arrived) is written into the scenario at the commit as the
-    /// trip's log. The skip (<see cref="TripPlan.DurationS"/>) comes from <see cref="TripPlanner"/>, so a cruise can reuse
-    /// this path (step 3). The Tracking Station swap (<see cref="SwapTransaction"/>) stays as the M1 debug swap and the
-    /// fallback.
+    /// failure in between reloads the backup (research 25 §3.5), including the apply's own rollback (the group's slots
+    /// hidden). Revert stays blocked after every trip (Q6). The Core <see cref="Traveller"/> record (format 3, phase Arrived)
+    /// is written into the scenario at the commit as the trip's log. The skip (<see cref="TripPlan.DurationS"/>) comes from
+    /// <see cref="TripPlanner"/>, so a cruise can reuse this path (P4 step 3). The Tracking Station swap
+    /// (<see cref="SwapTransaction"/>) stays as the M1 debug swap, on group 0.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.Instantly, true)]
     public sealed class TravelTransaction : MonoBehaviour
@@ -72,6 +79,13 @@ namespace ProceduralGalaxies.Swap
         /// apoapsis (1.1e11 m) and far inside Kerbol's part of space (the ProxyStar's SOI starts 6e12 m from Kerbol).
         /// </summary>
         internal const double HopRadiusM = 5e11;
+
+        /// <summary>
+        /// Dev switch (<c>POST /travel/reskin-path</c>): re-skin trips take the reload path (flight reloaded on the traveller,
+        /// as before the double pool) instead of the in-scene one. Q5 keeps it as the fallback should the in-scene path fail
+        /// its tests. Trips that re-skin the traveller's own group always reload.
+        /// </summary>
+        internal static bool ReskinByReload;
 
         public static TravelTransaction Instance { get; private set; }
 
@@ -100,6 +114,10 @@ namespace ProceduralGalaxies.Swap
         private TripRoute route;
         private TripPlan plan;
         private MaterializeSpec spec;
+        /// <summary>The slot group the trip re-skins (its destination's group), or -1 for an Insert.</summary>
+        private int reskinGroup = -1;
+        /// <summary>True when this trip reloads flight (a re-skin by the reload path).</summary>
+        private bool reloadPath;
         private bool committed;
         private Game reloadGame;
         private int reloadIndex = -1;
@@ -112,8 +130,8 @@ namespace ProceduralGalaxies.Swap
         /// <summary>Dev switch (POST /leak-fixes): <see cref="ReleaseSceneObjects"/> on or off, to compare in one session.</summary>
         internal static bool ReleaseAfterTrip = true;
 
-        /// <summary>Re-skin trips reload flight (they set <see cref="reloadGame"/> before the commit).</summary>
-        private bool Reloads => route != null && route.Reskins;
+        /// <summary>Re-skin trips by the reload path reload flight (they set <see cref="reloadGame"/> before the commit).</summary>
+        private bool Reloads => route != null && route.Reskins && reloadPath;
 
         private void Awake()
         {
@@ -143,15 +161,14 @@ namespace ProceduralGalaxies.Swap
         /// <summary>
         /// The destination system generated on a worker (<see cref="SystemLoader.Prepare"/>), needed by re-skin trips.
         /// Starts the work on the first call for a star; <paramref name="pending"/> while it runs. Null with no pending flag
-        /// for home and the loaded system (nothing to generate) or after a failure (<paramref name="error"/>).
+        /// for home and a system either slot group shows (nothing to generate) or after a failure (<paramref name="error"/>).
         /// </summary>
         internal MaterializeSpec Prepared(Vbid star, out bool pending, out string error)
         {
             pending = false;
             error = null;
             GalaxyScenario scenario = GalaxyScenario.Instance;
-            // Double pool step 5: "loaded" means either group (IsLoaded); TripCheck refuses a destination in group 1 until then.
-            if (star == null || scenario == null || HomeSystem.IsHome(star) || star.Equals(scenario.CurrentSystem)) return null;
+            if (star == null || scenario == null || HomeSystem.IsHome(star) || scenario.IsLoaded(star)) return null;
             if (prepared == null || !star.Equals(preparedStar))
             {
                 preparedStar = star;
@@ -201,8 +218,9 @@ namespace ProceduralGalaxies.Swap
         /// <summary>
         /// Starts a jump of the active vessel to <paramref name="destination"/> (a star; home is <c>HomeSystem.Id(seed)</c>).
         /// False with the reasons when the gate refuses, or with <paramref name="pending"/> while a re-skin trip's system is
-        /// still being generated (call again). True once the trip ran: an Insert trip has arrived when this returns, a re-skin
-        /// trip is reloading flight, and a trip that failed after its backup is reloading the backup (see <see cref="Last"/>).
+        /// still being generated (call again). True once the trip ran: a trip in scene (an Insert, a re-skin in scene) has
+        /// arrived when this returns, a re-skin by the reload path is reloading flight, and a trip that failed after its backup
+        /// is reloading the backup (see <see cref="Last"/>).
         /// </summary>
         public bool TryStart(Vbid destination, out string reason, out bool pending)
         {
@@ -235,6 +253,10 @@ namespace ProceduralGalaxies.Swap
             plan = check.Plan;
             spec = route.Reskins ? Prepared(route.Destination, out _, out _) : null;
             prepared = null; // generate again next time: surface pins can change with parking
+            reskinGroup = route.Reskins ? route.DestinationGroup : -1;
+            // Q5: re-skin trips run in scene; the reload path stays for a re-skin of the traveller's own group (one slot group)
+            // and as the fallback switch.
+            reloadPath = route.Reskins && (route.ReplacesOrigin || ReskinByReload);
             committed = false;
             reloadGame = null;
             reloadIndex = -1;
@@ -249,7 +271,13 @@ namespace ProceduralGalaxies.Swap
                 Origin = route.Origin,
                 Kind = route.Kind,
                 Route = route.ToString(),
-                Mode = route.Reskins ? "reload" : "scene",
+                Mode = reloadPath ? "reload" : "scene",
+                HereGroup = route.HereGroup,
+                DestinationGroup = route.DestinationGroup,
+                ReskinGroup = reskinGroup,
+                ReplacesOrigin = route.ReplacesOrigin,
+                Replaced = route.ParkedSystem,
+                ReplacedName = check.ReplacedName,
                 VesselName = traveller.vesselName,
                 Pid = pid,
                 PersistentId = persistentId,
@@ -262,7 +290,8 @@ namespace ProceduralGalaxies.Swap
                 State = "running",
             };
             Log.Info("Trip " + route + " for '" + traveller.vesselName + "' (pid " + pid.ToString("N") + ", persistentId " + persistentId + ") from " +
-                     Last.OriginBody + ": jump of " + TravelFormat.Duration(plan.DurationS) + ", " + Last.Mode +
+                     Last.OriginBody + " (group " + route.HereGroup + "): jump of " + TravelFormat.Duration(plan.DurationS) + ", " + Last.Mode +
+                     (route.Reskins ? ", re-skins group " + reskinGroup + " (was " + (route.ParkedSystem?.ToString() ?? "empty") + ")" : "") +
                      (failAt != null ? ", failure injected at " + failAt : ""));
             try
             {
@@ -270,18 +299,24 @@ namespace ProceduralGalaxies.Swap
                 Do(TravelStep.Pack, Pack);
                 if (route.Reskins)
                 {
-                    // Double pool step 5: re-skin trips replace the there group and lose the hop. Until then they re-skin
-                    // group 0 (SkinApplier.LoadGroup), and TripCheck refuses trips from or to group 1.
-                    if (VesselParking.InPoolSystem(traveller)) Do(TravelStep.Hop, Hop);
+                    // The hop only when the group to re-skin holds the traveller (one slot group): BodyReskinner.CheckQuiet
+                    // refuses a slot with the active vessel in its SOI. With two groups the re-skinned group is the there group.
+                    if (VesselParking.InGroup(traveller, reskinGroup)) Do(TravelStep.Hop, Hop);
                     Do(TravelStep.Park, Park);
                     Do(TravelStep.Apply, Apply);
-                    Do(TravelStep.Terrain, () => Last.PqsReset = InFlightReskin.ResetTerrain(SkinApplier.LoadGroup));
+                    Do(TravelStep.Terrain, () => Last.PqsReset = InFlightReskin.ResetTerrain(reskinGroup));
                     Do(TravelStep.Restore, Restore);
-                    Do(TravelStep.Insert, InsertByReload);
                 }
+                if (reloadPath)
+                    Do(TravelStep.Insert, InsertByReload);
                 else
                 {
-                    Do(TravelStep.Skip, Skip);
+                    // A re-skin in scene plans again from the applied specs first (plan step 1 note 5), as the reload path does.
+                    Do(TravelStep.Skip, () =>
+                    {
+                        if (route.Reskins) Replan();
+                        Skip();
+                    });
                     Do(TravelStep.Insert, InsertInScene);
                 }
                 Do(TravelStep.Commit, Commit);
@@ -291,7 +326,7 @@ namespace ProceduralGalaxies.Swap
                 Failed(e);
                 return;
             }
-            if (!route.Reskins)
+            if (!reloadPath)
             {
                 Arrived(FlightGlobals.ActiveVessel);
                 return;
@@ -347,10 +382,15 @@ namespace ProceduralGalaxies.Swap
         private void Pack()
         {
             Last.Packed = InFlightReskin.Pack(traveller);
-            Last.TargetsCleared = InFlightReskin.ClearPoolTargets(traveller, true, SkinApplier.LoadGroup);
+            // The target always goes (the traveller leaves its system); the map focus only when it points into the group the trip
+            // uses (re-skinned, arrived in, or left for home).
+            Last.TargetsCleared = InFlightReskin.ClearPoolTargets(traveller, true, route.TripGroup);
         }
 
-        /// <summary>research 25 §3.1 A2 step 1: out of L onto a Kerbol holding orbit, so the pool can be re-skinned (CheckQuiet).</summary>
+        /// <summary>
+        /// research 25 §3.1 A2 step 1: out of the group to re-skin onto a Kerbol holding orbit, so it can be re-skinned
+        /// (CheckQuiet). Only when that group holds the traveller (one slot group).
+        /// </summary>
         private void Hop()
         {
             CelestialBody kerbol = ActiveStar.Kerbol;
@@ -358,14 +398,15 @@ namespace ProceduralGalaxies.Swap
             // PostOrbitSet holds the unpack for 10 ticks only; ours must be the one that counts (research 25 §2.2, §4.3).
             FrameSafety.HoldVesselUnpack();
             Last.HopBody = traveller.mainBody != null ? traveller.mainBody.bodyName : null;
-            if (VesselParking.InPoolSystem(traveller))
-                throw new InvalidOperationException("The hop left the vessel in the loaded system (" + Last.HopBody + ").");
+            if (VesselParking.InGroup(traveller, reskinGroup))
+                throw new InvalidOperationException("The hop left the vessel in the system that leaves KSP (" + Last.HopBody + ").");
         }
 
         private void Park()
         {
-            if (VesselParking.InPoolSystem(traveller)) throw new InvalidOperationException("The traveller is still in the loaded system.");
-            Last.Parked = InFlightReskin.Park(sc, traveller, SkinApplier.LoadGroup, out int expected);
+            if (VesselParking.InGroup(traveller, reskinGroup))
+                throw new InvalidOperationException("The traveller is still in the system that leaves KSP (slot group " + reskinGroup + ").");
+            Last.Parked = InFlightReskin.Park(sc, traveller, reskinGroup, out int expected);
             Last.ExpectedToPark = expected;
         }
 
@@ -373,12 +414,12 @@ namespace ProceduralGalaxies.Swap
         {
             if (spec == null) throw new InvalidOperationException("The destination system was not generated.");
             Last.ParkedInDestinationBefore = sc.Parked.Get(route.Destination).Count;
-            InFlightReskin.Apply(sc, SkinApplier.LoadGroup, route.Destination, spec, "travel");
+            InFlightReskin.Apply(sc, reskinGroup, route.Destination, spec, "travel");
             if (InjectAt(TravelStep.Apply))
             {
                 // What Apply leaves behind when a slot fails: the group's slots hidden, nothing loaded in it (SkinApplier.ApplyAll's
                 // rollback). The trip must then reload its backup (research 25 §3.5), which this injection checks.
-                SkinApplier.ParkGroup(sc, SkinApplier.LoadGroup, "travel rollback (injected failure)");
+                SkinApplier.ParkGroup(sc, reskinGroup, "travel rollback (injected failure)");
                 throw new InjectedFailure(TravelStep.Apply);
             }
         }
@@ -438,6 +479,24 @@ namespace ProceduralGalaxies.Swap
         }
 
         /// <summary>
+        /// Plan step 1 note 5: after a re-skin, the plan again from the destination as its group now shows it (the applied
+        /// specs), with the same departure and skip. The specs are those the check planned from, so the arrival is the same.
+        /// </summary>
+        private void Replan()
+        {
+            var galaxy = new GalaxyParameters(densityPerMille: sc.DensityPerMille);
+            TripStar dest = TripCheck.LoadedTripStar(sc, reskinGroup, galaxy);
+            TripPlan again = new TripPlanner(settings, galaxy).Plan(plan.Mode, route.Origin, TripCheck.PositionOf(sc, route.Origin, galaxy), dest,
+                plan.DepartureUt, null, plan.ExitCoastS);
+            if (!again.IsValid) throw new InvalidOperationException("The arrival could not be planned again: " + string.Join(" ", ToArray(again.Issues)));
+            if (again.ArrivalUt != plan.ArrivalUt)
+                Log.Warn("Trip: the plan again from the applied specs arrives at UT " + again.ArrivalUt.ToString("R", CultureInfo.InvariantCulture) +
+                         ", not " + plan.ArrivalUt.ToString("R", CultureInfo.InvariantCulture));
+            plan = again;
+            Last.PlannedArrivalUt = plan.ArrivalUt;
+        }
+
+        /// <summary>
         /// research 25 §3.3 C step 3: the plan again from the destination now on the pool, <c>Game.Updated()</c>, and the
         /// traveller's own ProtoVessel edited (a proto rebuilt from a node while the live vessel exists gets a new
         /// persistentId, step 0): ORBIT, REF, situation, landed flags, <c>rot</c> for the new body, no target, no flight plan,
@@ -445,13 +504,7 @@ namespace ProceduralGalaxies.Swap
         /// </summary>
         private void InsertByReload()
         {
-            var galaxy = new GalaxyParameters(densityPerMille: sc.DensityPerMille);
-            // Plan step 1 note 5: re-plan from the live star (the applied specs), same departure and skip.
-            TripStar dest = TripCheck.LoadedTripStar(sc, galaxy);
-            TripPlan again = new TripPlanner(settings, galaxy).Plan(plan.Mode, route.Origin, TripCheck.PositionOf(sc, route.Origin, galaxy), dest,
-                plan.DepartureUt, null, plan.ExitCoastS);
-            if (!again.IsValid) throw new InvalidOperationException("The arrival could not be planned again: " + string.Join(" ", ToArray(again.Issues)));
-            plan = again;
+            if (route.Reskins) Replan();
             ArrivalOrbit arrival = ArrivalOrbit.FromPlan(plan.Arrival, route);
             int refIndex = RefIndexFor(arrival);
             CelestialBody star = FlightGlobals.Bodies[refIndex];
@@ -516,16 +569,23 @@ namespace ProceduralGalaxies.Swap
             sc.LastTrip = t;
         }
 
-        /// <summary>REF for the arrival: Kerbol for a trip home, the ProxyStar slot (which must show the destination) otherwise.</summary>
+        /// <summary>
+        /// REF for the arrival: Kerbol for a trip home, otherwise the ProxyStar slot of the group showing the destination
+        /// (<c>PGSlot00</c> or <c>PGSlot40</c>), which must be the group the route expects and must show the destination.
+        /// </summary>
         private int RefIndexFor(ArrivalOrbit arrival)
         {
             if (arrival.Reference == ArrivalReference.HomeStar) return ActiveStar.Kerbol.flightGlobalsIndex;
-            // Double pool step 5: the proxy of the group showing the destination.
-            CelestialBody proxy = InFlightReskin.ProxyStar(SkinApplier.LoadGroup);
-            if (proxy == null) throw new InvalidOperationException("The ProxyStar slot is hidden: there is no star to arrive at.");
-            Vbid shows = InFlightReskin.ProxyStarShows(SkinApplier.LoadGroup);
+            int group = sc.GroupShowing(route.Destination);
+            if (group < 0) throw new InvalidOperationException("No slot group shows the destination " + route.Destination + ".");
+            if (group != route.DestinationGroup)
+                throw new InvalidOperationException("Slot group " + group + " shows the destination, not group " + route.DestinationGroup + " as planned.");
+            CelestialBody proxy = InFlightReskin.ProxyStar(group);
+            if (proxy == null) throw new InvalidOperationException("Slot group " + group + "'s ProxyStar slot is hidden: there is no star to arrive at.");
+            Vbid shows = InFlightReskin.ProxyStarShows(group);
             if (!route.Destination.Equals(shows))
-                throw new InvalidOperationException("The pool shows " + shows + ", not the destination " + route.Destination + ".");
+                throw new InvalidOperationException("Slot group " + group + "'s ProxyStar shows " + shows + ", not the destination " + route.Destination + ".");
+            Last.ArrivalGroup = group;
             return proxy.flightGlobalsIndex;
         }
 
@@ -618,7 +678,9 @@ namespace ProceduralGalaxies.Swap
                          "), SMA " + v.orbit.semiMajorAxis.ToString("R", CultureInfo.InvariantCulture) + " ECC " +
                          v.orbit.eccentricity.ToString("R", CultureInfo.InvariantCulture) + ", UT " +
                          Last.ArrivedUt.ToString("R", CultureInfo.InvariantCulture) + ", " + Last.TotalMs.ToString("0", CultureInfo.InvariantCulture) + " ms");
-            Toast("Arrived", (v != null ? v.vesselName : Last.VesselName) + " is near " + Last.DestinationName + ".");
+            // A re-skin that parked vessels says what left KSP, as a load does (owner, 2026-12-06: a notice after, no question).
+            string left = route != null && route.Reskins && Last.Parked > 0 ? " " + PoolGroups.LeftKspNotice(Last.ReplacedName, Last.Parked) : "";
+            Toast("Arrived", (v != null ? v.vesselName : Last.VesselName) + " is near " + Last.DestinationName + "." + left);
             ReleaseSceneObjects();
         }
 
@@ -819,6 +881,16 @@ namespace ProceduralGalaxies.Swap
         public Vbid Destination, Origin;
         public string DestinationName, Route, Mode, VesselName, OriginBody, HopBody, TargetsCleared;
         public TripKind Kind;
+        /// <summary>
+        /// The traveller's slot group at departure (-1 at home), the group showing the destination at arrival as planned (-1
+        /// home), the group re-skinned (-1 for an Insert), and the group whose ProxyStar the arrival's REF named (-1 home).
+        /// </summary>
+        public int HereGroup = -1, DestinationGroup = -1, ReskinGroup = -1, ArrivalGroup = -1;
+        /// <summary>True when the re-skinned group was the traveller's own (one slot group: the hop and the reload).</summary>
+        public bool ReplacesOrigin;
+        /// <summary>The system the re-skin took out of KSP, and its name; null for an Insert or an empty group.</summary>
+        public Vbid Replaced;
+        public string ReplacedName;
         public Guid Pid;
         public uint PersistentId;
         /// <summary>running, reloading, arrived, recovering, recovered, failed.</summary>

@@ -39,13 +39,23 @@ namespace ProceduralGalaxies.Core.Travel
     /// known) and <c>loadedAtDeparture</c> (written when a generated system was loaded). Format 1 records stay readable: they
     /// have no name, an unknown kind and no loaded system. Unknown keys are ignored, so a later step may add optional keys
     /// (the transaction's <c>step</c>) without a new format.</para>
+    /// <para><b>Format 3</b> (double pool step 5, docs/double-pool-plan.md §2 "The save node") adds <c>group</c>, the slot
+    /// group the trip used (<see cref="TripRoute.TripGroup"/>), and <c>otherAtDeparture</c>, the system the other group showed
+    /// (<see cref="TripRoute.OtherSystem"/>); both optional. <c>loadedAtDeparture</c> keeps meaning the system the trip used
+    /// (<see cref="TripRoute.TripSystem"/>: what the re-skinned group showed, or the loaded end of an Insert), which is what
+    /// format 2 wrote with one loaded system. The kind <see cref="TripKind.ReskinInsert"/> is written under that name; format
+    /// 2's <c>ParkReskinInsert</c> reads as it. Format 1 and 2 records stay readable and have no group.</para>
     /// </summary>
     public sealed class Traveller
     {
-        public const int FormatVersion = 2;
+        public const int FormatVersion = 3;
+
+        /// <summary>The name format 2 wrote for <see cref="TripKind.ReskinInsert"/> (one loaded system: park it, re-skin, insert).</summary>
+        public const string Format2ReskinName = "ParkReskinInsert";
 
         public Traveller(string vesselPid, Vbid origin, Vbid destination, TravelMode mode, TravelPhase phase, double departureUt, double arrivalUt,
-            double distanceLy, StateVector entryState, string? vesselName = null, TripKind? kind = null, Vbid? loadedAtDeparture = null)
+            double distanceLy, StateVector entryState, string? vesselName = null, TripKind? kind = null, Vbid? loadedAtDeparture = null,
+            Vbid? otherAtDeparture = null, int group = -1)
         {
             if (string.IsNullOrEmpty(vesselPid) || vesselPid.IndexOfAny(new[] { '\n', '\r', '=' }) >= 0 || vesselPid.Trim() != vesselPid)
                 throw new ArgumentException("Vessel pid must be non-empty, single-line, untrimmed text without '='.", nameof(vesselPid));
@@ -56,10 +66,15 @@ namespace ProceduralGalaxies.Core.Travel
             if (kind.HasValue && !Enum.IsDefined(typeof(TripKind), kind.Value)) throw new ArgumentOutOfRangeException(nameof(kind));
             if (loadedAtDeparture != null && loadedAtDeparture.Depth != 0)
                 throw new ArgumentException("The loaded system must be a star.", nameof(loadedAtDeparture));
+            if (otherAtDeparture != null && otherAtDeparture.Depth != 0)
+                throw new ArgumentException("The other loaded system must be a star.", nameof(otherAtDeparture));
+            if (group < -1) throw new ArgumentOutOfRangeException(nameof(group), "A slot group is 0 or more (-1: none).");
             VesselPid = vesselPid;
             VesselName = CleanName(vesselName);
             Kind = kind;
             LoadedAtDeparture = loadedAtDeparture != null && HomeSystem.IsHome(loadedAtDeparture) ? null : loadedAtDeparture;
+            OtherAtDeparture = otherAtDeparture != null && HomeSystem.IsHome(otherAtDeparture) ? null : otherAtDeparture;
+            Group = group;
             Origin = origin ?? throw new ArgumentNullException(nameof(origin));
             Destination = destination ?? throw new ArgumentNullException(nameof(destination));
             Mode = mode;
@@ -92,7 +107,7 @@ namespace ProceduralGalaxies.Core.Travel
             if (!route.Origin.Equals(plan.Origin) || !route.Destination.Equals(plan.Destination.Id))
                 throw new ArgumentException("The trip kind was decided for another trip (" + route + ").", nameof(route));
             return new Traveller(vesselPid, plan.Origin, plan.Destination.Id, plan.Mode, TravelPhase.Departing, plan.DepartureUt, plan.ArrivalUt,
-                plan.DistanceLy, plan.Arrival!.Entry, vesselName, route.Kind, route.LoadedSystem);
+                plan.DistanceLy, plan.Arrival!.Entry, vesselName, route.Kind, route.TripSystem, route.OtherSystem, route.TripGroup);
         }
 
         /// <summary>The vessel's persistent id as text (the plugin uses <c>Guid.ToString("N")</c>).</summary>
@@ -108,10 +123,20 @@ namespace ProceduralGalaxies.Core.Travel
         public TripKind? Kind { get; }
 
         /// <summary>
-        /// The generated system the pool showed when the trip started, or null when none was loaded. With <see cref="Kind"/>
-        /// it tells a resumed trip what to park (<see cref="TripKind.ParkReskinInsert"/>) or keep loaded.
+        /// The system the trip used, as its group showed it when the trip started (<see cref="TripRoute.TripSystem"/>), or null
+        /// when that group was empty. With <see cref="Kind"/> it tells a resumed trip what to park
+        /// (<see cref="TripKind.ReskinInsert"/>) or keep loaded. Format 2 wrote the one loaded system, which is the same thing.
         /// </summary>
         public Vbid? LoadedAtDeparture { get; }
+
+        /// <summary>
+        /// The system the other slot group showed when the trip started (<see cref="TripRoute.OtherSystem"/>), or null (empty,
+        /// or a record older than format 3). A trip never changes it.
+        /// </summary>
+        public Vbid? OtherAtDeparture { get; }
+
+        /// <summary>The slot group the trip used (<see cref="TripRoute.TripGroup"/>), or -1 (unknown: before format 3).</summary>
+        public int Group { get; }
 
         public Vbid Origin { get; }
         public Vbid Destination { get; }
@@ -162,7 +187,7 @@ namespace ProceduralGalaxies.Core.Travel
         {
             if (!CanMoveTo(next)) throw new InvalidOperationException("Cannot move a traveller from " + Phase + " to " + next + ".");
             return new Traveller(VesselPid, Origin, Destination, Mode, next, DepartureUt, ArrivalUt, DistanceLy, EntryState, VesselName, Kind,
-                LoadedAtDeparture);
+                LoadedAtDeparture, OtherAtDeparture, Group);
         }
 
         private static string CleanName(string? name)
@@ -181,8 +206,8 @@ namespace ProceduralGalaxies.Core.Travel
 
         /// <summary>
         /// Ordered key/value pairs for a ConfigNode (<c>node.AddValue(k, v)</c>), always in the current format: <c>version
-        /// vesselPid vesselName origin destination mode phase [kind] [loadedAtDeparture] departureUT arrivalUT distanceLy
-        /// entryPosition entryVelocity</c>. Doubles are bit patterns; enums are names.
+        /// vesselPid vesselName origin destination mode phase [kind] [loadedAtDeparture] [otherAtDeparture] [group] departureUT
+        /// arrivalUT distanceLy entryPosition entryVelocity</c>. Doubles are bit patterns; enums are names.
         /// </summary>
         public IReadOnlyList<KeyValuePair<string, string>> ToValues()
         {
@@ -199,6 +224,8 @@ namespace ProceduralGalaxies.Core.Travel
             };
             if (Kind.HasValue) list.Add(Kv("kind", Kind.Value.ToString()));
             if (LoadedAtDeparture != null) list.Add(Kv("loadedAtDeparture", LoadedAtDeparture.ToString()));
+            if (OtherAtDeparture != null) list.Add(Kv("otherAtDeparture", OtherAtDeparture.ToString()));
+            if (Group >= 0) list.Add(Kv("group", Group.ToString(inv)));
             list.Add(Kv("departureUT", DoubleCodec.ToBits(DepartureUt)));
             list.Add(Kv("arrivalUT", DoubleCodec.ToBits(ArrivalUt)));
             list.Add(Kv("distanceLy", DoubleCodec.ToBits(DistanceLy)));
@@ -244,8 +271,10 @@ namespace ProceduralGalaxies.Core.Travel
             TryFromConfigText(text, out Traveller? t, out string error) ? t! : throw new FormatException(error);
 
         /// <summary>
-        /// Reads the pairs written by <see cref="ToValues"/> (format 2) or by format 1; unknown keys are ignored, duplicate keys
-        /// rejected. Format 2 requires <c>vesselName</c>; <c>kind</c> and <c>loadedAtDeparture</c> are optional.
+        /// Reads the pairs written by <see cref="ToValues"/> (format 3) or by formats 1 and 2; unknown keys are ignored, duplicate
+        /// keys rejected. Formats 2 and 3 require <c>vesselName</c>; <c>kind</c> and <c>loadedAtDeparture</c> are optional, and in
+        /// format 3 <c>otherAtDeparture</c> and <c>group</c> too. Format 2's kind <c>ParkReskinInsert</c> reads as
+        /// <see cref="TripKind.ReskinInsert"/>; format 3 names it <c>ReskinInsert</c> only.
         /// </summary>
         public static bool TryFromValues(IEnumerable<KeyValuePair<string, string>> values, out Traveller? traveller, out string error)
         {
@@ -289,24 +318,37 @@ namespace ProceduralGalaxies.Core.Travel
 
             string name = "";
             TripKind? kind = null;
-            Vbid? loaded = null;
+            Vbid? loaded = null, other = null;
+            int group = -1;
             if (version >= 2)
             {
                 if (!map.TryGetValue("vesselName", out string? n)) return Fail("vesselName", out error);
                 name = n;
-                if (map.ContainsKey("kind"))
+                if (map.TryGetValue("kind", out string? kindText))
                 {
-                    if (!TryEnum(map, "kind", out TripKind k) || k == TripKind.Refused) return Fail("kind", out error);
-                    kind = k;
+                    if (version == 2 && kindText == Format2ReskinName) kind = TripKind.ReskinInsert;
+                    else if (version == 2 && kindText == nameof(TripKind.ReskinInsert)) return Fail("kind", out error); // format 3's name
+                    else if (!TryEnum(map, "kind", out TripKind k) || k == TripKind.Refused) return Fail("kind", out error);
+                    else kind = k;
                 }
                 if (map.TryGetValue("loadedAtDeparture", out string? l))
                 {
                     if (!Vbid.TryParse(l, out loaded) || loaded!.Depth != 0) return Fail("loadedAtDeparture", out error);
                 }
             }
+            if (version >= 3)
+            {
+                if (map.TryGetValue("otherAtDeparture", out string? o3))
+                {
+                    if (!Vbid.TryParse(o3, out other) || other!.Depth != 0) return Fail("otherAtDeparture", out error);
+                }
+                if (map.TryGetValue("group", out string? g3) && !int.TryParse(g3, NumberStyles.None, CultureInfo.InvariantCulture, out group))
+                    return Fail("group", out error);
+            }
             try
             {
-                traveller = new Traveller(pid, origin!, destination!, mode, phase, dep, arr, dist, new StateVector(pos, vel), name, kind, loaded);
+                traveller = new Traveller(pid, origin!, destination!, mode, phase, dep, arr, dist, new StateVector(pos, vel), name, kind, loaded, other,
+                    group);
             }
             catch (ArgumentException e)
             {

@@ -18,7 +18,7 @@ namespace ProceduralGalaxies.Swap
     /// run between parking and the apply, research 25 §1.4). Main thread, flight only.
     /// <para>Each step acts on the target slot group only (docs/double-pool-plan.md §3): the other group's system, its
     /// vessels, targets and terrain are left alone. The galaxy map's loads pass the group <see cref="SystemLoader.GroupFor"/>
-    /// chose (double pool step 4); trips pass <see cref="SkinApplier.LoadGroup"/> until step 5 chooses theirs.</para>
+    /// chose (double pool step 4); trips pass their route's group (<see cref="SystemLoader.GroupForTrip"/>, step 5).</para>
     /// </summary>
     internal static class InFlightReskin
     {
@@ -213,7 +213,7 @@ namespace ProceduralGalaxies.Swap
 
         /// <summary>
         /// The body of <paramref name="group"/>'s ProxyStar slot (it shows that group's star), or null when it is hidden.
-        /// Trips use <see cref="SkinApplier.LoadGroup"/>. Double pool step 5: the proxy of the group showing the destination.
+        /// A trip's arrival names the proxy of the group showing its destination (<c>TravelTransaction.RefIndexFor</c>).
         /// </summary>
         internal static CelestialBody ProxyStar(int group)
         {
