@@ -13,13 +13,19 @@ namespace ProceduralGalaxies.Dev
     /// Dev routes for the galaxy map (docs/p5-plan.md step 5), on the agent bridge:
     /// <list type="bullet">
     /// <item>GET /gmap: state, tiers, timings, locks.</item>
-    /// <item>POST /gmap {action: open | close | toggle | confirmLoad | cancelLoad}: the last two answer the HUD's question
-    /// before loading a system that parks vessels (step 7c).</item>
+    /// <item>POST /gmap {action: open | close | toggle | loadShown | cancelLoad}: the HUD's Load into KSP button, and dropping a
+    /// load not applied yet (nothing is asked before a load since double pool step 4).</item>
+    /// <item>POST /gmap/load {star, group}: loads a star's system into KSP now through <see cref="Swap.SystemLoader"/> (the
+    /// galaxy map's and the Tracking Station's path: the group rule, the gate in flight, parking, the notice), generating it
+    /// on the main thread; <c>group</c> (a number) overrides the rule for this load. Returns what the load did.</item>
+    /// <item>POST /gmap/load-group {group: 0 | 1 | auto}: every later load (the map's too) goes into that group instead of
+    /// the rule's choice, until "auto" (regression scripts written for one group, such as p4step2.py's map load).</item>
     /// <item>POST /gmap/view {width, headingDeg, pitchDeg, star (VBID), sector "x,y,z", home, current, fly, constellations}: move the
     /// camera (and switch the constellation figures).</item>
     /// <item>POST /gmap/click {x, y, double}: a click at a screen point, as the mouse would.</item>
     /// <item>POST /gmap/pick-check {count}: the screen picker against brute force at random points and at stars.</item>
-    /// <item>GET /nav; POST /nav {select, open, destination, clear, showOnMap}: the navigation service.</item>
+    /// <item>GET /nav; POST /nav {select, open, destination, clear, showOnMap, check}: the navigation service; GET also gives
+    /// where you are and the panels' origin (double pool step 3), and <c>check</c> (a star) answers CannotTarget for it.</item>
     /// <item>POST /sky-click {x, y}: a click in the sky at a screen point.</item>
     /// <item>GET /gmap/system-check: the map's orbit geometry against KSP's own body positions (current system and home).</item>
     /// <item>POST /gmap/handoff {direction: out | in, enabled}: the hand-off with KSP's map view, and the view direction on both
@@ -37,6 +43,8 @@ namespace ProceduralGalaxies.Dev
                 case "POST /gmap/view": return View(body);
                 case "POST /gmap/click": return Click(body);
                 case "POST /gmap/pick-check": return PickCheck(body);
+                case "POST /gmap/load": return LoadNow(body);
+                case "POST /gmap/load-group": return LoadGroup(body);
                 case "GET /nav": return NavState();
                 case "POST /nav": return Nav(body);
                 case "POST /sky-click": return SkyClick(body);
@@ -56,10 +64,9 @@ namespace ProceduralGalaxies.Dev
             if (a == "open") why = m.Open();
             else if (a == "close") m.Close(true);
             else if (a == "toggle") GalaxyMapMode.Toggle();
-            else if (a == "confirmLoad") m.ConfirmLoad();
             else if (a == "cancelLoad") m.CancelLoad();
             else if (a == "loadShown") m.LoadShown();
-            else return Refuse("action must be open, close, toggle, confirmLoad or cancelLoad.");
+            else return Refuse("action must be open, close, toggle, loadShown or cancelLoad.");
             var d = GalaxyMapMode.Status();
             if (why != null) { d["ok"] = false; d["reason"] = why; }
             return d;
@@ -84,7 +91,7 @@ namespace ProceduralGalaxies.Dev
                     long.Parse(p[2], CultureInfo.InvariantCulture)), 32, 32, 32);
             }
             else if (Str(body, "home") == "true") target = Core.Sky.HomeSystem.Position(v.Parameters);
-            else if (Str(body, "current") == "true") target = m.CurrentSystemPosition();
+            else if (Str(body, "current") == "true") target = m.HerePosition(); // where you are (double pool step 3)
             if (Str(body, "constellations") != null) m.ShowConstellations = Str(body, "constellations") == "true";
             if (Str(body, "bodyIndex") != null)
             {
@@ -96,7 +103,11 @@ namespace ProceduralGalaxies.Dev
             // At a system's scale the camera orbits the system's north (step 6d): roll now, so heading and pitch are measured from it.
             Vbid rollStar = null;
             if (Str(body, "star") != null) Vbid.TryParse(Str(body, "star"), out rollStar);
-            else if (Str(body, "current") == "true") rollStar = GalaxyScenario.Instance?.CurrentSystem;
+            else if (Str(body, "current") == "true")
+            {
+                rollStar = Pool.WhereYouAre.System();
+                if (rollStar != null && Core.Sky.HomeSystem.IsHome(rollStar)) rollStar = null;
+            }
             if (target != null)
                 m.RollForJump(Str(body, "home") == "true" ? Core.Sky.SkyFrame.Home : rollStar != null ? Core.Sky.SkyFrame.ForSystem(rollStar) : (Core.Sky.SkyRotation?)null,
                     width, keepView: Str(body, "headingDeg") == null && Str(body, "pitchDeg") == null);
@@ -111,6 +122,53 @@ namespace ProceduralGalaxies.Dev
                 v.ViewWidthLy = width;
             }
             return GalaxyMapMode.Status();
+        }
+
+        /// <summary>POST /gmap/load: see the class summary.</summary>
+        private static object LoadNow(IDictionary<string, object> body)
+        {
+            if (!Vbid.TryParse(Str(body, "star"), out Vbid star) || star == null) return Refuse("star must be a star VBID.");
+            int previous = Swap.SystemLoader.GroupOverride;
+            if (Str(body, "group") != null)
+            {
+                if (!int.TryParse(Str(body, "group"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int g) || g < 0 || g >= Pool.PoolRegistry.GroupCount)
+                    return Refuse("group must be a slot group of this build (0 to " + (Pool.PoolRegistry.GroupCount - 1) + ").");
+                Swap.SystemLoader.GroupOverride = g;
+            }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Swap.SystemLoader.LoadOutcome o;
+            try
+            {
+                o = Swap.SystemLoader.LoadNow(star);
+            }
+            finally
+            {
+                Swap.SystemLoader.GroupOverride = previous;
+            }
+            Dictionary<string, object> d = Outcome(o);
+            d["seconds"] = sw.Elapsed.TotalSeconds;
+            return d;
+        }
+
+        /// <summary>A load's outcome as a route reply (ok false with the reason when it was refused or failed).</summary>
+        internal static Dictionary<string, object> Outcome(Swap.SystemLoader.LoadOutcome o) => new Dictionary<string, object>
+        {
+            { "ok", o.Ok }, { "reason", o.Error }, { "star", o.Star?.ToString() }, { "name", o.Name }, { "alreadyLoaded", o.AlreadyLoaded },
+            { "group", o.Group }, { "replaced", o.Replaced?.ToString() }, { "replacedName", o.ReplacedName }, { "parked", o.Parked },
+            { "expectedToPark", o.ExpectedToPark }, { "restored", o.Restored }, { "expectedToRestore", o.ExpectedToRestore },
+            { "packed", o.Packed }, { "spheresReset", o.SpheresReset }, { "targetsCleared", o.TargetsCleared }, { "notice", o.Notice },
+            { "ms", o.Ms }, { "scene", HighLogic.LoadedScene.ToString() },
+        };
+
+        /// <summary>POST /gmap/load-group: see the class summary.</summary>
+        private static object LoadGroup(IDictionary<string, object> body)
+        {
+            string text = Str(body, "group");
+            if (text == "auto") Swap.SystemLoader.GroupOverride = -1;
+            else if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int g) && g >= 0 && g < Pool.PoolRegistry.GroupCount)
+                Swap.SystemLoader.GroupOverride = g;
+            else return Refuse("group must be auto or a slot group of this build (0 to " + (Pool.PoolRegistry.GroupCount - 1) + ").");
+            return new Dictionary<string, object> { { "ok", true }, { "groupOverride", Swap.SystemLoader.GroupOverride } };
         }
 
         private static object Click(IDictionary<string, object> body)
@@ -172,12 +230,25 @@ namespace ProceduralGalaxies.Dev
             };
         }
 
-        private static Dictionary<string, object> NavState() => new Dictionary<string, object>
+        private static Dictionary<string, object> NavState()
         {
-            { "ok", true }, { "selected", Navigation.Selected?.ToString() }, { "selectedFrom", Navigation.SelectedFrom },
-            { "destination", Navigation.Destination?.ToString() }, { "destinationRevision", Navigation.DestinationRevision },
-            { "navigatorOpen", UI.NavigatorController.AnythingOpen },
-        };
+            UI.GalaxyContext ctx = UI.GalaxyContext.Get();
+            CelestialBody here = Pool.WhereYouAre.Star();
+            CelestialBody tripStar = Pool.WhereYouAre.TripStar();
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "selected", Navigation.Selected?.ToString() }, { "selectedFrom", Navigation.SelectedFrom },
+                { "destination", Navigation.Destination?.ToString() }, { "destinationRevision", Navigation.DestinationRevision },
+                { "navigatorOpen", UI.NavigatorController.AnythingOpen },
+                // Where you are (double pool step 3): the view star, its group and system, where a trip would start, and what
+                // the panels measure from (null and the sector label at home).
+                { "hereStar", here != null ? here.bodyName : null }, { "hereGroup", Pool.WhereYouAre.Group() },
+                { "there", Pool.WhereYouAre.There() }, { "here", Pool.WhereYouAre.System()?.ToString() },
+                { "tripFrom", Pool.WhereYouAre.SystemOf(tripStar)?.ToString() }, { "tripStar", tripStar != null ? tripStar.bodyName : null },
+                { "originStar", ctx?.CurrentSystem?.ToString() }, { "originLabel", ctx?.OriginLabel },
+                { "originRevision", ctx != null ? (object)ctx.OriginRevision : null },
+            };
+        }
 
         private static object Nav(IDictionary<string, object> body)
         {
@@ -193,12 +264,19 @@ namespace ProceduralGalaxies.Dev
                 why = Navigation.SetDestination(id);
             }
             if (Str(body, "clear") == "true") Navigation.ClearDestination();
+            string cannot = null;
+            if (Str(body, "check") != null)
+            {
+                if (!Vbid.TryParse(Str(body, "check"), out Vbid id) || id == null) return Refuse("Bad VBID.");
+                cannot = Navigation.CannotTarget(id);
+            }
             if (Str(body, "showOnMap") != null)
             {
                 if (!Vbid.TryParse(Str(body, "showOnMap"), out Vbid id) || id == null) return Refuse("Bad VBID.");
                 why = Navigation.ShowOnMap(id);
             }
             var d = NavState();
+            if (Str(body, "check") != null) d["cannotTarget"] = cannot;
             if (why != null) { d["ok"] = false; d["reason"] = why; }
             return d;
         }

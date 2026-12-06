@@ -52,6 +52,7 @@ namespace ProceduralGalaxies
         private const string GroupNode = "GROUP";
         private const string SwapNode = "SWAP";
         private const string TravellerNode = "TRAVELLER";
+        private const string LastGroupNode = "LASTGROUP";
 
         /// <summary>One slot group's pool state: what its slots show, and when it was loaded.</summary>
         private sealed class GroupState
@@ -148,13 +149,28 @@ namespace ProceduralGalaxies
         }
 
         /// <summary>
-        /// Group 0's system: the group systems load into from the galaxy map, trips and the debug swap until the double pool's
-        /// steps 3-5 choose one. Double pool step 3/4/5: callers move to <see cref="SystemIn"/>, <see cref="IsLoaded"/> and
-        /// <see cref="GroupShowing"/>.
+        /// Group 0's system: the group trips and the debug swap re-skin (the galaxy map's loads choose their group since double
+        /// pool step 4, and "where you are" is <see cref="Pool.WhereYouAre"/> since step 3). Double pool step 5: the trip code
+        /// (<c>TripCheck</c>, <c>TravelTransaction</c>, the travel probe) moves to <see cref="SystemIn"/>, <see cref="IsLoaded"/> and
+        /// <see cref="GroupShowing"/>; the dev readouts keep it as group 0's.
         /// </summary>
         public Vbid CurrentSystem => SystemIn(0);
-        /// <summary>Group 0's stored system (see <see cref="CurrentSystem"/>). Double pool step 3/4/5: per group.</summary>
+        /// <summary>Group 0's stored system (see <see cref="CurrentSystem"/>). Double pool step 5: per group.</summary>
         public MaterializedSystem Materialized => MaterializedIn(0);
+
+        /// <summary>
+        /// The group each system was last shown in (Q7, "sticky group"): star VBID text → group. A system goes back into that
+        /// group when it is free (<see cref="PoolGroups.Choose"/>), so its bodies keep their slot names (science subjects,
+        /// progress and crew logs key on them; docs/double-pool-plan.md R5). Saved as
+        /// <c>LASTGROUP { SYSTEM { id = &lt;star VBID&gt;  group = g } }</c>, one entry per system ever shown.
+        /// </summary>
+        private readonly Dictionary<string, int> lastGroup = new Dictionary<string, int>();
+
+        /// <summary>The group <paramref name="star"/>'s system was last shown in, or -1 when it never was (in this save).</summary>
+        public int LastGroupOf(Vbid star) => star != null && lastGroup.TryGetValue(star.ToString(), out int g) ? g : -1;
+
+        /// <summary>Every recorded sticky group (a copy, for the dev readouts).</summary>
+        public Dictionary<string, int> LastGroups() => new Dictionary<string, int>(lastGroup);
         public ParkedVesselStore Parked { get; } = new ParkedVesselStore();
         /// <summary>Set by a swap; blocks revert in the flight that follows it, cleared by the next rollout.</summary>
         public bool RevertBlocked { get; set; }
@@ -233,6 +249,7 @@ namespace ProceduralGalaxies
             {
                 if (!system.SystemId.Equals(before)) g.LoadOrder = PoolGroups.NextLoadOrder(LoadOrders());
                 foreach (SlotAssignment a in system.Bodies) g.SlotMap[a.Slot] = a.Spec.Id;
+                lastGroup[system.SystemId.ToString()] = group;
             }
             systemIds[group] = system?.SystemId;
         }
@@ -353,6 +370,11 @@ namespace ProceduralGalaxies
                 groups[g].Clear();
                 systemIds[g] = null;
             }
+
+            LoadLastGroups(node.GetNode(LastGroupNode));
+            // The groups this save shows are the groups their systems last used (a v2 save names no LASTGROUP).
+            for (int g = 0; g < systemIds.Length; g++)
+                if (systemIds[g] != null) lastGroup[systemIds[g].ToString()] = g;
 
             Parked.Load(node);
             SwapJournal = node.GetNode(SwapNode)?.CreateCopy();
@@ -492,6 +514,7 @@ namespace ProceduralGalaxies
                 WriteGroup(g, gn);
             }
             foreach (ConfigNode raw in rawGroupNodes) node.AddNode(raw.CreateCopy());
+            SaveLastGroups(node);
             Parked.Save(node);
             if (SwapJournal != null) node.AddNode(SwapJournal.CreateCopy());
             if (lastTrip != null)
@@ -531,6 +554,38 @@ namespace ProceduralGalaxies
             }
             if (g.Materialized != null) node.AddNode(g.Materialized.Save());
             else if (g.RawMaterialized != null) node.AddNode(g.RawMaterialized.CreateCopy());
+        }
+
+        private void LoadLastGroups(ConfigNode node)
+        {
+            lastGroup.Clear();
+            if (node == null) return;
+            foreach (ConfigNode entry in node.GetNodes("SYSTEM"))
+            {
+                string id = entry.GetValue("id");
+                int group = -1;
+                if (string.IsNullOrEmpty(id) || !entry.TryGetValue("group", ref group) || group < 0)
+                {
+                    Log.Error(LastGroupNode + ": unreadable entry " + id + " = " + entry.GetValue("group") + "; dropped.");
+                    continue;
+                }
+                // Kept by its text, readable or not: an id this build cannot parse is written back as it was.
+                lastGroup[id] = group;
+            }
+        }
+
+        private void SaveLastGroups(ConfigNode node)
+        {
+            if (lastGroup.Count == 0) return;
+            ConfigNode root = node.AddNode(LastGroupNode);
+            var keys = new List<string>(lastGroup.Keys);
+            keys.Sort(StringComparer.Ordinal);
+            foreach (string k in keys)
+            {
+                ConfigNode entry = root.AddNode("SYSTEM");
+                entry.AddValue("id", k);
+                entry.AddValue("group", lastGroup[k].ToString(CultureInfo.InvariantCulture));
+            }
         }
 
         private void LoadLastTrip(ConfigNode node)

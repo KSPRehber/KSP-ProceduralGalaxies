@@ -64,6 +64,12 @@ namespace ProceduralGalaxies.Persistence
         /// <summary>The Game whose Save is running (set by <see cref="VbidStamping_GameSave"/>), or null outside Game.Save.</summary>
         internal static Game SavingGame;
 
+        /// <summary>
+        /// Above 0 while a game's flight state is built from its save (<see cref="VbidStamping_FlightStateLoad"/>): every
+        /// ProtoVessel of a game load is made there. Outside it a ProtoVessel is built in scene (a restore, a mod's stored node).
+        /// </summary>
+        internal static int LoadingFlightState;
+
         public static void Register()
         {
             if (registered) return;
@@ -255,16 +261,18 @@ namespace ProceduralGalaxies.Persistence
                 return -1;
             }
 
-            // 1) The slot it was saved in (provisional until Reconcile, which checks it against the save's own slot map once
-            // the save's skins are applied). 2) Without a usable saved slot, the slot showing this VBID right now. The saved
-            // slot comes first because of the double pool: one system can sit in group 0 in one save and in group 1 in
-            // another, and while a save's vessels load the live pool still shows the previous save's skins, so "the slot
-            // showing it now" can be in the wrong group. With one group the two agree: a save stamps the slot its skin uses.
-            // Double pool step 4: once loads move systems between groups in a session, a ProtoVessel built in scene from an
-            // older node (a mod storing vessel nodes) would take its old group's slot and wait for the next vessel check to be
-            // parked; prefer the saved slot only while a game loads (a flag set around the load, as SavingGame is for saves).
-            PoolSlot slot = savedSlot >= 0 ? PoolRegistry.Get(savedSlot) : null;
-            if (slot?.Body == null) slot = PoolRegistry.FindShowing(vbid);
+            // While a game loads: 1) the slot it was saved in (provisional until Reconcile, which checks it against the save's
+            // own slot map once the save's skins are applied); 2) without a usable saved slot, the slot showing this VBID right
+            // now. The saved slot comes first because of the double pool: one system can sit in group 0 in one save and in group
+            // 1 in another, and while a save's vessels load the live pool still shows the previous save's skins, so "the slot
+            // showing it now" can be in the wrong group.
+            // In scene (double pool step 4: loads move systems between groups within a session) the live pool is this game's,
+            // so the slot showing the VBID now comes first, and the saved slot only without one: a ProtoVessel built from an
+            // older node (a mod storing vessel nodes) then follows its system into the group that shows it now.
+            // With one group the two always agree: a save stamps the slot its skin uses.
+            PoolSlot saved = savedSlot >= 0 ? PoolRegistry.Get(savedSlot) : null;
+            PoolSlot showing = PoolRegistry.FindShowing(vbid);
+            PoolSlot slot = LoadingFlightState > 0 ? (saved?.Body != null ? saved : showing) : (showing?.Body != null ? showing : saved);
             if (slot?.Body == null)
             {
                 Log.Error("Vessel " + label + " orbits " + vbid + " but no pool slot can hold it (saved slot " + savedSlot +
@@ -452,5 +460,21 @@ namespace ProceduralGalaxies.Persistence
         }
 
         private static void Finalizer(Game __state) => VbidStamping.SavingGame = __state;
+    }
+
+    /// <summary>
+    /// Marks the building of a game's flight state from its save (decompile: <c>FlightState(ConfigNode, Game)</c> makes every
+    /// ProtoVessel of <c>Game</c>'s load, FlightState.cs:421), so <see cref="VbidStamping.Resolve"/> knows the live pool may
+    /// still show another save's skins (<see cref="VbidStamping.LoadingFlightState"/>).
+    /// M1-VERIFY: the constructor patch applies on KSP's Harmony and Mono (no constructor is patched elsewhere in this mod),
+    /// and a quickload, a scene change through the persistent save and the main menu's load all pass through it (the
+    /// "Pool vessel check" after each should confirm every vessel, as before).
+    /// </summary>
+    [HarmonyPatch(typeof(FlightState), MethodType.Constructor, typeof(ConfigNode), typeof(Game))]
+    internal static class VbidStamping_FlightStateLoad
+    {
+        private static void Prefix() => VbidStamping.LoadingFlightState++;
+
+        private static void Finalizer() => VbidStamping.LoadingFlightState--;
     }
 }

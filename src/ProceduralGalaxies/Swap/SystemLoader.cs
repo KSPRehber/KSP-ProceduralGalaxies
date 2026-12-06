@@ -7,72 +7,237 @@ using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Sky;
 using ProceduralGalaxies.Persistence;
 using ProceduralGalaxies.Pool;
+using UnityEngine;
 
 namespace ProceduralGalaxies.Swap
 {
     /// <summary>
-    /// Loads a generated system into KSP from the galaxy map (docs/p5-plan.md step 7c), without a vessel travelling there.
-    /// KSP holds Kerbol's system and one generated system: loading another re-skins the pool, so every vessel in the
-    /// loaded one is parked (kept in the save) until that system is loaded again, as travel does (P4).
+    /// Loads a generated system into KSP without a vessel travelling there (docs/p5-plan.md step 7c; double pool step 4,
+    /// docs/double-pool-plan.md §1, §5 "Preloading"). KSP holds Kerbol's system and up to two generated systems, one per slot
+    /// group; a load re-skins one group, so the vessels in the system that group showed are parked (kept in the save) until
+    /// that system is loaded again, as travel does (P4).
     /// <list type="bullet">
-    /// <item><see cref="Prepare"/> generates and maps the system on a worker (pure Core).</item>
-    /// <item><see cref="Load"/> applies it on the main thread (about 300 ms for a full system). In the Tracking Station every
-    /// vessel is a ProtoVessel, which is what parking works on. In flight (owner, 2026-12-04) it is the in-flight re-skin of
-    /// P4 step 2 (<see cref="InFlightReskin"/>), allowed while the active vessel is in Kerbol's system.</item>
-    /// <item>With the active vessel inside the loaded system, KSP cannot swap the bodies under it at all (owner: "handle
-    /// universe views ... while on a craft that's on a loadable universe"): the map only browses.</item>
+    /// <item>Which group (<see cref="GroupFor"/>, Q3 and Q7): the group already showing the system (nothing to do); never the
+    /// here group (in flight the active vessel's, in the Tracking Station the map target's); the group the system last used
+    /// when it is empty; else an empty group, else one holding no vessels, else the one loaded longer ago.</item>
+    /// <item><see cref="Prepare"/> generates and maps the system on a worker (pure Core); <see cref="Load"/> applies it on the
+    /// main thread (about 300 ms for a full system). In the Tracking Station every vessel is a ProtoVessel, which is what
+    /// parking works on. In flight it is the in-flight re-skin of P4 step 2 (<see cref="InFlightReskin"/>) on the there
+    /// group, allowed wherever the vessel is (in a generated system too, since step 4) once the preload gate passes
+    /// (<see cref="InFlightReskin.WhyNotNow"/>).</item>
+    /// <item>Nothing is asked first (owner, 2026-12-06): when the load parked vessels, a notice that blocks nothing says what
+    /// left KSP (<see cref="PoolGroups.LeftKspNotice"/>).</item>
+    /// <item><see cref="LoadInTrackingStation"/> is the one-call entry for the Tracking Station's vessel list (step 4b).</item>
     /// </list>
-    /// Loads go into slot group 0 (<see cref="SkinApplier.LoadGroup"/>) and touch nothing of group 1. Double pool step 4:
-    /// both scenes choose the group (DP6), "already loaded" means either group, and the confirm names what leaves KSP.
     /// </summary>
     internal static class SystemLoader
     {
-        /// <summary>Why <paramref name="star"/> cannot be loaded now, or null when it can.</summary>
+        /// <summary>
+        /// Dev (POST /gmap/load-group): the group every load goes into instead of the rule's choice, or -1 for the rule. The
+        /// other rules still hold (in flight the vessel's own group is refused).
+        /// </summary>
+        internal static int GroupOverride = -1;
+
+        /// <summary>The last notice shown after a load (dev readout), and when (<c>Time.unscaledTime</c>).</summary>
+        internal static string LastNotice { get; private set; }
+        internal static float LastNoticeAt { get; private set; }
+
+        /// <summary>What a load did, or why it did not (<see cref="Error"/>).</summary>
+        internal sealed class LoadOutcome
+        {
+            /// <summary>The system asked for, and its name.</summary>
+            public Vbid Star;
+            public string Name;
+            /// <summary>Why the load was refused or failed, as a sentence for the player; null when it worked.</summary>
+            public string Error;
+            public bool Ok => Error == null;
+            /// <summary>True when the system was already loaded: nothing was done.</summary>
+            public bool AlreadyLoaded;
+            /// <summary>The slot group it went into (or already was in); -1 when refused before one was chosen.</summary>
+            public int Group = -1;
+            /// <summary>The system that left KSP (the group's previous one), or null when the group was empty.</summary>
+            public Vbid Replaced;
+            public string ReplacedName;
+            /// <summary>Vessels of <see cref="Replaced"/> parked, of how many found.</summary>
+            public int Parked, ExpectedToPark;
+            /// <summary>Vessels of <see cref="Star"/> restored from the save, of how many were parked there.</summary>
+            public int Restored, ExpectedToRestore;
+            /// <summary>Flight only: vessels put on rails for the apply, PQS spheres reset, targets cleared (or null).</summary>
+            public int Packed, SpheresReset;
+            public string TargetsCleared;
+            /// <summary>The notice shown (vessels were parked), or null.</summary>
+            public string Notice;
+            /// <summary>Main-thread time of the load, in milliseconds.</summary>
+            public double Ms;
+
+            internal static LoadOutcome Refused(Vbid star, string why) => new LoadOutcome { Star = star, Name = NameOf(star), Error = why };
+        }
+
+        private static int whyFrame = -1;
+        private static Vbid whyStar;
+        private static string whyCached;
+
+        /// <summary>
+        /// Why <paramref name="star"/>'s system cannot be loaded now, or null when it can (or is loaded already: nothing to do).
+        /// The galaxy map asks every frame; the answer is kept for the frame.
+        /// </summary>
         internal static string WhyNot(Vbid star)
         {
+            if (whyFrame == Time.frameCount && Equals(star, whyStar)) return whyCached;
+            whyCached = WhyNotNow(star);
+            whyStar = star;
+            whyFrame = Time.frameCount;
+            return whyCached;
+        }
+
+        private static string WhyNotNow(Vbid star)
+        {
             GalaxyScenario sc = GalaxyScenario.Instance;
-            if (star == null || sc == null) return "No galaxy in this save.";
+            if (star == null || sc == null || !sc.IsInitialized) return "No galaxy in this save.";
             if (HomeSystem.IsHome(star)) return "Kerbol is always loaded.";
-            if (star.Equals(sc.CurrentSystem)) return null; // already loaded: nothing to do
-            // DP4: never load a system the other group shows (only the dev routes put one there until step 4). Asked before
-            // anything is parked: a refused apply changes nothing.
-            if (SkinApplier.WhyNotLoad(sc, SkinApplier.LoadGroup, star) != null)
-                return "That system is already loaded in KSP's second slot group.";
+            if (star.Depth != 0) return "Only a star's system can be loaded.";
+            if (sc.IsLoaded(star)) return null; // already loaded: nothing to do
             if (SwapTransaction.Instance != null && SwapTransaction.Instance.Busy) return "A swap is running.";
             if (TravelTransaction.Instance != null && TravelTransaction.Instance.Busy) return "A trip is in progress.";
-            if (HighLogic.LoadedSceneIsFlight)
-            {
-                Vessel v = FlightGlobals.ActiveVessel;
-                PoolSlot vesselStar = v != null && v.mainBody != null ? PoolRegistry.Find(Stars.ActiveStar.StarOf(v.mainBody)) : null;
-                if (vesselStar != null)
-                    return "Your vessel is in " + NameOf(sc.SystemIn(vesselStar.Definition.Group)) + ", so KSP can't load another system while you fly there.";
-                return InFlightReskin.WhyNot(v);
-            }
-            if (HighLogic.LoadedScene != GameScenes.TRACKSTATION) return "Load it from the Tracking Station or from flight.";
+            bool flight = HighLogic.LoadedSceneIsFlight;
+            if (!flight && HighLogic.LoadedScene != GameScenes.TRACKSTATION) return "Load it from the Tracking Station or from flight.";
             if (!PoolRegistry.IsReady) return "The body pool is not ready.";
+            int group = GroupFor(star, out string why);
+            if (group < 0) return why;
+            if (flight)
+            {
+                Vessel active = FlightGlobals.ActiveVessel;
+                why = InFlightReskin.WhyNot(active, group) ?? InFlightReskin.WhyNotNow(active);
+                if (why != null) return why;
+            }
+            // DP4, asked before anything is parked: a refused apply changes nothing. The rule never picks a group that would
+            // break it, so this only fires when the live slots and the save disagree (see the log).
+            if (SkinApplier.WhyNotLoad(sc, group, star) != null) return "KSP's slots do not match this save; see the log.";
             return null;
         }
 
-        /// <summary>The vessels that loading another system would park: every vessel in the system the load replaces.</summary>
-        internal static List<string> VesselsToPark()
+        /// <summary>
+        /// The group a load of <paramref name="star"/> goes into now (<see cref="PoolGroups.LoadGroupFor"/>), or -1 with
+        /// <paramref name="why"/>. Only groups this build injected count.
+        /// </summary>
+        internal static int GroupFor(Vbid star, out string why)
         {
-            var names = new List<string>();
+            why = null;
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (sc == null) { why = "No galaxy in this save."; return -1; }
+            int n = Math.Min(sc.GroupCount, PoolRegistry.GroupCount);
+            int showing = sc.GroupShowing(star);
+            if (showing >= 0) return showing;
+            int here = HereGroupForLoad();
+            if (GroupOverride >= 0)
+            {
+                if (GroupOverride < n) return GroupOverride;
+                why = "There is no slot group " + GroupOverride + ".";
+                return -1;
+            }
+            var systems = new Vbid[n];
+            var orders = new long[n];
+            var holds = new bool[n];
+            for (int g = 0; g < n; g++)
+            {
+                systems[g] = sc.SystemIn(g);
+                orders[g] = sc.LoadOrderOf(g);
+                holds[g] = systems[g] != null && GroupHoldsVessels(g);
+            }
+            int preferred = sc.LastGroupOf(star);
+            int group = PoolGroups.LoadGroupFor(star, systems, orders, holds, here, preferred);
+            // In the Tracking Station "here" is only what the map looks at: with a single group (PG_POOL_GROUPS=1) it may go.
+            if (group < 0 && !HighLogic.LoadedSceneIsFlight) group = PoolGroups.LoadGroupFor(star, systems, orders, holds, -1, preferred);
+            if (group < 0)
+                why = "Your vessel is in " + NameOf(sc.SystemIn(here)) + ", and KSP has no other slot group to load a system into.";
+            return group;
+        }
+
+        /// <summary>
+        /// The group a load must not replace: in flight the active vessel's (whatever map view looks at; its system cannot be
+        /// re-skinned under it); in the Tracking Station the group of the map's target (<see cref="WhereYouAre"/>); -1 elsewhere.
+        /// </summary>
+        internal static int HereGroupForLoad()
+        {
             if (HighLogic.LoadedSceneIsFlight)
             {
-                // Protos go stale in flight (research 25 §1.3): count the live vessels by their main body.
-                foreach (Vessel v in VesselParking.GroupVessels(SkinApplier.LoadGroup))
-                    names.Add(KSP.Localization.Localizer.Format(v.vesselName));
-                return names;
+                Vessel v = FlightGlobals.ActiveVessel;
+                return v != null ? PoolRegistry.GroupOf(Stars.ActiveStar.ForVessel(v)) : -1;
             }
-            FlightState state = HighLogic.CurrentGame?.flightState;
-            if (state?.protoVessels == null) return names;
-            var pool = new HashSet<int>();
-            foreach (PoolSlot s in PoolRegistry.SlotsOf(SkinApplier.LoadGroup)) if (s.Body != null) pool.Add(s.Body.flightGlobalsIndex);
-            foreach (ProtoVessel pv in state.protoVessels)
-                if (pv?.orbitSnapShot != null && pool.Contains(pv.orbitSnapShot.ReferenceBodyIndex))
-                    names.Add(KSP.Localization.Localizer.Format(pv.vesselName)); // stock craft names are #autoLOC tags
+            return HighLogic.LoadedScene == GameScenes.TRACKSTATION ? WhereYouAre.Group() : -1;
+        }
+
+        /// <summary>True when vessels are in the system <paramref name="group"/> shows (<see cref="VesselsIn"/>).</summary>
+        internal static bool GroupHoldsVessels(int group) => VesselsIn(group, null);
+
+        /// <summary>
+        /// The vessels a load into <paramref name="group"/> would park: every vessel in the system it shows (in flight the live
+        /// ones by main body, since protos go stale, research 25 §1.3; elsewhere the protos by REF). Shown names.
+        /// </summary>
+        internal static List<string> VesselsToPark(int group)
+        {
+            var names = new List<string>();
+            VesselsIn(group, names);
             return names;
         }
+
+        /// <summary>
+        /// True when the system <paramref name="group"/> shows holds vessels; with <paramref name="names"/>, every one's shown name
+        /// is added (stock craft names are #autoLOC tags). Without it, stops at the first.
+        /// </summary>
+        private static bool VesselsIn(int group, List<string> names)
+        {
+            bool any = false;
+            if (HighLogic.LoadedSceneIsFlight)
+            {
+                if (FlightGlobals.Vessels == null) return false;
+                foreach (Vessel v in FlightGlobals.Vessels)
+                {
+                    if (!VesselParking.InGroup(v, group)) continue;
+                    any = true;
+                    if (names == null) return true;
+                    names.Add(KSP.Localization.Localizer.Format(v.vesselName));
+                }
+                return any;
+            }
+            FlightState state = HighLogic.CurrentGame?.flightState;
+            if (state?.protoVessels == null) return false;
+            var pool = new HashSet<int>();
+            foreach (PoolSlot s in PoolRegistry.SlotsOf(group)) if (s.Body != null) pool.Add(s.Body.flightGlobalsIndex);
+            foreach (ProtoVessel pv in state.protoVessels)
+            {
+                if (pv?.orbitSnapShot == null || !pool.Contains(pv.orbitSnapShot.ReferenceBodyIndex)) continue;
+                any = true;
+                if (names == null) return true;
+                names.Add(KSP.Localization.Localizer.Format(pv.vesselName));
+            }
+            return any;
+        }
+
+        /// <summary>
+        /// What loading <paramref name="star"/> now would take the place of ("Loading it replaces X; its N vessels will be
+        /// parked."), or null when it replaces nothing or cannot be loaded. Said before a load, never asked (owner, 2026-12-06).
+        /// </summary>
+        internal static string ReplacesText(Vbid star)
+        {
+            if (replacesFrame == Time.frameCount && Equals(star, replacesStar)) return replacesCached;
+            replacesFrame = Time.frameCount;
+            replacesStar = star;
+            replacesCached = null;
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (sc == null || star == null || sc.IsLoaded(star)) return null;
+            int group = GroupFor(star, out _);
+            Vbid replaced = group >= 0 ? sc.SystemIn(group) : null;
+            if (replaced == null) return null;
+            int n = VesselsToPark(group).Count;
+            replacesCached = "Loading it replaces " + NameOf(replaced) +
+                             (n == 0 ? "." : n == 1 ? "; its vessel will be parked." : "; its " + n + " vessels will be parked.");
+            return replacesCached;
+        }
+
+        private static int replacesFrame = -1;
+        private static Vbid replacesStar;
+        private static string replacesCached;
 
         /// <summary>Generates and maps <paramref name="star"/>'s system on a worker.</summary>
         internal static Task<MaterializeSpec> Prepare(Vbid star)
@@ -83,88 +248,173 @@ namespace ProceduralGalaxies.Swap
         }
 
         /// <summary>
-        /// Applies a prepared system (main thread, Tracking Station or flight): parks the loaded system's vessels, re-skins the
-        /// pool, restores the vessels parked in this one earlier. Returns null on success, else why it failed.
+        /// The Tracking Station's entry (double pool step 4b: its vessel list loads a parked vessel's system before Fly): loads
+        /// <paramref name="star"/>'s system now, by the group rule, without asking, and says what it did: the group, the system
+        /// that left KSP, the vessels parked and restored, the notice shown. The system is generated on the calling (main)
+        /// thread, a fraction of a second; nothing happens when it is loaded already (<see cref="LoadOutcome.AlreadyLoaded"/>).
         /// </summary>
-        internal static string Load(MaterializeSpec spec)
+        internal static LoadOutcome LoadInTrackingStation(Vbid star)
         {
-            Vbid star = spec?.Source?.Star?.Id;
-            string why = WhyNot(star);
-            if (why != null) return why;
-            GalaxyScenario sc = GalaxyScenario.Instance;
-            if (star.Equals(sc.CurrentSystem)) return null;
-            foreach (MaterializeIssue i in spec.Issues)
-                if (i.Severity == IssueSeverity.Invalid) return spec.Source.DisplayName + " maps with an invalid value: " + i.Message;
-            if (HighLogic.LoadedSceneIsFlight) return LoadInFlight(sc, star, spec);
-            var sw = Stopwatch.StartNew();
-            Vbid before = sc.CurrentSystem;
-            int group = SkinApplier.LoadGroup;
-            int parked = VesselParking.ParkPoolVessels(sc, group);
-            MaterializedSystem sys = SkinApplier.Build(star, spec.Bodies, spec.Profile.Name, group);
-            if (sys == null) return "The system could not be assigned to the body pool.";
-            bool ok = SkinApplier.Apply(sc, group, sys, "map");
-            int restored = ok && sc.CurrentSystem != null ? VesselParking.RestoreSystem(sc.CurrentSystem, sc) : 0;
-            Log.Info("Load: " + spec.Source.DisplayName + " (" + star + ") " + (ok ? "loaded" : "FAILED") + " from the galaxy map in " +
-                     sw.ElapsedMilliseconds + " ms (main thread); was " + (before?.ToString() ?? "none") + "; parked " + parked + ", restored " + restored);
-            return ok ? null : "Loading " + spec.Source.DisplayName + " failed; see the log.";
+            if (HighLogic.LoadedScene != GameScenes.TRACKSTATION) return LoadOutcome.Refused(star, "Only in the Tracking Station.");
+            return LoadNow(star);
         }
 
         /// <summary>
-        /// The galaxy map's load in flight, with the active vessel in Kerbol's system (research 25 §1, P0.9, P0.10, P0.16): warp
-        /// 1×, every loaded vessel packed, target and map focus off the loaded system, its vessels parked (<c>BackupVessel</c>
-        /// first), the apply, <c>ResetAndWait</c> on every shown sphere, the restore, the CommNet reset. Revert is blocked
-        /// afterwards, as after a trip: the pool was re-skinned since this flight's launch (00-SUMMARY cheat sheet #34).
-        /// Nothing is saved; the next save writes the new state.
+        /// Loads <paramref name="star"/>'s system now in the Tracking Station or in flight (<see cref="Load"/>), generating it
+        /// on the calling (main) thread. The dev route POST /gmap/load and <see cref="LoadInTrackingStation"/> use it.
         /// </summary>
-        private static string LoadInFlight(GalaxyScenario sc, Vbid star, MaterializeSpec spec)
+        internal static LoadOutcome LoadNow(Vbid star)
         {
-            var sw = Stopwatch.StartNew();
-            Vessel active = FlightGlobals.ActiveVessel;
-            Vbid before = sc.CurrentSystem;
-            int group = SkinApplier.LoadGroup;
-            TimeWarp.SetRate(0, true); // verified in M1; the apply is one long frame and must land on rails at 1×
-            int packed = InFlightReskin.Pack();
-            string cleared = InFlightReskin.ClearPoolTargets(active, false, group);
-            int parked = 0, expected = 0, restored = 0, expectedBack = 0, pqs = 0;
-            bool commNet = false;
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            string why = WhyNotNow(star);
+            if (why != null) return LoadOutcome.Refused(star, why);
+            if (sc.IsLoaded(star)) return new LoadOutcome { Star = star, Name = NameOf(star), AlreadyLoaded = true, Group = sc.GroupShowing(star) };
+            MaterializeSpec spec;
             try
             {
-                parked = InFlightReskin.Park(sc, active, group, out expected);
+                spec = TestSystems.Regenerate(star, sc.DensityPerMille, SurfacePins.For(sc, star));
             }
             catch (Exception e)
             {
-                // Put back what was parked: the loaded system stays loaded, with all its vessels.
+                Log.Error("Load: generating " + star + " failed: " + e);
+                return LoadOutcome.Refused(star, "The system could not be generated; see the log.");
+            }
+            return Load(spec);
+        }
+
+        /// <summary>
+        /// Applies a prepared system (main thread, Tracking Station or flight) into the group <see cref="GroupFor"/> chooses:
+        /// parks the vessels of the system that group showed, re-skins the group, restores the vessels parked in this one
+        /// earlier, and shows the notice when vessels were parked. The other group is not touched.
+        /// </summary>
+        internal static LoadOutcome Load(MaterializeSpec spec)
+        {
+            Vbid star = spec?.Source?.Star?.Id;
+            string name = spec?.Source?.DisplayName ?? NameOf(star);
+            string why = WhyNotNow(star);
+            if (why != null) return new LoadOutcome { Star = star, Name = name, Error = why };
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (sc.IsLoaded(star)) return new LoadOutcome { Star = star, Name = name, AlreadyLoaded = true, Group = sc.GroupShowing(star) };
+            foreach (MaterializeIssue i in spec.Issues)
+                if (i.Severity == IssueSeverity.Invalid) return new LoadOutcome { Star = star, Name = name, Error = name + " maps with an invalid value: " + i.Message };
+            int group = GroupFor(star, out why);
+            if (group < 0) return new LoadOutcome { Star = star, Name = name, Error = why };
+            var o = new LoadOutcome { Star = star, Name = name, Group = group, Replaced = sc.SystemIn(group) };
+            o.ReplacedName = o.Replaced != null ? NameOf(o.Replaced) : null;
+            var sw = Stopwatch.StartNew();
+            if (HighLogic.LoadedSceneIsFlight) ApplyInFlight(sc, spec, o);
+            else ApplyInTrackingStation(sc, spec, o);
+            o.Ms = sw.Elapsed.TotalMilliseconds;
+            if (o.Ok) Notify(o);
+            return o;
+        }
+
+        /// <summary>The Tracking Station's load: every vessel is a ProtoVessel fresh from the save, so parking works on the protos.</summary>
+        private static void ApplyInTrackingStation(GalaxyScenario sc, MaterializeSpec spec, LoadOutcome o)
+        {
+            var sw = Stopwatch.StartNew();
+            // Assigned first: a system that gets no slots leaves everything as it was, its vessels included.
+            MaterializedSystem sys = SkinApplier.Build(o.Star, spec.Bodies, spec.Profile.Name, o.Group);
+            if (sys == null) { o.Error = "The system could not be assigned to the body pool."; return; }
+            o.ExpectedToPark = VesselsToPark(o.Group).Count;
+            o.Parked = VesselParking.ParkPoolVessels(sc, o.Group);
+            bool ok = SkinApplier.Apply(sc, o.Group, sys, "map");
+            if (ok)
+            {
+                o.ExpectedToRestore = sc.Parked.Get(o.Star).Count;
+                o.Restored = o.ExpectedToRestore > 0 ? VesselParking.RestoreSystem(o.Star, sc) : 0;
+            }
+            Log.Info("Load: " + o.Name + " (" + o.Star + ") " + (ok ? "loaded" : "FAILED") + " into slot group " + o.Group + " in the Tracking Station in " +
+                     sw.ElapsedMilliseconds + " ms (main thread); was " + (o.Replaced?.ToString() ?? "none") + "; parked " + o.Parked + " of " +
+                     o.ExpectedToPark + ", restored " + o.Restored + " of " + o.ExpectedToRestore);
+            // The apply hid the group's slots on failure; the parked vessels wait in the save.
+            if (!ok) o.Error = "Loading " + o.Name + " failed; see the log.";
+        }
+
+        /// <summary>
+        /// The load in flight, into the there group (research 25 §1, P0.9, P0.10, P0.16; double pool §5 "Preloading"): warp 1×,
+        /// every loaded vessel packed, targets and map focus off the group being replaced, its vessels parked
+        /// (<c>BackupVessel</c> first), the apply, <c>ResetAndWait</c> on that group's spheres, the restore, the CommNet reset.
+        /// The vessel's own group, its vessels, targets and terrain are not touched. Revert is blocked afterwards, as after a
+        /// trip (Q6: until a test shows revert restores both groups; 00-SUMMARY cheat sheet #34). Nothing is saved; the next
+        /// save writes the new state.
+        /// </summary>
+        private static void ApplyInFlight(GalaxyScenario sc, MaterializeSpec spec, LoadOutcome o)
+        {
+            var sw = Stopwatch.StartNew();
+            Vessel active = FlightGlobals.ActiveVessel;
+            int group = o.Group;
+            MaterializedSystem sys = SkinApplier.Build(o.Star, spec.Bodies, spec.Profile.Name, group);
+            if (sys == null) { o.Error = "The system could not be assigned to the body pool."; return; }
+            TimeWarp.SetRate(0, true); // the gate asks for 1× already; the apply is one long frame and must land on rails at 1×
+            o.Packed = InFlightReskin.Pack();
+            o.TargetsCleared = InFlightReskin.ClearPoolTargets(active, false, group);
+            bool commNet = false;
+            try
+            {
+                o.Parked = InFlightReskin.Park(sc, active, group, out o.ExpectedToPark);
+            }
+            catch (Exception e)
+            {
+                // Put back what was parked: the replaced system stays loaded, with all its vessels.
                 Log.Error("Load in flight: parking failed (" + e.Message + "); restoring what was parked");
-                if (before != null) VesselParking.RestoreSystem(before, sc);
-                return "Loading " + spec.Source.DisplayName + " failed: a vessel in " + NameOf(before) + " could not be parked.";
+                if (o.Replaced != null) VesselParking.RestoreSystem(o.Replaced, sc);
+                o.Error = "Loading " + o.Name + " failed: a vessel in " + (o.ReplacedName ?? "the other system") + " could not be parked.";
+                return;
             }
             try
             {
-                InFlightReskin.Apply(sc, group, star, spec, "map (flight)");
-                pqs = InFlightReskin.ResetTerrain(group);
-                restored = InFlightReskin.Restore(sc, star, out expectedBack);
+                InFlightReskin.Apply(sc, group, sys, "map (flight)");
+                o.SpheresReset = InFlightReskin.ResetTerrain(group);
+                o.Restored = InFlightReskin.Restore(sc, o.Star, out o.ExpectedToRestore);
                 commNet = InFlightReskin.ResetCommNet();
             }
             catch (Exception e)
             {
                 // The apply hid the group's slots on failure; the parked vessels wait in the save, as after a failed Tracking
-                // Station load.
-                Log.Error("Load in flight: " + spec.Source.DisplayName + " (" + star + ") failed after " + sw.ElapsedMilliseconds + " ms: " + e);
-                return "Loading " + spec.Source.DisplayName + " failed; see the log.";
+                // Station load. The vessel's own group was never touched.
+                Log.Error("Load in flight: " + o.Name + " (" + o.Star + ") failed after " + sw.ElapsedMilliseconds + " ms: " + e);
+                o.Error = "Loading " + o.Name + " failed; see the log.";
+                return;
             }
             sc.RevertBlocked = true;
             FlightDriver.CanRevertToPostInit = false;
             FlightDriver.CanRevertToPrelaunch = false;
-            Log.Info("Load: " + spec.Source.DisplayName + " (" + star + ") loaded from the galaxy map in flight in " + sw.ElapsedMilliseconds +
-                     " ms; was " + (before?.ToString() ?? "none") + "; packed " + packed + ", parked " + parked + " of " + expected + ", restored " +
-                     restored + " of " + expectedBack + ", " + pqs + " spheres reset, CommNet reset " + commNet + (cleared != null ? ", cleared " + cleared : ""));
-            return null;
+            Log.Info("Load: " + o.Name + " (" + o.Star + ") loaded into slot group " + group + " in flight in " + sw.ElapsedMilliseconds +
+                     " ms; the vessel is in group " + HereGroupForLoad() + "; was " + (o.Replaced?.ToString() ?? "none") + "; packed " + o.Packed +
+                     ", parked " + o.Parked + " of " + o.ExpectedToPark + ", restored " + o.Restored + " of " + o.ExpectedToRestore + ", " +
+                     o.SpheresReset + " spheres reset, CommNet reset " + commNet + (o.TargetsCleared != null ? ", cleared " + o.TargetsCleared : ""));
         }
 
-        private static string NameOf(Vbid star)
+        /// <summary>
+        /// The notice after a load that parked vessels (owner, 2026-12-06: no confirm before, a notice after that blocks
+        /// nothing): a toast in the navigator's corner, or KSP's screen message where the navigator is not up.
+        /// </summary>
+        private static void Notify(LoadOutcome o)
+        {
+            if (o.Replaced == null || o.Parked <= 0) return;
+            o.Notice = PoolGroups.LeftKspNotice(o.ReplacedName, o.Parked);
+            LastNotice = o.Notice;
+            LastNoticeAt = Time.unscaledTime;
+            Log.Info("Load: notice: " + o.Notice);
+            try
+            {
+                UI.NavigatorController nav = UI.NavigatorController.Current;
+                if (nav != null) nav.Toast(o.Name + " is loaded in KSP", o.Notice);
+                else ScreenMessages.PostScreenMessage(o.Notice, 8f, ScreenMessageStyle.UPPER_CENTER);
+            }
+            catch (Exception e)
+            {
+                Log.Warn("Load: the notice could not be shown: " + e.Message);
+            }
+        }
+
+        /// <summary>A loaded system's name (its star's shown name), else the VBID; "a generated system" for null.</summary>
+        internal static string NameOf(Vbid star)
         {
             if (star == null) return "a generated system";
-            MaterializedSystem shown = GalaxyScenario.Instance?.MaterializedIn(GalaxyScenario.Instance.GroupShowing(star));
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            MaterializedSystem shown = sc?.MaterializedIn(sc.GroupShowing(star));
             return shown != null && shown.Bodies.Count > 0 ? Clean(shown.Bodies[0].Spec.DisplayName) : star.ToString();
         }
 
