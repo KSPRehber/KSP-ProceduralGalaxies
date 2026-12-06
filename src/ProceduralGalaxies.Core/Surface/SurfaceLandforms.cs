@@ -3,9 +3,9 @@ using System;
 namespace ProceduralGalaxies.Core.Surface
 {
     /// <summary>
-    /// The landform candidates of looks phase B6 (<c>docs/looks-plan.md</c>), as flags: which ones
-    /// <see cref="SurfaceGenerator"/> may place on a body. Opt-in: the generator places none unless asked, so no stored or
-    /// golden surface has any yet. The owner picks which become part of normal generation (a later terrain version).
+    /// The landforms of looks phase B6 (<c>docs/looks-plan.md</c>), as flags: which ones <see cref="SurfaceGenerator"/> may
+    /// place on a body. Terrain version 3 places dune seas, rayed craters and lava lakes, version 4 all six
+    /// (<see cref="SurfaceGenerator.LandformsAt"/>); earlier versions none.
     /// </summary>
     [Flags]
     public enum LandformKinds
@@ -27,7 +27,7 @@ namespace ProceduralGalaxies.Core.Surface
     }
 
     /// <summary>
-    /// Landforms of a surface (looks phase B6, opt-in candidates). Like <see cref="SurfaceFeatures"/>, only counts and
+    /// Landforms of a surface (looks phase B6). Like <see cref="SurfaceFeatures"/>, only counts and
     /// base sizes are stored; <see cref="TerrainField"/> places each landform from the surface seed (streams 21–28).
     /// <see cref="None"/> leaves the terrain exactly as it was without them.
     /// </summary>

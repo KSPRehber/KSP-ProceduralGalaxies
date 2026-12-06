@@ -40,17 +40,17 @@ namespace ProceduralGalaxies.Core.Surface
         Volcanoes,
         /// <summary>Impact basin floors (looks phase B3).</summary>
         Basins,
-        /// <summary>Dune seas (looks phase B6 candidate).</summary>
+        /// <summary>Dune seas (looks phase B6).</summary>
         Dunes,
-        /// <summary>Mesa fields: plateaus, cliffs and their aprons (looks phase B6 candidate).</summary>
+        /// <summary>Mesa fields: plateaus, cliffs and their aprons (looks phase B6).</summary>
         Mesas,
-        /// <summary>Rift valley floors (looks phase B6 candidate).</summary>
+        /// <summary>Rift valley floors (looks phase B6).</summary>
         RiftFloor,
-        /// <summary>Fresh rayed craters, their ejecta blankets and rays (looks phase B6 candidate).</summary>
+        /// <summary>Fresh rayed craters, their ejecta blankets and rays (looks phase B6).</summary>
         Rays,
-        /// <summary>Vent fields on icy bodies (looks phase B6 candidate).</summary>
+        /// <summary>Vent fields on icy bodies (looks phase B6).</summary>
         Vents,
-        /// <summary>Caldera lava lakes (looks phase B6 candidate).</summary>
+        /// <summary>Caldera lava lakes (looks phase B6).</summary>
         LavaLake,
     }
 

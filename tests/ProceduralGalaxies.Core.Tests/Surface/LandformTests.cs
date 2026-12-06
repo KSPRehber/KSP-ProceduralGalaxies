@@ -99,21 +99,120 @@ namespace ProceduralGalaxies.Core.Tests.Surface
             }
         }
 
+        /// <summary>
+        /// The version gate: version 2 surfaces have no landforms, version 3 only its three kinds (dune seas, rayed craters,
+        /// lava lakes; even when asked for the others and forced), version 4 all six by the body rules. The three version 3
+        /// kinds land on the same bodies in both versions.
+        /// </summary>
         [Fact]
-        public void Version2_HasNoLandforms_Version3OnlyTheEnabledKinds()
+        public void VersionGate_Version3KeepsItsThreeKinds_Version4AddsMesasRiftsAndVents()
         {
-            int with = 0;
+            Assert.Equal(LandformKinds.None, SurfaceGenerator.LandformsAt(2));
+            Assert.Equal(LandformKinds.DuneSeas | LandformKinds.RayedCraters | LandformKinds.LavaLakes, SurfaceGenerator.LandformsAt(3));
+            Assert.Equal(LandformKinds.All, SurfaceGenerator.LandformsAt(4));
+            Assert.Equal(4, SurfaceGenerator.Version);
+            Assert.Equal(SurfaceGenerator.EnabledLandforms, SurfaceGenerator.LandformsAt(SurfaceGenerator.Version));
+            var added = LandformKinds.Mesas | LandformKinds.RiftValleys | LandformKinds.FrostVents;
+            int v3With = 0;
+            var v4Kinds = new Dictionary<LandformKinds, int>();
             foreach (var (b, k) in SurfaceBodies.All.Concat(LandformBodies.All))
             {
                 Assert.False(SurfaceGenerator.Generate(b, k, version: 2)!.Landforms.Any);
-                SurfaceLandforms l = SurfaceGenerator.Generate(b, k)!.Landforms;
-                // Owner, 2026-12-05: rayed craters, dune seas and lava lakes; mesas, rifts and vents later.
-                Assert.Equal(0, l.MesaFieldCount);
-                Assert.Equal(0, l.RiftCount);
-                Assert.Equal(0, l.VentFieldCount);
-                if (l.Any) with++;
+                Assert.False(SurfaceGenerator.Generate(b, k, version: 2, landforms: LandformKinds.All, forceLandforms: true)!.Landforms.Any);
+                SurfaceSpec v3 = SurfaceGenerator.Generate(b, k, version: 3)!;
+                Assert.Equal(3, v3.Version);
+                Assert.Equal(LandformKinds.None, v3.Landforms.Kinds & added);
+                Assert.Equal(LandformKinds.None, SurfaceGenerator.Generate(b, k, version: 3, landforms: added, forceLandforms: true)!.Landforms.Kinds);
+                Assert.True(v3.IsValid(out string why), b.Id + ": " + why);
+                if (v3.Landforms.Any) v3With++;
+                SurfaceSpec v4 = SurfaceGenerator.Generate(b, k)!;
+                Assert.Equal(4, v4.Version);
+                Assert.True(v4.IsValid(out why), b.Id + ": " + why);
+                Assert.Equal(v3.Landforms.Kinds, v4.Landforms.Kinds & SurfaceGenerator.Version3Landforms);
+                foreach (LandformKinds kind in LandformBodies.Kinds)
+                    if ((v4.Landforms.Kinds & kind) != 0) v4Kinds[kind] = v4Kinds.TryGetValue(kind, out int n) ? n + 1 : 1;
             }
-            Assert.True(with > 0, "some bodies get the enabled landforms by default");
+            _out.WriteLine("version 3: " + v3With + " bodies with landforms; version 4: " +
+                           string.Join(", ", v4Kinds.OrderBy(kv => kv.Key).Select(kv => kv.Key + " " + kv.Value)));
+            Assert.True(v3With > 0, "version 3 still places its landforms");
+            foreach (LandformKinds kind in new[] { LandformKinds.Mesas, LandformKinds.RiftValleys, LandformKinds.FrostVents })
+                Assert.True(v4Kinds.TryGetValue(kind, out int n) && n > 0, kind + ": no body gets it at version 4");
+        }
+
+        /// <summary>
+        /// A body that version 4 gives none of the new kinds keeps its version 3 surface exactly (only the version number
+        /// differs), so the new rules touch only the bodies that get a mesa field, a rift or a vent field.
+        /// </summary>
+        [Fact]
+        public void Version4_WithoutTheNewKinds_IsTheVersion3Surface()
+        {
+            int same = 0, changed = 0;
+            foreach (var (b, k) in LandformBodies.All)
+            {
+                SurfaceSpec v3 = SurfaceGenerator.Generate(b, k, version: 3)!, v4 = SurfaceGenerator.Generate(b, k)!;
+                if ((v4.Landforms.Kinds & ~SurfaceGenerator.Version3Landforms) != 0)
+                {
+                    changed++;
+                    continue;
+                }
+                same++;
+                Assert.True(v3.Landforms.Equals(v4.Landforms) && v3.Features.Equals(v4.Features), b.Id.ToString());
+                Assert.Equal(v3.Style, v4.Style);
+                Assert.Equal(v3.MinHeightM, v4.MinHeightM);
+                Assert.Equal(v3.MaxHeightM, v4.MaxHeightM);
+                Assert.Equal(v3.SeaLevelOffsetM, v4.SeaLevelOffsetM);
+                Assert.Equal(v3.BandLowM, v4.BandLowM);
+                Assert.Equal(v3.BandHighM, v4.BandHighM);
+                Assert.Equal(v3.BiomeMask, v4.BiomeMask);
+                Assert.Equal(v3.ContinentAmplitudeM, v4.ContinentAmplitudeM);
+                Assert.Equal(v3.CraterDepthScale, v4.CraterDepthScale);
+                TerrainField a = new TerrainField(v3), c = new TerrainField(v4);
+                Assert.Equal(a.Biomes, c.Biomes);
+                for (int i = 0; i < 64; i++)
+                {
+                    SurfaceGenerator.FibonacciDirection(i, 64, out double x, out double y, out double z);
+                    Assert.Equal(a.Sample(x, y, z), c.Sample(x, y, z));
+                }
+            }
+            _out.WriteLine($"{same} bodies unchanged, {changed} got mesas, rifts or vent fields");
+            Assert.True(same > 20 && changed > 3, $"{same} unchanged, {changed} changed");
+        }
+
+        /// <summary>
+        /// Rift valleys on about one body in twelve (owner, 2026-12-05; the candidate rules gave about one in four): the mean
+        /// rift chance over the sample, and the bodies the draws actually give one (a small sample, so a loose bound). Only
+        /// bodies whose roll falls under their chance get one, never archipelagos nor icy bodies with B3 rift canyons. Mesas
+        /// only where there is air on rocky worlds, vent fields only on icy bodies.
+        /// </summary>
+        [Fact]
+        public void Version4_RiftsOnAboutOneBodyInTwelve_AndEachNewKindFollowsItsRules()
+        {
+            int bodies = 0, rifts = 0;
+            double expected = 0;
+            foreach (var (b, k) in LandformBodies.All)
+            {
+                SurfaceSpec s = SurfaceGenerator.Generate(b, k)!;
+                bodies++;
+                bool icy = b.Kind == BodyKind.Ice || b.Kind == BodyKind.IcyMoon;
+                if (s.Landforms.MesaFieldCount > 0) Assert.True(b.Kind == BodyKind.Rocky && k.Atmosphere != null, b.Id + ": mesas");
+                if (s.Landforms.VentFieldCount > 0) Assert.True(icy, b.Id + ": vents");
+                double chance = SurfaceGenerator.RiftChance(b.Kind, s.Style, s.Features);
+                Assert.InRange(chance, 0, 0.16);
+                expected += chance;
+                if (s.Landforms.RiftCount == 0) continue;
+                rifts++;
+                Assert.True(chance > 0, b.Id + ": a rift where the rules give none");
+                Assert.NotEqual(SurfaceStyle.Archipelago, s.Style);
+                Assert.False(icy && s.Features.CanyonCount > 0, b.Id + ": a rift valley beside rift canyons");
+                Assert.InRange(s.Landforms.RiftCount, 1, 2);
+            }
+            _out.WriteLine($"rift valleys on {rifts} of {bodies} bodies (1 in {(double)bodies / Math.Max(1, rifts):0.0}); " +
+                           $"mean chance 1 in {bodies / expected:0.0}");
+            Assert.InRange(expected / bodies, 1 / 14.0, 1 / 10.0);
+            Assert.InRange((double)rifts / bodies, 1 / 24.0, 1 / 6.0);
+            // The candidate rules gave about one body in four; version 4 keeps a third of each chance.
+            Assert.Equal(0.45 * 0.33, SurfaceGenerator.RiftChance(BodyKind.Rocky, SurfaceStyle.IronRed, SurfaceFeatures.None), 12);
+            Assert.Equal(0, SurfaceGenerator.RiftChance(BodyKind.Ocean, SurfaceStyle.Archipelago, SurfaceFeatures.None));
         }
 
         /// <summary>
@@ -384,6 +483,21 @@ namespace ProceduralGalaxies.Core.Tests.Surface
                 Assert.False(SurfaceGenerator.PickLandforms(LandformKinds.None, true, BodyKind.Rocky, SurfaceStyle.Desert, true, 90, false,
                     400_000, 2500, volcanoes, r, r, r, r, r, r).Any);
             }
+            // Rift valleys (version 4): a third of the candidate share, so an iron-red world (0.45) keeps a rift only under
+            // a roll of 0.1485 (two under half that); an icy body with B3 rift canyons never gets one, even forced.
+            Assert.Equal(1, SurfaceGenerator.PickLandforms(LandformKinds.RiftValleys, false, BodyKind.Rocky, SurfaceStyle.IronRed, true, 5, false,
+                400_000, 2500, none, 0, 0, 0.07, 0, 0, 0).RiftCount);
+            Assert.Equal(2, SurfaceGenerator.PickLandforms(LandformKinds.RiftValleys, false, BodyKind.Rocky, SurfaceStyle.IronRed, true, 5, false,
+                400_000, 2500, none, 0, 0, 0.14, 0, 0, 0).RiftCount);
+            Assert.Equal(0, SurfaceGenerator.PickLandforms(LandformKinds.RiftValleys, false, BodyKind.Rocky, SurfaceStyle.IronRed, true, 5, false,
+                400_000, 2500, none, 0, 0, 0.15, 0, 0, 0).RiftCount);
+            var canyons = new SurfaceFeatures(0, 0, 0, 0, 1, 2000);
+            Assert.Equal(0, SurfaceGenerator.PickLandforms(LandformKinds.RiftValleys, true, BodyKind.IcyMoon, SurfaceStyle.Classic, false, 0, false,
+                250_000, 2800, canyons, 0, 0, 0.01, 0, 0, 0).RiftCount);
+            Assert.Equal(1, SurfaceGenerator.PickLandforms(LandformKinds.RiftValleys, false, BodyKind.IcyMoon, SurfaceStyle.Classic, false, 0, false,
+                250_000, 2800, none, 0, 0, 0.01, 0, 0, 0).RiftCount);
+            Assert.Equal(1, SurfaceGenerator.PickLandforms(LandformKinds.RiftValleys, false, BodyKind.Rocky, SurfaceStyle.Classic, true, 5, false,
+                400_000, 2500, canyons, 0, 0, 0.01, 0, 0, 0).RiftCount); // canyons on rocky worlds do not matter
             // Without forcing, the draw decides: high rolls place nothing.
             Assert.False(SurfaceGenerator.PickLandforms(LandformKinds.All, false, BodyKind.Rocky, SurfaceStyle.Desert, true, 90, false,
                 400_000, 2500, volcanoes, 0.99, 0.99, 0.99, 0.99, 0.99, 0.99).Any);
@@ -400,6 +514,73 @@ namespace ProceduralGalaxies.Core.Tests.Surface
             Assert.False(With(spec, 2, new SurfaceLandforms(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, 1, 1.5)).IsValid(out _));
             Assert.False(With(spec, 1, spec.Landforms).IsValid(out _)); // version 1 surfaces have none
             Assert.True(With(spec, 2, SurfaceLandforms.None).IsValid(out why), why);
+        }
+
+        /// <summary>
+        /// Version 4 surfaces as generated (all their landforms together, e.g. a rift through a mesa field): heights stay
+        /// inside the spec's bounds, rarely at them, and stay continuous with no slope steeper than a terrain mesh follows,
+        /// on walks through every landform probe.
+        /// </summary>
+        [Fact]
+        public void Version4_Surfaces_WithTheNewKinds_StayInBoundsAndContinuous()
+        {
+            double worst = 0;
+            int checkedBodies = 0;
+            foreach (var (b, k) in LandformBodies.All)
+            {
+                SurfaceSpec spec = SurfaceGenerator.Generate(b, k)!;
+                if ((spec.Landforms.Kinds & ~SurfaceGenerator.Version3Landforms) == 0) continue;
+                checkedBodies++;
+                var field = new TerrainField(spec);
+                const double stepM = 20;
+                double step = stepM / spec.RadiusM;
+                int clamped = 0, n = 0;
+                foreach (var (_, px, py, pz) in field.LandformBiomeProbes())
+                    for (int dir = 0; dir < 4; dir++)
+                    {
+                        Tangent(px, py, pz, dir * Math.PI / 4, out double tx, out double ty, out double tz);
+                        double prev = double.NaN;
+                        for (int i = -1500; i <= 1500; i++)
+                        {
+                            double a = i * step, x = px + a * tx, y = py + a * ty, z = pz + a * tz;
+                            double m = Math.Sqrt(x * x + y * y + z * z);
+                            double h = field.Height(x / m, y / m, z / m);
+                            Assert.InRange(h, spec.MinHeightM, spec.MaxHeightM);
+                            n++;
+                            if (h == spec.MinHeightM || h == spec.MaxHeightM) clamped++;
+                            if (!double.IsNaN(prev))
+                            {
+                                double slope = Math.Abs(h - prev) / stepM;
+                                worst = Math.Max(worst, slope);
+                                Assert.True(slope < 2.5, b.Id + ": jump of " + (h - prev).ToString("F1") + " m over 20 m");
+                            }
+                            prev = h;
+                        }
+                    }
+                Assert.True(clamped <= n / 200, b.Id + ": " + clamped + " of " + n + " samples clamped");
+            }
+            _out.WriteLine($"{checkedBodies} bodies; steepest 20 m step {worst:F2}");
+            Assert.True(checkedBodies > 3);
+        }
+
+        /// <summary>
+        /// Stored surfaces keep their version: a version 3 spec with dune seas, rayed craters or a lava lake stays valid, one
+        /// with a mesa field, a rift or a vent field does not (version 3 never made them); from version 4 all six are valid.
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(LandformBodies.KindData), MemberType = typeof(LandformBodies))]
+        public void IsValid_AcceptsTheNewKindsFromVersion4Only(LandformKinds kind)
+        {
+            foreach (var (_, _, spec) in LandformBodies.With(kind))
+            {
+                Assert.Equal(4, spec.Version);
+                Assert.True(spec.IsValid(out string why), kind + ": " + why);
+                bool v3Kind = (SurfaceGenerator.Version3Landforms & kind) != 0;
+                Assert.Equal(v3Kind, With(spec, 3, spec.Landforms).IsValid(out why));
+                if (!v3Kind) Assert.Equal("landforms", why);
+                Assert.False(With(spec, 2, spec.Landforms).IsValid(out _));
+                Assert.True(With(spec, 3, SurfaceLandforms.None).IsValid(out why), why);
+            }
         }
 
         private static void Tangent(double x, double y, double z, double angle, out double tx, out double ty, out double tz)

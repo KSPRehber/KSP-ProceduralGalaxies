@@ -66,7 +66,7 @@ namespace ProceduralGalaxies.Core.Surface
         public readonly string Detail;
     }
 
-    // Landform candidates of looks phase B6 (opt-in, SurfaceLandforms). Placed from the surface seed, one stream per type
+    // Landforms of looks phase B6 (SurfaceLandforms; terrain version 3 and 4). Placed from the surface seed, one stream per type
     // (21–26) plus noise seeds 27 and 28; every shape is culled by a bounding cap before it is evaluated. With no
     // landforms nothing here runs, and the field gives exactly what it gave before.
     public sealed partial class TerrainField
@@ -86,6 +86,9 @@ namespace ProceduralGalaxies.Core.Surface
             public VentField[] Vents = Array.Empty<VentField>();
             public Lake[] Lakes = Array.Empty<Lake>();
             public GradientNoise3? DuneNoise, MesaNoise;
+            /// <summary>Mesa strata (version 4): the seed of the body's bed sequence and the mean bed thickness, metres.</summary>
+            public ulong StrataSeed;
+            public double BedM;
             /// <summary>Most a landform raises or lowers a raw height (hard bounds for <see cref="RawMaxM"/> and <see cref="RawMinM"/>).</summary>
             public double Up, Down;
             public readonly List<(double X, double Y, double Z)> Probes = new List<(double, double, double)>();
@@ -108,10 +111,13 @@ namespace ProceduralGalaxies.Core.Surface
             public ulong Seed;
         }
 
-        /// <summary>A mesa field: centre, cap radius, plateau height, noise frequency and offsets, threshold, cliff band, terraces.</summary>
+        /// <summary>
+        /// A mesa field: centre, cap radius, plateau height, noise frequency and offsets, threshold, cliff band, terraces and
+        /// where each terrace step ends (B1, B2: shares of the cliff, so the benches stand at uneven heights).
+        /// </summary>
         private struct MesaField
         {
-            public double X, Y, Z, Reach, MinDot, H, F, Ox, Oy, Oz, T0, Delta;
+            public double X, Y, Z, Reach, MinDot, H, F, Ox, Oy, Oz, T0, Delta, B1, B2;
             public int Steps;
         }
 
@@ -331,7 +337,7 @@ namespace ProceduralGalaxies.Core.Surface
                 if (g <= 0) continue;
                 double m = lf.MesaNoise!.Fbm(x * f.F + f.Ox, y * f.F + f.Oy, z * f.F + f.Oz, 3, 2, 0.5);
                 double e = (m - (f.T0 + 0.3 * r * r)) / f.Delta; // the cut rises outward: plateaus inside, buttes at the edge
-                double cliff = e <= 0 ? 0 : e >= 1 ? 1 : Terraces(e, f.Steps);
+                double cliff = e <= 0 ? 0 : e >= 1 ? 1 : MesaTerraces(e, f);
                 double apron = Smooth01((e + 1.2) / 1.2);
                 double p = 0.12 * apron + 0.88 * cliff;
                 // An erosion plain: the old relief worn down to its large-scale shape, mesas left standing on it.
@@ -342,11 +348,25 @@ namespace ProceduralGalaxies.Core.Surface
                 if (wall > mk.MesaWall)
                 {
                     mk.MesaWall = wall;
-                    mk.MesaStrata = cliff;
+                    mk.MesaStrata = f.H * cliff; // metres above the plain: the beds run level across the field
                 }
                 if (cap > mk.MesaCap) mk.MesaCap = cap;
             }
             return h;
+        }
+
+        /// <summary>
+        /// A mesa's terraced cliff for 0 &lt; e &lt; 1, 0 at the foot to 1 at the top: steps of uneven height (ending at
+        /// <see cref="MesaField.B1"/> and <see cref="MesaField.B2"/>), each a flat tread then a riser over its last 60 %.
+        /// A riser is as steep as in <see cref="Terraces"/> whatever its height, so the steepest slope does not change.
+        /// </summary>
+        private static double MesaTerraces(double e, in MesaField f)
+        {
+            double lo, hi;
+            if (e < f.B1) { lo = 0; hi = f.B1; }
+            else if (f.Steps < 3 || e < f.B2) { lo = f.B1; hi = f.Steps < 3 ? 1 : f.B2; }
+            else { lo = f.B2; hi = 1; }
+            return lo + (hi - lo) * Smooth01(((e - lo) / (hi - lo) - 0.4) / 0.6);
         }
 
         /// <summary>Terraced cliff, 0 at the foot to 1 at the top: flat treads and steeper risers, continuous.</summary>
@@ -627,11 +647,9 @@ namespace ProceduralGalaxies.Core.Surface
             }
             if (mk.MesaWall > 0 || mk.MesaCap > 0)
             {
-                // Banded cliff walls (alternating pale and dark strata), a darker caprock, talus on the aprons.
-                double layer = 0.5 + 0.5 * DetMath.Sin(mk.MesaStrata * 23 + 1.3);
-                SurfaceColor strata = SurfaceColor.Lerp(SurfaceColor.Lerp(_s.MidColor, _s.HighColor, 0.6).Scaled(1.08),
-                    SurfaceColor.Lerp(_s.MidColor, _s.AccentColor, 0.45), layer);
-                col = SurfaceColor.Lerp(col, strata, 0.8 * mk.MesaWall);
+                // Banded cliff walls (beds of uneven thickness: pale cliff-formers, darker slope-formers, a few dark marker
+                // beds), a darker caprock, talus on the aprons.
+                col = SurfaceColor.Lerp(col, Bed(mk.MesaStrata), 0.8 * mk.MesaWall);
                 col = SurfaceColor.Lerp(col, SurfaceColor.Lerp(_s.LowColor, _s.AccentColor, 0.6).Scaled(0.75), 0.7 * mk.MesaCap); // dark caprock
             }
             if (mk.Rift > 0) col = SurfaceColor.Lerp(col, _s.LowColor.Scaled(0.75), 0.55 * mk.Rift);              // smooth dark fill
@@ -670,6 +688,28 @@ namespace ProceduralGalaxies.Core.Surface
                 col = SurfaceColor.Lerp(col, dep, 0.85 * mk.Fan);
             }
             return col;
+        }
+
+        /// <summary>
+        /// The colour of the bed <paramref name="m"/> metres above a mesa plain. Bed boundaries sit at whole multiples of
+        /// <see cref="Placed.BedM"/>, each moved by up to 0.4 of a bed (a hash per boundary), so beds are 0.2–1.8 thick;
+        /// each bed's rock is a hash too. One sequence per body, so the same beds run through every mesa and butte.
+        /// </summary>
+        private SurfaceColor Bed(double m)
+        {
+            Placed lf = _lf!;
+            double u = m / lf.BedM;
+            long k = (long)Math.Floor(u);
+            long bed = u < k + Jitter(k) ? k - 1 : u >= k + 1 + Jitter(k + 1) ? k + 1 : k;
+            ulong h = CellHash(lf.StrataSeed, bed, 1);
+            double rock = (h & 0xFFFF) / 65536.0, tone = 0.94 + 0.12 * (((h >> 16) & 0xFFFF) / 65536.0);
+            SurfaceColor pale = SurfaceColor.Lerp(_s.MidColor, _s.HighColor, 0.6).Scaled(1.08);
+            SurfaceColor c = rock < 0.5 ? pale
+                : rock < 0.86 ? SurfaceColor.Lerp(_s.MidColor, _s.AccentColor, 0.45)
+                : SurfaceColor.Lerp(_s.LowColor, _s.AccentColor, 0.5).Scaled(0.8);
+            return c.Scaled(tone);
+
+            double Jitter(long b) => 0.8 * ((CellHash(lf.StrataSeed, b, 0) & 0xFFFF) / 65536.0 - 0.5);
         }
 
         /// <summary>Molten lava in cracks between darker crust plates. Returns the glow (0–1) through <paramref name="glow"/>.</summary>
@@ -737,6 +777,8 @@ namespace ProceduralGalaxies.Core.Surface
             if (l.MesaFieldCount > 0)
             {
                 p.MesaNoise = new GradientNoise3(AddressHash.Combine(spec.Seed, MesaNoiseStream));
+                p.StrataSeed = AddressHash.Combine(AddressHash.Combine(spec.Seed, MesaStream), 0xBED5);
+                p.BedM = Math.Max(20, l.MesaHeightM / 6);
                 var d = new Draw(AddressHash.Combine(spec.Seed, MesaStream));
                 p.Mesas = new MesaField[l.MesaFieldCount];
                 double target = spec.HasMountains ? Math.Min(0.15, spec.MountainThreshold - 0.08) : 0.15;
@@ -756,6 +798,12 @@ namespace ProceduralGalaxies.Core.Surface
                         Ox = d.Range(0, 300), Oy = d.Range(0, 300), Oz = d.Range(0, 300), T0 = d.Range(-0.12, 0), Delta = 1.7 * cliffM / sizeM,
                         Steps = steps,
                     };
+                    // Version 4: terrace steps of uneven height (each 0.45–1.35 of the mean), from the field's own draw so
+                    // the placement draws above stay as they were.
+                    var sd = new Draw(AddressHash.Combine(AddressHash.Combine(spec.Seed, MesaStream), (ulong)i));
+                    double w0 = sd.Range(0.45, 1.35), w1 = sd.Range(0.45, 1.35), w2 = steps > 2 ? sd.Range(0.45, 1.35) : 0;
+                    f.B1 = w0 / (w0 + w1 + w2);
+                    f.B2 = steps > 2 ? (w0 + w1) / (w0 + w1 + w2) : 1;
                     p.Mesas[i] = f;
                     p.Up += H;
                     p.Probe(LandformKinds.Mesas, MesaTop(p.MesaNoise, f), true);
@@ -777,7 +825,8 @@ namespace ProceduralGalaxies.Core.Surface
                     RandomDirection(ref d, out double rx, out double ry, out double rz);
                     Perpendicular(cx, cy, cz, rx, ry, rz, out double tx, out double ty, out double tz);
                     double L = Clamp(d.Range(0.25, 0.55), 120_000 / R, 0.7);
-                    double Wf = d.Range(1800, 5000) / R;
+                    // Floors 9–24 km wide (at most 0.1 rad on small bodies), so a rift reads as a valley from orbit.
+                    double Wf = Math.Min(d.Range(4500, 12000) / R, 0.05);
                     double D = l.RiftDepthM * d.Range(0.7, 1.2), U = 0.22 * D;
                     double scarpM = Math.Max(400, 1.25 * (D + U)); // fault scarps no steeper than about 50°
                     int segs = d.Int(2, 5);
@@ -785,7 +834,8 @@ namespace ProceduralGalaxies.Core.Surface
                     double mean = 0;
                     for (int k = 1; k < segs; k++)
                     {
-                        offsets[k] = offsets[k - 1] + d.Range(1.3, 2.6) * Wf * (d.Chance(0.5) ? 1 : -1);
+                        // En echelon: each segment steps 0.4–0.8 floor widths sideways (version 4; the same draws as before).
+                        offsets[k] = offsets[k - 1] + 0.6 * d.Range(1.3, 2.6) * Wf * (d.Chance(0.5) ? 1 : -1);
                         mean += offsets[k] / segs;
                     }
                     double maxOff = 0;
@@ -799,7 +849,7 @@ namespace ProceduralGalaxies.Core.Surface
                         Cx = cx, Cy = cy, Cz = cz, Tx = tx, Ty = ty, Tz = tz,
                         Nx = cy * tz - cz * ty, Ny = cz * tx - cx * tz, Nz = cx * ty - cy * tx,
                         SinL = DetMath.Sin(L), Wf = Wf, Ws = scarpM / R / Wf, Wsh = d.Range(2.5, 4.5), D = D, U = U, Tilt = d.Range(-0.2, 0.2),
-                        A1 = L * d.Range(0.03, 0.08), A2 = L * 0.015, P1 = d.Range(0, 6.3), P2 = d.Range(0, 6.3), Offsets = offsets, Ov = 0.3 / segs,
+                        A1 = L * d.Range(0.03, 0.08), A2 = L * 0.015, P1 = d.Range(0, 6.3), P2 = d.Range(0, 6.3), Offsets = offsets, Ov = 0.45 / segs,
                     };
                     t.Reach = maxOff + t.A1 + t.A2 + Wf * (1 + t.Ws + t.Wsh);
                     p.Rifts[i] = t;
