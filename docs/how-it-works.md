@@ -93,7 +93,7 @@ deep-sky objects. `tools/ProceduralGalaxies.GoldenCheck` compares against it; CI
 | Constant | Now | Bump it when | What a bump means |
 |---|---|---|---|
 | `GeneratorVersion.Current` (`Core/Determinism`) | 1 | stars or systems change | Mixed into every sector hash: every seed becomes a different galaxy. Saves record it; a mismatch is only logged. In practice frozen. |
-| `SurfaceGenerator.Version` (`Core/Surface`) | 3 (oldest supported 1) | terrain, surface colours or biomes change | Stored in each `SurfaceSpec`. Old versions stay generable so the ground under a landed vessel never moves (`SurfacePins`). |
+| `SurfaceGenerator.Version` (`Core/Surface`) | 4 (oldest supported 1) | terrain, surface colours or biomes change | Stored in each `SurfaceSpec`. Old versions stay generable so the ground under a landed vessel never moves (`SurfacePins`). |
 | `KspMapper.Version` (`Core/Ksp`) | 5 | mapped KSP values change | The loaded system keeps its stored values. Not written to saves (section 12). |
 | `PoolLayout.Version` (`Pool/PoolLayout.cs`, = Core `PoolTable.Version`) | 3 | slot count, order or roles change | Saves record it. Layouts 1 and 2 are prefixes of 3; any other mismatch parks every pool vessel (section 5). |
 
@@ -278,8 +278,9 @@ derived from that.
 
 **Surfaces.** `Core/Surface/SurfaceGenerator.cs` builds a `SurfaceSpec`: kind and style (`SurfaceStyle`: Classic,
 IronRed, Desert, Carbon, Sulfur, Nitrogen, TigerStripes, Archipelago, DarkRubble), relief, sea level, craters, large
-features (volcanoes with calderas, impact basins, canyons), landforms (version 3 places dune seas, rayed craters and
-caldera lava lakes; mesas, rifts and frost vents are opt-in), palette and biome rules. `Core/Surface/TerrainField.cs`
+features (volcanoes with calderas, impact basins, canyons), landforms (`SurfaceGenerator.LandformsAt`: version 3 places
+dune seas, rayed craters and caldera lava lakes; version 4 adds mesas, rift valleys and vent fields), palette and biome
+rules. `Core/Surface/TerrainField.cs`
 turns it into one pure function of direction giving height, vertex colour (alpha = height band), biome and glow. It uses
 only `+ − ×`, floor and sqrt, so heights are bit-exact everywhere: landed vessels are saved by latitude, longitude and
 altitude. The same field feeds PQS and `GetSurfaceHeight`, the scaled mesh and textures, biomes, tests and
@@ -537,8 +538,9 @@ within reach of home; `--regions`, `--constellations` and `--deepsky` dump other
 `--landform-digest` are benchmarks and digests.
 
 **Research tools** (`tools/research`): `TerrainPreview` writes PNG maps, globes and biome maps of generated surfaces
-(`--ground` for ground families, `--landforms` for landform candidates); `PoolStats` sizes the pool from body-count
-distributions; `unity-assets` reads stock prefab values from KSP's asset files.
+(`--ground` for ground families, `--landforms` for one sheet per landform, with `--realism` far views at true relief
+and haze); `PoolStats` sizes the pool from body-count distributions; `unity-assets` reads stock prefab values from
+KSP's asset files.
 
 **Tests.** `tests/ProceduralGalaxies.Core.Tests` holds about 490 xUnit test methods (Browse, Map, MapData, Orbits, Sky,
 Surface, Systems, Travel, determinism, golden). Guesses about stock behaviour are marked `// M1-VERIFY:` in the code,
@@ -564,7 +566,7 @@ From `docs/HANDOFF.md`, the phase results and the code:
 - **Not checked:** Metal on a Mac; TUFX, Scatterer and DOE with our sky; Escape, Alt+G and the scroll hand-off under a
   test; the open `M1-VERIFY` and `UI-VERIFY` notes.
 - **Owner decisions pending:** taste values (palettes, relief, colours, band contrast, star light); thick atmospheres
-  (some ocean worlds reach 1,100–3,400 kPa); which landform candidates to switch on; contracts and progress in foreign
+  (some ocean worlds reach 1,100–3,400 kPa); landform looks (rift width, mesa strata); contracts and progress in foreign
   systems; the travel numbers.
 - **Later:** an API for customizers (handmade systems, tuned looks), with pinning so a changed config never moves ground
   under parked vessels (`docs/HANDOFF.md` §4).

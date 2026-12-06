@@ -66,13 +66,22 @@ namespace ProceduralGalaxies.Core.Surface
         public readonly string Detail;
     }
 
-    // Landform candidates of looks phase B6 (opt-in, SurfaceLandforms). Placed from the surface seed, one stream per type
-    // (21–26) plus noise seeds 27 and 28; every shape is culled by a bounding cap before it is evaluated. With no
-    // landforms nothing here runs, and the field gives exactly what it gave before.
+    // Landforms of looks phase B6 (SurfaceLandforms; terrain version 3 and 4). Placed from the surface seed, one stream per
+    // type (21–26) plus noise seeds 27 and 28, and 50–51 for the detail of mesas, rifts and vent fields; every shape is
+    // culled by a bounding cap before it is evaluated. With no landforms nothing here runs, and the field gives exactly
+    // what it gave before.
     public sealed partial class TerrainField
     {
         private const ulong DuneStream = 21, MesaStream = 22, RiftStream = 23, RayStream = 24, VentStream = 25, LakeStream = 26;
         private const ulong DuneNoiseStream = 27, MesaNoiseStream = 28;
+        /// <summary>Version 4 detail noises (mesas, rifts, vent fields; those kinds exist from version 4 only).</summary>
+        private const ulong LandformDetailStream = 50, LandformWarpStream = 51;
+        /// <summary>Mesa cliff bands are this much wider than the smooth-outline design, for the rougher outlines.</summary>
+        private const double MesaCliffWiden = 1.1;
+        /// <summary>Added to the mesa cut (see <see cref="MesaCut"/>).</summary>
+        private const double MesaCutBias = 0.55;
+        /// <summary>How far each vent-field fracture wanders on its own, in fracture spacings.</summary>
+        private const double StripeWander = 0.07;
 
         /// <summary>Placed landforms, or null for a surface without any (the common case: every check is one null test).</summary>
         private readonly Placed? _lf;
@@ -86,6 +95,13 @@ namespace ProceduralGalaxies.Core.Surface
             public VentField[] Vents = Array.Empty<VentField>();
             public Lake[] Lakes = Array.Empty<Lake>();
             public GradientNoise3? DuneNoise, MesaNoise;
+            /// <summary>Detail and warp noise of the version 4 landforms (outlines, gullies, hummocks, washes, varying widths).</summary>
+            public GradientNoise3? Detail, Warp;
+            /// <summary>Frequency of the rift floors' hummocks (cycles per unit length on the unit sphere).</summary>
+            public double RiftFloorF;
+            /// <summary>Mesa strata (version 4): the seed of the body's bed sequence and the mean bed thickness, metres.</summary>
+            public ulong StrataSeed;
+            public double BedM;
             /// <summary>Most a landform raises or lowers a raw height (hard bounds for <see cref="RawMaxM"/> and <see cref="RawMinM"/>).</summary>
             public double Up, Down;
             public readonly List<(double X, double Y, double Z)> Probes = new List<(double, double, double)>();
@@ -108,20 +124,30 @@ namespace ProceduralGalaxies.Core.Surface
             public ulong Seed;
         }
 
-        /// <summary>A mesa field: centre, cap radius, plateau height, noise frequency and offsets, threshold, cliff band, terraces.</summary>
+        /// <summary>
+        /// A mesa field: centre, cap radius, plateau height, noise frequency and offsets, threshold, cliff band, terraces and
+        /// where each terrace step ends (B1, B2: shares of the cliff, so the benches stand at uneven heights). Detail
+        /// (frequencies in cycles per unit length): outline warp (Fw, WarpAmp in mesa-noise cells), gullies (Fg, Gully in
+        /// cut units), bench widening (Fb, Bench in shares of a step), plateau height and talus share (Fd), talus texture
+        /// (Ft), hummocks (Fh, HumM metres) and washes (Fwash, WashM metres).
+        /// </summary>
         private struct MesaField
         {
-            public double X, Y, Z, Reach, MinDot, H, F, Ox, Oy, Oz, T0, Delta;
+            public double X, Y, Z, Reach, MinDot, H, F, Ox, Oy, Oz, T0, Delta, B1, B2;
+            public double Fw, WarpAmp, Fg, Gully, Fb, Bench, Fd, Ft, Fh, Fwash, HumM, WashM;
             public int Steps;
         }
 
         /// <summary>
         /// A rift valley along a great circle (centre C, tangent T, normal N, sin of the half length), in segments offset
-        /// sideways: floor half width, scarp and shoulder widths (in floor half widths), floor depth, shoulder uplift.
+        /// sideways: floor half width Wf, scarp width Sw and shoulder width Shw (radians), floor depth, shoulder uplift.
+        /// The scarps wander by up to Wq at frequency Fs; width and depth vary along strike at frequency Fa (noise offset
+        /// O); the floor carries hummocks of Hum metres.
         /// </summary>
         private struct Rift
         {
-            public double Cx, Cy, Cz, Tx, Ty, Tz, Nx, Ny, Nz, SinL, Wf, Ws, Wsh, D, U, Tilt, A1, A2, P1, P2, Reach, Ov;
+            public double Cx, Cy, Cz, Tx, Ty, Tz, Nx, Ny, Nz, SinL, Wf, Sw, Shw, D, U, Tilt, A1, A2, P1, P2, Reach, Ov;
+            public double Wq, Fs, Fa, O, Hum;
             public double[] Offsets;
         }
 
@@ -141,19 +167,23 @@ namespace ProceduralGalaxies.Core.Surface
             public ulong Key;
         }
 
-        /// <summary>A vent field: parallel fractures along T around C, offsets along N, trough and flank shape, vents with fans.</summary>
+        /// <summary>
+        /// A vent field: parallel fractures along T around C, offsets along N, trough and flank shape, vents with fans. The
+        /// fractures wander together by up to Wq (frequency Fq) and each on its own, and vary in width and depth (Fs).
+        /// </summary>
         private struct VentField
         {
             public double X, Y, Z, Tx, Ty, Tz, Nx, Ny, Nz, SinL, Sp, O0, Wt, Dt, Hf, A, P, MinDot, QMin, QMax, EReach, BandLo, BandHi;
+            public double Fq, Wq, Fs;
             public double[] Jitter;
             public Vent[] Vents;
             public bool Dark;
         }
 
-        /// <summary>A vent on a fracture: along-coordinate E, lateral position Q, pit radius and depth, fan direction (T, N), length, spread.</summary>
+        /// <summary>A vent on a fracture: along-coordinate E, lateral position Q, pit radius and depth, fan direction (T, N), length, spread, strength.</summary>
         private struct Vent
         {
-            public double E, Q, Rv, Dv, FanT, FanN, FanL, Spread;
+            public double E, Q, Rv, Dv, FanT, FanN, FanL, Spread, Strength;
         }
 
         /// <summary>A lava lake in volcano <see cref="Volcano"/>'s caldera: centre, caldera radius (chord), raw lava level.</summary>
@@ -329,24 +359,99 @@ namespace ProceduralGalaxies.Core.Surface
                 double r = DetMath.Sqrt(Math.Max(0, 2 - 2 * dot)) / f.Reach;
                 double g = 1 - Smooth01((r - 0.6) / 0.4);
                 if (g <= 0) continue;
-                double m = lf.MesaNoise!.Fbm(x * f.F + f.Ox, y * f.F + f.Oy, z * f.F + f.Oz, 3, 2, 0.5);
-                double e = (m - (f.T0 + 0.3 * r * r)) / f.Delta; // the cut rises outward: plateaus inside, buttes at the edge
-                double cliff = e <= 0 ? 0 : e >= 1 ? 1 : Terraces(e, f.Steps);
-                double apron = Smooth01((e + 1.2) / 1.2);
-                double p = 0.12 * apron + 0.88 * cliff;
-                // An erosion plain: the old relief worn down to its large-scale shape, mesas left standing on it.
+                GradientNoise3 det = lf.Detail!;
+                double e = MesaCut(lf, f, x, y, z, r);
+                double cliff = MesaCliff(e, f, det, x, y, z, out double riser);
+                // Plateau height, talus share and apron vary across the field: some mesas taller, some aprons broader.
+                double fd = f.Fd, ft = f.Ft;
+                double hn = det.Sample(x * fd + 91.3, y * fd + 3.9, z * fd + 47.1);
+                double sn = det.Sample(x * fd + 13.7, y * fd + 67.3, z * fd + 21.9);
+                double tn = det.Sample(x * ft + 17.9, y * ft + 83.1, z * ft + 7.3);
+                double H = f.H * (1 + 0.25 * hn), ts = 0.07 + 0.05 * (1 + sn);
+                double apron = Smooth01((e + 1.2) / 1.2) * (0.8 + 0.4 * tn);
+                double p = ts * apron + (1 - ts) * cliff;
+                // An erosion plain: the old relief worn down to its large-scale shape, mesas left standing on it, with low
+                // hummocks and dry washes (less of both on the resistant benches and caprock).
                 h = Flatten(x, y, z, h, 0.8 * g, ref mk);
-                h += f.H * p * g;
+                double fh = f.Fh, fw = f.Fwash;
+                double hum = det.Fbm(x * fh + 37.3, y * fh + 11.1, z * fh + 73.7, 2, 2, 0.5);
+                double wn = det.Sample(x * fw + 3.7, y * fw + 29.3, z * fw + 97.1) * 7;
+                double wash = wn > -1 && wn < 1 ? (1 - wn * wn) * (1 - wn * wn) : 0;
+                double low = 1 - cliff;
+                h += g * (H * p + f.HumM * hum * (0.35 + 0.65 * low) - f.WashM * wash * low);
                 if (g > mk.Mesa) mk.Mesa = g; // the whole field is the biome: plateaus, cliffs and the plain between
-                double wall = e > 0 && e < 1 ? g : 0, cap = g * Smooth01((e - 0.9) * 10);
+                double wall = g * riser, cap = g * Smooth01((cliff - 0.96) * 25);
                 if (wall > mk.MesaWall)
                 {
                     mk.MesaWall = wall;
-                    mk.MesaStrata = cliff;
+                    mk.MesaStrata = H * cliff; // metres above the plain: the beds run level across the field
                 }
                 if (cap > mk.MesaCap) mk.MesaCap = cap;
+                double talus = g * (1 - riser) * (1 - cap) * Math.Min(1, Smooth01((e + 1.2) / 1.2) * (0.6 + 0.6 * tn));
+                if (talus > mk.MesaTalus) mk.MesaTalus = talus;
+                if (g * wash * low > mk.MesaWash) mk.MesaWash = g * wash * low;
+                if (g >= mk.Mesa) mk.MesaTone = 0.6 * hum + 0.4 * tn;
             }
             return h;
+        }
+
+        /// <summary>
+        /// The mesa field's cut value at a point (r = distance from the centre in cap radii): below 0 the plain, from 0 the
+        /// terraced cliff, the plateau above it. The noise is domain-warped (bays and spurs a few kilometres across) and has
+        /// four octaves, and side canyons along a coarser noise's zero lines cut back into the plateau edges (not into the
+        /// plateau interiors).
+        /// </summary>
+        private static double MesaCut(Placed lf, in MesaField f, double x, double y, double z, double r)
+        {
+            GradientNoise3 warp = lf.Warp!, det = lf.Detail!;
+            double fw = f.Fw, a = f.WarpAmp;
+            double qx = x * f.F + f.Ox + a * warp.Sample(x * fw + 11.3, y * fw + 7.1, z * fw + 3.7);
+            double qy = y * f.F + f.Oy + a * warp.Sample(x * fw + 41.9, y * fw + 23.3, z * fw + 17.7);
+            double qz = z * f.F + f.Oz + a * warp.Sample(x * fw + 71.1, y * fw + 53.9, z * fw + 29.3);
+            double m = lf.MesaNoise!.Fbm(qx, qy, qz, 4, 2, 0.45);
+            // The cut rises outward: plateaus inside, buttes at the edge. Shifted so the middle of the (wider, benched)
+            // cliff sits where the smooth design's did, and the plateaus keep their extent.
+            double e = (m - (f.T0 + 0.3 * r * r)) / f.Delta + MesaCutBias;
+            double fg = f.Fg;
+            double gn = det.Sample(x * fg + 5.3, y * fg + 61.7, z * fg + 33.1) * 2;
+            if (gn > -1 && gn < 1)
+            {
+                double b = 1 - gn * gn;
+                e -= f.Gully * b * b * (1 - Smooth01((e - 1.5) / 1.5));
+            }
+            return e;
+        }
+
+        /// <summary>
+        /// A mesa's terraced cliff, 0 at the foot to 1 at the top: steps of uneven height (ending at
+        /// <see cref="MesaField.B1"/> and <see cref="MesaField.B2"/>), each a tread then a riser over 60 % of the step.
+        /// The benches above the first widen by up to <see cref="MesaField.Bench"/> of their step where a noise says so, so
+        /// they pinch and swell along the cliff instead of following its outline at a fixed offset. Widening only moves
+        /// risers apart, and every riser is as steep as in <see cref="Terraces"/>. <paramref name="riser"/>: 1 in the
+        /// middle of a riser, 0 on the treads and the top.
+        /// </summary>
+        private static double MesaCliff(double e, in MesaField f, GradientNoise3 det, double x, double y, double z, out double riser)
+        {
+            riser = 0;
+            if (e <= 0) return 0;
+            double cliff = 0, o = 0, fb = f.Fb;
+            for (int k = 0; k < f.Steps; k++)
+            {
+                double lo = k == 0 ? 0 : k == 1 ? f.B1 : f.B2;
+                double hi = k == f.Steps - 1 ? 1 : k == 0 ? f.B1 : f.B2;
+                double L = hi - lo;
+                if (k > 0) o += f.Bench * L * (0.5 + 0.5 * det.Sample(x * fb + 23.9 * k, y * fb + 3.1, z * fb + 59.3 * k));
+                double s = (e - lo - 0.4 * L - o) / (0.6 * L);
+                if (s <= 0) break; // every later riser starts farther in
+                if (s >= 1)
+                {
+                    cliff += L;
+                    continue;
+                }
+                cliff += L * s * s * (3 - 2 * s);
+                riser = 4 * s * (1 - s);
+            }
+            return cliff;
         }
 
         /// <summary>Terraced cliff, 0 at the foot to 1 at the top: flat treads and steeper risers, continuous.</summary>
@@ -397,7 +502,7 @@ namespace ProceduralGalaxies.Core.Surface
 
         private double Rifts(Placed lf, double x, double y, double z, double h, ref Marks mk)
         {
-            double floorMax = 0;
+            double floorMax = 0, humM = 0;
             foreach (Rift t in lf.Rifts)
             {
                 double q = x * t.Nx + y * t.Ny + z * t.Nz;
@@ -405,11 +510,18 @@ namespace ProceduralGalaxies.Core.Surface
                 if (x * t.Cx + y * t.Cy + z * t.Cz <= 0) continue;
                 double e = (x * t.Tx + y * t.Ty + z * t.Tz) / t.SinL;
                 if (e <= -1 - t.Ov || e >= 1 + t.Ov) continue;
+                GradientNoise3 det = lf.Detail!;
                 double wig = t.A1 * DetMath.Sin(e * 2.2 + t.P1) + t.A2 * DetMath.Sin(e * 5.3 + t.P2);
+                // The scarps wander at 1.5-6 km (spurs and re-entrants); the floor widens, narrows, deepens and shallows
+                // along strike over some 100 km.
+                double fs = t.Fs, fa = t.Fa;
+                wig += t.Wq * lf.Warp!.Fbm(x * fs + t.O, y * fs + 3.1, z * fs + 7.9, 3, 2, 0.5);
+                double wmod = 1 + 0.35 * det.Sample(x * fa + t.O + 19.3, y * fa + 5.7, z * fa + 1.9);
+                double dmod = 1 + 0.3 * det.Sample(x * fa + 7.7, y * fa + t.O + 37.1, z * fa + 13.3);
                 int n = t.Offsets.Length;
                 double hl = 1.0 / n;
                 int k0 = (int)Math.Floor((e + 1) / (2 * hl));
-                double up = 0, down = 0, floor = 0, scarp = 0;
+                double up = 0, down = 0, floor = 0, scarp = 0, shoulder = 0;
                 for (int k = k0 - 1; k <= k0 + 1; k++)
                 {
                     if (k < 0 || k >= n) continue;
@@ -417,30 +529,49 @@ namespace ProceduralGalaxies.Core.Surface
                     if (de < 0) de = -de;
                     double te = Smooth01((hl + t.Ov - de) / (2 * t.Ov)); // segments overlap and taper at their ends
                     if (te <= 0) continue;
-                    double u = (q - wig - t.Offsets[k]) / t.Wf, au = u < 0 ? -u : u;
-                    double fl = au <= 1 ? 1 : 1 - Smooth01((au - 1) / t.Ws);
+                    // Rounded ends: the floor narrows as the segment tapers out.
+                    double wl = t.Wf * wmod * (0.35 + 0.65 * te * (2 - te));
+                    double dq = q - wig - t.Offsets[k], ad = dq < 0 ? -dq : dq;
+                    double fl = ad <= wl ? 1 : 1 - Smooth01((ad - wl) / t.Sw);
                     double sh;
-                    if (au <= 1 + t.Ws) sh = 1;
+                    if (ad <= wl + t.Sw) sh = 1;
                     else
                     {
-                        double v = (au - 1 - t.Ws) / t.Wsh;
+                        double v = (ad - wl - t.Sw) / (t.Shw * wmod);
                         sh = v >= 1 ? 0 : (1 - v) * (1 - v) * (1 + 2 * v);
                     }
+                    double u = dq / wl;
                     double tilt = 1 + t.Tilt * (u < -1 ? -1 : u > 1 ? 1 : u); // half-graben: deeper toward the master fault
                     if (te * sh > up) up = te * sh;
                     if (te * fl * tilt > down) down = te * fl * tilt;
                     if (te * fl > floor) floor = te * fl;
                     double sc = te * fl * (1 - fl) * 4; // the scarp face, between floor and shoulder
                     if (sc > scarp) scarp = sc;
+                    double so = te * sh * (1 - fl); // the uplifted flank outside the scarp
+                    if (so > shoulder) shoulder = so;
                 }
-                h += t.U * up - (t.D + t.U) * down;
-                if (floor > floorMax) floorMax = floor;
+                h += t.U * dmod * up - (t.D + t.U) * dmod * down;
+                if (floor > floorMax)
+                {
+                    floorMax = floor;
+                    humM = t.Hum * dmod;
+                }
                 if (scarp > mk.RiftScarp) mk.RiftScarp = scarp;
+                if (shoulder > mk.RiftShoulder) mk.RiftShoulder = shoulder;
             }
             if (floorMax > 0)
             {
-                h = Flatten(x, y, z, h, 0.85 * floorMax, ref mk); // sediment fills the floor flat
+                h = Flatten(x, y, z, h, 0.85 * floorMax, ref mk); // sediment fills the floor
+                // ...not flat: hummocky fill and braided dry washes.
+                GradientNoise3 det = lf.Detail!;
+                double ff = lf.RiftFloorF;
+                double hum = det.Fbm(x * ff + 3.3, y * ff + 71.9, z * ff + 29.1, 2, 2, 0.5);
+                double wn = det.Sample(x * ff * 0.4 + 43.7, y * ff * 0.4 + 9.1, z * ff * 0.4 + 61.3) * 8;
+                double wash = wn > -1 && wn < 1 ? (1 - wn * wn) * (1 - wn * wn) : 0;
+                h += floorMax * humM * (hum - 0.6 * wash);
                 if (floorMax > mk.Rift) mk.Rift = floorMax;
+                mk.RiftWash = floorMax * wash;
+                mk.RiftTone = hum;
             }
             return h;
         }
@@ -550,7 +681,10 @@ namespace ProceduralGalaxies.Core.Surface
                 if (q <= f.QMin || q >= f.QMax) continue;
                 double e = (x * f.Tx + y * f.Ty + z * f.Tz) / f.SinL;
                 if (e <= -1 - f.EReach || e >= 1 + f.EReach) continue;
-                double wig = f.A * DetMath.Sin(e * 3 + f.P), qq = q - wig;
+                GradientNoise3 det = lf.Detail!;
+                double fq = f.Fq, fs = f.Fs;
+                double wig = f.A * DetMath.Sin(e * 3 + f.P) + f.Wq * lf.Warp!.Fbm(x * fq + 31.3, y * fq + 7.7, z * fq + 53.1, 2, 2, 0.5);
+                double qq = q - wig;
                 double ae = e < 0 ? -e : e;
                 // The field's region: between the outer fractures and a little beyond.
                 double band = Smooth01((qq - f.BandLo) / (0.25 * f.Sp)) * Smooth01((f.BandHi - qq) / (0.25 * f.Sp)) * Smooth01((1.05 - ae) * 6);
@@ -563,12 +697,19 @@ namespace ProceduralGalaxies.Core.Surface
                     for (int j = j0 - 1; j <= j0 + 1; j++)
                     {
                         if (j < 0 || j >= stripes) continue;
-                        double u = (qq - f.O0 - j * f.Sp - f.Jitter[j]) / f.Wt, au = u < 0 ? -u : u;
+                        // Each fracture wanders on its own and varies in width and depth along its length.
+                        double oj = 13.7 * j;
+                        double nA = det.Sample(x * fq + oj, y * fq + 5.3, z * fq + 2.9);
+                        double nB = det.Sample(x * fs + 7.1, y * fs + oj, z * fs + 41.3);
+                        double nC = det.Sample(x * fs + 29.9, y * fs + 17.3, z * fs + oj);
+                        // Fractures run in stretches: deeper, wider, shallower, almost closed.
+                        double wt = f.Wt * (1 + 0.4 * nB), dt = f.Dt * Math.Max(0.25, 0.85 + 0.5 * nC);
+                        double u = (qq - f.O0 - j * f.Sp - f.Jitter[j] - StripeWander * f.Sp * nA) / wt, au = u < 0 ? -u : u;
                         if (au >= 3) continue;
-                        double trough = au < 1 ? (1 - u * u) * (1 - u * u) : 0;
+                        double trough = au < 1 ? (1 - au) * (1 - au) * (1 + au) : 0; // V-shaped, rounded at the rims
                         double xb = (au - 1.9) / 1.1, flank = xb > -1 && xb < 1 ? (1 - xb * xb) * (1 - xb * xb) : 0;
-                        h += te * (f.Hf * flank - f.Dt * trough);
-                        double st = te * (1 - Smooth01((au - 0.6) / 0.9));
+                        h += te * (f.Hf * (dt / f.Dt) * flank - dt * trough);
+                        double st = te * (1 - Smooth01((au - 0.6) / 0.9)) * Math.Min(1, dt / f.Dt);
                         if (st > mk.Stripe) mk.Stripe = st;
                     }
                 }
@@ -589,6 +730,10 @@ namespace ProceduralGalaxies.Core.Surface
                     if (b <= -hw || b >= hw) continue;
                     double xx = b / hw, side = 1 - xx * xx;
                     double i = side * side * (1 - 0.6 * (a > 0 ? a : 0) / v.FanL) * Smooth01((v.FanL - a) / v.FanL * 3) * Smooth01((a + v.Rv) / v.Rv);
+                    if (i <= 0) continue;
+                    // Feathery: streaks along the fan and a strength of its own.
+                    double sn = det.Sample(x * fs * 6 + 3.3, y * fs * 6 + 81.7, z * fs * 6 + 14.9);
+                    i *= v.Strength * (0.7 + 0.3 * sn);
                     if (i > fan) fan = i;
                 }
                 h -= pit;
@@ -622,20 +767,27 @@ namespace ProceduralGalaxies.Core.Surface
         {
             if (mk.Mesa > 0)
             {
-                // The eroded plain between the plateaus: pale wash.
-                col = SurfaceColor.Lerp(col, SurfaceColor.Lerp(_s.MidColor, _s.HighColor, 0.5).Scaled(1.05), 0.3 * mk.Mesa);
+                // Albedo by geology, so a field reads from orbit: a pale eroded plain (paler sand in the washes), mid-toned
+                // talus on the aprons and benches, banded cliff walls (beds of uneven thickness: pale cliff-formers, darker
+                // slope-formers, a few dark marker beds) and a dark caprock on every plateau and butte.
+                SurfaceColor plain = SurfaceColor.Lerp(_s.MidColor, _s.HighColor, 0.55).Scaled(1.04 + 0.1 * mk.MesaWash + 0.04 * v + 0.04 * mk.MesaTone);
+                col = SurfaceColor.Lerp(col, plain, 0.5 * mk.Mesa);
+                if (mk.MesaTalus > 0)
+                    col = SurfaceColor.Lerp(col, SurfaceColor.Lerp(_s.MidColor, _s.AccentColor, 0.3).Scaled(0.9 + 0.06 * v), 0.5 * mk.MesaTalus);
+                if (mk.MesaWall > 0) col = SurfaceColor.Lerp(col, Bed(mk.MesaStrata), 0.85 * mk.MesaWall);
+                if (mk.MesaCap > 0)
+                    col = SurfaceColor.Lerp(col, SurfaceColor.Lerp(_s.LowColor, _s.AccentColor, 0.5).Scaled(0.52 + 0.06 * v + 0.1 * mk.MesaTone), 0.82 * mk.MesaCap);
             }
-            if (mk.MesaWall > 0 || mk.MesaCap > 0)
+            if (mk.Rift > 0 || mk.RiftShoulder > 0 || mk.RiftScarp > 0)
             {
-                // Banded cliff walls (alternating pale and dark strata), a darker caprock, talus on the aprons.
-                double layer = 0.5 + 0.5 * DetMath.Sin(mk.MesaStrata * 23 + 1.3);
-                SurfaceColor strata = SurfaceColor.Lerp(SurfaceColor.Lerp(_s.MidColor, _s.HighColor, 0.6).Scaled(1.08),
-                    SurfaceColor.Lerp(_s.MidColor, _s.AccentColor, 0.45), layer);
-                col = SurfaceColor.Lerp(col, strata, 0.8 * mk.MesaWall);
-                col = SurfaceColor.Lerp(col, SurfaceColor.Lerp(_s.LowColor, _s.AccentColor, 0.6).Scaled(0.75), 0.7 * mk.MesaCap); // dark caprock
+                // A dark rift floor (darker fill, paler sediment in the washes), slightly paler eroded shoulders, and bright
+                // fresh fault faces on the scarps.
+                SurfaceColor fill = _s.LowColor.Scaled(0.62 + 0.06 * mk.RiftTone + 0.04 * v);
+                fill = SurfaceColor.Lerp(fill, SurfaceColor.Lerp(_s.MidColor, _s.HighColor, 0.4), 0.22 * mk.RiftWash);
+                col = SurfaceColor.Lerp(col, fill, 0.7 * mk.Rift);
+                col = SurfaceColor.Lerp(col, SurfaceColor.Lerp(_s.MidColor, _s.HighColor, 0.7).Scaled(1.04), 0.18 * mk.RiftShoulder);
+                col = SurfaceColor.Lerp(col, SurfaceColor.Lerp(_s.HighColor, _s.PolarColor, 0.2).Scaled(1.12), 0.6 * mk.RiftScarp);
             }
-            if (mk.Rift > 0) col = SurfaceColor.Lerp(col, _s.LowColor.Scaled(0.75), 0.55 * mk.Rift);              // smooth dark fill
-            if (mk.RiftScarp > 0) col = SurfaceColor.Lerp(col, _s.HighColor.Scaled(1.1), 0.5 * mk.RiftScarp); // fresh fault faces
             if (mk.Dune > 0)
             {
                 // Sand: pale on sandy worlds, dark basaltic or organic dunes elsewhere; interdune corridors show the floor.
@@ -657,19 +809,41 @@ namespace ProceduralGalaxies.Core.Surface
             }
             if (mk.Stripe > 0)
             {
-                SurfaceColor crack = _s.Style == SurfaceStyle.TigerStripes
-                    ? _s.AccentColor
-                    : SurfaceColor.Lerp(_s.LowColor.Scaled(0.7), new SurfaceColor(0.40, 0.55, 0.66), 0.6);
-                col = SurfaceColor.Lerp(col, crack, 0.85 * mk.Stripe);
+                // Fracture troughs: a muted blue-grey over the darkened ground, varying in tone along them.
+                SurfaceColor crack = SurfaceColor.Lerp(col.Scaled(0.78), new SurfaceColor(0.50, 0.58, 0.64), 0.5).Scaled(0.9 + 0.1 * v);
+                col = SurfaceColor.Lerp(col, crack, 0.7 * mk.Stripe);
             }
             if (mk.Fan > 0)
             {
+                // Plume deposits: dark wind-blown fans where there is air, bright fallout otherwise, each of its own strength.
                 SurfaceColor dep = _s.Landforms.VentDarkFans
-                    ? SurfaceColor.Lerp(_s.LowColor, _s.AccentColor, 0.5).Scaled(0.35)
-                    : SurfaceColor.Lerp(_s.PolarColor, new SurfaceColor(1, 1, 1), 0.5);
-                col = SurfaceColor.Lerp(col, dep, 0.85 * mk.Fan);
+                    ? SurfaceColor.Lerp(_s.LowColor, _s.AccentColor, 0.4).Scaled(0.42 + 0.06 * v)
+                    : SurfaceColor.Lerp(_s.PolarColor, new SurfaceColor(0.92, 0.95, 0.98), 0.5).Scaled(0.97 + 0.04 * v);
+                col = SurfaceColor.Lerp(col, dep, (_s.Landforms.VentDarkFans ? 0.75 : 0.6) * mk.Fan);
             }
             return col;
+        }
+
+        /// <summary>
+        /// The colour of the bed <paramref name="m"/> metres above a mesa plain. Bed boundaries sit at whole multiples of
+        /// <see cref="Placed.BedM"/>, each moved by up to 0.4 of a bed (a hash per boundary), so beds are 0.2–1.8 thick;
+        /// each bed's rock is a hash too. One sequence per body, so the same beds run through every mesa and butte.
+        /// </summary>
+        private SurfaceColor Bed(double m)
+        {
+            Placed lf = _lf!;
+            double u = m / lf.BedM;
+            long k = (long)Math.Floor(u);
+            long bed = u < k + Jitter(k) ? k - 1 : u >= k + 1 + Jitter(k + 1) ? k + 1 : k;
+            ulong h = CellHash(lf.StrataSeed, bed, 1);
+            double rock = (h & 0xFFFF) / 65536.0, tone = 0.94 + 0.12 * (((h >> 16) & 0xFFFF) / 65536.0);
+            SurfaceColor pale = SurfaceColor.Lerp(_s.MidColor, _s.HighColor, 0.6).Scaled(1.08);
+            SurfaceColor c = rock < 0.5 ? pale
+                : rock < 0.86 ? SurfaceColor.Lerp(_s.MidColor, _s.AccentColor, 0.45)
+                : SurfaceColor.Lerp(_s.LowColor, _s.AccentColor, 0.5).Scaled(0.8);
+            return c.Scaled(tone);
+
+            double Jitter(long b) => 0.8 * ((CellHash(lf.StrataSeed, b, 0) & 0xFFFF) / 65536.0 - 0.5);
         }
 
         /// <summary>Molten lava in cracks between darker crust plates. Returns the glow (0–1) through <paramref name="glow"/>.</summary>
@@ -734,9 +908,18 @@ namespace ProceduralGalaxies.Core.Surface
                 p.Down += 0.7 * CraterBound(false);
             }
 
+            if (l.MesaFieldCount > 0 || l.RiftCount > 0 || l.VentFieldCount > 0)
+            {
+                p.Detail = new GradientNoise3(AddressHash.Combine(spec.Seed, LandformDetailStream));
+                p.Warp = new GradientNoise3(AddressHash.Combine(spec.Seed, LandformWarpStream));
+                p.RiftFloorF = R / 2500; // hummocks about 2.5 km and 1.2 km across
+            }
+
             if (l.MesaFieldCount > 0)
             {
                 p.MesaNoise = new GradientNoise3(AddressHash.Combine(spec.Seed, MesaNoiseStream));
+                p.StrataSeed = AddressHash.Combine(AddressHash.Combine(spec.Seed, MesaStream), 0xBED5);
+                p.BedM = Math.Max(20, l.MesaHeightM / 6);
                 var d = new Draw(AddressHash.Combine(spec.Seed, MesaStream));
                 p.Mesas = new MesaField[l.MesaFieldCount];
                 double target = spec.HasMountains ? Math.Min(0.15, spec.MountainThreshold - 0.08) : 0.15;
@@ -748,17 +931,39 @@ namespace ProceduralGalaxies.Core.Surface
                     double sizeM = d.Range(7000, 14000);
                     double H = l.MesaHeightM * d.Range(0.7, 1.3);
                     int steps = d.Int(2, 3);
-                    // Cliff band: risers no steeper than about 1.2 (50°); the noise climbs about 1.7 per lattice cell.
-                    double cliffM = Math.Max(450, 1.6 * H);
+                    // Cliff band: risers no steeper than about 1.2 (50°); the noise climbs about 1.7 per lattice cell. Wider for
+                    // the tallest local plateaus (+25 %) and the rougher outlines (warp, gullies, a fourth octave).
+                    double cliffM = Math.Max(450, 1.6 * 1.25 * H) * MesaCliffWiden;
                     var f = new MesaField
                     {
                         X = bx, Y = by, Z = bz, Reach = reach, MinDot = 1 - 0.5 * reach * reach, H = H, F = R / sizeM,
                         Ox = d.Range(0, 300), Oy = d.Range(0, 300), Oz = d.Range(0, 300), T0 = d.Range(-0.12, 0), Delta = 1.7 * cliffM / sizeM,
                         Steps = steps,
                     };
+                    // Version 4: terrace steps of uneven height (each 0.45–1.35 of the mean), from the field's own draw so
+                    // the placement draws above stay as they were.
+                    var sd = new Draw(AddressHash.Combine(AddressHash.Combine(spec.Seed, MesaStream), (ulong)i));
+                    double w0 = sd.Range(0.45, 1.35), w1 = sd.Range(0.45, 1.35), w2 = steps > 2 ? sd.Range(0.45, 1.35) : 0;
+                    f.B1 = w0 / (w0 + w1 + w2);
+                    f.B2 = steps > 2 ? (w0 + w1) / (w0 + w1 + w2) : 1;
+                    // Detail scales: outline warp and gullies at about the feature size, benches pinching over 2-4 km, plateau
+                    // heights over a few plateaus, talus texture about 900 m, hummocks 1.5 km, washes along 6 km cells.
+                    f.Fw = R / (1.1 * sizeM);
+                    f.WarpAmp = 0.2;
+                    f.Fg = R / (1.4 * sizeM);
+                    f.Gully = 0.7;
+                    f.Fb = R / (0.3 * sizeM);
+                    f.Bench = 0.5;
+                    f.Fd = R / (2.5 * sizeM);
+                    f.Ft = R / 900;
+                    f.Fh = R / 1500;
+                    f.Fwash = R / 6000;
+                    f.HumM = Math.Max(8, 0.04 * H);
+                    f.WashM = Math.Max(5, 0.025 * H);
                     p.Mesas[i] = f;
-                    p.Up += H;
-                    p.Probe(LandformKinds.Mesas, MesaTop(p.MesaNoise, f), true);
+                    p.Up += 1.25 * 1.05 * H + f.HumM;
+                    p.Down += f.HumM + f.WashM;
+                    p.Probe(LandformKinds.Mesas, MesaTop(p, f), true);
                     Perpendicular(bx, by, bz, 0.31, 0.83, 0.47, out double mtx, out double mty, out double mtz);
                     p.Info.Add(new LandformInfo(LandformKinds.Mesas, bx, by, bz, mtx, mty, mtz, reach * R, sizeM, H,
                         FormattableString.Invariant($"mesas {H:0} m tall, {steps} terraces, features about {sizeM / 1000:0.0} km")));
@@ -777,15 +982,19 @@ namespace ProceduralGalaxies.Core.Surface
                     RandomDirection(ref d, out double rx, out double ry, out double rz);
                     Perpendicular(cx, cy, cz, rx, ry, rz, out double tx, out double ty, out double tz);
                     double L = Clamp(d.Range(0.25, 0.55), 120_000 / R, 0.7);
-                    double Wf = d.Range(1800, 5000) / R;
-                    double D = l.RiftDepthM * d.Range(0.7, 1.2), U = 0.22 * D;
-                    double scarpM = Math.Max(400, 1.25 * (D + U)); // fault scarps no steeper than about 50°
+                    // Floors 9-40 km wide (at most 0.16 rad on small bodies), so a rift reads as a valley from orbit.
+                    double Wf = Math.Min(d.Range(4500, 20_000) / R, 0.08);
+                    // Shoulders rise 40 % of the floor depth, so they show; depth and width vary by up to 30 and 35 % along
+                    // strike, and the scarps wander, so the scarp band is wider to keep them under about 50 degrees.
+                    double D = l.RiftDepthM * d.Range(0.7, 1.2), U = 0.4 * D;
+                    double scarpM = Math.Max(400, 1.25 * (D + U) * 1.3) * 1.2;
                     int segs = d.Int(2, 5);
                     var offsets = new double[segs];
                     double mean = 0;
                     for (int k = 1; k < segs; k++)
                     {
-                        offsets[k] = offsets[k - 1] + d.Range(1.3, 2.6) * Wf * (d.Chance(0.5) ? 1 : -1);
+                        // En echelon: each segment steps 0.4-0.8 floor widths sideways.
+                        offsets[k] = offsets[k - 1] + 0.6 * d.Range(1.3, 2.6) * Wf * (d.Chance(0.5) ? 1 : -1);
                         mean += offsets[k] / segs;
                     }
                     double maxOff = 0;
@@ -798,13 +1007,14 @@ namespace ProceduralGalaxies.Core.Surface
                     {
                         Cx = cx, Cy = cy, Cz = cz, Tx = tx, Ty = ty, Tz = tz,
                         Nx = cy * tz - cz * ty, Ny = cz * tx - cx * tz, Nz = cx * ty - cy * tx,
-                        SinL = DetMath.Sin(L), Wf = Wf, Ws = scarpM / R / Wf, Wsh = d.Range(2.5, 4.5), D = D, U = U, Tilt = d.Range(-0.2, 0.2),
-                        A1 = L * d.Range(0.03, 0.08), A2 = L * 0.015, P1 = d.Range(0, 6.3), P2 = d.Range(0, 6.3), Offsets = offsets, Ov = 0.3 / segs,
+                        SinL = DetMath.Sin(L), Wf = Wf, Sw = scarpM / R, Shw = 0.5 * d.Range(2.5, 4.5) * Wf, D = D, U = U, Tilt = d.Range(-0.2, 0.2),
+                        A1 = L * d.Range(0.03, 0.08), A2 = L * 0.015, P1 = d.Range(0, 6.3), P2 = d.Range(0, 6.3), Offsets = offsets, Ov = 0.45 / segs,
+                        Wq = 450 / R, Fs = R / 6000, Fa = R / 90_000, O = 17.3 * (i + 1), Hum = Math.Max(15, 0.05 * D),
                     };
-                    t.Reach = maxOff + t.A1 + t.A2 + Wf * (1 + t.Ws + t.Wsh);
+                    t.Reach = maxOff + t.A1 + t.A2 + t.Wq + 1.35 * (Wf + t.Shw) + t.Sw;
                     p.Rifts[i] = t;
-                    down += (D + U) * (1 + Math.Abs(t.Tilt));
-                    up += U;
+                    down += 1.3 * ((D + U) * (1 + Math.Abs(t.Tilt)) + 1.6 * t.Hum);
+                    up += 1.3 * (U + t.Hum);
                     // A probe on the floor at the middle and one on a shoulder.
                     int mid = segs / 2;
                     double hl = 1.0 / segs, emid = -1 + (2 * mid + 1) * hl;
@@ -812,7 +1022,7 @@ namespace ProceduralGalaxies.Core.Surface
                     double mx = cxm * cx + ex * tx, my = cxm * cy + ex * ty, mz = cxm * cz + ex * tz;
                     double wigm = t.A1 * DetMath.Sin(emid * 2.2 + t.P1) + t.A2 * DetMath.Sin(emid * 5.3 + t.P2);
                     p.Probe(LandformKinds.RiftValleys, OnPlane(mx, my, mz, t.Nx, t.Ny, t.Nz, wigm + offsets[mid]), true);
-                    p.Probe(LandformKinds.RiftValleys, OnPlane(mx, my, mz, t.Nx, t.Ny, t.Nz, wigm + offsets[mid] + Wf * (1 + t.Ws)), false);
+                    p.Probe(LandformKinds.RiftValleys, OnPlane(mx, my, mz, t.Nx, t.Ny, t.Nz, wigm + offsets[mid] + Wf + t.Sw), false);
                     p.Info.Add(new LandformInfo(LandformKinds.RiftValleys, cx, cy, cz, tx, ty, tz, L * R, 2 * Wf * R, D,
                         FormattableString.Invariant($"rift {2 * L * R / 1000:0} km long, floor {2 * Wf * R / 1000:0.0} km wide, {segs} segments, shoulders +{U:0} m")));
                 }
@@ -859,6 +1069,11 @@ namespace ProceduralGalaxies.Core.Surface
                         A = d.Range(0.2, 0.5) * Sp, P = d.Range(0, 6.3), Dark = l.VentDarkFans, Jitter = new double[stripes],
                     };
                     for (int j = 0; j < stripes; j++) f.Jitter[j] = d.Range(-0.15, 0.15) * Sp;
+                    // The fractures wander together by up to 8 % of their spacing over about 20 km cells, each on its own
+                    // by 7 %, and vary in width and depth over about 8 km.
+                    f.Fq = R / 20_000;
+                    f.Wq = 0.08 * Sp;
+                    f.Fs = R / 8000;
                     Wind(cx, cy, cz, 0, out double wx, out double wy, out double wz);
                     double windAngle = DetMath.Atan2(wx * f.Nx + wy * f.Ny + wz * f.Nz, wx * tx + wy * ty + wz * tz);
                     var vents = new List<Vent>();
@@ -868,13 +1083,16 @@ namespace ProceduralGalaxies.Core.Surface
                         int n = d.Int(3, 6);
                         for (int k = 0; k < n; k++)
                         {
-                            double e = d.Range(-0.85, 0.85), rv = d.Range(600, 1100) / R, dv = Dt * d.Range(0.35, 0.6);
-                            double angle = f.Dark ? windAngle + d.Range(-0.3, 0.3) : d.Range(0, DetMath.TwoPi);
-                            double fanL = Math.Min((f.Dark ? d.Range(15_000, 35_000) : d.Range(8000, 18_000)) / R, 0.6 * L), spread = d.Range(0.12, 0.28);
+                            // Pits 450-1700 m across (most small), fans of very different lengths, spreads, headings and strengths.
+                            double pr = d.Range(0, 1), e = d.Range(-0.85, 0.85), rv = (450 + 1250 * pr * pr) / R, dv = Dt * d.Range(0.3, 0.75);
+                            double angle = f.Dark ? windAngle + d.Range(-0.6, 0.6) : d.Range(0, DetMath.TwoPi);
+                            double fl = d.Range(0, 1);
+                            double fanL = Math.Min((f.Dark ? 6000 + 40_000 * fl * DetMath.Sqrt(fl) : 3000 + 20_000 * fl * fl) / R, 0.6 * L), spread = d.Range(0.08, 0.4);
+                            double strength = d.Range(0.45, 1);
                             vents.Add(new Vent
                             {
-                                E = e, Q = f.O0 + j * Sp + f.Jitter[j] + f.A * DetMath.Sin(e * 3 + f.P), Rv = rv, Dv = dv,
-                                FanT = DetMath.Cos(angle), FanN = DetMath.Sin(angle), FanL = fanL, Spread = spread,
+                                E = e, Q = FractureAt(p, f, cx, cy, cz, tx, ty, tz, j, e), Rv = rv, Dv = dv,
+                                FanT = DetMath.Cos(angle), FanN = DetMath.Sin(angle), FanL = fanL, Spread = spread, Strength = strength,
                             });
                             maxFan = Math.Max(maxFan, fanL + rv);
                         }
@@ -882,16 +1100,18 @@ namespace ProceduralGalaxies.Core.Surface
                     f.Vents = vents.ToArray();
                     f.BandLo = f.O0 - 0.6 * Sp;
                     f.BandHi = -f.O0 + 0.6 * Sp;
-                    f.QMin = f.BandLo - f.A - 0.3 * Sp - maxFan - 0.15 * Sp;
-                    f.QMax = f.BandHi + f.A + 0.3 * Sp + maxFan + 0.15 * Sp;
+                    // Every trough (up to 1.4 Wt wide, reaching 3 widths), the wander and the fans stay inside the band.
+                    double margin = f.A + f.Wq + StripeWander * Sp + 4.2 * Wt + maxFan + 0.15 * Sp;
+                    f.QMin = Math.Min(f.BandLo - f.A - 0.3 * Sp - maxFan - 0.15 * Sp, f.O0 - margin);
+                    f.QMax = Math.Max(f.BandHi + f.A + 0.3 * Sp + maxFan + 0.15 * Sp, -f.O0 + margin);
                     f.EReach = Math.Max(0.06, maxFan / f.SinL);
                     double reach = L * (1 + f.EReach) + Math.Max(-f.QMin, f.QMax);
                     f.MinDot = 1 - 0.5 * reach * reach;
                     p.Vents[i] = f;
-                    p.Up += f.Hf;
-                    p.Down += 1.45 * Dt;
+                    p.Up += 1.4 * f.Hf;
+                    p.Down += 2.2 * Dt; // a trough 1.4 Dt deep and a pit 0.75 Dt below it
                     int mid = stripes / 2;
-                    p.Probe(LandformKinds.FrostVents, OnPlane(cx, cy, cz, f.Nx, f.Ny, f.Nz, f.O0 + mid * Sp + f.Jitter[mid] + f.A * DetMath.Sin(f.P)), true);
+                    p.Probe(LandformKinds.FrostVents, OnPlane(cx, cy, cz, f.Nx, f.Ny, f.Nz, FractureAt(p, f, cx, cy, cz, tx, ty, tz, mid, 0)), true);
                     p.Info.Add(new LandformInfo(LandformKinds.FrostVents, cx, cy, cz, tx, ty, tz, L * R, Sp * R, Dt,
                         FormattableString.Invariant($"{stripes} fractures {2 * L * R / 1000:0} km long, {Sp * R / 1000:0} km apart, {vents.Count} vents, ") +
                         (f.Dark ? "dark fans downwind" : "bright fallout")));
@@ -1031,8 +1251,23 @@ namespace ProceduralGalaxies.Core.Surface
             return _continents.Fbm(x * cf, y * cf, z * cf, _s.ContinentOctaves, Lacunarity, _s.ContinentGain);
         }
 
-        /// <summary>The highest of the mesa field's noise among 48 points near its centre: a probe on a plateau top.</summary>
-        private static (double, double, double) MesaTop(GradientNoise3 noise, in MesaField f)
+        /// <summary>
+        /// The lateral coordinate (sine off the field's great circle) of fracture <paramref name="j"/> at along-coordinate
+        /// <paramref name="e"/>: its base line plus the wander <see cref="Vents"/> adds there (taken at the base line; the
+        /// wander changes little over its own size), so vents and probes sit in the troughs.
+        /// </summary>
+        private static double FractureAt(Placed lf, in VentField f, double cx, double cy, double cz, double tx, double ty, double tz, int j, double e)
+        {
+            double qb = f.O0 + j * f.Sp + f.Jitter[j] + f.A * DetMath.Sin(e * 3 + f.P);
+            double se = e * f.SinL, ce = DetMath.Sqrt(Math.Max(0, 1 - se * se));
+            var (x, y, z) = OnPlane(ce * cx + se * tx, ce * cy + se * ty, ce * cz + se * tz, f.Nx, f.Ny, f.Nz, qb);
+            double fq = f.Fq, oj = 13.7 * j;
+            return qb + f.Wq * lf.Warp!.Fbm(x * fq + 31.3, y * fq + 7.7, z * fq + 53.1, 2, 2, 0.5) +
+                   StripeWander * f.Sp * lf.Detail!.Sample(x * fq + oj, y * fq + 5.3, z * fq + 2.9);
+        }
+
+        /// <summary>The highest of the mesa field's cut values among 48 points near its centre: a probe on a plateau top.</summary>
+        private static (double, double, double) MesaTop(Placed lf, in MesaField f)
         {
             Perpendicular(f.X, f.Y, f.Z, 0.31, 0.83, 0.47, out double e1x, out double e1y, out double e1z);
             double e2x = f.Y * e1z - f.Z * e1y, e2y = f.Z * e1x - f.X * e1z, e2z = f.X * e1y - f.Y * e1x;
@@ -1044,9 +1279,8 @@ namespace ProceduralGalaxies.Core.Surface
                 double ca = DetMath.Cos(a) * r, sa = DetMath.Sin(a) * r;
                 double x = f.X + ca * e1x + sa * e2x, y = f.Y + ca * e1y + sa * e2y, z = f.Z + ca * e1z + sa * e2z;
                 Normalize(ref x, ref y, ref z);
-                double m = noise.Fbm(x * f.F + f.Ox, y * f.F + f.Oy, z * f.F + f.Oz, 3, 2, 0.5);
                 double rr = r / f.Reach;
-                m -= f.T0 + 0.45 * rr * rr;
+                double m = MesaCut(lf, f, x, y, z, rr) - 0.15 * rr * rr / f.Delta;
                 if (m > top) { top = m; best = (x, y, z); }
             }
             return best;
