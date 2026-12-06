@@ -255,9 +255,16 @@ namespace ProceduralGalaxies.Persistence
                 return -1;
             }
 
-            // 1) The slot showing this VBID right now. 2) The slot it was saved in (provisional until Reconcile).
-            PoolSlot slot = PoolRegistry.FindShowing(vbid);
-            if (slot == null && savedSlot >= 0) slot = PoolRegistry.Get(savedSlot);
+            // 1) The slot it was saved in (provisional until Reconcile, which checks it against the save's own slot map once
+            // the save's skins are applied). 2) Without a usable saved slot, the slot showing this VBID right now. The saved
+            // slot comes first because of the double pool: one system can sit in group 0 in one save and in group 1 in
+            // another, and while a save's vessels load the live pool still shows the previous save's skins, so "the slot
+            // showing it now" can be in the wrong group. With one group the two agree: a save stamps the slot its skin uses.
+            // Double pool step 4: once loads move systems between groups in a session, a ProtoVessel built in scene from an
+            // older node (a mod storing vessel nodes) would take its old group's slot and wait for the next vessel check to be
+            // parked; prefer the saved slot only while a game loads (a flag set around the load, as SavingGame is for saves).
+            PoolSlot slot = savedSlot >= 0 ? PoolRegistry.Get(savedSlot) : null;
+            if (slot?.Body == null) slot = PoolRegistry.FindShowing(vbid);
             if (slot?.Body == null)
             {
                 Log.Error("Vessel " + label + " orbits " + vbid + " but no pool slot can hold it (saved slot " + savedSlot +
@@ -300,10 +307,16 @@ namespace ProceduralGalaxies.Persistence
         /// <summary>Drops the pending check for a vessel whose REF was set explicitly (vessel restore).</summary>
         internal static void Forget(Guid pid) => pending.RemoveAll(p => p.Pid == pid);
 
+        /// <summary>The last <see cref="Reconcile"/> that checked vessels: confirmed per slot group, and parked (dev readout).</summary>
+        internal static int[] LastConfirmedByGroup { get; private set; } = new int[0];
+        internal static int LastParked { get; private set; }
+        internal static double LastCheckUt { get; private set; } = double.NaN;
+
         /// <summary>
-        /// Checks every pool vessel resolved since the last call against the save's slot map, after the scenario has
-        /// re-applied the stored skin. Vessels whose body is not where the save says are parked (with an error), never
-        /// left on the wrong body. Entries for vessels not in the current game (save previews) are discarded.
+        /// Checks every pool vessel resolved since the last call against the save's slot map (each slot against its own
+        /// group's map), after the scenario has re-applied the stored skins. Vessels whose body is not where the save says
+        /// are parked (with an error), never left on the wrong body. Entries for vessels not in the current game (save
+        /// previews) are discarded.
         /// </summary>
         internal static void Reconcile(GalaxyScenario scenario)
         {
@@ -315,6 +328,7 @@ namespace ProceduralGalaxies.Persistence
             if (state == null) return;
 
             int ok = 0, parked = 0;
+            var byGroup = new int[PoolRegistry.GroupCount];
             foreach (PendingCheck c in checks)
             {
                 ProtoVessel pv = state.protoVessels.Find(v => v.vesselID == c.Pid);
@@ -328,6 +342,8 @@ namespace ProceduralGalaxies.Persistence
                 if (match)
                 {
                     ok++;
+                    int g = slot.Definition.Group;
+                    if (g >= 0 && g < byGroup.Length) byGroup[g]++;
                     continue;
                 }
 
@@ -337,7 +353,11 @@ namespace ProceduralGalaxies.Persistence
                 else Log.Error("Vessel " + c.Name + " could not be parked (no usable body identity); left in flight state with REF " +
                                (pv.orbitSnapShot?.ReferenceBodyIndex ?? -1));
             }
-            Log.Info("Pool vessel check: " + ok + " confirmed, " + parked + " parked");
+            Log.Info("Pool vessel check: " + ok + " confirmed, " + parked + " parked" +
+                     (byGroup.Length > 1 ? " (confirmed by group: " + string.Join(", ", Array.ConvertAll(byGroup, n => n.ToString())) + ")" : ""));
+            LastConfirmedByGroup = byGroup;
+            LastParked = parked;
+            LastCheckUt = Planetarium.fetch != null ? Planetarium.GetUniversalTime() : double.NaN;
         }
 
         /// <summary>Keeps the pool stamp a VESSEL node was built with, so saves made before the pool shows this game keep it.</summary>

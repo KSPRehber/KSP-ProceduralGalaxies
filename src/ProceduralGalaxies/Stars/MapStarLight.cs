@@ -19,6 +19,9 @@ namespace ProceduralGalaxies.Stars
         /// <summary>The star the map's light comes from now, or null when the map does not set it.</summary>
         internal static CelestialBody Current { get; private set; }
 
+        /// <summary>What the flare was last set for: the star spec's VBID, or the body's name for Kerbol (dev readout).</summary>
+        internal static string FlareFor { get; private set; }
+
         private void Update()
         {
             try
@@ -30,6 +33,7 @@ namespace ProceduralGalaxies.Stars
                     wasMap = false;
                     lastFlareKey = null;
                     Current = null;
+                    FlareFor = null;
                     return;
                 }
                 wasMap = true;
@@ -40,13 +44,16 @@ namespace ProceduralGalaxies.Stars
                 CelestialBody star = ActiveStar.StarOf(b);
                 Current = star;
                 if (star == null) return;
-                // The flare's brightness and colour follow the map's star too. Keyed on the star's spec: every generated
-                // system's star is the same slot body, so a system switch does not change Sun.sun.
-                object flareKey = (object)ActiveStar.SpecOf(star) ?? star;
+                // The flare's brightness and colour follow the map's star too. Keyed on the star's spec, found in the star's
+                // own group: a group's star is one slot body whatever system it shows, so a re-skin changes the spec but not
+                // Sun.sun; moving the focus to the other group's star changes both.
+                Core.Ksp.KspBodySpec starSpec = ActiveStar.BodySpecOf(star);
+                object flareKey = (object)starSpec?.Star ?? star;
                 if (!ReferenceEquals(flareKey, lastFlareKey))
                 {
                     StarLight.ApplyFlare(star);
                     lastFlareKey = flareKey;
+                    FlareFor = starSpec != null ? starSpec.Id.ToString() : star.bodyName;
                 }
                 if (Sun.Instance.sun == star) return;
                 Sun.Instance.sun = star;
@@ -60,6 +67,10 @@ namespace ProceduralGalaxies.Stars
             }
         }
 
-        private void OnDestroy() => Current = null;
+        private void OnDestroy()
+        {
+            Current = null;
+            FlareFor = null;
+        }
     }
 }

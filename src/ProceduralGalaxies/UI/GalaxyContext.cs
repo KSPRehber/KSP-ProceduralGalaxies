@@ -175,6 +175,8 @@ namespace ProceduralGalaxies.UI
                 if (originStar != null) OriginLabel = "Distances from " + Edits.DisplayName(originStar, originCatalogName);
             }
 
+            // Double pool step 3: "where you are" (PoolGroups.Here), not group 0's system. Every panel reads it through
+            // CurrentSystem (DetailPane, TravelPanel, SystemPanel, GalaxyPanel).
             Vbid cs = sc.CurrentSystem;
             if (!originBuilt || !Equals(cs, originStar)) BuildOrigin(cs);
         }

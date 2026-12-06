@@ -469,17 +469,43 @@ namespace ProceduralGalaxies.Dev
         // ------------------------------------------------------------------ /verify-applied
 
         /// <summary>
-        /// P3 step 7: every slot of the scenario's materialized system against its stored spec (radius, GM, SOI,
-        /// atmosphere, ocean, parent, orbit, terrain field, biome map, generated textures), and every other slot parked.
+        /// P3 step 7: every slot of each group's materialized system against its stored spec (radius, GM, SOI, atmosphere,
+        /// ocean, parent, orbit, terrain field, biome map, generated textures), and every other slot parked. The top-level
+        /// <c>system</c>, <c>bodies</c>, <c>solids</c>, <c>textured</c> and <c>biomePixels</c> are group 0's (as before the
+        /// double pool); <c>problems</c> covers every group; <c>groups</c> has each group's own figures.
         /// </summary>
         private static object VerifyApplied()
         {
             GalaxyScenario sc = GalaxyScenario.Instance;
+            if (sc == null) return Refuse("No materialized system.");
+            bool any = false;
+            for (int g = 0; g < sc.GroupCount; g++) any |= sc.MaterializedIn(g) != null;
+            if (!any) return Refuse("No materialized system.");
             var problems = new List<object>();
-            if (sc?.Materialized == null) return Refuse("No materialized system.");
             var shown = new HashSet<int>();
-            int textured = 0, solids = 0, biomePixels = 0;
-            foreach (var a in sc.Materialized.Bodies)
+            var groups = new List<object>();
+            Dictionary<string, object> first = null;
+            for (int g = 0; g < sc.GroupCount; g++)
+            {
+                Persistence.MaterializedSystem sys = sc.MaterializedIn(g);
+                if (sys == null) continue;
+                Dictionary<string, object> r = VerifyGroup(sys, problems, shown);
+                r["group"] = g;
+                groups.Add(r);
+                if (g == 0) first = r;
+            }
+            foreach (Pool.PoolSlot slot in Pool.PoolRegistry.Slots)
+                if (!shown.Contains(slot.Definition.Slot) && !slot.IsParked) problems.Add(slot.Definition.InternalName + ": shown but not in any group's system");
+            var d = new Dictionary<string, object> { { "ok", true }, { "problems", problems }, { "groups", groups } };
+            if (first != null)
+                foreach (string k in new[] { "system", "bodies", "solids", "textured", "biomePixels" }) d[k] = first[k];
+            return d;
+        }
+
+        private static Dictionary<string, object> VerifyGroup(Persistence.MaterializedSystem sys, List<object> problems, HashSet<int> shown)
+        {
+            int textured = 0, solids = 0, biomePixels = 0, before = problems.Count;
+            foreach (var a in sys.Bodies)
             {
                 shown.Add(a.Slot);
                 Pool.PoolSlot slot = Pool.PoolRegistry.Get(a.Slot);
@@ -502,7 +528,7 @@ namespace ProceduralGalaxies.Dev
                     if (!Near(b.orbit.semiMajorAxis, spec.Orbit.SemiMajorAxisM, 1e-9)) Bad("sma " + b.orbit.semiMajorAxis + " vs " + spec.Orbit.SemiMajorAxisM);
                     if (Math.Abs(b.orbit.eccentricity - spec.Orbit.Eccentricity) > 1e-9) Bad("ecc " + b.orbit.eccentricity);
                     if (Math.Abs(b.orbit.inclination - spec.Orbit.InclinationDeg) > 1e-6) Bad("inc " + b.orbit.inclination);
-                    Pool.PoolSlot parent = spec.Parent != null ? Pool.PoolRegistry.FindShowing(spec.Parent) : null;
+                    Pool.PoolSlot parent = spec.Parent != null ? Pool.PoolRegistry.FindShowing(spec.Parent, slot.Definition.Group) : null;
                     if (spec.Role != Core.Ksp.KspBodyRole.Star && (parent == null || b.referenceBody != parent.Body))
                         Bad("orbits " + (b.referenceBody != null ? b.referenceBody.bodyName : "null") + ", spec parent " + spec.Parent);
                 }
@@ -518,12 +544,10 @@ namespace ProceduralGalaxies.Dev
                     if (main != null && main.name == n + "_color") textured++;
                 }
             }
-            foreach (Pool.PoolSlot slot in Pool.PoolRegistry.Slots)
-                if (!shown.Contains(slot.Definition.Slot) && !slot.IsParked) problems.Add(slot.Definition.InternalName + ": shown but not in the system");
             return new Dictionary<string, object>
             {
-                { "ok", true }, { "system", sc.Materialized.SystemId.ToString() }, { "bodies", sc.Materialized.Bodies.Count },
-                { "solids", solids }, { "textured", textured }, { "biomePixels", biomePixels }, { "problems", problems },
+                { "system", sys.SystemId.ToString() }, { "bodies", sys.Bodies.Count },
+                { "solids", solids }, { "textured", textured }, { "biomePixels", biomePixels }, { "problems", problems.Count - before },
             };
         }
 
@@ -535,10 +559,9 @@ namespace ProceduralGalaxies.Dev
         {
             Vessel v = FlightGlobals.ActiveVessel;
             GalaxyScenario sc = GalaxyScenario.Instance;
-            if (v == null || sc?.Materialized == null) return Refuse("Needs an active vessel and a materialized system.");
+            if (v == null || sc == null) return Refuse("Needs an active vessel and a materialized system.");
             Pool.PoolSlot slot = Pool.PoolRegistry.Find(v.mainBody);
-            Core.Ksp.KspBodySpec spec = null;
-            foreach (var a in sc.Materialized.Bodies) if (slot != null && a.Slot == slot.Definition.Slot) spec = a.Spec;
+            Core.Ksp.KspBodySpec spec = slot != null ? sc.SpecAt(slot.Definition.Slot) : null; // the slot's own group
             if (spec?.Atmosphere == null) return Refuse("The vessel's body has no generated atmosphere.");
             var pressure = new FloatCurve();
             foreach (var k in spec.Atmosphere.PressureCurve) pressure.Add((float)k.Time, (float)k.Value, (float)k.InTangent, (float)k.OutTangent);

@@ -139,7 +139,7 @@ namespace ProceduralGalaxies.Compat
                 }
                 stub.config.AddNode(Atmo(name, sky));
                 double load = Math.Max(1e8, 150 * spec.RadiusM);
-                string sun = SunColor();
+                string sun = SunColor(slot.Definition.Group);
                 if (item != null)
                 {
                     Distances(item, load);
@@ -233,9 +233,14 @@ namespace ProceduralGalaxies.Compat
             return n;
         }
 
-        private static string SunColor()
+        /// <summary>
+        /// The colour of the star lighting <paramref name="group"/>'s planets. <see cref="Set"/> runs while a system is being
+        /// applied, before the scenario records it, so the star comes from the apply in progress when there is one (reading
+        /// the scenario alone gave the previous system's star after a load).
+        /// </summary>
+        private static string SunColor(int group)
         {
-            KspBodySpec star = GalaxyScenario.Instance?.Materialized?.Bodies.Count > 0 ? GalaxyScenario.Instance.Materialized.Bodies[0].Spec : null;
+            KspBodySpec star = Swap.SkinApplier.StarSpecOf(group);
             if (star?.Star == null) return "1,1,1";
             SrgbColor c = StarColor.FromTemperature(star.Star.TemperatureK);
             double m = Math.Max(c.R, Math.Max(c.G, c.B));

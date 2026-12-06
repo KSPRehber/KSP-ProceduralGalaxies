@@ -16,10 +16,16 @@ namespace ProceduralGalaxies.Swap
     /// Order: <see cref="Pack"/>, <see cref="ClearPoolTargets"/>, <see cref="Park"/>, <see cref="Apply"/>,
     /// <see cref="ResetTerrain"/>, <see cref="Restore"/>, <see cref="ResetCommNet"/>, all in one frame (no physics tick may
     /// run between parking and the apply, research 25 §1.4). Main thread, flight only.
+    /// <para>Each step acts on the target slot group only (docs/double-pool-plan.md §3): the other group's system, its
+    /// vessels, targets and terrain are left alone. Callers pass <see cref="SkinApplier.LoadGroup"/> until the double pool's
+    /// steps 4 and 5 choose the group.</para>
     /// </summary>
     internal static class InFlightReskin
     {
-        /// <summary>Why a re-skin cannot run in flight now, or null.</summary>
+        /// <summary>
+        /// Why a re-skin cannot run in flight now, or null. Double pool step 4: refuse only for the target group (today any
+        /// generated system refuses, the conservative rule while loads in flight go into group 0 only).
+        /// </summary>
         internal static string WhyNot(Vessel active)
         {
             if (!HighLogic.LoadedSceneIsFlight) return "Not in flight.";
@@ -62,16 +68,16 @@ namespace ProceduralGalaxies.Swap
         internal static bool OnGround(Vessel v) => v.LandedOrSplashed || v.situation == Vessel.Situations.PRELAUNCH;
 
         /// <summary>
-        /// Clears the active vessel's target and the map view's focus when they point into the loaded system (a pool body
-        /// or a vessel there), which parking or the re-skin is about to remove or change (research 25 §1.3). With
-        /// <paramref name="always"/> the target is cleared wherever it points (a trip leaves its system).
+        /// Clears the active vessel's target and the map view's focus when they point into the system <paramref name="group"/>
+        /// shows (a pool body or a vessel there), which parking or the re-skin is about to remove or change (research 25
+        /// §1.3). With <paramref name="always"/> the target is cleared wherever it points (a trip leaves its system).
         /// Returns what was cleared, for the log.
         /// </summary>
-        internal static string ClearPoolTargets(Vessel active, bool always)
+        internal static string ClearPoolTargets(Vessel active, bool always, int group)
         {
             var cleared = new List<string>();
             ITargetable t = FlightGlobals.fetch != null ? FlightGlobals.fetch.VesselTarget : null;
-            if (t != null && (always || InPoolSystem(t)))
+            if (t != null && (always || InGroup(t, group)))
             {
                 cleared.Add("target " + t.GetName());
                 FlightGlobals.fetch.SetVesselTarget(null, true);
@@ -80,8 +86,8 @@ namespace ProceduralGalaxies.Swap
             MapObject focus = cam != null ? cam.target : null;
             if (focus != null && active != null && active.mapObject != null && focus != active.mapObject)
             {
-                bool pool = focus.celestialBody != null ? PoolRegistry.IsPoolBody(focus.celestialBody)
-                    : focus.vessel != null && VesselParking.InPoolSystem(focus.vessel);
+                bool pool = focus.celestialBody != null ? PoolRegistry.GroupOf(focus.celestialBody) == group
+                    : focus.vessel != null && VesselParking.InGroup(focus.vessel, group);
                 if (pool)
                 {
                     cleared.Add("map focus " + (focus.celestialBody != null ? focus.celestialBody.bodyName : focus.vessel.vesselName));
@@ -91,49 +97,52 @@ namespace ProceduralGalaxies.Swap
             return cleared.Count > 0 ? string.Join(", ", cleared.ToArray()) : null;
         }
 
-        private static bool InPoolSystem(ITargetable t)
+        private static bool InGroup(ITargetable t, int group)
         {
             CelestialBody b = t as CelestialBody;
-            if (b != null) return PoolRegistry.IsPoolBody(b);
+            if (b != null) return PoolRegistry.GroupOf(b) == group;
             Vessel v = t.GetVessel();
-            return v != null && VesselParking.InPoolSystem(v);
+            return v != null && VesselParking.InGroup(v, group);
         }
 
         /// <summary>
-        /// Parks every vessel of the loaded system except <paramref name="except"/> (<see cref="VesselParking.ParkPoolVesselsInFlight"/>,
-        /// <c>BackupVessel</c> first). Throws when one could not be parked: a vessel left in a slot's SOI would make the apply
-        /// refuse, or re-reference it to whatever body the new skin puts there.
+        /// Parks every vessel of the system <paramref name="group"/> shows except <paramref name="except"/>
+        /// (<see cref="VesselParking.ParkPoolVesselsInFlight"/>, <c>BackupVessel</c> first). Throws when one could not be
+        /// parked: a vessel left in a slot's SOI would make the apply refuse, or re-reference it to whatever body the new skin
+        /// puts there.
         /// </summary>
-        internal static int Park(GalaxyScenario sc, Vessel except, out int expected)
+        internal static int Park(GalaxyScenario sc, Vessel except, int group, out int expected)
         {
-            int parked = VesselParking.ParkPoolVesselsInFlight(sc, except, out expected);
+            int parked = VesselParking.ParkPoolVesselsInFlight(sc, except, group, out expected);
             if (parked != expected) throw new InvalidOperationException("Parked " + parked + " of " + expected + " vessels in the loaded system.");
             return parked;
         }
 
         /// <summary>
-        /// <see cref="SkinApplier.Build"/> and <see cref="SkinApplier.Apply"/> (the one entry for a re-skin). Throws when the
-        /// apply fails: <c>Apply</c> has then hidden every slot (its rollback), and the caller must not carry on as if the
-        /// system were loaded (a trip reloads its backup, research 25 §3.5).
+        /// <see cref="SkinApplier.Build"/> and <see cref="SkinApplier.Apply"/> into <paramref name="group"/> (the one entry for a
+        /// re-skin). Throws when the apply fails: <c>Apply</c> has then hidden the group's slots (its rollback), or refused a
+        /// system the other group shows, and the caller must not carry on as if the system were loaded (a trip reloads its
+        /// backup, research 25 §3.5).
         /// </summary>
-        internal static MaterializedSystem Apply(GalaxyScenario sc, Vbid star, MaterializeSpec spec, string why)
+        internal static MaterializedSystem Apply(GalaxyScenario sc, int group, Vbid star, MaterializeSpec spec, string why)
         {
-            MaterializedSystem sys = SkinApplier.Build(star, spec.Bodies, spec.Profile.Name);
+            MaterializedSystem sys = SkinApplier.Build(star, spec.Bodies, spec.Profile.Name, group);
             if (sys == null) throw new InvalidOperationException("The system could not be assigned to the body pool.");
-            if (!SkinApplier.Apply(sc, sys, why))
-                throw new InvalidOperationException("The re-skin failed and every pool slot was hidden; see the log.");
+            if (!SkinApplier.Apply(sc, group, sys, why))
+                throw new InvalidOperationException("The re-skin failed or was refused (the target group's slots may be hidden); see the log.");
             return sys;
         }
 
         /// <summary>
-        /// <c>PQS.ResetAndWait()</c> on every shown slot's sphere, as stock does at every flight start: without it a sphere
-        /// rebuilt in flight far from the vessel never comes alive, has no quads, and a vessel landed or restored on it falls
-        /// through (research 25 §1.2 item 4; P0.10: required). Returns the number reset.
+        /// <c>PQS.ResetAndWait()</c> on every shown sphere of <paramref name="group"/>, as stock does at every flight start:
+        /// without it a sphere rebuilt in flight far from the vessel never comes alive, has no quads, and a vessel landed or
+        /// restored on it falls through (research 25 §1.2 item 4; P0.10: required). The other group's spheres are left alone:
+        /// a vessel may be landed there. Returns the number reset.
         /// </summary>
-        internal static int ResetTerrain()
+        internal static int ResetTerrain(int group)
         {
             int n = 0;
-            foreach (PoolSlot s in PoolRegistry.Slots)
+            foreach (PoolSlot s in PoolRegistry.SlotsOf(group))
             {
                 if (s.IsParked || s.Body == null) continue;
                 PQS pqs = s.Body.pqsController;
@@ -167,21 +176,17 @@ namespace ProceduralGalaxies.Swap
         }
 
         /// <summary>
-        /// The ProxyStar slot's body (it shows the loaded system's star), or null when it is hidden. Group 0's: systems load
-        /// only there (<see cref="SkinApplier.Group"/>), and group 1's star (<c>PGSlot40</c>) is always parked. Double pool
-        /// step 2: the proxy of the group showing the destination (<see cref="PoolRegistry.ProxyOf"/>).
+        /// The body of <paramref name="group"/>'s ProxyStar slot (it shows that group's star), or null when it is hidden.
+        /// Trips use <see cref="SkinApplier.LoadGroup"/>. Double pool step 5: the proxy of the group showing the destination.
         /// </summary>
-        internal static CelestialBody ProxyStar
+        internal static CelestialBody ProxyStar(int group)
         {
-            get
-            {
-                PoolSlot s = PoolRegistry.ProxyOf(SkinApplier.Group);
-                return s == null || s.IsParked ? null : s.Body;
-            }
+            PoolSlot s = PoolRegistry.ProxyOf(group);
+            return s == null || s.IsParked ? null : s.Body;
         }
 
-        /// <summary>What group 0's ProxyStar slot shows now (the loaded system's star), or null. Double pool step 2: per group.</summary>
-        internal static Vbid ProxyStarShows => PoolRegistry.ProxyOf(SkinApplier.Group)?.CurrentId;
+        /// <summary>What <paramref name="group"/>'s ProxyStar slot shows now (that group's star), or null.</summary>
+        internal static Vbid ProxyStarShows(int group) => PoolRegistry.ProxyOf(group)?.CurrentId;
 
         /// <summary>True when the active vessel's star is Kerbol (it is outside the loaded system).</summary>
         internal static bool AtHome(Vessel v) => v != null && ActiveStar.IsKerbol(ActiveStar.ForVessel(v));

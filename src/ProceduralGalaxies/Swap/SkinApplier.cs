@@ -11,27 +11,35 @@ using ProceduralGalaxies.Pool;
 namespace ProceduralGalaxies.Swap
 {
     /// <summary>
-    /// Puts a system onto the pool slots through <see cref="SwapTransaction.Reskinner"/> and records it in the scenario.
+    /// Puts a system onto one slot group through <see cref="SwapTransaction.Reskinner"/> and records it in the scenario.
     /// Main thread only, at a quiet point (Tracking Station; no vessel orbiting or near a re-skinned slot).
+    /// <para>Double pool (docs/double-pool-plan.md §2-§3): everything here acts on one group, and never touches the other:
+    /// the apply parks only its own group's unused slots, a failed apply hides only its own group, and a system the other
+    /// group shows is refused (DP4).</para>
     /// </summary>
     public static class SkinApplier
     {
         /// <summary>
-        /// The slot group systems are applied to. Double pool step 2: the group becomes a parameter (the there group, or
-        /// an empty one); until then everything loads into group 0 and group 1 stays parked (docs/double-pool-plan.md §7).
+        /// The group the galaxy map, trips and the debug swap load into until the double pool's steps 4 and 5 choose one
+        /// (the there group, or an empty one). Double pool step 4/5: callers pass the group they chose.
         /// </summary>
-        internal const int Group = 0;
+        internal const int LoadGroup = 0;
 
         /// <summary>
-        /// Assigns bodies to slots by archetype (layout v2): star → ProxyStar slot, companion → companion slot, giants →
-        /// giant slots, ocean worlds (a surface with an ocean) → ocean slots, other planets → solid planet slots, moons →
-        /// any moon slot (re-parented to their planet's slot when applied). Bodies are taken in mapping order, so parents
-        /// come before their moons; anything without a free slot or a placed parent is dropped (logged). The mapper
-        /// already fits the system to <see cref="PoolLayout.Limits"/>, so drops here mean a layout/limits mismatch.
-        /// Slots come from one group only (<see cref="Group"/>): the limits count one group, and a system is shown by one.
+        /// Assigns bodies to slots of <paramref name="group"/> by archetype (layout v2's roles in every group): star →
+        /// ProxyStar slot, companion → companion slot, giants → giant slots, ocean worlds (a surface with an ocean) → ocean
+        /// slots, other planets → solid planet slots, moons → any moon slot (re-parented to their planet's slot when applied).
+        /// Bodies are taken in mapping order, so parents come before their moons; anything without a free slot or a placed
+        /// parent is dropped (logged). The mapper already fits the system to <see cref="PoolLayout.Limits"/>, which counts
+        /// one group, so drops here mean a layout/limits mismatch. Null when the group does not exist or gets no star.
         /// </summary>
-        public static MaterializedSystem Build(Vbid systemId, IReadOnlyList<KspBodySpec> bodies, string profile)
+        public static MaterializedSystem Build(Vbid systemId, IReadOnlyList<KspBodySpec> bodies, string profile, int group)
         {
+            if (PoolRegistry.SlotsOf(group).Count == 0)
+            {
+                Log.Error("Skin " + systemId + ": this build has no slot group " + group + "; nothing to materialize");
+                return null;
+            }
             var used = new HashSet<int>();
             var placed = new HashSet<Vbid>();
             var result = new List<SlotAssignment>();
@@ -44,16 +52,15 @@ namespace ProceduralGalaxies.Swap
                     continue;
                 }
                 SlotDefinition free = null;
-                // Double pool step 2: the caller names the group.
-                foreach (SlotDefinition d in PoolLayout.Slots)
-                    if (d.Group == Group && d.Role == role && !used.Contains(d.Slot))
+                foreach (PoolSlot s in PoolRegistry.SlotsOf(group))
+                    if (s.Definition.Role == role && !used.Contains(s.Definition.Slot))
                     {
-                        free = d;
+                        free = s.Definition;
                         break;
                     }
                 if (free == null)
                 {
-                    Log.Warn("Skin " + systemId + ": no free " + role + " slot for " + spec.Id + "; dropped");
+                    Log.Warn("Skin " + systemId + ": no free " + role + " slot in group " + group + " for " + spec.Id + "; dropped");
                     continue;
                 }
                 used.Add(free.Slot);
@@ -83,33 +90,88 @@ namespace ProceduralGalaxies.Swap
         }
 
         /// <summary>
-        /// Applies <paramref name="system"/> to the pool (parking every other slot) and records it as the scenario's
-        /// current system. Returns false if any slot failed; the scenario then still records what was attempted.
+        /// Applies <paramref name="system"/> to <paramref name="group"/> (parking the group's other slots) and records it as
+        /// what the group shows. The other group is never touched. Returns false, with nothing changed, for a system the other
+        /// group shows (DP4: callers check <see cref="GalaxyScenario.WhyNotShow"/> before parking anything); and false when a
+        /// slot failed, after hiding the whole group and recording it empty, so save, slot map and live bodies agree.
         /// </summary>
-        public static bool Apply(GalaxyScenario scenario, MaterializedSystem system, string why)
+        public static bool Apply(GalaxyScenario scenario, int group, MaterializedSystem system, string why)
         {
             IBodyReskinner reskinner = SwapTransaction.RequireReskinner();
             if (!PoolRegistry.IsReady) throw new InvalidOperationException("Pool slots have no live bodies (injection failed?)");
+            string refused = WhyNotApply(scenario, group, system);
+            if (refused != null)
+            {
+                Log.Error("Skin [" + why + "] system " + system?.SystemId + " refused for group " + group + ": " + refused);
+                return false;
+            }
 
             // Physics agent: keep vessels packed and clear stale inverseRotation before bodies move under them.
             FrameSafety.HoldVesselUnpack();
-            FrameSafety.ClearStaleInverseRotation();
+            FrameSafety.ClearStaleInverseRotation(group);
 
             var total = Stopwatch.StartNew();
             Diagnostics.LeakWatch.NextSwap();
             Diagnostics.LeakWatch.Track(system, "swap.system");
             foreach (SlotAssignment a in system.Bodies) Diagnostics.LeakWatch.Track(a.Spec, "swap.bodySpec");
             bool ok;
-            using (ScaledLooks.Hold()) // textures start building once every slot is applied
-            using (FarColliderGuard.Batch()) // one collider rebuild for the whole system, before this call returns
-                ok = ApplyAll(scenario, system, why, reskinner, total);
+            applying = system;
+            applyingGroup = group;
+            try
+            {
+                using (ScaledLooks.Hold()) // textures start building once every slot is applied
+                using (FarColliderGuard.Batch()) // one collider rebuild for the whole system, before this call returns
+                    ok = ApplyAll(scenario, group, system, why, reskinner, total);
+            }
+            finally
+            {
+                applying = null;
+                applyingGroup = -1;
+            }
             if (ok)
-                Log.Info("Skin [" + why + "] system " + system.SystemId + " applied to " + system.Bodies.Count + " slots in " +
-                         total.ElapsedMilliseconds + " ms");
+                Log.Info("Skin [" + why + "] system " + system.SystemId + " applied to " + system.Bodies.Count + " slots of group " + group +
+                         " in " + total.ElapsedMilliseconds + " ms");
             return ok;
         }
 
-        private static bool ApplyAll(GalaxyScenario scenario, MaterializedSystem system, string why, IBodyReskinner reskinner, Stopwatch total)
+        /// <summary>
+        /// Why <paramref name="group"/> cannot take <paramref name="system"/>, or null: no such group, or the system is shown by
+        /// another group, in the save or on the live slots (DP4).
+        /// </summary>
+        internal static string WhyNotApply(GalaxyScenario scenario, int group, MaterializedSystem system) =>
+            system == null ? "no system" : WhyNotLoad(scenario, group, system.SystemId);
+
+        /// <summary>
+        /// Why <paramref name="group"/> cannot take <paramref name="star"/>'s system, or null (the checks of
+        /// <see cref="Apply"/>). Callers ask before they park the group's vessels: a refused apply changes nothing, so vessels
+        /// parked first would stay parked while their system is still shown.
+        /// </summary>
+        internal static string WhyNotLoad(GalaxyScenario scenario, int group, Vbid star)
+        {
+            if (PoolRegistry.SlotsOf(group).Count == 0) return "this build has no slot group " + group;
+            string why = scenario.WhyNotShow(group, star);
+            if (why != null) return why;
+            foreach (PoolSlot s in PoolRegistry.Slots)
+                if (s.Definition.Group != group && s.CurrentId != null && star.Equals(VbidStamping.SystemOf(s.CurrentId)))
+                    return s.Definition.InternalName + " in group " + s.Definition.Group + " shows " + s.CurrentId;
+            return null;
+        }
+
+        private static MaterializedSystem applying;
+        private static int applyingGroup = -1;
+
+        /// <summary>
+        /// The spec of the star <paramref name="group"/> shows: the system being applied to it right now (slots are re-skinned
+        /// before the scenario records the system), else the one the scenario records. Null when the group shows none.
+        /// </summary>
+        internal static KspBodySpec StarSpecOf(int group)
+        {
+            MaterializedSystem sys = applying != null && applyingGroup == group ? applying : GalaxyScenario.Instance?.MaterializedIn(group);
+            KspBodySpec star = sys != null && sys.Bodies.Count > 0 ? sys.Bodies[0].Spec : null;
+            return star?.Star != null ? star : null;
+        }
+
+        private static bool ApplyAll(GalaxyScenario scenario, int group, MaterializedSystem system, string why, IBodyReskinner reskinner, Stopwatch total)
         {
             // Terrain fields and scaled meshes for every solid body first (worker threads), then the slots.
             if (reskinner is BodyReskinner prep)
@@ -123,13 +185,14 @@ namespace ProceduralGalaxies.Swap
             {
                 PoolSlot slot = PoolRegistry.Get(a.Slot);
                 assigned.Add(a.Slot);
-                if (slot == null || slot.Definition.Group != Group)
+                if (slot == null || slot.Definition.Group != group)
                 {
                     // A stored system from another layout (or a PG_POOL_* override): never put it on a slot of another group,
-                    // which nothing else here would park or check. Double pool step 2: the group comes from the save.
+                    // which this apply would not park or check.
                     ok = false;
                     Log.Error("Skin [" + why + "] slot " + a.Slot + " <- " + a.Spec.Id + " refused: " +
-                              (slot == null ? "no such slot" : slot.Definition.InternalName + " is in group " + slot.Definition.Group) + ".");
+                              (slot == null ? "no such slot" : slot.Definition.InternalName + " is in group " + slot.Definition.Group +
+                                                               ", not " + group) + ".");
                     continue;
                 }
                 var sw = Stopwatch.StartNew();
@@ -147,39 +210,45 @@ namespace ProceduralGalaxies.Swap
                               sw.ElapsedMilliseconds + " ms: " + e);
                 }
             }
-            // Children first when hiding, so no visible body orbits a hidden parent. Every slot outside the system is hidden,
-            // in any group: group 1 is always parked in this step, so this only ever parks group 0's. Double pool step 2:
-            // park only the applied group's slots, or this hides the other loaded system.
-            for (int i = PoolRegistry.Slots.Count - 1; i >= 0; i--)
+            // Children first when hiding, so no visible body orbits a hidden parent. Only this group's slots: the other group
+            // may show a loaded system, with vessels in it.
+            IReadOnlyList<PoolSlot> own = PoolRegistry.SlotsOf(group);
+            for (int i = own.Count - 1; i >= 0; i--)
             {
-                PoolSlot slot = PoolRegistry.Slots[i];
+                PoolSlot slot = own[i];
                 if (assigned.Contains(slot.Definition.Slot) || slot.IsParked) continue;
                 ok &= ParkSlot(reskinner, slot, why);
             }
             if (!ok)
             {
-                // Never record a system the slots do not actually show: hide everything and record "parked", so the save,
-                // the slot map and the live bodies agree (vessels referencing the slots are then parked by Reconcile).
+                // Never record a system the slots do not actually show: hide the group and record it empty, so the save, the
+                // slot map and the live bodies agree (vessels referencing its slots are then parked by Reconcile). The other
+                // group keeps its system.
                 Log.Error("Skin [" + why + "] system " + system.SystemId + " failed after " + total.ElapsedMilliseconds +
-                          " ms; parking every slot so the save stays consistent");
-                ParkAll(scenario, why + " rollback");
+                          " ms; parking every slot of group " + group + " so the save stays consistent");
+                ParkGroup(scenario, group, why + " rollback");
                 return false;
             }
-            scenario.SetMaterialized(system);
+            scenario.SetMaterialized(group, system);
             return true;
         }
 
-        /// <summary>
-        /// Hides every slot and clears the scenario's current system. Double pool step 2: per group (a failed apply must not
-        /// hide the other loaded system); today group 1 is parked anyway.
-        /// </summary>
-        public static bool ParkAll(GalaxyScenario scenario, string why)
+        /// <summary>Hides every slot of <paramref name="group"/> and records it empty. The other group is not touched.</summary>
+        public static bool ParkGroup(GalaxyScenario scenario, int group, string why)
+        {
+            bool ok = ParkSlots(group, why);
+            scenario.SetMaterialized(group, null);
+            return ok;
+        }
+
+        /// <summary>Hides every shown slot of <paramref name="group"/>, children first, without touching the scenario.</summary>
+        private static bool ParkSlots(int group, string why)
         {
             IBodyReskinner reskinner = SwapTransaction.RequireReskinner();
+            IReadOnlyList<PoolSlot> own = PoolRegistry.SlotsOf(group);
             bool ok = true;
-            for (int i = PoolRegistry.Slots.Count - 1; i >= 0; i--)
-                if (!PoolRegistry.Slots[i].IsParked) ok &= ParkSlot(reskinner, PoolRegistry.Slots[i], why);
-            scenario.SetMaterialized(null);
+            for (int i = own.Count - 1; i >= 0; i--)
+                if (!own[i].IsParked) ok &= ParkSlot(reskinner, own[i], why);
             return ok;
         }
 
@@ -201,28 +270,24 @@ namespace ProceduralGalaxies.Swap
         }
 
         /// <summary>
-        /// Called from <see cref="GalaxyScenario"/>.OnLoad: makes the live slots show what this save says. Within one session
-        /// the skin survives scene changes, so this normally finds nothing to do; it re-skins after loading another save.
+        /// Called from <see cref="GalaxyScenario"/>.OnLoad: makes the live slots of each group show what this save says. Within
+        /// one session the skins survive scene changes, so this normally finds nothing to do; it re-skins the groups that
+        /// differ after loading another save (or F9 across a load). A group this build did not inject (<c>PG_POOL_GROUPS</c>)
+        /// has no slots and is never applied; its saved state is written back as it was.
         /// </summary>
         public static void EnsureApplied(GalaxyScenario scenario)
         {
-            MaterializedSystem want = scenario.Materialized;
-            bool mismatch = false;
-            // Every slot of every group: the save maps group 0 only, so group 1's slots are expected parked, and one found
-            // shown is parked by the re-apply. Double pool step 2: one stored system per group, applied per group.
-            foreach (PoolSlot slot in PoolRegistry.Slots)
-            {
-                Vbid expected = scenario.SlotVbid(slot.Definition.Slot);
-                bool same = expected == null ? slot.IsParked : expected.Equals(slot.CurrentId);
-                if (!same) mismatch = true;
-            }
-            if (!mismatch) return;
+            var differ = new List<int>();
+            for (int g = 0; g < PoolRegistry.GroupCount; g++)
+                foreach (PoolSlot slot in PoolRegistry.SlotsOf(g))
+                {
+                    Vbid expected = scenario.SlotVbid(slot.Definition.Slot);
+                    if (expected == null ? slot.IsParked : expected.Equals(slot.CurrentId)) continue;
+                    differ.Add(g);
+                    break;
+                }
+            if (differ.Count == 0) return;
 
-            if (want == null && scenario.SlotMap.Count > 0)
-            {
-                Log.Error("Save has a slot map but no readable stored system; leaving the pool as it is");
-                return;
-            }
             if (SwapTransaction.Reskinner == null)
             {
                 Log.Error("Pool skin differs from this save but SwapTransaction.Reskinner is not set; bodies are WRONG for this save");
@@ -244,12 +309,40 @@ namespace ProceduralGalaxies.Swap
             if (body != null) body.AllowWithVessels = true;
             try
             {
-                if (want == null) ParkAll(scenario, "load");
-                else Apply(scenario, want, "load");
-            }
-            catch (Exception e)
-            {
-                Log.Error("Re-applying the stored skin failed: " + e);
+                // First hide a group whose live system this save puts in another group (switching between saves that hold
+                // one system in different groups): otherwise that system would be shown twice while the groups are
+                // re-applied, and the apply refuses it (DP4).
+                var hidden = new HashSet<int>();
+                foreach (int g in differ)
+                    foreach (PoolSlot slot in PoolRegistry.SlotsOf(g))
+                    {
+                        int wanted = slot.CurrentId != null ? scenario.GroupShowing(VbidStamping.SystemOf(slot.CurrentId)) : -1;
+                        if (wanted < 0 || wanted == g) continue;
+                        Log.Info("Pool: group " + g + " shows " + VbidStamping.SystemOf(slot.CurrentId) + ", which this save puts in group " +
+                                 wanted + "; hiding group " + g + " first");
+                        ParkSlots(g, "load");
+                        hidden.Add(g);
+                        break;
+                    }
+                foreach (int g in differ)
+                {
+                    MaterializedSystem want = scenario.MaterializedIn(g);
+                    if (want == null && scenario.SlotMapOf(g).Count > 0)
+                    {
+                        Log.Error("Save has a slot map for group " + g + " but no readable stored system; leaving that group " +
+                                  (hidden.Contains(g) ? "hidden (its vessels will be parked)" : "as it is"));
+                        continue;
+                    }
+                    try
+                    {
+                        if (want == null) ParkGroup(scenario, g, "load");
+                        else Apply(scenario, g, want, "load");
+                    }
+                    catch (Exception e)
+                    {
+                        Log.Error("Re-applying the stored skin of group " + g + " failed: " + e);
+                    }
+                }
             }
             finally
             {

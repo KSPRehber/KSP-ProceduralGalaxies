@@ -30,8 +30,8 @@ namespace ProceduralGalaxies.Dev
                 case "GET /ground-check": return GroundCheck();
                 case "POST /galaxy": return CreateGalaxy(body);
                 case "POST /materialize": return Materialize(body);
-                case "POST /park": return InTrackStation(() => "Parked " + VesselParking.ParkPoolVessels(GalaxyScenario.Instance));
-                case "POST /restore": return Restore();
+                case "POST /park": return Park(body);
+                case "POST /restore": return Restore(body);
                 case "POST /orbit-planet-slot": return OrbitPlanetSlot(body);
                 case "POST /land-on-planet-slot": return LandOnPlanetSlot(body);
                 case "POST /swap": return StartSwap(body);
@@ -116,6 +116,15 @@ namespace ProceduralGalaxies.Dev
                 { "starScaledScale", scene != null && scene.scaledBody != null ? (object)scene.scaledBody.transform.localScale.x : null },
                 { "localTimeAtVessel", HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null && Sun.Instance != null
                     ? (object)Sun.Instance.GetLocalTimeAtPosition(FlightGlobals.ActiveVessel.GetWorldPos3D(), FlightGlobals.ActiveVessel.mainBody) : null },
+                // Tracking Station and map view (Stars/MapStarLight.cs): the star the map's light and flare come from, its slot
+                // group, the luminosity its group's stored spec gives it, and the star spec the flare was last set for.
+                { "mapStar", Stars.MapStarLight.Current != null ? Stars.MapStarLight.Current.bodyName : null },
+                { "mapStarGroup", Stars.MapStarLight.Current != null ? (object)PoolRegistry.GroupOf(Stars.MapStarLight.Current) : null },
+                { "mapStarLuminosityW", Stars.MapStarLight.Current != null && Stars.ActiveStar.LuminosityOf(Stars.MapStarLight.Current) is double ml && !double.IsNaN(ml)
+                    ? (object)ml : null },
+                { "mapFlareFor", Stars.MapStarLight.FlareFor },
+                { "flareMultiplier", SunFlare.Instance != null ? (object)SunFlare.Instance.brightnessMultiplier : null },
+                { "flareColor", SunFlare.Instance != null && SunFlare.Instance.sunFlare != null ? SunFlare.Instance.sunFlare.color.ToString() : null },
             };
             Vessel v = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
             if (v != null)
@@ -279,12 +288,50 @@ namespace ProceduralGalaxies.Dev
                 { "poolVersion", sc.SavePoolVersion },
                 { "poolCompatible", sc.PoolCompatible },
                 { "currentSystem", sc.CurrentSystem?.ToString() },
+                { "groups", GalaxyGroups(sc) },
+                { "lastVesselCheck", new Dictionary<string, object>
+                    {
+                        { "confirmedByGroup", new List<object>(Array.ConvertAll(VbidStamping.LastConfirmedByGroup, n => (object)n)) },
+                        { "parked", VbidStamping.LastParked },
+                        { "ut", double.IsNaN(VbidStamping.LastCheckUt) ? null : (object)VbidStamping.LastCheckUt },
+                    } },
                 { "parkedCount", sc.Parked.Count },
                 { "parked", parked },
                 { "revertBlocked", sc.RevertBlocked },
                 { "swapJournal", sc.SwapJournal?.GetValue("step") },
                 { "canRevertToLaunch", HighLogic.LoadedSceneIsFlight ? (object)FlightDriver.CanRevertToPostInit : null },
             };
+        }
+
+        /// <summary>
+        /// Each slot group's state in the save (docs/double-pool-plan.md §2): its system and star, load order, slot map size,
+        /// the vessels in it now and those parked under its system. Groups this build did not inject are listed too
+        /// (<c>injected</c> false).
+        /// </summary>
+        private static List<object> GalaxyGroups(GalaxyScenario sc)
+        {
+            var list = new List<object>();
+            for (int g = 0; g < sc.GroupCount; g++)
+            {
+                Vbid system = sc.SystemIn(g);
+                Core.Ksp.KspBodySpec star = sc.MaterializedIn(g)?.Bodies.Count > 0 ? sc.MaterializedIn(g).Bodies[0].Spec : null;
+                bool injected = g < PoolRegistry.GroupCount;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "group", g },
+                    { "injected", injected },
+                    { "system", system?.ToString() },
+                    { "name", star?.DisplayName },
+                    { "loadOrder", sc.LoadOrderOf(g) },
+                    { "slotsMapped", sc.SlotMapOf(g).Count },
+                    { "bodies", sc.MaterializedIn(g)?.Bodies.Count ?? 0 },
+                    { "starLuminosityW", star?.Star != null ? (object)star.Star.LuminosityW : null },
+                    { "starTemperatureK", star?.Star != null ? (object)star.Star.TemperatureK : null },
+                    { "vessels", injected ? VesselsInGroup(g) : new List<object>() },
+                    { "parkedOfSystem", system != null ? sc.Parked.Get(system).Count : 0 },
+                });
+            }
+            return list;
         }
 
         /// <summary>
@@ -306,6 +353,7 @@ namespace ProceduralGalaxies.Dev
                 groups.Add(new Dictionary<string, object>
                 {
                     { "group", g },
+                    { "system", GalaxyScenario.Instance?.SystemIn(g)?.ToString() },
                     { "slots", PoolRegistry.SlotsOf(g).Count },
                     { "shown", shown },
                     { "proxy", proxy?.Definition.InternalName },
@@ -639,19 +687,106 @@ namespace ProceduralGalaxies.Dev
             return Run(action);
         }
 
-        private static object Restore()
+        /// <summary>
+        /// The slot group a dev route acts on (docs/double-pool-plan.md §3, "Dev probes"): body <c>group</c> (a number), else
+        /// the group showing body <c>star</c>'s system, else 0. False with <paramref name="error"/> for a bad value.
+        /// </summary>
+        internal static bool GroupArg(IDictionary<string, object> body, out int group, out string error)
+        {
+            error = null;
+            group = 0;
+            string text = Str(body, "group");
+            if (!string.IsNullOrEmpty(text))
+            {
+                if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out group) && group >= 0 && group < PoolRegistry.GroupCount)
+                    return true;
+                error = "group must be a slot group of this build (0 to " + (PoolRegistry.GroupCount - 1) + ").";
+                return false;
+            }
+            string starText = Str(body, "star");
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (starText != null && sc != null && Vbid.TryParse(starText, out Vbid star) && sc.GroupShowing(star) >= 0)
+                group = sc.GroupShowing(star);
+            return true;
+        }
+
+        /// <summary>
+        /// The vessels in <paramref name="group"/>'s system: in flight the live ones by main body, elsewhere the protos by REF
+        /// (what Tracking Station parking works on). Each with its pid, shown name, body, situation and semi-major axis.
+        /// </summary>
+        internal static List<object> VesselsInGroup(int group)
+        {
+            var list = new List<object>();
+            if (HighLogic.LoadedSceneIsFlight)
+            {
+                foreach (Vessel v in VesselParking.GroupVessels(group))
+                    list.Add(VesselEntry(v.id, v.vesselName, v.mainBody, v.situation.ToString(), v.orbit != null ? (double?)v.orbit.semiMajorAxis : null));
+                return list;
+            }
+            var indices = new HashSet<int>();
+            foreach (PoolSlot s in PoolRegistry.SlotsOf(group)) if (s.Body != null) indices.Add(s.Body.flightGlobalsIndex);
+            List<ProtoVessel> protos = HighLogic.CurrentGame?.flightState?.protoVessels;
+            if (protos != null)
+                foreach (ProtoVessel pv in protos)
+                    if (pv?.orbitSnapShot != null && indices.Contains(pv.orbitSnapShot.ReferenceBodyIndex))
+                        list.Add(VesselEntry(pv.vesselID, pv.vesselName, Persistence.VbidStamping.BodyAt(pv.orbitSnapShot.ReferenceBodyIndex),
+                                             pv.situation.ToString(), pv.orbitSnapShot.semiMajorAxis));
+            return list;
+        }
+
+        private static Dictionary<string, object> VesselEntry(Guid pid, string name, CelestialBody body, string situation, double? sma) =>
+            new Dictionary<string, object>
+            {
+                { "pid", pid.ToString("N") }, { "name", KSP.Localization.Localizer.Format(name) }, { "body", body != null ? body.bodyName : null },
+                { "situation", situation }, { "sma", sma },
+            };
+
+        /// <summary>Body: <c>group</c> (default 0, or the group showing <c>star</c>), or <c>group</c> = "all" for every group.</summary>
+        private static object Park(IDictionary<string, object> body)
+        {
+            int group = -1;
+            if (Str(body, "group") != "all" && !GroupArg(body, out group, out string error)) return Refuse(error);
+            return InTrackStation(() => "Parked " + VesselParking.ParkPoolVessels(GalaxyScenario.Instance, group) +
+                                        (group >= 0 ? " (group " + group + ")" : " (every group)"));
+        }
+
+        /// <summary>Restores the parked vessels of the system <c>group</c> shows (default 0, or the group showing <c>star</c>).</summary>
+        private static object Restore(IDictionary<string, object> body)
         {
             GalaxyScenario sc = GalaxyScenario.Instance;
-            if (sc != null && sc.CurrentSystem == null) return Refuse("The pool shows no system; nothing to restore into.");
-            return InTrackStation(() => "Restored " + VesselParking.RestoreSystem(sc.CurrentSystem, sc));
+            if (!GroupArg(body, out int group, out string error)) return Refuse(error);
+            Vbid system = sc?.SystemIn(group);
+            if (sc != null && system == null) return Refuse("Group " + group + " shows no system; nothing to restore into.");
+            return InTrackStation(() => "Restored " + VesselParking.RestoreSystem(system, sc));
         }
 
         /// <summary>
         /// Body: <c>want</c> = comma list of TestSystems.Want flags (Giant, Moons, Ocean, Companion, MoonWithAir), or
-        /// <c>star</c> = a star VBID to materialize exactly.
+        /// <c>star</c> = a star VBID to materialize exactly; <c>group</c> = the slot group to load it into (default 0), or
+        /// "auto" for the group choice of docs/double-pool-plan.md Q3 (an empty group, else one holding no vessels, else the
+        /// one loaded longer ago). A system the other group shows is refused (DP4).
         /// </summary>
         private static object Materialize(IDictionary<string, object> body)
         {
+            int group = 0;
+            if (Str(body, "group") == "auto")
+            {
+                GalaxyScenario sc = GalaxyScenario.Instance;
+                if (sc == null) return Refuse("GalaxyScenario is not loaded.");
+                int n = Math.Min(sc.GroupCount, PoolRegistry.GroupCount); // only groups this build injected
+                var systems = new Vbid[n];
+                var orders = new long[n];
+                var holds = new bool[n];
+                for (int g = 0; g < n; g++)
+                {
+                    systems[g] = sc.SystemIn(g);
+                    orders[g] = sc.LoadOrderOf(g);
+                    holds[g] = VesselsInGroup(g).Count > 0;
+                }
+                group = Core.Ksp.PoolGroups.Choose(systems, orders, holds, -1); // Tracking Station: no here group
+                if (group < 0) return Refuse("No slot group can take a system now.");
+            }
+            else if (!GroupArg(body, out group, out string error)) return Refuse(error); // default 0, or the group already showing star
             TestSystems.Want want = TestSystems.Want.AnyPlanet;
             string wantText = Str(body, "want");
             if (wantText != null)
@@ -664,7 +799,9 @@ namespace ProceduralGalaxies.Dev
             Vbid star = null;
             string starText = Str(body, "star");
             if (starText != null && !Vbid.TryParse(starText, out star)) return Refuse("Bad star VBID '" + starText + "'.");
-            return InTrackStation(() => SwapDebugWindow.MaterializeTest(GalaxyScenario.Instance, want, star));
+            object r = InTrackStation(() => SwapDebugWindow.MaterializeTest(GalaxyScenario.Instance, want, star, group));
+            if (r is Dictionary<string, object> d) d["group"] = group;
+            return r;
         }
 
         /// <summary>The slot a flight test targets: body <c>slot</c> (number), default 1 (the first solid planet).</summary>

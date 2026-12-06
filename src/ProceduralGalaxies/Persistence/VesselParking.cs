@@ -82,19 +82,26 @@ namespace ProceduralGalaxies.Persistence
 
             Vbid system = VbidStamping.SystemOf(body);
             scenario.Parked.Add(system, node);
-            // The ground under it must not change when the system is generated again (looks phase B2).
-            scenario.Parked.PinSurface(system, system.Equals(scenario.CurrentSystem) ? SurfacePins.Of(scenario.Materialized) : Core.Surface.SurfaceGenerator.Version);
+            // The ground under it must not change when the system is generated again (looks phase B2): the surfaces of the
+            // group showing the system, else today's rules. Parked vessels are keyed by system, not group, so they come back
+            // in whichever group shows the system next.
+            int shownBy = scenario.GroupShowing(system);
+            scenario.Parked.PinSurface(system, shownBy >= 0 ? SurfacePins.Of(scenario.MaterializedIn(shownBy)) : Core.Surface.SurfaceGenerator.Version);
             Log.Info("Parked " + label + " (persistentId " + pv.persistentId + ", sit " + pv.situation + ") at " + body + " under system " + system);
             return node;
         }
 
-        /// <summary>Parks every unloaded vessel whose REF is a pool slot. Returns the number parked.</summary>
-        public static int ParkPoolVessels(GalaxyScenario scenario)
+        /// <summary>
+        /// Parks every unloaded vessel whose REF is a slot of pool group <paramref name="group"/> (-1: of any group). Returns
+        /// the number parked. Before re-skinning a group, park that group's vessels only: the other group's system stays
+        /// loaded, and its vessels with it (docs/double-pool-plan.md §3).
+        /// </summary>
+        public static int ParkPoolVessels(GalaxyScenario scenario, int group)
         {
             FlightState state = HighLogic.CurrentGame?.flightState;
             if (state == null) return 0;
             var poolIndices = new HashSet<int>();
-            foreach (PoolSlot s in PoolRegistry.Slots)
+            foreach (PoolSlot s in group >= 0 ? PoolRegistry.SlotsOf(group) : PoolRegistry.Slots)
                 if (s.Body != null) poolIndices.Add(s.Body.flightGlobalsIndex);
 
             var toPark = new List<ProtoVessel>();
@@ -109,18 +116,27 @@ namespace ProceduralGalaxies.Persistence
         }
 
         /// <summary>
-        /// True when <paramref name="v"/>'s live main body is a pool body, i.e. the vessel is in the loaded generated system
-        /// (hidden slots have no vessels: their vessels are parked before they are hidden).
+        /// True when <paramref name="v"/>'s live main body is a pool body, i.e. the vessel is in a loaded generated system of
+        /// either group (hidden slots have no vessels: their vessels are parked before they are hidden).
         /// </summary>
         public static bool InPoolSystem(Vessel v) => v != null && v.mainBody != null && PoolRegistry.IsPoolBody(v.mainBody);
 
-        /// <summary>The live vessels in the loaded generated system, by their live main body, except <paramref name="except"/>.</summary>
-        public static List<Vessel> PoolSystemVessels(Vessel except = null)
+        /// <summary>True when <paramref name="v"/>'s live main body is a slot of pool group <paramref name="group"/>.</summary>
+        public static bool InGroup(Vessel v, int group) => v != null && v.mainBody != null && PoolRegistry.GroupOf(v.mainBody) == group;
+
+        /// <summary>The live vessels in either loaded generated system, by their live main body, except <paramref name="except"/>.</summary>
+        public static List<Vessel> PoolSystemVessels(Vessel except = null) => GroupVessels(-1, except);
+
+        /// <summary>
+        /// The live vessels in the system pool group <paramref name="group"/> shows (-1: either group), by their live main body,
+        /// except <paramref name="except"/>.
+        /// </summary>
+        public static List<Vessel> GroupVessels(int group, Vessel except = null)
         {
             var list = new List<Vessel>();
             if (FlightGlobals.Vessels == null) return list;
             foreach (Vessel v in FlightGlobals.Vessels)
-                if (v != null && v != except && InPoolSystem(v)) list.Add(v);
+                if (v != null && v != except && (group >= 0 ? InGroup(v, group) : InPoolSystem(v))) list.Add(v);
             return list;
         }
 
@@ -152,18 +168,18 @@ namespace ProceduralGalaxies.Persistence
         }
 
         /// <summary>
-        /// Parks every live vessel in the loaded generated system except <paramref name="except"/> (flight; the traveller of
-        /// a trip). Loaded vessels cannot be parked and are counted as failures (the trip gate refuses loaded neighbours).
-        /// Returns the number parked; <paramref name="expected"/> is how many were found.
+        /// Parks every live vessel in the system pool group <paramref name="group"/> shows, except <paramref name="except"/>
+        /// (flight; the traveller of a trip). Loaded vessels cannot be parked and are counted as failures (the trip gate
+        /// refuses loaded neighbours). Returns the number parked; <paramref name="expected"/> is how many were found.
         /// </summary>
-        public static int ParkPoolVesselsInFlight(GalaxyScenario scenario, Vessel except, out int expected)
+        public static int ParkPoolVesselsInFlight(GalaxyScenario scenario, Vessel except, int group, out int expected)
         {
-            List<Vessel> toPark = PoolSystemVessels(except);
+            List<Vessel> toPark = GroupVessels(group, except);
             expected = toPark.Count;
             int parked = 0;
             foreach (Vessel v in toPark)
                 if (ParkInFlight(v, scenario) != null) parked++;
-            if (parked != toPark.Count) Log.Error("Parked " + parked + " of " + toPark.Count + " vessels in the loaded system (flight)");
+            if (parked != toPark.Count) Log.Error("Parked " + parked + " of " + toPark.Count + " vessels in group " + group + "'s system (flight)");
             return parked;
         }
 

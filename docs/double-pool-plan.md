@@ -1,7 +1,8 @@
 # Double pool plan: two generated systems loaded at once
 
 > **Status (2026-12-06): owner said "We may begin now" and accepted the recommended answers to §8 ("All good"). Step 0
-> measured; step 1 built and awaits its in-game tests (§7, "Step 1 as built").** Earlier (2026-12-05): design note for owner review. Owner idea (2026-12-05): "what if we double
+> measured; step 1 built and verified in game; step 2 built and awaits its in-game tests (§7, "Step 2 as built").**
+> Earlier (2026-12-05): design note for owner review. Owner idea (2026-12-05): "what if we double
 > loaded planets from 40 to 80, load one in one place, load second in the other group?" Written from the code on
 > `p5-plan` (2774c6e), `docs/how-it-works.md`, `docs/p4-plan.md`, research 17 and 25, the P3 and P5 results, and the
 > Almost-Stock `KSP.log` of 2026-12-05. File references are to `src/ProceduralGalaxies/` unless another root is named.
@@ -532,7 +533,7 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
 |---|---|---|---|
 | 0 | Measurement 1 with today's code; owner answers to §8 | S | **done (2026-12-06)**: measured (§6); Q1–Q9 answered |
 | 1 | Layout v3: groups in `PoolLayout`, `PoolRegistry` and `PoolInjector`; limits per group; the second star. Nothing uses group 1 yet. **Done 2026-12-06, checked in game:** 80 slots in 2 groups, `PGSlot40` at index 57 opposite `PGSlot00` (2e13 m), group 1 parked and hidden (no map target, not in `Planetarium.Orbits`, lines off), map limit unchanged, no errors in KSP.log; a pgtravel (v2) copy loads as a prefix, 20 pool vessels confirmed, written back as v3 and reloaded the same; `p4step2.py setup trips fails gate mapload` 148/148. Startup: injection 154 ms (58 ms for 40), pool ready 1.43 s after spawn (0.92 s before, one launch each: to measure over several, §6 measurement 2) | M | `layout`, `migrate` (v2 part); `p4step2.py` 148/148 |
-| 2 | Group state: scenario and save, `SkinApplier`, `EnsureApplied`, `Reconcile`, `SurfacePins`, `VesselParking`; the lookups of §3 (stars, looks, Scatterer, three sky views); dev routes take `group` | L | `migrate` (v3); a Tracking Station load into group 1 by dev route; `light` |
+| 2 | Group state: scenario and save, `SkinApplier`, `EnsureApplied`, `Reconcile`, `SurfacePins`, `VesselParking`; the lookups of §3 (stars, looks, Scatterer, three sky views); dev routes take `group`. **Built 2026-12-06; compiles, unit-tested (652); not yet run in game** (see "Step 2 as built" below) | L | `migrate` (v3); a Tracking Station load into group 1 by dev route; `light` (`dpool.py migrate load-ts light`) |
 | 3 | Where you are: `PoolGroups.Here`, `IsLoaded`; navigation, panels, map ring and route (P4 D3) | S–M | the UI measures from the vessel's system |
 | 4 | Loading into the other group: `SystemLoader` in both scenes, `InFlightReskin` per group, the preload gate, hand-offs for both systems, the confirm text | M | `load`, `map` |
 | 4b | Tracking Station remake (owner, 2026-12-06: "show vessels on tracking and load their star system when switched to them ... filtering them by star/planet", then "keep tracking station UI close to stock with IMGUI"): stock's vessel list is replaced by an IMGUI list in KSP's own skin with stock's Tracking Station sprites (a UI style exception, docs/ui/ui-design.md): every vessel, live and parked, as star → planet or moon → vessel, parked ones greyed with "parked" and how long ago; star and body filters as a compact header; stock's vessel-type toggles drive the type filter; stock's info and Fly / Recover / Terminate stay, and Fly on a parked vessel loads its system first (the Q3 rule, no confirm) through a patch on stock's Fly. Click-through lock over the list, KSP's UI scale applied, only visible rows drawn. A vessel count on stars with vessels on the galaxy map. Settings switch back to stock's list. Mockup of the content (in our navigator's look, before the IMGUI decision): https://claude.ai/artifact/2DekhFD2eDHu6YspaysJ3n | M | a parked vessel found by star and body filter and flown from the Tracking Station in one click; counts right on the galaxy map |
@@ -576,6 +577,78 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
 - **Known from step 1 on (R6):** `FlightGlobals.Bodies.Count` is 97, so `ExplorationContract`'s `Count / 2` threshold
   is 48 instead of 28, and lists by body index (Delta-V app) may show 40 more `PGSlotNN`; the `career` test (step 6).
 - **Between steps:** a step 2 save (with a `GROUP` node) opened by a step 1 build loses the node on its next save.
+
+**Step 2 as built (2026-12-06).**
+- **Core:** `Ksp/PoolGroups.cs`: `GroupShowing`, `WhyNotShow` (DP4), `NextLoadOrder`, `Choose` (Q3, with Q7's preferred
+  group for later), `Duplicates`, and `Check` of one group's saved state; `PoolTable.GroupOfSlot`. 12 tests
+  (`Systems/PoolGroupsTests.cs`).
+- **Save (DP5):** group 0's keys stay at the top level, plus `loadOrder` (written once it is not 0: a v2 save's group 0
+  keeps 0 until a new system loads into it). Group 1 is `GROUP { index = 1  currentSystem  loadOrder  SLOTMAP  MATERIALIZED }`,
+  written only while it holds something, so a save with group 1 empty is v2's plus `poolVersion = 3`. On load: slot map
+  entries outside their group are dropped; a stored system naming a slot outside its group is kept as read and not applied;
+  a `GROUP` node with an index this layout has no group for is kept and written back unchanged, a repeated one is dropped;
+  a newer layout's save (case (c)) keeps group 0's keys and every `GROUP` node exactly as read; a system in two groups is
+  dropped from the later one (DP4, logged).
+- **Scenario API:** `SystemIn`, `MaterializedIn`, `SlotMapOf`, `LoadOrderOf`, `GroupShowing`, `IsLoaded`, `WhyNotShow`,
+  `SpecAt`; `SlotVbid` reads the slot's own group's map; `SetMaterialized(group, system)` changes that group only, gives a
+  new system the next load order (the same system again keeps it) and throws for DP4. `CurrentSystem` and `Materialized`
+  remain, as group 0's, for the callers of steps 3-5.
+- **`SkinApplier`:** `Build`, `Apply` and `ParkGroup` take the group. `Apply` refuses (returns false, nothing changed) a
+  system the other group shows in the save or on the live slots, parks only its own group's unused slots, and on a
+  failure hides only its own group (both (!) sites of §3). Callers ask `WhyNotLoad` (the same check) before they park the
+  group's vessels, so a refusal never leaves them parked under a system still shown. `FrameSafety.ClearStaleInverseRotation(group)` clears that
+  group only. `ParkAll` is gone.
+- **`EnsureApplied`:** re-applies each group that differs from the save. A group whose live system the save puts in the
+  other group is hidden first ("Pool: group g shows …, which this save puts in group h; hiding group g first"), so a
+  system is never shown twice while saves are switched.
+- **Vessel stamps:** `Resolve` takes the saved slot (`PG_SLOT`) first and the slot showing the VBID only without a usable
+  one: while a save's vessels load, the live pool still shows the previous save's skins, which can hold the same system
+  in the other group. With one group the two always agreed. `Reconcile` checks each slot against its own group's map and
+  logs "(confirmed by group: a, b)". For step 4: once loads move systems between groups within a session, a ProtoVessel
+  built in scene from an older node (mods that store vessel nodes) would take its old group's slot until the next vessel
+  check parks it; prefer the saved slot only while a game loads (marked in `Resolve`).
+- **Parking:** `ParkPoolVessels(sc, group)` (-1 = every group), `InGroup`, `GroupVessels`, `ParkPoolVesselsInFlight(…,
+  group, …)`; the surface pin comes from the group showing the system. `PARKED` is unchanged, so a system parked out of one
+  group comes back in the other (`Restore` writes the new REF and `PG_SLOT`). `BodyReskinner.ResolveParent` looks for the
+  parent in the slot's own group only.
+- **Group 0's callers:** `SystemLoader` (both scenes), `InFlightReskin` (park, apply, terrain reset, target clearing and
+  proxy now take a group), `TravelTransaction`, `TripCheck`'s park list, the debug swap and window and the travel probe all
+  pass `SkinApplier.LoadGroup` (0) and leave group 1 alone. Until steps 4 and 5: `SystemLoader` refuses a system group 1
+  shows; `TripCheck` refuses trips from or to group 1 ("not available yet"); the debug swap refuses a vessel in group 1.
+- **Stars and looks (§4):** `ActiveStar.SpecOf` (and `BodySpecOf`) read the star's own group, so `StarLight`, the flare
+  and `MapStarLight`'s flare key work for both stars; `ScaledLooks` reads specs per slot. Scatterer's sun colour comes from
+  the planet's own group's star, taken from the apply in progress: it used to read the scenario during the apply and so
+  got the previous system's star after a load (a group 0 change, on Scatterer installs only).
+- **Sky (DP10):** views `home`, `foreign` (group 0, the label the P5 tests read) and `foreign1`. A group's sky is built
+  when the camera needs it, or when no other group's sky is held; with one system loaded that is at once, as before. A
+  view is kept until its group shows another system.
+- **Galaxy map:** `PoolSpec` and `StockMapSystem` read the body's own group; the rest is step 4.
+- **Dev:** `POST /materialize {star | want, group}` (a number, or `auto` for `PoolGroups.Choose`; default: the group
+  showing `star`, else 0; a system the other group shows is refused); `POST /park {group | "all"}` and
+  `POST /restore {group | star}` (default 0); `GET /status` gains `galaxy.groups` (system, name, load order, slots, bodies,
+  the star's luminosity and temperature, the vessels with pid, body, situation and SMA, the parked count),
+  `galaxy.lastVesselCheck`, `pool.groups[].system` and, in `star`, `mapStar`, `mapStarGroup`, `mapStarLuminosityW`,
+  `mapFlareFor`, `flareMultiplier`, `flareColor`; `/verify-applied` checks every group (top-level figures stay group 0's);
+  `/gmap/system-check` compares every loaded group. The other probes stay on group 0 (marked where they must change).
+- **Marked for later:** `Double pool step 3:` `Navigation`, `UI/GalaxyContext` (every panel reads it), `GalaxyMapHud`,
+  `GalaxyMapMode`'s route; `step 4:` `SystemLoader`, `InFlightReskin.WhyNot`, `GalaxyMapMode`'s "is it loaded" tests;
+  `step 5:` `TripCheck`, `TravelTransaction` (`Prepared`, the hop, `RefIndexFor`); `step 3/4/5:`
+  `GalaxyScenario.CurrentSystem` and `Materialized`.
+- **To check in game** (`python3 tools/ingame/dpool.py load-ts light migrate` on `pgdouble`, then the regression):
+  - `load-ts`: G into group 1 with L in group 0 by `/materialize {group: 1}`; group 0's slots, vessels, parked vessels and
+    map targets unchanged; `/verify-applied` clean for both; DP4 refusals both ways; `/park` and `/restore` on group 1
+    only; G replaced in group 1 and back; group 1's sky built only once `PGSlot40` is focused;
+  - `light`: with Kerbin, each star and a planet of each group focused: `Sun.sun`, the flare's star, the flare's spec,
+    the luminosity and the flare's AU are the focused group's, and Kerbol's again at the end;
+  - `migrate`: the `GROUP` node in `dpool-a.sfs`; the reload confirms every vessel; G and L swapped between groups through
+    parking (`dpool-b`); `dpool-a` and `dpool-b` loaded over each other: the groups as saved, the same skins, every vessel
+    confirmed in its group, the "hiding group" lines in the log;
+  - M1-VERIFY: hiding a group and re-applying both groups during the scenario load, with the new save's vessels already
+    built (M1's re-skin on load, now in two groups); F9 across a group change (same path, not scripted);
+  - regression: `p4step2.py trips fails gate mapload` 148/148 with group 1 empty, and once with a system in group 1 (home
+    ↔ L trips and the map load must leave it untouched; not scripted); `p5step4.py` (the `foreign` sky label).
+- **Between steps:** a step 2 save opened by a step 1 build drops the `GROUP` node on its next save; group 1's vessels are
+  then parked by the vessel check (by their stamps), not lost.
 
 **Where it fits:** after P4 step 3 (cruise), before step 5 (the Travel tab). Step 5 builds the confirm window and the D3
 origin fix, both of which change here; doing them after the double pool means building them once.

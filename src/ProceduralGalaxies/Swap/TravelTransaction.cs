@@ -150,6 +150,7 @@ namespace ProceduralGalaxies.Swap
             pending = false;
             error = null;
             GalaxyScenario scenario = GalaxyScenario.Instance;
+            // Double pool step 5: "loaded" means either group (IsLoaded); TripCheck refuses a destination in group 1 until then.
             if (star == null || scenario == null || HomeSystem.IsHome(star) || star.Equals(scenario.CurrentSystem)) return null;
             if (prepared == null || !star.Equals(preparedStar))
             {
@@ -269,10 +270,12 @@ namespace ProceduralGalaxies.Swap
                 Do(TravelStep.Pack, Pack);
                 if (route.Reskins)
                 {
+                    // Double pool step 5: re-skin trips replace the there group and lose the hop. Until then they re-skin
+                    // group 0 (SkinApplier.LoadGroup), and TripCheck refuses trips from or to group 1.
                     if (VesselParking.InPoolSystem(traveller)) Do(TravelStep.Hop, Hop);
                     Do(TravelStep.Park, Park);
                     Do(TravelStep.Apply, Apply);
-                    Do(TravelStep.Terrain, () => Last.PqsReset = InFlightReskin.ResetTerrain());
+                    Do(TravelStep.Terrain, () => Last.PqsReset = InFlightReskin.ResetTerrain(SkinApplier.LoadGroup));
                     Do(TravelStep.Restore, Restore);
                     Do(TravelStep.Insert, InsertByReload);
                 }
@@ -344,7 +347,7 @@ namespace ProceduralGalaxies.Swap
         private void Pack()
         {
             Last.Packed = InFlightReskin.Pack(traveller);
-            Last.TargetsCleared = InFlightReskin.ClearPoolTargets(traveller, true);
+            Last.TargetsCleared = InFlightReskin.ClearPoolTargets(traveller, true, SkinApplier.LoadGroup);
         }
 
         /// <summary>research 25 §3.1 A2 step 1: out of L onto a Kerbol holding orbit, so the pool can be re-skinned (CheckQuiet).</summary>
@@ -362,7 +365,7 @@ namespace ProceduralGalaxies.Swap
         private void Park()
         {
             if (VesselParking.InPoolSystem(traveller)) throw new InvalidOperationException("The traveller is still in the loaded system.");
-            Last.Parked = InFlightReskin.Park(sc, traveller, out int expected);
+            Last.Parked = InFlightReskin.Park(sc, traveller, SkinApplier.LoadGroup, out int expected);
             Last.ExpectedToPark = expected;
         }
 
@@ -370,12 +373,12 @@ namespace ProceduralGalaxies.Swap
         {
             if (spec == null) throw new InvalidOperationException("The destination system was not generated.");
             Last.ParkedInDestinationBefore = sc.Parked.Get(route.Destination).Count;
-            InFlightReskin.Apply(sc, route.Destination, spec, "travel");
+            InFlightReskin.Apply(sc, SkinApplier.LoadGroup, route.Destination, spec, "travel");
             if (InjectAt(TravelStep.Apply))
             {
-                // What Apply leaves behind when a slot fails: every slot hidden, nothing loaded (SkinApplier.ApplyAll's
+                // What Apply leaves behind when a slot fails: the group's slots hidden, nothing loaded in it (SkinApplier.ApplyAll's
                 // rollback). The trip must then reload its backup (research 25 §3.5), which this injection checks.
-                SkinApplier.ParkAll(sc, "travel rollback (injected failure)");
+                SkinApplier.ParkGroup(sc, SkinApplier.LoadGroup, "travel rollback (injected failure)");
                 throw new InjectedFailure(TravelStep.Apply);
             }
         }
@@ -517,10 +520,12 @@ namespace ProceduralGalaxies.Swap
         private int RefIndexFor(ArrivalOrbit arrival)
         {
             if (arrival.Reference == ArrivalReference.HomeStar) return ActiveStar.Kerbol.flightGlobalsIndex;
-            CelestialBody proxy = InFlightReskin.ProxyStar;
+            // Double pool step 5: the proxy of the group showing the destination.
+            CelestialBody proxy = InFlightReskin.ProxyStar(SkinApplier.LoadGroup);
             if (proxy == null) throw new InvalidOperationException("The ProxyStar slot is hidden: there is no star to arrive at.");
-            if (!route.Destination.Equals(InFlightReskin.ProxyStarShows))
-                throw new InvalidOperationException("The pool shows " + InFlightReskin.ProxyStarShows + ", not the destination " + route.Destination + ".");
+            Vbid shows = InFlightReskin.ProxyStarShows(SkinApplier.LoadGroup);
+            if (!route.Destination.Equals(shows))
+                throw new InvalidOperationException("The pool shows " + shows + ", not the destination " + route.Destination + ".");
             return proxy.flightGlobalsIndex;
         }
 

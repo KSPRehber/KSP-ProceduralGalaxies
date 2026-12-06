@@ -288,7 +288,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (current != null && currentRing.Go.activeSelf)
             {
                 GalaxyScenario sc = GalaxyScenario.Instance;
-                Vbid id = sc?.CurrentSystem;
+                Vbid id = sc?.CurrentSystem; // Double pool step 3: where you are; Q9's "loaded in KSP" marker on both systems
                 currentLabel.Text = id == null || Core.Sky.HomeSystem.IsHome(id) ? "Kerbol (current)" : mode.Describe(id).Name + " (current)";
             }
 

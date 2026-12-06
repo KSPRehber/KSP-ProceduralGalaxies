@@ -1973,7 +1973,8 @@ namespace ProceduralGalaxies.Dev
                     Begin();
                     if (reskin)
                     {
-                        MaterializedSystem sys = SkinApplier.Build(destination, spec.Bodies, spec.Profile.Name);
+                        // P4 step 0's probe stays on group 0 (SkinApplier.LoadGroup), as trips do until double pool step 5.
+                        MaterializedSystem sys = SkinApplier.Build(destination, spec.Bodies, spec.Profile.Name, SkinApplier.LoadGroup);
                         if (sys == null) throw new InvalidOperationException("The system could not be assigned to the body pool.");
                         if (split)
                         {
@@ -1984,7 +1985,8 @@ namespace ProceduralGalaxies.Dev
                         }
                         Time("apply", () =>
                         {
-                            if (!SkinApplier.Apply(sc, sys, "travel probe")) throw new InvalidOperationException("SkinApplier.Apply failed (every slot was parked); see the log.");
+                            if (!SkinApplier.Apply(sc, SkinApplier.LoadGroup, sys, "travel probe"))
+                                throw new InvalidOperationException("SkinApplier.Apply failed (the group's slots were parked) or was refused; see the log.");
                             Fail("apply");
                         });
                     }
@@ -2088,7 +2090,7 @@ namespace ProceduralGalaxies.Dev
                 Time("park", () =>
                 {
                     int toPark = SystemLoader.VesselsToPark().Count;
-                    result["parked"] = VesselParking.ParkPoolVessels(sc);
+                    result["parked"] = VesselParking.ParkPoolVessels(sc, SkinApplier.LoadGroup);
                     result["expectedToPark"] = toPark;
                     Fail("park");
                 });
@@ -2112,7 +2114,7 @@ namespace ProceduralGalaxies.Dev
                     error = Guard(() =>
                     {
                         FrameSafety.HoldVesselUnpack();
-                        FrameSafety.ClearStaleInverseRotation();
+                        FrameSafety.ClearStaleInverseRotation(SkinApplier.LoadGroup);
                         if (SwapTransaction.RequireReskinner() is BodyReskinner prep) TerrainPrep.Prepare(sc, sys, prep);
                     });
                     for (int i = 0; error == null && i < sys.Bodies.Count; i++)
@@ -2142,14 +2144,15 @@ namespace ProceduralGalaxies.Dev
                         error = Guard(() =>
                         {
                             IBodyReskinner r = SwapTransaction.RequireReskinner();
-                            for (int i = PoolRegistry.Slots.Count - 1; i >= 0; i--)
+                            IReadOnlyList<PoolSlot> own = PoolRegistry.SlotsOf(SkinApplier.LoadGroup);
+                            for (int i = own.Count - 1; i >= 0; i--)
                             {
-                                PoolSlot slot = PoolRegistry.Slots[i];
+                                PoolSlot slot = own[i];
                                 if (assigned.Contains(slot.Definition.Slot) || slot.IsParked) continue;
                                 using (FarColliderGuard.Batch()) r.Park(slot);
                                 slot.CurrentId = null;
                             }
-                            sc.SetMaterialized(sys);
+                            sc.SetMaterialized(SkinApplier.LoadGroup, sys);
                         });
                 }
                 finally
@@ -2164,7 +2167,7 @@ namespace ProceduralGalaxies.Dev
                 if (error != null)
                 {
                     if (phase == "apply" && HighLogic.LoadedSceneIsFlight)
-                        Guard(() => SkinApplier.ParkAll(sc, "travel probe rollback")); // as SkinApplier does on a failed apply
+                        Guard(() => SkinApplier.ParkGroup(sc, SkinApplier.LoadGroup, "travel probe rollback")); // as SkinApplier does on a failed apply
                     Failed(error);
                 }
                 Report(!result.ContainsKey("failed"), null);
@@ -2180,7 +2183,7 @@ namespace ProceduralGalaxies.Dev
                             // research 25 §1.2 item 4: a fresh wait on every shown sphere, as stock does at each flight start.
                             // M1-VERIFY: ResetAndWait() on a far sphere in flight brings the terrain up when the vessel arrives (P0.10).
                             int n = 0;
-                            foreach (PoolSlot s in PoolRegistry.Slots)
+                            foreach (PoolSlot s in PoolRegistry.SlotsOf(SkinApplier.LoadGroup))
                                 if (!s.IsParked && s.Body != null && s.Body.pqsController != null && s.Body.pqsController.gameObject.activeInHierarchy)
                                 {
                                     s.Body.pqsController.ResetAndWait();

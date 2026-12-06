@@ -155,6 +155,17 @@ namespace ProceduralGalaxies.Core.Ksp
         /// </summary>
         public static bool IsPrefix(int savedVersion) => savedVersion >= 1 && savedVersion <= Version;
 
+        /// <summary>
+        /// The group of slot number <paramref name="slot"/> in a table built with <paramref name="slotsPerGroup"/> slots per
+        /// group (<see cref="Build"/> numbers group g's slots from g × <paramref name="slotsPerGroup"/>), or -1 for a negative
+        /// slot. Pure arithmetic: it says nothing about whether this build injected that group.
+        /// </summary>
+        public static int GroupOfSlot(int slot, int slotsPerGroup)
+        {
+            if (slotsPerGroup < 1) throw new ArgumentOutOfRangeException(nameof(slotsPerGroup));
+            return slot < 0 ? -1 : slot / slotsPerGroup;
+        }
+
         private static int CountGroupRoles()
         {
             int n = 0;
