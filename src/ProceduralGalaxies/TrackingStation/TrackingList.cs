@@ -49,7 +49,7 @@ namespace ProceduralGalaxies.TrackingStation
         private TrackingFilter filter = TrackingFilter.All;
         private bool sourceDirty = true, viewDirty = true;
         private float nextRefresh;
-        private bool uiHidden, broken;
+        private bool uiHidden, broken, leaving;
         private ControlTypes heldLock = ControlTypes.None;
 
         // Stock's list, hidden while ours shows.
@@ -139,8 +139,8 @@ namespace ProceduralGalaxies.TrackingStation
 
         private void OnSceneLoadRequested(GameScenes scene)
         {
+            leaving = true; // stays off for the frames until the scene is gone
             ReleaseLock();
-            Active = false;
         }
 
         // ------------------------------------------------------------------ frame
@@ -171,7 +171,7 @@ namespace ProceduralGalaxies.TrackingStation
 
         private bool WantActive()
         {
-            if (broken || st == null || !StockTracking.Ready || NavigatorSettings.StockVesselList) return false;
+            if (broken || leaving || st == null || !StockTracking.Ready || NavigatorSettings.StockVesselList) return false;
             if (HighLogic.CurrentGame == null || HighLogic.CurrentGame.Mode == Game.Modes.MISSION_BUILDER) return false;
             // The Tracked Objects tab (the Mission tab hides it); our CanvasGroup does not change this.
             if (st.listContainer == null || !st.listContainer.gameObject.activeInHierarchy) return false;
@@ -303,7 +303,7 @@ namespace ProceduralGalaxies.TrackingStation
         internal void SelectLive(Vessel v)
         {
             if (v == null || flyStage != 0) return;
-            parked = null;
+            DropParkedSelection(); // stock's buttons stay locked until stock selects v
             selectedKey = v.id.ToString("N");
             pendingSelect = v;
             pendingTries = 0;
@@ -472,9 +472,9 @@ namespace ProceduralGalaxies.TrackingStation
             vessels = 0;
             List<LoadedSystem> loaded = LoadedSystems.All();
             if (loaded.Count == 0) return;
-            LoadedSystem leaving = loaded[0];
-            if (leaving.Star.Equals(system)) return;
-            name = leaving.Name;
+            LoadedSystem goes = loaded[0];
+            if (goes.Star.Equals(system)) return;
+            name = goes.Name;
             vessels = SystemLoader.VesselsToPark().Count;
         }
 
