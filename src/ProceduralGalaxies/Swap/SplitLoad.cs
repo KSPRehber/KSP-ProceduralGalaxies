@@ -134,7 +134,7 @@ namespace ProceduralGalaxies.Swap
             internal int Frames, Units, ActivePackedFrames, SavesDuringJob, SavesRefused, TailFrames;
             internal float WarpRate = 1f;
 
-            internal int SlotsTotal => System != null ? System.Bodies.Count : 0;
+            internal int SlotsTotal;
             internal bool Finished => Step == Step.Done || Step == Step.Failed || Step == Step.Interrupted;
             internal string Why => Flight ? "map (flight, split)" : "map (split)";
         }
@@ -192,6 +192,7 @@ namespace ProceduralGalaxies.Swap
                 }
             // Assigned first: a system that gets no slots leaves everything as it was, its vessels included.
             j.System = SkinApplier.Build(o.Star, spec.Bodies, spec.Profile.Name, j.Group);
+            j.SlotsTotal = j.System != null ? j.System.Bodies.Count : 0;
             if (j.System == null)
             {
                 o.Error = "The system could not be assigned to the body pool.";
@@ -721,6 +722,16 @@ namespace ProceduralGalaxies.Swap
                 Log.Info("Load: " + o.Name + " (" + o.Star + ") not loaded into slot group " + j.Group + " (" + j.Step + " in its " + j.FailedAt + " step): " +
                          o.Error + "; parked " + o.Parked + " of " + o.ExpectedToPark + ", restored " + o.Restored + "; " + split);
             o.Pending = false;
+            // The job stays as Last (dev readout): let go of what it held (terrain fields and scaled vertices, parked nodes,
+            // the system when it was not recorded), so the leak watch sees them go.
+            j.Terrain = null;
+            j.Generating = null;
+            j.Current = null;
+            j.System = null;
+            j.ToHide.Clear();
+            j.Spheres.Clear();
+            j.ToRestore.Clear();
+            j.KeepFocus = null;
             Last = j;
             j.TailFrames = 1;
             tail = j;
