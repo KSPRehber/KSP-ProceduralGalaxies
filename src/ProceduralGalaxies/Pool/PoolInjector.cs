@@ -28,6 +28,9 @@ namespace ProceduralGalaxies.Pool
     /// toggled without building an AFG), no ocean PQS, not the home world, no KSC.</item>
     /// <item><b>Moon = clone of Duna</b> too (9–21 % of moons have air, Ike has no AFG); ocean planets are Laythe clones,
     /// giants Jool clones, the companion star a second Sun clone (layout v2, docs/p3-plan.md decision 1).</item>
+    /// <item><b>Two groups</b> (layout v3, docs/double-pool-plan.md §2): group 1 repeats group 0's slots under its own
+    /// ProxyStar, on group 0's star orbit around Kerbol but half a turn on (<see cref="PoolLayout.SecondProxyPhaseRad"/>).
+    /// Every slot of both groups is parked at OnPSystemReady.</item>
     /// </list>
     /// </summary>
     [KSPAddon(KSPAddon.Startup.PSystemSpawn, true)]
@@ -87,7 +90,8 @@ namespace ProceduralGalaxies.Pool
                 mgr.OnPSystemReady.Add(OnPSystemReady);
                 GameEvents.onLevelWasLoadedGUIReady.Add(OnLevelReady);
                 Injected = true;
-                Log.Info("Pool: injected " + PoolLayout.Slots.Count + " slot(s) into the prefab in " + Ms(sw) + " (poolVersion " + PoolLayout.Version + ")");
+                Log.Info("Pool: injected " + PoolLayout.Slots.Count + " slot(s) in " + PoolLayout.GroupCount + " group(s) of " + PoolLayout.SlotsPerGroup +
+                         " into the prefab in " + Ms(sw) + " (poolVersion " + PoolLayout.Version + ")");
             }
             catch (Exception e)
             {
@@ -286,10 +290,14 @@ namespace ProceduralGalaxies.Pool
             pb.orbitDriver.celestialBody = cb;
             cb.orbitDriver = pb.orbitDriver;
 
-            // Placeholder orbits, one per slot so no two parked slots share a position (they are hidden right after spawn).
-            double sma = def.Role == SlotRole.ProxyStar ? PoolLayout.ProxyDistanceM : PlaceholderPlanetSmaM * (1 + 0.1 * (def.Slot - 1));
+            // Placeholder orbits, one per slot of a group so no two parked slots under one star share a position (they are
+            // hidden right after spawn). By position in the group: group 0's are v2's, and group 1's mirror them under its
+            // own star. The ProxyStars share one circular orbit around Kerbol, each group at its own mean anomaly.
+            bool proxyStar = def.Role == SlotRole.ProxyStar;
+            double sma = proxyStar ? PoolLayout.ProxyDistanceM : PlaceholderPlanetSmaM * (1 + 0.1 * (def.GroupSlot - 1));
+            double meanAnomaly = proxyStar ? PoolLayout.ProxyPhaseRad(def.Group) : 0;
             CelestialBody parentCb = parent.celestialBody;
-            var orbit = new Orbit(0, 0, sma, 0, 0, 0, 0, parentCb);
+            var orbit = new Orbit(0, 0, sma, 0, 0, meanAnomaly, 0, parentCb);
             pb.orbitDriver.orbit = orbit;
             // Verified in M1: the live PGSlot01 orbits the live PGSlot00 (stock SpawnBody re-points the prefab orbit's referenceBody).
             pb.orbitDriver.referenceBody = parentCb;
@@ -574,8 +582,11 @@ namespace ProceduralGalaxies.Pool
                     b.orbit.referenceBody = parent;
                     b.orbitDriver.referenceBody = parent;
                 }
+                bool laterStar = def.Role == SlotRole.ProxyStar && def.Group > 0;
+                if (laterStar) KeepOnFirstStarOrbit(slot);
                 b.orbit.Init();
                 b.orbit.UpdateFromUT(Planetarium.GetUniversalTime());
+                if (laterStar) LogStarSeparation(slot);
             }
             if (parent != null && parent.orbitingBodies != null && !parent.orbitingBodies.Contains(b))
             {
@@ -663,6 +674,50 @@ namespace ProceduralGalaxies.Pool
             Log.Info("Pool: live " + n + " index=" + b.flightGlobalsIndex + " ref=" + (b.referenceBody != null ? b.referenceBody.bodyName : "null") +
                      " isStar=" + b.isStar + " R=" + b.Radius + " SOI=" + b.sphereOfInfluence + " pqs=" + (b.pqsController != null) +
                      " afg=" + (b.afg != null) + " mapObject=" + (b.MapObject != null));
+        }
+
+        /// <summary>
+        /// A later group's ProxyStar must be on group 0's star orbit, <see cref="PoolLayout.ProxyPhaseRad"/> further along it,
+        /// so the two stars keep their distance for ever. Group 0's star is the reference and is never changed here: vessels
+        /// around it in existing saves depend on where it is. Runs after group 0's star was fixed up (slot order).
+        /// M1-VERIFY: stock's spawn keeps the prefab orbit's mean anomaly at epoch (this logs a warning if it did not).
+        /// </summary>
+        private static void KeepOnFirstStarOrbit(PoolSlot slot)
+        {
+            SlotDefinition def = slot.Definition;
+            Orbit o = slot.Body.orbit;
+            Orbit first = PoolRegistry.ProxyOf(0)?.Body?.orbit;
+            if (first == null)
+            {
+                Log.Error("Pool: " + def.InternalName + ": group 0's ProxyStar has no orbit; group " + def.Group + "'s star left as spawned.");
+                return;
+            }
+            double want = first.meanAnomalyAtEpoch + PoolLayout.ProxyPhaseRad(def.Group) - PoolLayout.ProxyPhaseRad(0);
+            want -= 2 * Math.PI * Math.Floor(want / (2 * Math.PI));
+            double phaseError = Math.Abs(Math.IEEERemainder(o.meanAnomalyAtEpoch - want, 2 * Math.PI));
+            bool same = Math.Abs(o.semiMajorAxis - first.semiMajorAxis) <= 1e-9 * first.semiMajorAxis &&
+                        Math.Abs(o.eccentricity - first.eccentricity) <= 1e-12 && Math.Abs(o.inclination - first.inclination) <= 1e-9 &&
+                        Math.Abs(o.LAN - first.LAN) <= 1e-9 && Math.Abs(o.argumentOfPeriapsis - first.argumentOfPeriapsis) <= 1e-9 &&
+                        o.epoch == first.epoch && phaseError <= 1e-9;
+            if (same) return;
+            Log.Warn("Pool: " + def.InternalName + " spawned at sma " + o.semiMajorAxis.ToString("G6", CultureInfo.InvariantCulture) + " m, mean anomaly " +
+                     o.meanAnomalyAtEpoch.ToString("F6", CultureInfo.InvariantCulture) + " rad, epoch " + o.epoch.ToString("G6", CultureInfo.InvariantCulture) +
+                     "; put back on " + PoolRegistry.ProxyOf(0).Definition.InternalName + "'s orbit at mean anomaly " + want.ToString("F6", CultureInfo.InvariantCulture) + " rad.");
+            o.SetOrbit(first.inclination, first.eccentricity, first.semiMajorAxis, first.LAN, first.argumentOfPeriapsis, want, first.epoch, o.referenceBody);
+        }
+
+        /// <summary>The distance between a later group's ProxyStar and group 0's, now (2 × the distance when opposite).</summary>
+        private static void LogStarSeparation(PoolSlot slot)
+        {
+            Orbit first = PoolRegistry.ProxyOf(0)?.Body?.orbit;
+            if (first == null) return;
+            double ut = Planetarium.GetUniversalTime();
+            double apart = (slot.Body.orbit.getRelativePositionAtUT(ut) - first.getRelativePositionAtUT(ut)).magnitude;
+            double want = 2 * PoolLayout.ProxyDistanceM * Math.Sin(0.5 * Math.Abs(PoolLayout.ProxyPhaseRad(slot.Definition.Group) - PoolLayout.ProxyPhaseRad(0)));
+            string text = "Pool: " + slot.Definition.InternalName + " is " + apart.ToString("G6", CultureInfo.InvariantCulture) + " m from " +
+                          PoolRegistry.ProxyOf(0).Definition.InternalName + " (expected " + want.ToString("G6", CultureInfo.InvariantCulture) + " m)";
+            if (Math.Abs(apart - want) > 1.0) Log.Warn(text + "; the stars are not where the layout puts them.");
+            else Log.Info(text + ".");
         }
 
         private static void CheckScaledSun(CelestialBody root)
