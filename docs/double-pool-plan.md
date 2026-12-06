@@ -1,6 +1,7 @@
 # Double pool plan: two generated systems loaded at once
 
-> **Status (2026-12-05): design note for owner review. Nothing built.** Owner idea (2026-12-05): "what if we double
+> **Status (2026-12-06): owner said "We may begin now"; recommended answers to §8 below await confirmation. Steps 0 and
+> 1 started (they do not depend on Q3–Q7).** Earlier (2026-12-05): design note for owner review. Owner idea (2026-12-05): "what if we double
 > loaded planets from 40 to 80, load one in one place, load second in the other group?" Written from the code on
 > `p5-plan` (2774c6e), `docs/how-it-works.md`, `docs/p4-plan.md`, research 17 and 25, the P3 and P5 results, and the
 > Almost-Stock `KSP.log` of 2026-12-05. File references are to `src/ProceduralGalaxies/` unless another root is named.
@@ -558,3 +559,23 @@ origin fix, both of which change here; doing them after the double pool means bu
 8. **Q8 Memory:** is about 150 MB for a second live system acceptable, and should DP9's setting exist?
 9. **Q9 Galaxy map:** should loaded systems get their own marker beside the "current" ring, now that "current" means
    where you are rather than what is loaded?
+
+**Recommended answers (2026-12-06, awaiting the owner's confirmation).**
+1. **Q1:** now, before P4 step 3 (cruise). The double pool rewrites trip classification; cruise built afterwards is built
+   once, on the new model.
+2. **Q2:** opposite (mean anomaly π), behind one constant; test R1 in step 1 and fall back to 90° if map view jitters.
+   90° only gains √2, so it is a fallback, not a fix.
+3. **Q3:** automatic with a confirm: an empty group, else one holding no vessels, else the one loaded longer ago; never
+   the here group. Picking by hand adds UI for a choice few players care about.
+4. **Q4:** explicit and at "Review trip" only. An automatic preload freezes the game for up to about 0.5 s at moments
+   the player did not choose; revisit when the split preload (step 7) exists.
+5. **Q5:** in scene (preload plus insert), no flight reload: the reload existed because the traveller's own system was
+   re-skinned, which no longer happens. Keep the reload path as a fallback if the in-scene path fails its tests.
+6. **Q6:** keep revert blocked after a preload for now; allow it once a test shows revert restores both groups.
+7. **Q7:** "sticky group" now (a system goes back into the group it last used when that group is free); O11 (subjects
+   keyed by VBID) in P4's career step.
+8. **Q8:** yes, about 150 MB is acceptable (budget 250 MB); keep DP9's setting, default on, for low-memory machines.
+   Step 0 measures first.
+9. **Q9:** yes, a small "loaded in KSP" marker on both loaded systems, apart from "you are here"; it also explains why
+   only loaded systems hand off to KSP's map (owner question, 2026-12-05).
+
