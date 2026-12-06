@@ -99,8 +99,20 @@ grep -rn "UI-VERIFY" src/ProceduralGalaxies/UI
 ## 5. Decisions already made
 
 - Standalone: no Kopernicus dependency (and conflicts with it and Principia).
-- The home system and Kerbol never change. Foreign systems use a pool of placeholder bodies under one ProxyStar
-  that orbits Kerbol at 1e13 m.
+- The home system and Kerbol never change. Foreign systems use a pool of 80 placeholder bodies in two slot groups of 40
+  (`PGSlot00`–`39` and `PGSlot40`–`79`, pool layout 3), each under its own stand-in star (ProxyStar). Both stars orbit
+  Kerbol at 1e13 m on opposite sides, so up to two generated systems are in KSP at once (`docs/double-pool-plan.md`).
+- The group of the system you are in is never re-skinned. A load goes into the other group: the one the system last
+  used if it is empty (sticky group), else an empty one, else one holding no vessels, else the one loaded longer ago.
+  No confirm: a notice says which system left KSP and how many of its vessels were parked. Revert stays blocked after a
+  load in flight.
+- Trips between home and the loaded systems, and between the two loaded systems, are insert trips (about 1 s). A trip
+  to a system no group shows re-skins the other group in scene first, with no hop and no reload; the reload path is
+  kept only as a fallback.
+- The Tracking Station lists every vessel, live and parked, in our IMGUI list in KSP's skin; Fly on a parked vessel
+  loads its system first.
+- A second live system is acceptable up to 250 MB (measured 7–40 MB). The "Keep two systems loaded" setting (DP9) is
+  decided but not built.
 - Pool slots keep fixed internal names (`PGSlot00`…) and stay in the body lists when hidden; renames are display-only.
 - Seed and star density are chosen at save creation and then locked.
 - UI is uGUI, copied from Boundless Missions (relicensed MIT by its author).

@@ -7,10 +7,11 @@ phase plans); where they disagree with the code, this document follows the code.
 **Summary.** ProceduralGalaxies is a standalone KSP 1.12.5 mod (no Kopernicus) that turns one 64-bit seed into a disc
 galaxy of stars, planets and moons. The galaxy is never stored: every star, orbit and surface is a pure function of the
 seed and the object's address, computed by a library with no Unity or KSP code (`ProceduralGalaxies.Core`) and identical
-on every machine. KSP cannot add bodies after startup, so the plugin appends a fixed pool of 40 placeholder bodies
-(`PGSlot00` to `PGSlot39`) to the stock system when the game starts. Kerbol and its planets never change; one generated
-system at a time is shown by re-skinning the slots under a stand-in star that orbits Kerbol at 1e13 m, and vessels in
-the other systems wait inside the save. Around that core sit generated terrain, textures, clouds, rings and rocks, a
+on every machine. KSP cannot add bodies after startup, so the plugin appends a fixed pool of 80 placeholder bodies in
+two groups of 40 (`PGSlot00` to `PGSlot39` and `PGSlot40` to `PGSlot79`) to the stock system when the game starts.
+Kerbol and its planets never change; up to two generated systems at a time are shown by re-skinning a group's slots
+under that group's stand-in star (the two stand-ins orbit Kerbol at 1e13 m, on opposite sides), and vessels in the
+other systems wait inside the save. Around that core sit generated terrain, textures, clouds, rings and rocks, a
 generated sky and galaxy map, star lighting, jumps between systems, and fixes for stock bugs the design runs into.
 
 ## Contents
@@ -58,7 +59,9 @@ loads the seed, the pool state and parked vessels and makes the pool show what t
 
 **Words.** *VBID*: the permanent address of a star or body. *Slot*: a placeholder body in the pool. *Materialize* or
 *re-skin*: put a generated system onto the slots. *Park*: hide a slot, or move a vessel out of play into the save.
-*Loaded system*: the generated system the pool shows now. *Home*: Kerbol's stock system.
+*Slot group*: one of the two blocks of 40 slots, each with its own stand-in star. *Loaded system*: a generated
+system a group shows now (at most two). *Here* and *there*: the group of the system you are in, and the other one.
+*Home*: Kerbol's stock system.
 
 ## 2. Determinism and versions
 
@@ -92,7 +95,7 @@ deep-sky objects. `tools/ProceduralGalaxies.GoldenCheck` compares against it; CI
 | `GeneratorVersion.Current` (`Core/Determinism`) | 1 | stars or systems change | Mixed into every sector hash: every seed becomes a different galaxy. Saves record it; a mismatch is only logged. In practice frozen. |
 | `SurfaceGenerator.Version` (`Core/Surface`) | 3 (oldest supported 1) | terrain, surface colours or biomes change | Stored in each `SurfaceSpec`. Old versions stay generable so the ground under a landed vessel never moves (`SurfacePins`). |
 | `KspMapper.Version` (`Core/Ksp`) | 5 | mapped KSP values change | The loaded system keeps its stored values. Not written to saves (section 12). |
-| `PoolLayout.Version` (`Pool/PoolLayout.cs`) | 2 | slot count, order or roles change | Saves record it. Layout 1 is a prefix of 2; any other mismatch parks every pool vessel (section 5). |
+| `PoolLayout.Version` (`Pool/PoolLayout.cs`, = Core `PoolTable.Version`) | 3 | slot count, order or roles change | Saves record it. Layouts 1 and 2 are prefixes of 3; any other mismatch parks every pool vessel (section 5). |
 
 Cosmetic output has its own small versions (`AtmosphereLook.Rules`, `CloudLook`, `GroundLook`, `GroundTextures`,
 `GroundMacro`, `Rocks`, `Pebbles`, `ScatterSky`) and stays out of the golden file; `GroundTextures.Version` also keys
@@ -147,16 +150,19 @@ profile the plugin uses:
 | Warp limits | 0, then max(atmosphere, 5 % of radius) × 1 … 8, capped at half the SOI's room |
 | Altitude thresholds | frame switch, "flying" (0.257 × atmosphere, Kerbin's ratio) and "space", all above the highest terrain |
 
-**Fitting the pool** (`PoolLimits`: 8 giant, 8 solid and 2 ocean planet slots, 20 moons, 1 companion). An ocean world
+**Fitting the pool** (`PoolLimits`, the slots of one group: 8 giant, 8 solid and 2 ocean planet slots, 20 moons, 1
+companion). Both groups have the same slots, so a system maps the same whichever group shows it. An ocean world
 without an ocean slot takes a solid one without its ocean; surplus moons are dropped smallest first, system-wide; planets
 are pushed out until sibling SOIs clear; a companion that would touch a planet's SOI becomes a background star;
 everything must sit inside 0.9 × the stand-in star's SOI. Rings stay clear of the atmosphere and the moons, and hot
 Jupiters get none. With `appearance` on, each body also gets its looks data (section 6). `KspValidator.cs` checks the
 result; `GoldenCheck --validate` must report zero problems.
 
-**What KSP sees.** One extra star, `PGSlot00`, orbiting Kerbol at 1e13 m with a 4e12 m SOI; its orbit line is hidden
-(`Pool/ProxyOrbitLine.cs`). Planets and moons are its children, under generated display names. Every generated system
-sits at that same place in KSP's space: its galactic position is data only. KSP has no axial tilt, so tilts are dropped.
+**What KSP sees.** Two extra stars, `PGSlot00` (group 0) and `PGSlot40` (group 1), on the same orbit around Kerbol at
+1e13 m, opposite each other (mean anomaly 0 and π, 2e13 m apart; equal periods keep them opposite), each with a 4e12 m
+SOI. Their orbit lines are hidden (`Pool/ProxyOrbitLine.cs`). A generated system's planets and moons are children of its
+group's star, under generated display names. Every generated system sits at one of these two places in KSP's space,
+whatever its galactic position, which is data only. KSP has no axial tilt, so tilts are dropped.
 
 ## 5. The body pool
 
@@ -164,26 +170,41 @@ sits at that same place in KSP's space: its galactic position is data only. KSP 
 (`ORBIT/REF`); science, progress, contracts and crew logs key on `bodyName`; scene code caches bodies. So bodies are
 never added or removed at runtime, and slot names never change.
 
-**The layout** (`Pool/PoolLayout.cs`, version 2). Slot NN is body index 17 + NN in stock KSP:
+**The layout** (`Pool/PoolLayout.cs`, the table in Core `Ksp/PoolTable.cs`, version 3). 80 slots in two groups of 40.
+Slot NN is body index 17 + NN in stock KSP: group 0 is slots 00–39 (indices 17–56), group 1 is slots 40–79 (indices
+57–96), the same roles 40 on. A slot never changes group.
 
-| Slots | Role | Cloned from | Notes |
+| Slots (group 0, group 1) | Role | Cloned from | Notes |
 |---|---|---|---|
-| 00 | ProxyStar | the Sun | orbits Kerbol at 1e13 m; SOI min(4e12 m, 0.4 × distance) |
-| 01, 03–09 | Planet (8) | Duna | solid, with or without air |
-| 02 | CompanionStar | the Sun | visual only, no light |
-| 10–11 | OceanPlanet | Laythe | ocean sphere |
-| 12–19 | GiantPlanet | Jool | gas giant shader |
-| 20–39 | Moon | Duna | re-parented to its planet's slot on each re-skin |
+| 00, 40 | ProxyStar | the Sun | orbits Kerbol at 1e13 m, mean anomaly 0 and π; SOI min(4e12 m, 0.4 × distance) |
+| 01, 03–09; 41, 43–49 | Planet (8) | Duna | solid, with or without air |
+| 02, 42 | CompanionStar | the Sun | visual only, no light |
+| 10–11, 50–51 | OceanPlanet | Laythe | ocean sphere |
+| 12–19, 52–59 | GiantPlanet | Jool | gas giant shader |
+| 20–39, 60–79 | Moon | Duna | re-parented to its planet's slot on each re-skin |
 
-Planets come before moons because stock updates bodies in index order. `PG_PROXY_DISTANCE` and `PG_POOL_SLOTS` change
-distance and slot count for tests only.
+Inside a group, planets come before moons because stock updates bodies in index order. `PoolLayout.Limits` counts one
+group, so mapping is what it was with 40 slots. For tests only: `PG_PROXY_DISTANCE` sets the distance of both stars,
+`PG_POOL_SLOTS=N` keeps N slots per group (group 1 then starts at `PGSlotNN` with NN = N), and `PG_POOL_GROUPS=1`
+injects group 0 only.
 
 **Injection** (`Pool/PoolInjector.cs`, a clean-room version of Kopernicus' injector). At `PSystemSpawn` each slot is a
 clone of its template with `bodyName`, GameObject and transform frozen as `PGSlotNN`; anomalies, decals, foreign
 components and the cloned `ScaledSun` are stripped; the template's height and colour mods are switched off and
-`PGTerrainMod` installed. At `OnPSystemReady` it finds the live bodies, checks every index, keeps
-`Planetarium.fetch.Sun` on Kerbol, records each slot's template values as a baseline, and parks everything. Indices are
-rechecked on every scene load. With Kopernicus present, injection is skipped.
+`PGTerrainMod` installed. Group 1's slots sit under `PGSlot40`, which gets `PGSlot00`'s orbit with mean anomaly π
+(`PoolLayout.SecondProxyPhaseRad`). At `OnPSystemReady` it finds the live bodies, checks every index and `PGSlot40`'s
+orbit against `PGSlot00`'s (put back with a warning if stock's spawn moved it), keeps `Planetarium.fetch.Sun` on Kerbol,
+records each slot's template values as a baseline, and parks every slot of both groups. Indices are rechecked on every
+scene load. With Kopernicus present, injection is skipped. Group 1 costs about 0.55 s of startup and 5 MB of Unity
+memory at the main menu (`docs/double-pool-plan.md` §6).
+
+**Groups and where you are** (`Core/Ksp/PoolGroups.cs`, `Pool/WhereYouAre.cs`, `GalaxyScenario.cs`). A system is shown
+by at most one group. "Here" is the group of the system you are in: the active vessel's star in flight, the map
+target's star in map view and the Tracking Station, home elsewhere (then both groups are "there"). Roles are computed,
+never stored. The here group is never re-skinned. A load goes into the group already showing the system (nothing to
+do); else, never into the here group, into the group the system was last shown in if that group is empty (the sticky
+group), else an empty group, else one holding no vessels, else the one loaded longer ago (each group keeps a load
+order). `SystemLoader.GroupFor` applies this rule; `POST /gmap/load-group` pins it for tests.
 
 **Re-skinning a slot** (`Pool/BodyReskinner.cs`, `Apply`), in this order: guard (no vessel near) → radius, then gravity →
 rotation → derived thresholds (warp, science altitudes, fade distances) → atmosphere → orbit → `CBUpdate` → explicit SOI
@@ -196,43 +217,59 @@ targets and `Planetarium.Orbits`; its orbit line and icon go off; SOI and Hill s
 and biome map return; its GameObjects are deactivated. It never leaves `FlightGlobals.Bodies`: that would shift every
 later index.
 
-**Materializing** (`Swap/SkinApplier.cs`). `Build` assigns bodies to free slots of their archetype, parents first.
-`Apply` holds vessels packed, clears stale `inverseRotation` (`Physics/FrameSafety.cs`), builds terrain fields and
-scaled-mesh vertices on workers (`Swap/TerrainPrep.cs`), applies the slots and parks the rest. On any failure every slot
-is parked and the save records "nothing loaded", so save, slot map and live bodies always agree. Callers: the galaxy
-map's "Load into KSP" (`Swap/SystemLoader.cs`), trips (`Swap/TravelTransaction.cs` via `Swap/InFlightReskin.cs`), the
-M1 debug swap (`Swap/SwapTransaction.cs`) and every save load (`EnsureApplied`).
+**Materializing** (`Swap/SkinApplier.cs`), always into one group. `Build` assigns bodies to free slots of their archetype
+in that group, parents first. `Apply` refuses a system the other group shows, holds vessels packed, clears stale
+`inverseRotation` on that group's bodies (`Physics/FrameSafety.cs`), builds terrain fields and scaled-mesh vertices on
+workers (`Swap/TerrainPrep.cs`), applies the slots and parks the group's other slots. On any failure the group's slots
+are parked and the save records nothing loaded in that group, so save, slot map and live bodies always agree; the other
+group is untouched. Callers: the galaxy map's "Load into KSP" and Fly on a parked vessel in the Tracking Station
+(`Swap/SystemLoader.cs`), trips (`Swap/TravelTransaction.cs` via `Swap/InFlightReskin.cs`), the M1 debug swap
+(`Swap/SwapTransaction.cs`, group 0 only) and every save load (`EnsureApplied`, per group).
 
 **What the save holds.** One `GalaxyScenario` node, which stock keeps even without the mod:
 
 ```
 SCENARIO { name = GalaxyScenario
-  seed  densityPerMille  generatorVersion  poolVersion
+  seed  densityPerMille  generatorVersion  poolVersion = 3
   EDIT { id  name  favorite }                        renames and favourites
-  currentSystem
-  SLOTMAP { SLOT { index  name  vbid } }             which body each slot shows
+  currentSystem  loadOrder                           group 0, where layout 2 wrote it
+  SLOTMAP { SLOT { index  name  vbid } }             group 0: which body each slot shows
   MATERIALIZED { system  profile  generatorVersion
     BODY { slot ... BODY_ORBIT ATMOSPHERE STAR SURFACE SKY RING } }   exact values, bit patterns
+  GROUP { index = 1  currentSystem  loadOrder  SLOTMAP { ... }  MATERIALIZED { ... } }   only while group 1 shows one
+  LASTGROUP { SYSTEM { id  group } }                 the group each system was last shown in (the sticky group)
   PARKED { SYSTEM { id  surfaceVersion
     VESSEL { ... ORBIT { PG_BODY  PG_SLOT  (no REF) }  PG_PARKED_UT } } }
-  TRAVELLER { ... }                                  log of the last trip
+  TRAVELLER { ... }                                  log of the last trip (format 3)
   SWAP { ... }                                       debug swap journal
   revertBlocked  destination
 }
 ```
 
+A save with group 1 empty is a layout 2 save plus `poolVersion = 3`. On load, slot map entries outside their group are
+dropped, a system stored in both groups is dropped from the later one, and a `GROUP` node this layout has no group for
+is kept and written back unchanged.
+
 **Vessel stamps** (`Persistence/VbidStamping.cs`). Every save (a patch on `Game.Save`) writes `PG_BODY` (a VBID or
-`stock/<name>`) and `PG_SLOT` into each vessel's `ORBIT`. On load, `Reconcile` parks any pool vessel whose body is not
-where the save says and logs every miss as an error: nothing is left orbiting the wrong body.
+`stock/<name>`) and `PG_SLOT` into each vessel's `ORBIT`. While a game loads, a vessel resolves to its saved slot first
+(the live pool may still show the previous save's skins); at other times to the slot showing its body now, since
+systems move between groups within a session. On load, `Reconcile` checks each slot against its own group's slot map,
+parks any pool vessel whose body is not where the save says and logs every miss as an error: nothing is left orbiting
+the wrong body.
 
 **Parked vessels** (`Persistence/VesselParking.cs`, `ParkedVesselStore.cs`). Parking a system moves its vessels'
-`VESSEL` nodes from the flight state into `PARKED/SYSTEM`; they return when the system is loaded again. In flight
-`BackupVessel()` runs first, since unloaded protos go stale. `Persistence/AwayCrew.cs` keeps their crew Assigned
-instead of Missing. `Persistence/SurfacePins.cs` regenerates a parked system at the terrain version it was parked with.
+`VESSEL` nodes from the flight state into `PARKED/SYSTEM`; they return when the system is loaded again, in whichever
+group (`Restore` writes the new `REF` and `PG_SLOT`). Loads and trips park one group's vessels only
+(`ParkPoolVessels(scenario, group)`, `GroupVessels`). In flight `BackupVessel()` runs first, since unloaded protos go
+stale. `Persistence/AwayCrew.cs` keeps their crew Assigned instead of Missing. `Persistence/SurfacePins.cs` regenerates
+a parked system at the terrain version it was parked with.
 
-**Load paths.** `GalaxyScenario.OnLoad` reads the pool state, re-skins if the live pool differs (another save, or F9
-across a swap), then reconciles stamps. A save whose layout is not a prefix of this build's has its pool vessels parked
-by their stamps; a save from a newer build keeps its pool state untouched.
+**Load paths.** `GalaxyScenario.OnLoad` reads the pool state and re-skins each group whose live system differs from the
+save (another save, or F9 across a load); a group whose live system the save puts in the other group is hidden first,
+so a system is never shown twice. Then it reconciles stamps. A layout 1 or 2 save loads as a prefix: its system in
+group 0, group 1 empty, written back as layout 3. A save whose layout is not a prefix of this build's has its pool
+vessels parked by their stamps; a save from a newer build keeps its pool state untouched. Opening a layout 3 save in an
+older build loses group 1's vessels (stock drops vessels whose body index does not exist).
 
 ## 6. Looks
 
@@ -290,10 +327,12 @@ built from `unity/PGShaders` with Unity 2019.4.18f1 (Windows: D3D11 and OpenGL; 
 and OpenGL). A missing or unsupported shader leaves the stock look.
 
 **Other visual mods**, reached by reflection only. EVE Redux (`Compat/EveClouds.cs`): rewrites `EVE_CLOUDS` in
-`GameData/ProceduralGalaxies/Compat/EVE.cfg` with one layer per live slot and calls EVE's `Setup()`; its volumetric
-build gets raymarched layers; our own clouds go off; any failure disables EVE support for the session. Scatterer
-(`Compat/ScattererAtmo.cs`): `Atmo` nodes in `Compat/Scatterer.cfg` from `Core/Surface/ScatterSky.cs`, off in the
-Tracking Station, no oceans yet. Parallax needs Kopernicus, so it cannot run beside this mod.
+`GameData/ProceduralGalaxies/Compat/EVE.cfg` with one layer per live slot of both groups and calls EVE's `Setup()`,
+which rebuilds every layer, the other group's included (R3 in `docs/double-pool-plan.md`, checked by `dpool.py mods`);
+its volumetric build gets raymarched layers; our own clouds go off; any failure disables EVE support for the session.
+Scatterer (`Compat/ScattererAtmo.cs`): `Atmo` nodes in `Compat/Scatterer.cfg` from `Core/Surface/ScatterSky.cs`, each
+slot lit by its own group's star (`PGSlot00` or `PGSlot40`) in that star's colour, off in the Tracking Station, no
+oceans yet. Parallax needs Kopernicus, so it cannot run beside this mod.
 
 ## 7. Travel and the galaxy map
 
@@ -308,7 +347,9 @@ out past KSP's furthest map zoom, in the Space Center, Tracking Station and flig
 draws a baked face-on galaxy image whose brightness follows the generator's density, clouds for far regions, deep-sky
 sprites, and up to 250,000 resolved stars near the focus, built on its own thread (`MapWorker.cs`). Positions are sector
 plus offset, relative to the camera in double. Close in, it shows a star's system at real scale in KSP's map style
-(`MapSystemView.cs`); zooming into a system KSP has loaded hands back to KSP's map view, facing the same way.
+(`MapSystemView.cs`); a system either group shows is drawn from KSP's own bodies, and zooming into it hands back to
+KSP's map view on that group's star, facing the same way. Both loaded systems carry a "Loaded in KSP" ring, apart from
+the "you are here" ring, and a star whose system holds vessels (live or parked) shows how many.
 
 **Loading a system without travelling** (`Swap/SystemLoader.cs`). Double-click a star or press "Load into KSP". The
 system is generated on a worker and goes into one of the two slot groups (`docs/double-pool-plan.md`, steps 3-4): never the
@@ -317,8 +358,10 @@ empty, else an empty one, else one with no vessels, else the one loaded longer a
 beforehand what a load would replace, and a notice afterwards which system left KSP with how many vessels parked. In the
 Tracking Station: park that group's vessels, re-skin, restore the new system's (about 300 ms). In flight, wherever the
 vessel is, behind a gate (warp 1×, nothing flying in an atmosphere, a state where stock would save): the in-flight re-skin
-of the other group (`Swap/InFlightReskin.cs`), then revert is blocked. Distances, the map's "you are here" ring and the
-travel destination check measure from where you are (`Pool/WhereYouAre.cs`), not from a loaded system.
+of the other group (`Swap/InFlightReskin.cs`: only that group's vessels parked, its targets cleared and its terrain
+spheres reset; every loaded vessel is still packed for the unpack hold), then revert is blocked. Distances, the map's
+"you are here" ring and the travel destination check measure from where you are (`Pool/WhereYouAre.cs`), not from a
+loaded system.
 
 **Trips** (`Swap/TravelTransaction.cs`, gate in `Swap/TripCheck.cs`, rules in `Core/Travel`). Jumps only, started today
 only by the dev route `POST /travel/start`. The origin is the system the active vessel's star's slot group shows (home for
@@ -357,9 +400,17 @@ steps until clear of planet SOIs (`ArrivalClearance.cs`). Values marked "TBD by 
 `tools/ingame/p4step2.py` runs the trip kinds of one group (its trips pinned to group 0), a failure at each step, the gate
 and map loads: 148 checks passed before step 5. `tools/ingame/dpool.py trips` runs the two-group trips, failures and gate.
 
-**Vessels in other systems** stay parked. Their orbits carry their own epoch, so on restore KSP propagates them to the
-current time like any orbit on rails; generated body orbits have epoch 0, so where a planet is depends only on UT.
-Landers come back on pinned terrain with their crew still Assigned.
+**Vessels in other systems.** The vessels of both loaded systems are live; those of systems no group shows stay
+parked. Parked orbits carry their own epoch, so on restore KSP propagates them to the current time like any orbit on
+rails; generated body orbits have epoch 0, so where a planet is depends only on UT. Landers come back on pinned terrain
+with their crew still Assigned.
+
+**The Tracking Station** (`TrackingStation/`, Core `Tracking/`, double pool step 4b). Stock's vessel list is hidden
+(not replaced: its frame, type toggles and Fly / Recover / Terminate stay) and an IMGUI list in KSP's own skin is drawn
+in its place: every vessel, live and parked, as star → planet or moon → vessel, with star and body filters, parked
+vessels greyed with how long ago they left. Fly on a parked vessel loads its system by the load rule, with no question,
+then flies it with stock's Fly; Terminate removes it from the parked store. A "Systems in KSP" box lists Kerbol and both
+loaded systems. The "Stock vessel list" setting brings stock's list back.
 
 **Time.** A skip lets stock fire alarms and fail contracts whose deadlines fall inside it (accepted by the owner). The
 planner refuses plans past 1e12 s of UT; research 26 found KSP's 1× clock still accurate there, drifting above about
@@ -375,25 +426,35 @@ Kerbol, so patches re-point it: `FlightIntegrator.Setup` and `ThermoPrecalculate
 vessel's star before its thermal pass; `PhysicsGlobals.CalculateValues` writes the scene star's luminosity; solar panels
 and radiators track their vessel's star; `CBUpdate` measures a pool body's solar day against its own star.
 `Planetarium.fetch.Sun` stays Kerbol (the root of the body tree), except during two pure stock calculations below, after
-which it is always put back. `SolarLuminosityAtHome` stays 1360 because stock panels divide by it.
+which it is always put back. `SolarLuminosityAtHome` stays 1360 because stock panels divide by it. The parent chain
+gives the right stand-in star in either group; its generated values (luminosity, temperature, colour) come from that
+star's own group (`ActiveStar.SpecOf`). Loaded vessels are always within physics range of the active one, so they share
+its star.
 
 **Light** (`Stars/StarLight.cs`). Stock never dims its light with distance. For a generated star the light follows the
 flux relative to Kerbin's, compressed (exponent 0.25) and clamped to 0.3–1.5 of Kerbol's; it takes half the star's
 colour, the flare 85 %; the flare scales with √(L / L_Kerbol), dimmer for brown dwarfs. Patches on
 `Sun.GetLocalTimeAtPosition` and `AtmosphereFromGround.UpdateAtmosphere` make local time and the dawn glow use the
-planet's own star. `Stars/MapStarLight.cs` lights the Tracking Station and map view from the star of the body in view.
-A companion gives no light. `PG_PHYSICS { starPhysics = false }` restores stock lighting.
+planet's own star. `Stars/MapStarLight.cs` lights the Tracking Station and map view from the star of the body in view,
+in either group. KSP has one Sun light and one flare per scene, so only the system in view is lit right; the other one
+is 2e13 m away and too small to see. A companion gives no light. `PG_PHYSICS { starPhysics = false }` restores stock
+lighting.
 
-**Home guards** (`Stars/HomeSystemGuards.cs`). The stand-in star orbits Kerbol, so stock code walking Kerbol's tree would
-offer pool bodies as home contract and Sentinel targets; these patches remove them.
+**Home guards** (`Stars/HomeSystemGuards.cs`). Both stand-in stars orbit Kerbol, so stock code walking Kerbol's tree or
+the body list would offer pool bodies of either group, shown or hidden, as home contract and Sentinel targets; these
+patches remove them. With 97 bodies, `ExplorationContract`'s "reached half the bodies" threshold is 48 instead of 28,
+and lists by body index (the Delta-V app's) may show the hidden slots (R6; `dpool.py career` checks the contracts).
 
-**The sky** (`Rendering/SkyRenderer.cs`, `SkyData.cs`; data in `Core/Sky`). Two skies are kept, home and the loaded
-system, each built on a worker and uploaded a step per frame, under stock's `GalaxyCube` on layer 18 so stock's
-rotation turns them. Layers: a baked far-sky cubemap from a model of the disc's star density and dust (`FarSkyModel.cs`,
-`FarSkyBaker.cs`), nebula and cluster sprites, constellation lines (off by default, `PG_SKY`), and resolved stars, which
-can be clicked. One exposure scale (`SkyExposure.cs`) makes a star as bright baked as drawn. It never writes
-`maxGalaxyColor` (DOE does). Which sky shows: in flight the active vessel's star's; in map view and the Tracking
-Station the camera target's star's; at the Space Center home's.
+**The sky** (`Rendering/SkyRenderer.cs`, `SkyData.cs`; data in `Core/Sky`). Up to three views are kept: home, group 0's
+system (`foreign`) and group 1's (`foreign1`). Each is built on a worker and uploaded a step per frame, under stock's
+`GalaxyCube` on layer 18 so stock's rotation turns it. A group's view is built when the camera needs it, or when no
+other group's view is held, so a preload starts no bake; it is dropped when its group shows another system. Each holds
+16.8 MB of far cubemap. Layers: a baked far-sky cubemap from a model of the disc's star density and dust
+(`FarSkyModel.cs`, `FarSkyBaker.cs`), nebula and cluster sprites, constellation lines (off by default, `PG_SKY`), and
+resolved stars, which can be clicked. One exposure scale (`SkyExposure.cs`) makes a star as bright baked as drawn. It
+never writes `maxGalaxyColor` (DOE does). Which view shows: in flight the active vessel's star's; in map view and the
+Tracking Station the camera target's star's; at the Space Center home's. Until a view is ready, the stock background
+shows.
 
 ## 9. Stock fixes
 
@@ -436,7 +497,9 @@ are written only when their rounded value changes.
 
 **Measured** (`docs/p3-results.md`, `docs/p5-results.md`): a full re-skin 525 ms at p99 for 31 slots; the terrain field
 about 1.7 µs per vertex under Mono; 5.3 MiB of textures per solid body at 2k (the close-up adds about 11 MB, one body);
-40 slots add 0.13 s to startup; sky and map budgets met.
+40 slots add 0.13 s to startup, and group 1's 40 more about 0.55 s; a second live system 7–40 MB of Unity memory by size
+(`docs/double-pool-plan.md` §6, step 0); sky and map budgets met. Frame time, GC pauses and soaks with both groups:
+`dpool.py mem` (step 6), not run yet.
 
 **Freeing.** Parking returns a slot's generated mesh (about 2 MB) and textures; scatter objects are pooled and freed on
 re-skin and park; the map caps its photometry cache at 48 MB and frees everything on close; ground textures are built
@@ -458,12 +521,13 @@ git-ignored `ProceduralGalaxies.csproj.user`); release and CI builds have none. 
 `/galaxy`, `/materialize`, `/park`, `/restore`, `/swap`, `/gc`, `/remove-vessels`), `MapProbe` (`/gmap*`, `/nav`,
 `/sky-click`), `RingProbe` (`/rings`, `/orbits`, `/map-camera`, `/scatter`, `/rocks`, `/glow`), `GroundProbe` (`/gpu`,
 `/terrain-probe`, `/fog`, `/leaks`, `/leak-holders`, `/leak-fixes`), `TravelRoutes` (`/travel`, `/travel/plan`,
-`/travel/start`, `/travel/fail`), `TravelProbe` (`/travel/probe/*`), and the one-off `TemplateProbe`, `CodecProbe` and
-`P5Probe`.
+`/travel/start`, `/travel/fail`, `/travel/reskin-path`), `TravelProbe` (`/travel/probe/*`), `TrackingRoutes`
+(`/ts-list`), `DpoolProbe` (`/perf`, `/perf/gc`, `/career/subject`, `/compat/eve`, `/compat/scatterer`), and the one-off
+`TemplateProbe`, `CodecProbe` and `P5Probe`.
 
 **In-game scripts** (`tools/ingame/*.py`) drive the bridge through `pgtest.py`, one per step (`p3soak.py`,
-`step7land.py`, `p5step*.py`, `p4step2.py`, `looks*.py`, `b5*.py` …). Each uses its own save (`pgtest`, `pgrings`,
-`pgtravel`), prints PASS or FAIL per check, and writes JSON and screenshots to `PG_TEST_OUT` (default
+`step7land.py`, `p5step*.py`, `p4step2.py`, `dpool.py`, `looks*.py`, `b5*.py` …). Each uses its own save (`pgtravel`,
+`pgdouble`, `pgrocks`, `pgcareer`; `pgtest.py` refuses the owner's `pgtest` and `pgrings`), prints PASS or FAIL per check, and writes JSON and screenshots to `PG_TEST_OUT` (default
 `tools/ingame/out/`, git-ignored). Never build the plugin while KSP runs: the DLL is linked into GameData.
 
 **GoldenCheck** (`tools/ProceduralGalaxies.GoldenCheck`): `<golden file> [-write]` is the determinism check;
@@ -487,7 +551,8 @@ From `docs/HANDOFF.md`, the phase results and the code:
 - **Travel is half done.** Jumps work in flight but only from dev routes; cruise, the Travel tab, maneuver helpers and
   warp drives are not built; the travel numbers are placeholders awaiting the owner.
 - **Career.** Science, progress, World-First records and crew XP key on slot names, so bodies shown in one slot share
-  them. Contracts never target pool bodies. No CommNet relay exists in generated systems, 1e13 m from the DSN.
+  them, and a system shown in group 0 and later in group 1 collects under two slot names (R5); the sticky group keeps a
+  system in its last group when that group is free. Contracts never target pool bodies. No CommNet relay exists in generated systems, 1e13 m from the DSN.
 - **Removing the mod** breaks saves with vessels in generated systems: stock throws on their body index and drops them
   at the next save (`docs/m1-results.md`). No uninstall tool yet.
 - **Not in KSP yet:** asteroid and comet spawning, light and panels for binary stars, axial tilt.
