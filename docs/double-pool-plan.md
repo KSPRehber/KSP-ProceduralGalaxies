@@ -1,7 +1,7 @@
 # Double pool plan: two generated systems loaded at once
 
-> **Status (2026-12-06): owner said "We may begin now"; recommended answers to §8 below await confirmation. Steps 0 and
-> 1 started (they do not depend on Q3–Q7).** Earlier (2026-12-05): design note for owner review. Owner idea (2026-12-05): "what if we double
+> **Status (2026-12-06): owner said "We may begin now" and accepted the recommended answers to §8 ("All good"). Step 0
+> measured; step 1 in progress.** Earlier (2026-12-05): design note for owner review. Owner idea (2026-12-05): "what if we double
 > loaded planets from 40 to 80, load one in one place, load second in the other group?" Written from the code on
 > `p5-plan` (2774c6e), `docs/how-it-works.md`, `docs/p4-plan.md`, research 17 and 25, the P3 and P5 results, and the
 > Almost-Stock `KSP.log` of 2026-12-05. File references are to `src/ProceduralGalaxies/` unless another root is named.
@@ -530,7 +530,7 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
 
 | # | Step | Size | Done when |
 |---|---|---|---|
-| 0 | Measurement 1 with today's code; owner answers to §8 | S | **measured (§6, 2026-12-06)**; Q1–Q9 recommended, awaiting confirmation |
+| 0 | Measurement 1 with today's code; owner answers to §8 | S | **done (2026-12-06)**: measured (§6); Q1–Q9 answered |
 | 1 | Layout v3: groups in `PoolLayout`, `PoolRegistry` and `PoolInjector`; limits per group; the second star. Nothing uses group 1 yet | M | `layout`, `migrate` (v2 part); `p4step2.py` 148/148 |
 | 2 | Group state: scenario and save, `SkinApplier`, `EnsureApplied`, `Reconcile`, `SurfacePins`, `VesselParking`; the lookups of §3 (stars, looks, Scatterer, three sky views); dev routes take `group` | L | `migrate` (v3); a Tracking Station load into group 1 by dev route; `light` |
 | 3 | Where you are: `PoolGroups.Here`, `IsLoaded`; navigation, panels, map ring and route (P4 D3) | S–M | the UI measures from the vessel's system |
@@ -579,13 +579,15 @@ origin fix, both of which change here; doing them after the double pool means bu
 9. **Q9 Galaxy map:** should loaded systems get their own marker beside the "current" ring, now that "current" means
    where you are rather than what is loaded?
 
-**Recommended answers (2026-12-06, awaiting the owner's confirmation).**
+**Answers (recommended 2026-12-06, accepted by the owner the same day: "All good").**
 1. **Q1:** now, before P4 step 3 (cruise). The double pool rewrites trip classification; cruise built afterwards is built
    once, on the new model.
 2. **Q2:** opposite (mean anomaly π), behind one constant; test R1 in step 1 and fall back to 90° if map view jitters.
    90° only gains √2, so it is a fallback, not a fix.
 3. **Q3:** automatic with a confirm: an empty group, else one holding no vessels, else the one loaded longer ago; never
-   the here group. Picking by hand adds UI for a choice few players care about.
+   the here group. Picking by hand adds UI for a choice few players care about. The confirm is today's galaxy-map dialog,
+   shown only when the load parks vessels: "Load G into KSP? X leaves KSP, and its N vessels are parked until you load
+   it again." [Load] [Cancel]. With nothing to park, the load just happens.
 4. **Q4:** explicit and at "Review trip" only. An automatic preload freezes the game for up to about 0.5 s at moments
    the player did not choose; revisit when the split preload (step 7) exists.
 5. **Q5:** in scene (preload plus insert), no flight reload: the reload existed because the traveller's own system was
