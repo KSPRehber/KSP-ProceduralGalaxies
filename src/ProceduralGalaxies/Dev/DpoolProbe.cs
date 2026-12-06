@@ -20,7 +20,9 @@ namespace ProceduralGalaxies.Dev
     /// <item>POST /perf/start {}: starts a sample (replacing a running one): every frame's interval, the script time of every
     /// physics step (TimingManager's FixedUpdate, from its first stage to its last), the time from each frame's first Update
     /// stage to its last LateUpdate stage (scripts and the engine work between them, no rendering), and Mono's collection
-    /// count. GET /perf: the sample so far. POST /perf/stop {}: the same, then stops.</item>
+    /// count. GET /perf: the sample so far. POST /perf/stop {}: the same, then stops. Both also give the 12 longest frames
+    /// (ms, frame number, whether a Mono collection fell into it), how many frames had a collection, and the longest frame
+    /// without one.</item>
     /// <item>POST /perf/gc {}: one forced full collection, timed, then the finalizers, timed apart; memory after.</item>
     /// <item>POST /career/subject {body, experiment?, situation?, biome?, submit?}: the science subject KSP keys that experiment
     /// on for that body (default crewReport, InSpaceLow, no biome), as R&amp;D holds it: id, title, science, cap. Asking adds
@@ -339,8 +341,16 @@ namespace ProceduralGalaxies.Dev
         private readonly List<float> updates = new List<float>(1 << 16);
         private readonly Stopwatch step = new Stopwatch(), update = new Stopwatch();
         private float started;
-        private int gcStart;
+        private int gcStart, gcLast;
         private bool first = true;
+        // Every frame interval with the frame number and whether a Mono collection fell into it (a collection stops every
+        // thread: those frames are the collector's, whatever else ran), to split long frames into the two kinds.
+        private readonly List<int> frameNumbers = new List<int>(1 << 16);
+        private readonly List<bool> frameCollected = new List<bool>(1 << 16);
+        // Per frame number: the Update-to-LateUpdate time and the physics steps' time, so a long frame shows whether its time was
+        // in scripts or elsewhere (rendering, the end of the frame, a collection).
+        private readonly Dictionary<int, float> updateByFrame = new Dictionary<int, float>(1 << 12);
+        private readonly Dictionary<int, float> stepsByFrame = new Dictionary<int, float>(1 << 12);
 
         internal static object Start()
         {
@@ -350,6 +360,7 @@ namespace ProceduralGalaxies.Dev
             instance = go.AddComponent<PerfSampler>();
             instance.started = Time.realtimeSinceStartup;
             instance.gcStart = GC.CollectionCount(0);
+            instance.gcLast = instance.gcStart;
             TimingManager.FixedUpdateAdd(TimingManager.TimingStage.ObscenelyEarly, instance.StepStart);
             TimingManager.FixedUpdateAdd(TimingManager.TimingStage.BetterLateThanNever, instance.StepEnd);
             TimingManager.UpdateAdd(TimingManager.TimingStage.ObscenelyEarly, instance.UpdateStart);
@@ -375,6 +386,9 @@ namespace ProceduralGalaxies.Dev
             d["fixed"] = Stats(s.steps, false);
             d["update"] = Stats(s.updates, false);
             d["gcCollections"] = GC.CollectionCount(0) - s.gcStart;
+            d["longest"] = s.Longest(12);
+            d["framesWithCollection"] = s.frameCollected.FindAll(c => c).Count;
+            d["maxMsWithoutCollection"] = s.MaxWithout();
             d["targetFrameRate"] = Application.targetFrameRate;
             d["vSyncCount"] = QualitySettings.vSyncCount;
             d["fixedDeltaTime"] = Time.fixedDeltaTime;
@@ -397,15 +411,28 @@ namespace ProceduralGalaxies.Dev
 
         private void Update()
         {
+            int gc = GC.CollectionCount(0);
+            bool collected = gc != gcLast;
+            gcLast = gc;
             if (first) first = false; // the first interval spans the start
-            else frames.Add(Time.unscaledDeltaTime * 1000f);
+            else
+            {
+                frames.Add(Time.unscaledDeltaTime * 1000f);
+                frameNumbers.Add(Time.frameCount);
+                frameCollected.Add(collected);
+            }
         }
 
         private void StepStart() => step.Restart();
 
         private void StepEnd()
         {
-            if (step.IsRunning) steps.Add((float)step.Elapsed.TotalMilliseconds);
+            if (step.IsRunning)
+            {
+                float ms = (float)step.Elapsed.TotalMilliseconds;
+                steps.Add(ms);
+                stepsByFrame[Time.frameCount] = (stepsByFrame.TryGetValue(Time.frameCount, out float sum) ? sum : 0) + ms;
+            }
             step.Reset();
         }
 
@@ -413,13 +440,48 @@ namespace ProceduralGalaxies.Dev
 
         private void LateEnd()
         {
-            if (update.IsRunning) updates.Add((float)update.Elapsed.TotalMilliseconds);
+            if (update.IsRunning)
+            {
+                float ms = (float)update.Elapsed.TotalMilliseconds;
+                updates.Add(ms);
+                updateByFrame[Time.frameCount] = ms;
+            }
             update.Reset();
         }
 
         private void OnDestroy()
         {
             if (instance == this) instance = null;
+        }
+
+        /// <summary>The <paramref name="n"/> longest frame intervals: ms, frame number, whether a collection fell into it.</summary>
+        private List<object> Longest(int n)
+        {
+            var idx = new List<int>(frames.Count);
+            for (int i = 0; i < frames.Count; i++) idx.Add(i);
+            idx.Sort((a, b) => frames[b].CompareTo(frames[a]));
+            var list = new List<object>();
+            for (int k = 0; k < Math.Min(n, idx.Count); k++)
+            {
+                int i = idx[k];
+                // The interval read at frame N is frame N-1's: its scripts and physics steps.
+                int f = frameNumbers[i] - 1;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "ms", frames[i] }, { "frame", frameNumbers[i] }, { "collection", frameCollected[i] },
+                    { "updateMs", updateByFrame.TryGetValue(f, out float u) ? (object)u : null },
+                    { "stepsMs", stepsByFrame.TryGetValue(f, out float st) ? (object)st : null },
+                });
+            }
+            return list;
+        }
+
+        private double MaxWithout()
+        {
+            double max = 0;
+            for (int i = 0; i < frames.Count; i++)
+                if (!frameCollected[i] && frames[i] > max) max = frames[i];
+            return max;
         }
 
         /// <summary>Count, mean, p50, p95, p99 and max in ms; for frames also the count over 33, 50 and 100 ms.</summary>

@@ -19,8 +19,9 @@ namespace ProceduralGalaxies.Dev
     /// <item>POST /perf/methods {action: start, assemblies?: "ProceduralGalaxies,Assembly-CSharp"}: patches, then counts from
     /// the next frame. Patching several thousand methods takes seconds; a method Harmony cannot patch is skipped and counted.
     /// </item>
-    /// <item>GET /perf/methods {top?}: per method, by time: calls, ms per frame, µs per call, over the frames since start
-    /// (or since the last reset); the sum of the timed ms per frame. Nested calls count in both.</item>
+    /// <item>GET /perf/methods {top?, sort?}: per method, by time (or with sort=max by its longest call): calls, ms per frame,
+    /// µs per call, the longest call and its frame, over the frames since start (or since the last reset); the sum of the
+    /// timed ms per frame. Nested calls count in both.</item>
     /// <item>POST /perf/methods {action: report, top?}: the same as GET. {action: reset}: zeroes the counters, patches kept.
     /// {action: stop}: unpatches.</item>
     /// </list>
@@ -36,6 +37,8 @@ namespace ProceduralGalaxies.Dev
         private static readonly Dictionary<MethodBase, int> Index = new Dictionary<MethodBase, int>();
         private static readonly List<MethodBase> Methods = new List<MethodBase>();
         private static long[] ticks = new long[0];
+        private static long[] maxTicks = new long[0];
+        private static int[] maxFrame = new int[0];
         private static int[] calls = new int[0];
         private static int startFrame, skipped;
         private static double patchMs;
@@ -96,6 +99,8 @@ namespace ProceduralGalaxies.Dev
                 }
             }
             ticks = new long[Methods.Count];
+            maxTicks = new long[Methods.Count];
+            maxFrame = new int[Methods.Count];
             calls = new int[Methods.Count];
             patchMs = sw.Elapsed.TotalMilliseconds;
             assembliesUsed = string.Join(",", names.ToArray());
@@ -120,6 +125,8 @@ namespace ProceduralGalaxies.Dev
         private static void Reset()
         {
             Array.Clear(ticks, 0, ticks.Length);
+            Array.Clear(maxTicks, 0, maxTicks.Length);
+            Array.Clear(maxFrame, 0, maxFrame.Length);
             Array.Clear(calls, 0, calls.Length);
             startFrame = Time.frameCount;
         }
@@ -135,6 +142,8 @@ namespace ProceduralGalaxies.Dev
             Index.Clear();
             Methods.Clear();
             ticks = new long[0];
+            maxTicks = new long[0];
+            maxFrame = new int[0];
             calls = new int[0];
         }
 
@@ -143,8 +152,14 @@ namespace ProceduralGalaxies.Dev
         private static void Post(long __state, MethodBase __originalMethod)
         {
             if (!Index.TryGetValue(__originalMethod, out int i) || i >= ticks.Length) return;
-            ticks[i] += Stopwatch.GetTimestamp() - __state;
+            long d = Stopwatch.GetTimestamp() - __state;
+            ticks[i] += d;
             calls[i]++;
+            if (d > maxTicks[i])
+            {
+                maxTicks[i] = d;
+                maxFrame[i] = Time.frameCount;
+            }
         }
 
         private static object Report(IDictionary<string, object> body)
@@ -161,7 +176,8 @@ namespace ProceduralGalaxies.Dev
                 total += ms;
                 rows.Add((i, ms));
             }
-            rows.Sort((a, b) => b.ms.CompareTo(a.ms));
+            if (Str(body, "sort") == "max") rows.Sort((a, b) => maxTicks[b.i].CompareTo(maxTicks[a.i]));
+            else rows.Sort((a, b) => b.ms.CompareTo(a.ms));
             var list = new List<object>();
             foreach (var r in rows.Take(top))
             {
@@ -174,11 +190,13 @@ namespace ProceduralGalaxies.Dev
                     { "callsPerFrame", calls[r.i] / (double)frames },
                     { "msPerFrame", r.ms / frames },
                     { "usPerCall", r.ms * 1000.0 / calls[r.i] },
+                    { "maxMs", maxTicks[r.i] * tickMs }, { "maxFrame", maxFrame[r.i] },
                 });
             }
             return new Dictionary<string, object>
             {
                 { "ok", true }, { "patched", Methods.Count }, { "skipped", skipped }, { "assemblies", assembliesUsed }, { "frames", frames },
+                { "frameNow", Time.frameCount },
                 { "timedMsPerFrame", total / frames }, { "methodsCalled", rows.Count }, { "rows", list },
             };
         }

@@ -2455,9 +2455,11 @@ def split_frames(p):
     f = (p or {}).get("frames") or {}
     return {k: f.get(k) for k in ("count", "p50Ms", "p95Ms", "p99Ms", "maxMs", "over33", "over50")}
 
-def split_check_job(k, r, job, p, base, star, want_group):
+def split_check_job(k, r, job, p, base, star, want_group, frame_verdict=True):
     """The verdicts every split load shares: it ran as a split load and finished; its own work never passed the target in
-    one frame; no frame much longer than the quiet baseline; nothing written to disk during it."""
+    one frame; no frame much longer than the quiet baseline (a RECORD with frame_verdict False: in the Tracking Station a frame
+    in which vessels go or come costs 70-130 ms in stock code, after a one-frame load too); nothing written to disk during it.
+    Each long frame is shown with its scripts' time (Update to LateUpdate) and whether a Mono collection fell into it."""
     verdict(k + ".started", r.get("ok") and r.get("pending") and r.get("split"),
             "reply ok %s, pending %s, split %s, reason %s" % (r.get("ok"), r.get("pending"), r.get("split"), r.get("reason")))
     verdict(k + ".done", job.get("state") == "Done" and job.get("group") == want_group and group_of(star) == want_group
@@ -2468,9 +2470,17 @@ def split_check_job(k, r, job, p, base, star, want_group):
             "longest frame of work %.1f ms at %s (target %.0f); %s frames, %.0f ms of work, wall %.0f ms" %
             (job.get("maxWorkMs") or -1, job.get("maxWorkAt"), SPLIT_MAX_WORK_MS, job.get("frames"), job.get("workMs") or -1, job.get("wallMs") or -1))
     pm, bm = split_frames(p).get("maxMs"), split_frames(base).get("maxMs")
-    verdict(k + ".longestFrame", pm is not None and bm is not None and pm <= bm + SPLIT_FRAME_SLACK_MS,
-            "longest frame %s ms while loading, %s ms quiet (slack %.0f); the job saw %.1f ms at %s" %
-            (pm, bm, SPLIT_FRAME_SLACK_MS, job.get("longestFrameMs") or -1, job.get("longestFrameAt")))
+    longest = [(round(x.get("ms") or 0), x.get("frame"), "gc" if x.get("collection") else "", round(x.get("updateMs") or -1))
+               for x in (p or {}).get("longest") or []][:5]
+    detail = "longest frame %s ms while loading, %s ms quiet (slack %.0f); the job saw %.1f ms at %s, ran frames %s-%s; longest (ms, " \
+             "frame, collection, scripts ms): %s" % (pm, bm, SPLIT_FRAME_SLACK_MS, job.get("longestFrameMs") or -1, job.get("longestFrameAt"),
+                                                    job.get("startFrame"), job.get("endFrame"), longest)
+    if frame_verdict:
+        verdict(k + ".longestFrame", pm is not None and bm is not None and pm <= bm + SPLIT_FRAME_SLACK_MS, detail)
+    else:
+        record(k + ".longestFrame", detail)
+    for line in job.get("longFrames") or []:
+        record(k + ".longWork", line)
     verdict(k + ".noSaves", job.get("savesDuringJob") == 0, "%s saves written during the job" % job.get("savesDuringJob"))
 
 def split():
@@ -2482,8 +2492,11 @@ def split():
     no PQS restart); parked and restored counts; revert blocked; no save written; no exceptions. Then the one-frame path for
     comparison (RECORD: its longest frame). Then a save while a split load runs (stretched with idle frames): stock's
     quicksave refused with the message, quicksave.sfs unchanged, clear-to-save not CLEAR (the autosave waits). Then the
-    Tracking Station: X into group 1 by a split load, and Fly on G's parked orbiter in our list loads G (a split load) and
-    flies it. Ends in the Tracking Station with L in group 0 and G in group 1, every vessel back."""
+    Tracking Station: X into group 1 by a split load (its longest frame a RECORD: there a frame in which vessels go or come
+    costs 70-130 ms in stock code, after a one-frame load too), and Fly on G's parked orbiter in our list loads G (a split
+    load) and flies it. Ends in the Tracking Station with L in group 0 and G in group 1, every vessel back. Each long frame is
+    listed with its scripts' time and whether a Mono collection fell into it; every frame of the job's own work over 20 ms is
+    a RECORD (.longWork)."""
     ensure_save()
     to_ts()
     arrange(L, G)
@@ -2623,7 +2636,7 @@ def split():
     by = parked_by_system()
     log(k, {"reply": {q: r.get(q) for q in ("ok", "pending", "split", "group", "reason")}, "job": split_job_row(job), "frames": split_frames(p),
             "quiet": split_frames(base), "afterTextures": split_frames(post), "parked": by, "errors": errs})
-    split_check_job(k, r, job, p, base, X, 1)
+    split_check_job(k, r, job, p, base, X, 1, frame_verdict=False)
     verdict(k + ".parked", job.get("parked") == len(g1) and by.get(G, 0) >= len(g1), "parked %s (want %d); G parked %s" % (job.get("parked"), len(g1), by.get(G, 0)))
     verdict(k + ".noExceptions", not exceptions(errs), exceptions(errs)[:3])
 

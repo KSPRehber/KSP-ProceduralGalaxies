@@ -15,8 +15,10 @@ namespace ProceduralGalaxies.Dev
     /// total, frames, work per frame (ms, every frame), the longest frame of work and where, the longest frame interval while
     /// it ran, the wall time, the terrain worker's time, parked, restored, spheres reset, hidden slots, whether the active
     /// vessel was ever packed, saves refused and saves written during it, and its outcome (as POST /gmap/load replies).</item>
-    /// <item>POST /split-load {mode: split | oneframe, budgetMs, delayFrames}: the switch (oneframe: loads in one frame, as
-    /// before step 7), the work per frame, and idle frames after each step (a test stretches a job with it). Not saved.</item>
+    /// <item>POST /split-load {mode: split | oneframe, budgetMs, delayFrames, textureWorkers, texturesPerFrame, scratchPool}: the
+    /// switch (oneframe: loads in one frame, as before step 7), the work per frame, idle frames after each step (a test
+    /// stretches a job with it), texture jobs built at once and texture pieces applied a
+    /// frame (<c>ScaledLooks</c>). Not saved. GET also gives the collector's mode and the texture queue.</item>
     /// <item>POST /split-load/try-save {}: while a split load runs in flight only (refused otherwise, so it never saves): stock's
     /// quicksave (<c>QuickSaveLoad.QuickSave</c>, what F5 calls), whether it was refused and whether quicksave.sfs changed;
     /// and what stock's clear-to-save says now (the autosave and the ways out of flight ask it), with its message.</item>
@@ -53,6 +55,16 @@ namespace ProceduralGalaxies.Dev
                 { "delayFrames", SplitLoad.DelayFrames }, { "busy", SplitLoad.Busy }, { "loadingGroup", SplitLoad.LoadingGroup },
                 { "whyNot", SplitLoad.WhyNot() }, { "scene", HighLogic.LoadedScene.ToString() },
             };
+            d["textures"] = new Dictionary<string, object>
+            {
+                { "workers", Pool.ScaledLooks.MaxWorkers }, { "perFrame", Pool.ScaledLooks.AppliesPerFrame }, { "running", Pool.ScaledLooks.RunningJobs },
+                { "waiting", Pool.ScaledLooks.WaitingJobs }, { "finished", Pool.ScaledLooks.FinishedJobs },
+                { "scratchHeldMB", Core.Imaging.Buffers.HeldBytes / (1024.0 * 1024.0) }, { "scratchReused", Core.Imaging.Buffers.Reused },
+                { "scratchMade", Core.Imaging.Buffers.Made }, { "scratchPool", Core.Imaging.Buffers.Enabled },
+            };
+            d["collections"] = GC.CollectionCount(0);
+            d["gcMode"] = UnityEngine.Scripting.GarbageCollector.GCMode.ToString();
+            d["gcIncremental"] = UnityEngine.Scripting.GarbageCollector.isIncremental;
             d["job"] = Describe(SplitLoad.Current);
             d["last"] = Describe(SplitLoad.Last);
             return d;
@@ -79,8 +91,22 @@ namespace ProceduralGalaxies.Dev
                     return Refuse("delayFrames must be 0 to 600.");
                 SplitLoad.DelayFrames = n;
             }
+            if (Str(body, "scratchPool") != null) Core.Imaging.Buffers.Enabled = Str(body, "scratchPool") == "true";
+            if (Str(body, "textureWorkers") != null)
+            {
+                if (!int.TryParse(Str(body, "textureWorkers"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) || n < 0 || n > 64)
+                    return Refuse("textureWorkers must be 0 (no limit) to 64.");
+                Pool.ScaledLooks.MaxWorkers = n;
+            }
+            if (Str(body, "texturesPerFrame") != null)
+            {
+                if (!int.TryParse(Str(body, "texturesPerFrame"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) || n < 0 || n > 64)
+                    return Refuse("texturesPerFrame must be 0 (all) to 64.");
+                Pool.ScaledLooks.AppliesPerFrame = n;
+            }
             Log.Info("Dev: split load " + (SplitLoad.Enabled ? "on" : "off (one frame)") + ", budget " + SplitLoad.BudgetMs + " ms, " +
-                     SplitLoad.DelayFrames + " idle frames after each step");
+                     SplitLoad.DelayFrames + " idle frames after each step; texture jobs " + Pool.ScaledLooks.MaxWorkers + " at a time, " +
+                     Pool.ScaledLooks.AppliesPerFrame + " applied a frame");
             return Status();
         }
 
@@ -126,6 +152,9 @@ namespace ProceduralGalaxies.Dev
                 { "parked", o.Parked }, { "expectedToPark", o.ExpectedToPark }, { "restored", o.Restored }, { "expectedToRestore", o.ExpectedToRestore },
                 { "spheresReset", o.SpheresReset }, { "targetsCleared", o.TargetsCleared },
                 { "activePackedFrames", j.ActivePackedFrames }, { "warpRate", j.WarpRate },
+                { "collections", j.Finished ? j.Collections : GC.CollectionCount(0) - j.StartCollections }, { "collectionsInWork", j.CollectionsInWork },
+                { "maxRebuildMs", j.MaxRebuildMs }, { "longFrames", new List<object>(j.LongFrames) },
+                { "startFrame", j.StartFrame }, { "endFrame", j.EndFrame },
                 { "savesRefused", j.SavesRefused }, { "savesDuringJob", j.SavesDuringJob },
                 { "error", o.Error }, { "outcome", MapProbe.Outcome(o) },
             };
