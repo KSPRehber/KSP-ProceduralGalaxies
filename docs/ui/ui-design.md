@@ -454,3 +454,10 @@ Still open:
 1. **Z navigation.** Sectors are 3D. The map is top-down with a layer stepper. Do players need a side view or a 3D orbit camera for the galaxy map?
 2. **Science per virtual body.** Renames are display-only (C3). If the opt-in VBID science keying ships, should the detail page show per-body science progress?
 3. **Monospace digits.** Confirm on KSP's TMP build that `NotoSans-Regular SDF` figures are equal-width, or set `monospace` on numeric labels.
+
+## Exception: the Tracking Station vessel list (owner, 2026-12-06)
+
+The Tracking Station's vessel list is the one place that does not use this design system. It replaces stock's list
+inside stock's own screen, so it is drawn with IMGUI in KSP's own skin and stock's Tracking Station sprites, to read as
+stock: same row backgrounds, highlight and fonts as stock's list, stock's vessel-type toggles, info panel and Fly /
+Recover / Terminate buttons around it. Copy rules (§11) still apply. See docs/double-pool-plan.md, step 4b.
