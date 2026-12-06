@@ -54,8 +54,14 @@ namespace ProceduralGalaxies.Core.Surface
     /// </summary>
     public static class RockColliders
     {
-        /// <summary>What a new install starts with.</summary>
-        public const RockColliderLevel DefaultLevel = RockColliderLevel.RocksAndBoulders;
+        /// <summary>
+        /// What a new install starts with: boulders only. Measured on PG 420.0.0-1496 g's rock field (tools/ingame/
+        /// rockdrive.py, a Prospector Rover at 0.7 wheel throttle, four routes of 30 s, 2026-12-06): terrain only 2 196 m,
+        /// no jolts; boulders 1 630 m, 3 jolts, no breakups (one route blocked by a boulder); rocks and boulders 352 m
+        /// (every rock 0.4 m and up) or 461 m (standing 0.25 m clear), 23-40 jolts, rovers broken apart in 1-2 runs.
+        /// Smaller rocks make dense fields rough ground for careful driving, so they are a choice, not the default.
+        /// </summary>
+        public const RockColliderLevel DefaultLevel = RockColliderLevel.Boulders;
 
         /// <summary>
         /// Most vertices in a rock's hull. With 48 the drawn surface reaches at most 2.9 % of the rock's size outside the

@@ -265,7 +265,7 @@ golden file is unchanged, and `SurfaceGenerator.Version` stays 2.
   within 6 cm after the reload. PG 420.0.0-136 g V's crater did not appear: pgrings parks vessels in that system, so
   its ground is pinned to version 1, as designed.
 
-### Rock fields (looks B5 step 7, 2026-12-05; built, not yet seen in game)
+### Rock fields (looks B5 step 7, 2026-12-05; in game since 2026-12-05)
 The owner drove a rover and found the ground flat and empty next to Parallax's Mun. Pebbles (step 6) cover 2–25 cm
 and the stock-boulder scatter (P5 step 8) is 20 copies of one mesh per quad; nothing covered 10 cm – 3 m.
 - **What:** Core `Rocks` makes nine meshes (angular boulders, slabs, rounded cobbles, three variants each): geodesic
@@ -298,9 +298,16 @@ and the stock-boulder scatter (P5 step 8) is 20 copies of one mesh per quad; not
 - **In game, to check:** the shader compiles in all three bundles; rocks sit on the ground on slopes and at quad edges
   (the triangle split is read from the quad's index buffer); `frameMs` while driving; that a landed quad's transform is
   steady (else matrices are remade every frame); shadows fade with the rocks.
-- **Colliders (2026-12-05, owner: "Can we make bigger than tiny rocks collideable with a setting?"; built, not yet seen
-  in game):** Settings tab, Ground card, "Rock collisions": Off, Boulders (1.2 m and up), Rocks and boulders (0.4 m and
-  up, the default). Per install in `PluginData/Settings.cfg` (`PG_GROUND { rockCollisions }`), not per save: rocks are
+- **Colliders (2026-12-05, owner: "Can we make bigger than tiny rocks collideable with a setting?"; checked in game
+  2026-12-05/06):** Settings tab, Ground card, "Rock collisions": Off, Boulders (1.2 m and up, the default since
+  2026-12-06), Rocks and boulders (0.4 m and up, standing at least 0.25 m out of the ground).
+  - *Tuning (2026-12-06):* the owner felt smaller rocks as "invisible things" with "bumps or launches". The "Show
+    collision shapes" switch (same card) showed the colliders on the drawn rocks: low, half-buried, dusty rocks. A rock
+    now collides only where its hull stands `RockColliders.MinExposedM` (0.25 m) clear (about half of the 0.4–1.2 m
+    class keeps one, 98 % of boulders); rock tops carry less dust (`_DustCover` 0.3). Drive test (`tools/ingame/
+    rockdrive.py`, save `pgrocks`, Prospector Rover at 0.7 throttle, four 30 s routes): terrain only 2 196 m, no jolts;
+    boulders 1 630 m, 3 jolts, no breakups (one route blocked by a boulder); every rock 0.4 m+ 352 m, 40 jolts, one
+    rover broken apart; rocks 0.25 m clear 461 m, 23 jolts, two broken apart. Hence boulders as the default. Per install in `PluginData/Settings.cfg` (`PG_GROUND { rockCollisions }`), not per save: rocks are
   not part of the galaxy, and like stock Planet Scatter it is a choice about the machine; it takes effect at once, in
   flight too. Cobbles and pebbles never collide; with Planet Scatter off nothing is drawn, so nothing collides.
   - *Where:* rocks at or above the size within 150 m of any loaded, unpacked vessel on the body (an EVA kerbal or a

@@ -44,7 +44,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface
         [Fact]
         public void Levels_ChooseRocksBySize_AndCobblesNeverCollide()
         {
-            Assert.Equal(RockColliderLevel.RocksAndBoulders, RockColliders.DefaultLevel);
+            Assert.Equal(RockColliderLevel.Boulders, RockColliders.DefaultLevel);
             foreach (RockClass c in Enum.GetValues(typeof(RockClass))) Assert.False(RockColliders.Collides(RockColliderLevel.Off, c));
             Assert.False(RockColliders.Collides(RockColliderLevel.Boulders, RockClass.Cobble));
             Assert.False(RockColliders.Collides(RockColliderLevel.Boulders, RockClass.Rock));

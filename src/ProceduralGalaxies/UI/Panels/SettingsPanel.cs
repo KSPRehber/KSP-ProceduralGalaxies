@@ -101,7 +101,8 @@ namespace ProceduralGalaxies.UI
 
             var rocks = UIF.Box(card, "RockCollisions").Column(Theme.Space1).Pad(Theme.Space2);
             UIF.Label(rocks, "Rock collisions", Theme.FontSm);
-            UIF.Muted(rocks, "Which rocks vessels and kerbals can hit. Boulders are 1.2 m and up, rocks 0.4 m and up. " +
+            UIF.Muted(rocks, "Which rocks vessels and kerbals can hit. Boulders are 1.2 m and up. Rocks are 0.4 m and up and " +
+                             "stand at least 25 cm out of the ground; with them on, rock fields are rough ground, so drive slowly. " +
                              "Smaller stones never collide.").Body();
             // UI-VERIFY: three chips share the narrow panel's width; "Rocks and boulders" must fit at FontXs.
             var chips = UIF.Box(rocks, "Chips").Row(Theme.Space1).H(24);
