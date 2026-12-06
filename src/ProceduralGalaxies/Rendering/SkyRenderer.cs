@@ -18,7 +18,11 @@ namespace ProceduralGalaxies.Rendering
 {
     /// <summary>
     /// The generated sky in game (docs/p5-plan.md step 4, research 18 §3.5).
-    /// <para>Two skies are kept: home (Kerbol at <see cref="HomeSystem"/>) and the materialized foreign system. Each is
+    /// <para>Up to three skies are kept (docs/double-pool-plan.md DP10): home (Kerbol at <see cref="HomeSystem"/>) and one per
+    /// slot group's loaded system. A group's sky is built when the camera needs it (the view star is that group's), or
+    /// when no other group's sky is held: with one generated system loaded it is built as soon as it loads, as before the
+    /// double pool, and a second loaded system costs no bake (about 3 s on a worker) and no 17 MB until it is looked at.
+    /// Once built it is kept until its group shows another system. Each is
     /// built by <see cref="SkyData.Build"/> on a worker and uploaded here a piece per frame. It hangs under the stock
     /// <c>GalaxyCube</c> on layer 18 as <c>PGSky</c>: stock rotates the cube with the planetarium, so the sky turns with
     /// the planet and stays fixed in inertial space with no per-frame code of ours (P5 step 0, A2).</para>
@@ -68,7 +72,30 @@ namespace ProceduralGalaxies.Rendering
         /// <summary>The selection (navigation service); a click in the sky sets it.</summary>
         internal static Vbid Selected => Navigation.Selected;
 
-        private readonly View home = new View("home"), foreign = new View("foreign");
+        private readonly View home = new View("home");
+        /// <summary>One view per slot group, by group: "foreign" (group 0, the name the P5 tests read), then "foreign1".</summary>
+        private readonly View[] foreign = ForeignViews();
+        private View[] all;
+
+        private static View[] ForeignViews()
+        {
+            var v = new View[Core.Ksp.PoolTable.MaxGroups];
+            for (int g = 0; g < v.Length; g++) v[g] = new View(g == 0 ? "foreign" : "foreign" + g);
+            return v;
+        }
+
+        /// <summary>Home, then each group's view.</summary>
+        private View[] All
+        {
+            get
+            {
+                if (all != null) return all;
+                all = new View[1 + foreign.Length];
+                all[0] = home;
+                foreign.CopyTo(all, 1);
+                return all;
+            }
+        }
         private static readonly FieldInfo CubeRenderers = typeof(GalaxyCubeControl).GetField("cubeRenderers", BindingFlags.Instance | BindingFlags.NonPublic);
         private readonly List<Renderer> hiddenFaces = new List<Renderer>();
         private MaterialPropertyBlock block;
@@ -105,13 +132,35 @@ namespace ProceduralGalaxies.Rendering
             GalaxyScenario sc = GalaxyScenario.Instance;
             if (!SkySettings.Enabled || sc == null || !sc.IsInitialized || !SceneShowsSky() || !ShadersReady()) return;
             Want(home, HomeSystem.Id(sc.Seed));
-            Vbid system = sc.Materialized?.SystemId;
-            if (system != null) Want(foreign, system);
-            else Drop(foreign);
-            StartNext(sc);
-            Advance(home);
-            Advance(foreign);
+            int viewGroup = ViewGroup(ViewStar());
+            for (int g = 0; g < foreign.Length; g++)
+            {
+                View v = foreign[g];
+                Vbid system = sc.SystemIn(g);
+                if (system == null) { Drop(v); continue; }
+                if (system.Equals(v.Want)) continue; // built, building or waiting for this very system
+                if (v.Want != null) Drop(v); // the group shows another system now (a re-skin): its old sky goes
+                // DP10: build it when the camera needs it, or when it would be the only generated sky held (one loaded
+                // system: built at once, as before the double pool). Otherwise wait until the camera looks at that group.
+                if (g == viewGroup || !OtherForeignHeld(g)) Want(v, system);
+            }
+            StartNext(sc, viewGroup);
+            foreach (View v in All) Advance(v);
             Hover();
+        }
+
+        private bool OtherForeignHeld(int group)
+        {
+            for (int g = 0; g < foreign.Length; g++)
+                if (g != group && foreign[g].Want != null) return true;
+            return false;
+        }
+
+        /// <summary>The slot group of the view star, or -1 for a star that is not a pool slot (home).</summary>
+        private int ViewGroup(CelestialBody star)
+        {
+            int g = star != null ? PoolRegistry.GroupOf(star) : -1;
+            return g < foreign.Length ? g : -1;
         }
 
         private void LateUpdate()
@@ -120,11 +169,11 @@ namespace ProceduralGalaxies.Rendering
             View want = null;
             if (SkySettings.Enabled && g != null && g.gameObject.activeInHierarchy && SceneShowsSky())
             {
-                CelestialBody star = ViewStar();
-                bool away = star != null && PoolRegistry.Find(star) != null;
-                want = away ? (foreign.Ready ? foreign : null) : (home.Ready ? home : null);
+                int group = ViewGroup(ViewStar());
+                View view = group >= 0 ? foreign[group] : home;
+                want = view.Ready ? view : null;
             }
-            foreach (View v in new[] { home, foreign })
+            foreach (View v in All)
             {
                 if (v.Root == null) continue;
                 if (g != null && v.Root.transform.parent != g.transform) Attach(v.Root, g.transform);
@@ -159,14 +208,21 @@ namespace ProceduralGalaxies.Rendering
         /// One build at a time: each bake allocates heavily on its workers, and two at once doubled the garbage-collection
         /// pauses on the main thread (step 4). The sky the camera needs goes first.
         /// </summary>
-        private void StartNext(GalaxyScenario sc)
+        private void StartNext(GalaxyScenario sc, int viewGroup)
         {
-            if (home.Building != null || foreign.Building != null) return;
-            CelestialBody star = ViewStar();
-            bool away = star != null && PoolRegistry.Find(star) != null;
-            View first = away ? foreign : home, second = away ? home : foreign;
-            if (first.Pending) StartView(first, sc);
-            else if (second.Pending) StartView(second, sc);
+            foreach (View v in All) if (v.Building != null) return;
+            View first = viewGroup >= 0 ? foreign[viewGroup] : home;
+            if (first.Pending)
+            {
+                StartView(first, sc);
+                return;
+            }
+            foreach (View v in All)
+                if (v.Pending)
+                {
+                    StartView(v, sc);
+                    return;
+                }
         }
 
         // Not named Start: Unity treats Start as its own message and logs "Start() can not take parameters".
@@ -515,7 +571,7 @@ namespace ProceduralGalaxies.Rendering
                 { "fade", Instance != null ? Instance.lastFade.ToString() : null }, { "selected", Selected?.ToString() },
             };
             if (Instance != null)
-                foreach (View v in new[] { Instance.home, Instance.foreign })
+                foreach (View v in Instance.All)
                     d[v.Label] = new Dictionary<string, object>
                     {
                         { "want", v.Want?.ToString() }, { "pending", v.Pending }, { "building", v.Building != null }, { "ready", v.Ready }, { "faces", v.FacesUploaded },
@@ -527,12 +583,11 @@ namespace ProceduralGalaxies.Rendering
             return d;
         }
 
-        /// <summary>Drops both skies so they are built again (dev).</summary>
+        /// <summary>Drops every sky so they are built again (dev).</summary>
         internal static void Rebuild()
         {
             if (Instance == null) return;
-            Instance.Drop(Instance.home);
-            Instance.Drop(Instance.foreign);
+            foreach (View v in Instance.All) Instance.Drop(v);
         }
     }
 }
