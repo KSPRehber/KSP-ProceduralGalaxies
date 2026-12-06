@@ -50,6 +50,8 @@ internal static class Program
         public int GroundSize = GroundTextures.DefaultSize;
         /// <summary>Looks phase B6: one sheet per landform candidate (dune seas, mesas, rifts, rayed craters, vents, lava lakes).</summary>
         public bool Landforms;
+        /// <summary>With <see cref="Landforms"/>: draw only these sheets (dunes, mesas, rifts, rays, vents, lavalakes); empty = all.</summary>
+        public List<string> LandformOnly = new List<string>();
         /// <summary>Ground texture scale check: a ground plane from several heights, old tiling against fixed sizes.</summary>
         public bool GroundZoom;
     }
@@ -91,7 +93,7 @@ internal static class Program
             Console.Error.WriteLine(e.Message);
             Console.Error.WriteLine("usage: TerrainPreview <outDir> [--per-kind 8] [--exaggeration 8] [--map-width 1024] [--globe-size 384]");
             Console.Error.WriteLine("                      [--seed 0x92678FBC1719A9CB] [--sector 420,0,0] [--max-stars 20000] [--kinds Ocean,Lava] [--per-style 4]");
-            Console.Error.WriteLine("                      [--ground] [--ground-size 1024] [--landforms] [--ground-zoom]");
+            Console.Error.WriteLine("                      [--ground] [--ground-size 1024] [--landforms] [--landform-only mesas,rifts] [--ground-zoom]");
             return 2;
         }
         Directory.CreateDirectory(o.OutDir);
@@ -677,6 +679,7 @@ internal static class Program
                     if (p.Length != 3) throw new ArgumentException("--sector wants x,y,z");
                     o.Sector = new SectorCoord(p[0], p[1], p[2]);
                     break;
+                case "--landform-only": o.LandformOnly = v.Split(',').Select(t => t.Trim().ToLowerInvariant()).ToList(); break;
                 case "--kinds":
                     o.Kinds = v.Split(',').Select(t => Enum.Parse<BodyKind>(t.Trim(), ignoreCase: true)).ToList();
                     if (o.Kinds.Any(k => !SolidKinds.Contains(k))) throw new ArgumentException("--kinds takes solid kinds only: " + string.Join(",", SolidKinds));
