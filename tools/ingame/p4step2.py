@@ -22,7 +22,9 @@ Usage: python3 p4step2.py <case> [<case> ...] [--rounds N] [--switch-save]
             was, L loaded, every vessel where it was, nothing duplicated, crew unchanged
   gate      the gate refusing: below Kerbin's rotating-frame altitude (85 km), and with a kerbal on EVA beside the vessel
   mapload   the galaxy map's load in flight (SystemLoader in flight): with the traveller at Kerbin, load G (L's vessels
-            parked), then L again (restored)
+            parked), then L again (restored). Since double pool step 4 a load at home goes into the empty slot group 1; this
+            case pins loads to group 0 (POST /gmap/load-group) so it still tests parking and restoring in flight, and leaves
+            group 1 empty for the trips (dpool.py load tests the group rule)
   clean     removes the P4T2- test vessels of the loaded system (Space Center)
 Order: setup, trips, fails, gate, mapload.
 """
@@ -686,9 +688,7 @@ def gmap_load(star, timeout=90):
     pg("/gmap/view", {"star": star, "width": 20, "pitchDeg": 70}); time.sleep(3)
     pg("/gmap/click", {}); time.sleep(0.3)
     pg("/gmap/click", {"double": "true"}); time.sleep(4); gmap_settle()
-    s = pg("/gmap")
-    if s.get("loadConfirm"):
-        pg("/gmap", {"action": "confirmLoad"})
+    s = pg("/gmap")   # nothing is asked before a load since double pool step 4 (the notice comes after)
     t0 = time.time()
     while time.time() - t0 < timeout and current() != star:
         time.sleep(0.5)
@@ -699,8 +699,17 @@ def gmap_load(star, timeout=90):
 
 
 def mapload():
-    """The galaxy map's load in flight with the traveller at Kerbin: G (L's vessels parked), then L (restored)."""
+    """The galaxy map's load in flight with the traveller at Kerbin: G (L's vessels parked), then L (restored), in group 0."""
     pid = start_position()
+    call("/gmap/load-group", {"group": 0})
+    try:
+        maploads(pid)
+    finally:
+        call("/gmap/load-group", {"group": "auto"})
+    to_ts(save=True)
+
+
+def maploads(pid):
     for star, key in ((G, "mapload.G"), (L, "mapload.L")):
         before = snapshot()
         a0 = active()
@@ -724,7 +733,6 @@ def mapload():
         verdict(key + ".revertBlocked", (travel().get("canRevertToLaunch") is False), travel().get("canRevertToLaunch"))
         verdict(key + ".noExceptions", not exceptions(errs), exceptions(errs)[:3])
         shot(key)
-    to_ts(save=True)
 
 
 def clean():
