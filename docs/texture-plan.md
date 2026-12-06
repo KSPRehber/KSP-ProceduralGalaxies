@@ -547,6 +547,57 @@ with `landforms-preview` merged (terrain version 4). Dev routes `/tex/*` (`Dev/T
 - **Done:** preview sheets for the owner; bake times per level under .NET and Mono (Mono UNVERIFIED until measured).
 - **Risk:** the material weights are taste and will need a round; Mono speed decides N.
 
+**Step 2 done (2026-12-06).** Core only; no `SurfaceGenerator.Version`.
+- **Material weights:** `TerrainField.Sample(x, y, z, out GroundMaterial)` gives the same sample bit for bit plus
+  `GroundMaterial` (`Core/Surface/GroundMaterial.cs`): rock (mesa risers, rift scarps, canyon and caldera walls, 0.6 of
+  talus, 0.5 of fresh crater interiors), fines (dune sand, washes, plume fans), crust (mesa caprock, lava-lake crust, 0.7
+  of fracture troughs), frost (the polar caps) and the strata height (a new cosmetic mark, `MesaLevel` = plateau height ×
+  cliff share, smooth across the field so it interpolates). `StrataTable` and `StrataTopM` give the body's bed colours
+  for step 4.
+- **Ground map:** `Core/Surface/GroundMap.cs`.
+  - Six gnomonic cube faces (U × V = N); texel (i, j) of level k is a fixed lattice cell of TexelM × 2^k (at the face
+    centre).
+  - `GroundMap.Bake(field, settings, rect)` gives, per texel:
+    - colour (RGB, averaged in about-linear light) with the strata height in alpha;
+    - the normal in the face's local frame (x in alpha, y in green), from the heights of the neighbouring texels (one
+      ring of extra heights at the block's edge);
+    - the weights, rock raised to `RockFromSlope` of that normal (the shader's 0.12-0.3 steepness);
+    - the heights.
+  - Level 2 and up take 2 × 2 samples a texel; finer levels take one.
+  - Each texture of a block encodes to BC3 alone (`Dxt.EncodeLevel0`).
+  - `GroundMapWindows` keeps a window per level on the vessel's face. A window moves by strides of N/16 once the vessel
+    is N/8 off its centre, and the face changes once the vessel is 10 % past the face's edge. It returns exactly the
+    texels a window gains.
+- **Tests (17 new, `GroundMapTests`):**
+  - the material sample leaves the sample alone, on all six landform kinds;
+  - the materials show on mesas, dunes, lava lakes and rifts;
+  - face coordinates round-trip;
+  - a block equals the same texels of a larger block (levels 0 and 3) and the same bake twice gives the same bytes;
+  - normals are unit length and face up;
+  - the mean BC3 error is under 6 of 255;
+  - window moves bake exactly the texels gained, over 40 random moves and a change of face;
+  - the strata table holds the body's beds.
+
+  All 736 Core tests pass. The golden file is OK under .NET and Mono, and the landform digest is unchanged
+  (CD6FC078647DA89F on both).
+- **Bake cost [measured], `GoldenCheck --bench-groundmap`** (one thread, the mesa spot, the busiest field):
+  - Mono takes 5.3-5.7 µs a sample; .NET takes 0.9-4.1 µs.
+  - N = 512, 8 m, 8 levels, 2 × 2 from level 2: 7.3 M samples for a cold start, 38 s on one Mono thread (13 s on three).
+  - The same with one sample a texel everywhere: 2.2 M samples, 13 s (4 s on three).
+  - One 512 × 32 strip: 0.10 s at levels 0-1 and 0.37 s at the 2 × 2 levels.
+  - Encoding a strip's three textures to BC3: 2-3 ms.
+- **Previews:** `LodPreview <out> --groundmap [body]` writes
+  `/tmp/claude-1000/s/710894806420/scratchpad/textureplan/groundmap/sheet-<body>.png` for mesa, crater, ice and lava.
+  Panels: 1 today; 2 ground map 512 × 8 m; 3 1 024 × 16 m; 4 1 024 × 8 m; 5 the material weights top-down (rock red,
+  fines yellow, crust blue, frost white, strata as bands); 6 512 × 8 m point-sampled; 7 the reference. All three
+  configurations remove the teeth; 1 024 is a little sharper. One sample a texel leaves texel-sized stairs on the cliff
+  edges (`cmp-ss-vs-point.png`, top 2 × 2, bottom point), so the 2 × 2 levels stay.
+- **For step 3:** a cold start of every level at once is too slow under Mono. Bake by need instead:
+  - the levels the camera can use first (texel at least about a quarter of a pixel's footprint), from the vessel out;
+  - each level fades in when it is whole;
+  - levels finer than the camera needs are not kept up to date (at 20 km up, level 0's 8 m texels are 2.5 pixels' worth
+    of nothing).
+
 ### Step 3: plugin ground map and shader colour and normal (no version)
 - **Changes:** `Pool/GroundMapDriver.cs`, shader sampling with shared samplers, fade-in, fallback to vertex data,
   dev route `GET/POST /groundmap` (levels ready, bake ms, upload ms, memory, on/off for comparison).

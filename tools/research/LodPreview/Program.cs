@@ -50,6 +50,8 @@ internal static class Program
             return 2;
         }
         string outDir = args[0];
+        int gm = Array.IndexOf(args, "--groundmap");
+        if (gm > 0) return GroundMapViews.Run(outDir, gm + 1 < args.Length ? args[gm + 1] : null);
         int star = 6;
         string bodyName = "PG 420.0.0-6 b";
         double lat = -24.79, lon = 161.19;
@@ -127,7 +129,7 @@ internal static class Program
 
     private static double Deg(double rad) => rad * 180 / Math.PI;
 
-    private static SurfaceSpec FindBody(SectorCoord sector, int starIndex, string name, Action<string> say)
+    internal static SurfaceSpec FindBody(SectorCoord sector, int starIndex, string name, Action<string> say)
     {
         GalaxyParameters p = GalaxyParameters.Default;
         var sectors = new SectorGenerator(0x92678FBC1719A9CBUL, p);
@@ -283,7 +285,7 @@ internal static class Program
     /// <summary>Sun 25 degrees up from the upper left of a top-down picture (A right, B up).</summary>
     private static readonly Vec SunTop = new Vec(-Math.Cos(25 * Math.PI / 180) * 0.7071, Math.Cos(25 * Math.PI / 180) * 0.7071, Math.Sin(25 * Math.PI / 180));
 
-    private static void Shade(double r, double g, double b, Vec nrm, Vec sun, out double or, out double og, out double ob)
+    internal static void Shade(double r, double g, double b, Vec nrm, Vec sun, out double or, out double og, out double ob)
     {
         double lambert = Math.Max(0, nrm.Dot(sun));
         double k = 0.08 + 1.1 * lambert / sun.Z * 0.7;
@@ -367,7 +369,7 @@ internal static class Program
     }
 
     /// <summary>Pictures in a grid (each scaled to <paramref name="cell"/> pixels wide by sampling), numbered from 1.</summary>
-    private static Image Sheet(Image[] imgs, int columnsIfAuto, int cell, int columns = 0)
+    internal static Image Sheet(Image[] imgs, int columnsIfAuto, int cell, int columns = 0)
     {
         int cols = columns > 0 ? columns : columnsIfAuto;
         int rowsN = (imgs.Length + cols - 1) / cols;
@@ -601,7 +603,7 @@ internal static class Program
     /// Vertices of a level on the tangent plane at the target, made on demand: point-sampled or band-limited by a 5 x 5
     /// Gaussian quadrature (sigma = 0.5 spacing).
     /// </summary>
-    private sealed class LazyLevel
+    internal sealed class LazyLevel
     {
         private readonly TerrainField f;
         private readonly Vec c, a, b;
@@ -739,7 +741,7 @@ internal static class Program
     /// 1.3 x (arc distance from the target to the quad centre) + (target height above ground) is under
     /// R x minDetailDistance / 2^L; minLevel 2. Quads are squares of the level's mean edge on a lattice through the target.
     /// </summary>
-    private static int LevelAt(double u, double v, double radius, int maxLevel, double targetHeight)
+    internal static int LevelAt(double u, double v, double radius, int maxLevel, double targetHeight)
     {
         for (int L = 2; L < maxLevel; L++)
         {
@@ -872,7 +874,7 @@ internal static class Program
         Png.Write(Path.Combine(outDir, $"sheet-oblique{Tag}.png"), Sheet(new[] { imgs[1], imgs[2], imgs[4], imgs[5], imgs[3], imgs[0] }, 2, 640));
     }
 
-    private static Vec FieldNormal(TerrainField f, Vec c, Vec A, Vec B, double u, double v, double eps)
+    internal static Vec FieldNormal(TerrainField f, Vec c, Vec A, Vec B, double u, double v, double eps)
     {
         double R = f.Spec.RadiusM;
         double H(double uu, double vv)
@@ -895,7 +897,7 @@ internal static class Program
         north = new Vec(-d.Y * d.X / r, r, -d.Y * d.Z / r);
     }
 
-    private static Vec Cross(Vec a, Vec b) => new Vec(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
+    internal static Vec Cross(Vec a, Vec b) => new Vec(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
 
     internal static double ToLinear(double c) => Math.Pow(Math.Clamp(c, 0, 1), 2.2);
     internal static double ToSrgb(double c) => Math.Pow(Math.Clamp(c, 0, 1), 1 / 2.2);

@@ -390,7 +390,11 @@ namespace ProceduralGalaxies.Core.Surface
                 double talus = g * (1 - riser) * (1 - cap) * Math.Min(1, Smooth01((e + 1.2) / 1.2) * (0.6 + 0.6 * tn));
                 if (talus > mk.MesaTalus) mk.MesaTalus = talus;
                 if (g * wash * low > mk.MesaWash) mk.MesaWash = g * wash * low;
-                if (g >= mk.Mesa) mk.MesaTone = 0.6 * hum + 0.4 * tn;
+                if (g >= mk.Mesa)
+                {
+                    mk.MesaTone = 0.6 * hum + 0.4 * tn;
+                    mk.MesaLevel = H * cliff; // the ground map's strata height (cosmetic; feeds nothing above)
+                }
             }
             return h;
         }

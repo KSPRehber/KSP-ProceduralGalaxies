@@ -63,6 +63,20 @@ namespace ProceduralGalaxies.Core.Imaging
             return dst;
         }
 
+        /// <summary>
+        /// Compresses <paramref name="rgba"/> as one level, no mips (the ground map's tiles: each is copied into its place in a
+        /// larger texture, so its blocks must stand alone). Width and height must be multiples of 4.
+        /// </summary>
+        public static byte[] EncodeLevel0(byte[] rgba, int width, int height, bool bc3)
+        {
+            if (rgba == null) throw new ArgumentNullException(nameof(rgba));
+            if (width % 4 != 0 || height % 4 != 0 || rgba.Length != width * height * 4)
+                throw new ArgumentException("Width and height must be multiples of 4 and match the pixel array.");
+            var dst = new byte[(width / 4) * (height / 4) * (bc3 ? 16 : 8)];
+            EncodeLevel(rgba, width, height, bc3, dst, 0);
+            return dst;
+        }
+
         private static int EncodeLevel(byte[] img, int w, int h, bool bc3, byte[] dst, int offset)
         {
             var block = new byte[64];

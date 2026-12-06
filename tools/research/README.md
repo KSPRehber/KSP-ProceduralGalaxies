@@ -102,6 +102,13 @@ the `landforms-preview` branch, terrain version 4, which has the mesas). About 1
 - `stats.txt`: levels and spacings, widths of the narrowest features, errors against the band-limited ideal, the share
   the ground shader would call steep at each level, and which level stock shows at which distance.
 
+`--groundmap [mesa|crater|ice|lava]` (texture plan step 2) bakes the Core ground map (`GroundMap`, `GroundMapWindows`)
+around the four in-game test spots of `tools/ingame/texbaseline.py` at 512 × 8 m, 1 024 × 16 m, 1 024 × 8 m and
+512 × 8 m point-sampled, and writes `sheet-<body>.png`: 1 today, 2-4 today's geometry with the ground map's colour and
+normal per pixel, 5 the material weights top-down (rock red, fines yellow, crust blue, frost white), 6 the point-sampled
+map, 7 the reference; `groundmap.txt` has the bake times on this machine (`GoldenCheck --bench-groundmap` times one
+thread under Mono).
+
 ## unity-assets (research 16)
 
 A minimal reader for Unity serialized files (format 21, no type tree), used to read stock prefab values out of
