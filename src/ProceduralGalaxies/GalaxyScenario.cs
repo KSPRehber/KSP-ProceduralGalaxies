@@ -254,6 +254,17 @@ namespace ProceduralGalaxies
             systemIds[group] = system?.SystemId;
         }
 
+        /// <summary>
+        /// Puts back what <paramref name="group"/> recorded before a split load recorded it empty and then could not park every
+        /// vessel (double pool step 7, <c>Swap.SplitLoad</c>): the same system and its load order, as if nothing had happened.
+        /// </summary>
+        internal void RestoreMaterialized(int group, MaterializedSystem system, long loadOrder)
+        {
+            SetMaterialized(group, system);
+            GroupState g = Group(group);
+            if (system != null && g != null && loadOrder > 0) g.LoadOrder = loadOrder;
+        }
+
         public static event System.Action<GalaxyScenario> GalaxyCreated;
 
         public override void OnAwake()

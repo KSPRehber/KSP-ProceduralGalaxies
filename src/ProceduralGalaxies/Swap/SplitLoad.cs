@@ -22,22 +22,26 @@ namespace ProceduralGalaxies.Swap
     /// <list type="number">
     /// <item><b>Generate</b> (only for the dev route's own generation) and <b>terrain</b>: on workers; nothing in KSP changes,
     /// so a refusal up to here leaves everything as it was.</item>
-    /// <item><b>Park</b>, one frame: targets and map focus off the group (flight), every vessel of the replaced system parked
-    /// (research 25 §1.4: all of them before the first body changes, since every vessel's orbit checks its SOI each tick), stale
-    /// <c>inverseRotation</c> cleared, and the group recorded <b>empty</b> in the scenario. From here on a save, or a scene
-    /// change that slipped past the locks, finds the group consistent: no system, the replaced system's vessels and this
-    /// system's vessels parked (the next scene's pool check hides the half-applied group, <c>SkinApplier.EnsureApplied</c>).
+    /// <item><b>Park</b>: targets and map focus off the group (flight), the replaced system's terrain pin taken, the group
+    /// recorded <b>empty</b> in the scenario, then every vessel of the replaced system parked, one a step in flight (2-20 ms
+    /// each), all in one step in the Tracking Station (every frame in which vessels go or come costs 70-130 ms in stock code
+    /// there), all of them before the first body changes (research 25 §1.4: every vessel's orbit checks its SOI each tick);
+    /// stale <c>inverseRotation</c> cleared. From the record-empty on, a save, or a scene change that slipped past the locks,
+    /// finds the group consistent: no system, the vessels parked so far in the store and the others live, which the next
+    /// scene's vessel check parks (the next scene's pool check hides the half-applied group, <c>SkinApplier.EnsureApplied</c>).
     /// Revert is blocked from here (Q6).</item>
     /// <item><b>Slots</b>: each body in three stages (<see cref="BodyReskinner.SlotApply"/>), parents first.</item>
     /// <item><b>Hide</b> the group's unused slots, children first; <b>spheres</b>: <c>ResetAndWait</c> on each (flight,
-    /// research 25 §1.2 item 4); <b>restore</b> this system's parked vessels one at a time (still recorded empty: a vessel
-    /// restored before an interruption is parked again by the next scene's vessel check).</item>
+    /// research 25 §1.2 item 4); <b>colliders</b>: the collider guard's one rebuild for the system (held until here, as the
+    /// one-frame apply holds it; see <see cref="RebuildColliders"/>); <b>restore</b> this system's parked vessels (one a step in
+    /// flight, all in one in the Tracking Station; still recorded empty: a vessel restored before an interruption is parked
+    /// again by the next scene's vessel check).</item>
     /// <item><b>Record</b>: the group shows the system (<c>SetMaterialized</c>), texture jobs start (<c>ScaledLooks</c> held
-    /// until here); <b>CommNet</b> reset (flight); the notice; unlock.</item>
+    /// until here; it builds two at a time and applies one piece a frame); <b>CommNet</b> reset (flight); the notice; unlock.</item>
     /// </list>
     /// Each frame runs units until <see cref="BudgetMs"/> would be passed (always at least one; the next unit's cost is guessed
-    /// from the most the same kind of unit took so far), inside one <c>FarColliderGuard.Batch</c>, so the guard rebuilds once at
-    /// the end of every frame that showed a body, before any physics step.
+    /// from the most the same kind of unit took so far, leaving out units a Mono collection fell into). A frame of work over
+    /// <see cref="LongFrameMs"/> is logged with its steps, the collider rebuild and any collection in it.
     /// <para><b>Locks while it runs</b> (<see cref="Busy"/>, <see cref="BusyMessage"/>, SplitLoadPatches): quicksave and
     /// quickload, autosave (stock's clear-to-save says no, so it tries again shortly), leaving flight (the altimeter's Space
     /// Center and Recover, switching to an unloaded vessel), the pause menu (with its save, load, revert and exits), in the
@@ -89,7 +93,10 @@ namespace ProceduralGalaxies.Swap
         /// </summary>
         internal static int LoadingGroup => job != null && job.Touched && !job.Recorded ? job.Group : -1;
 
-        internal enum Step { Generate, Terrain, Park, Slots, Hide, Spheres, Restore, Record, CommNet, Done, Failed, Interrupted }
+        internal enum Step { Generate, Terrain, Park, ParkVessels, Slots, Hide, Spheres, Colliders, Restore, Record, CommNet, Done, Failed, Interrupted }
+
+        /// <summary>A frame whose work passes this (ms) is logged with what it ran (dev readout <c>longFrames</c>).</summary>
+        internal const double LongFrameMs = 20;
 
         /// <summary>One split load: its outcome (filled in as it goes), its progress and its timing.</summary>
         internal sealed class Job
@@ -108,6 +115,7 @@ namespace ProceduralGalaxies.Swap
             internal readonly bool Flight;
             internal readonly GameScenes Scene;
             internal readonly int StartFrame;
+            internal int EndFrame;
             internal Step Step = Step.Terrain;
             internal Step FailedAt;
             internal Task<MaterializeSpec> Generating;
@@ -123,15 +131,29 @@ namespace ProceduralGalaxies.Swap
             internal int Index, Hidden;
             internal bool Touched, Recorded, CommNetReset;
             internal IDisposable LooksHold;
+            /// <summary>The collider guard's batch from the first body change to the <see cref="Step.Colliders"/> step.</summary>
+            internal IDisposable ColliderBatch;
             internal MapObject KeepFocus;
             internal int DelayLeft;
+            // Parking, one vessel a step: the vessels (flight: live; Tracking Station: protos), the replaced system's terrain
+            // pin (taken before the group is recorded empty), and what the group recorded, to put back if one cannot be parked.
+            internal readonly List<Vessel> ParkLive = new List<Vessel>();
+            internal readonly List<ProtoVessel> ParkProtos = new List<ProtoVessel>();
+            internal int? Pin;
+            internal MaterializedSystem ReplacedSystem;
+            internal long ReplacedOrder;
 
             internal readonly Stopwatch Wall = Stopwatch.StartNew();
             internal readonly List<float> FrameWorkMs = new List<float>();
             internal readonly Dictionary<string, double> UnitMaxMs = new Dictionary<string, double>();
-            internal double WorkMs, MaxWorkMs, LongestFrameMs, WallMs, TerrainWallMs;
+            internal double WorkMs, MaxWorkMs, LongestFrameMs, WallMs, TerrainWallMs, MaxRebuildMs;
             internal string MaxWorkAt, LongestFrameAt;
             internal int Frames, Units, ActivePackedFrames, SavesDuringJob, SavesRefused, TailFrames;
+            /// <summary>Mono collections while the job ran (any thread's allocations can set one off), and in its work.</summary>
+            internal int Collections, CollectionsInWork;
+            /// <summary>Frames whose work passed the long-frame mark: what they ran, for the dev readout and the log.</summary>
+            internal readonly List<string> LongFrames = new List<string>();
+            internal int StartCollections = GC.CollectionCount(0);
             internal float WarpRate = 1f;
 
             internal int SlotsTotal;
@@ -273,9 +295,10 @@ namespace ProceduralGalaxies.Swap
             SayWhyOnKeys();
 
             var sw = Stopwatch.StartNew();
-            int units = 0;
-            string heaviest = null, kinds = null;
-            double heaviestMs = -1;
+            int units = 0, gcFrame = GC.CollectionCount(0);
+            string heaviest = null;
+            double heaviestMs = -1, unitsMs = 0, beforeRebuild = 0;
+            Steps.Clear();
             using (FarColliderGuard.Batch()) // one collider rebuild at the end of this frame's work, before the next physics step
             {
                 while (job == j && !j.Finished)
@@ -288,6 +311,7 @@ namespace ProceduralGalaxies.Swap
                     string kind = KindOf(j);
                     if (units > 0 && sw.Elapsed.TotalMilliseconds + Estimate(j, kind) > BudgetMs) break;
                     var one = Stopwatch.StartNew();
+                    int gcUnit = GC.CollectionCount(0);
                     bool did;
                     try
                     {
@@ -302,8 +326,11 @@ namespace ProceduralGalaxies.Swap
                     units++;
                     j.Units++;
                     double ms = one.Elapsed.TotalMilliseconds;
-                    if (!j.UnitMaxMs.TryGetValue(kind, out double max) || ms > max) j.UnitMaxMs[kind] = ms;
-                    kinds = kinds == null ? kind : kinds + "+" + kind;
+                    bool collected = GC.CollectionCount(0) != gcUnit;
+                    // A unit a collection fell into says nothing about its own cost: keep it out of the estimates.
+                    if (!collected && (!j.UnitMaxMs.TryGetValue(kind, out double max) || ms > max)) j.UnitMaxMs[kind] = ms;
+                    unitsMs += ms;
+                    Steps.Add(new KeyValuePair<string, double>(collected ? kind + " (with a collection)" : kind, ms));
                     if (ms > heaviestMs)
                     {
                         heaviestMs = ms;
@@ -315,21 +342,55 @@ namespace ProceduralGalaxies.Swap
                         break;
                     }
                 }
+                beforeRebuild = sw.Elapsed.TotalMilliseconds;
             }
             if (units > 0)
             {
                 double ms = sw.Elapsed.TotalMilliseconds; // with the collider guard's rebuild
+                double rebuildMs = ms - beforeRebuild;
+                int collections = GC.CollectionCount(0) - gcFrame;
                 j.Frames++;
                 j.WorkMs += ms;
+                j.CollectionsInWork += collections;
+                if (rebuildMs > j.MaxRebuildMs) j.MaxRebuildMs = rebuildMs;
                 if (j.FrameWorkMs.Count < 4000) j.FrameWorkMs.Add((float)ms);
                 if (ms > j.MaxWorkMs)
                 {
                     j.MaxWorkMs = ms;
                     // The frame's heaviest unit, and every unit it ran when more than one: "Slot2solid", "Hide (Slot3other+Hide+Hide)".
-                    j.MaxWorkAt = heaviest + (units > 1 ? " (" + kinds + ")" : "");
+                    j.MaxWorkAt = heaviest + (units > 1 ? " (" + KindsOf() + ")" : "");
                 }
+                if (ms > LongFrameMs) NoteLongFrame(j, ms, unitsMs, rebuildMs, collections);
             }
             if (j.Finished && job == j) End(j);
+        }
+
+        /// <summary>The units the current frame ran, with their times (reused).</summary>
+        private static readonly List<KeyValuePair<string, double>> Steps = new List<KeyValuePair<string, double>>();
+
+        private static string KindsOf()
+        {
+            var parts = new string[Steps.Count];
+            for (int i = 0; i < Steps.Count; i++) parts[i] = Steps[i].Key;
+            return string.Join("+", parts);
+        }
+
+        /// <summary>
+        /// A frame of work over <see cref="LongFrameMs"/>: what took the time, its steps, the collider guard's rebuild at its end,
+        /// and any Mono collection that fell into it (a collection stops every thread; KSP's incremental collector does this
+        /// when allocation outruns it).
+        /// </summary>
+        private static void NoteLongFrame(Job j, double ms, double unitsMs, double rebuildMs, int collections)
+        {
+            var parts = new string[Steps.Count];
+            for (int i = 0; i < Steps.Count; i++) parts[i] = Steps[i].Key + " " + Steps[i].Value.ToString("F1", CultureInfo.InvariantCulture);
+            string line = "frame " + j.Frames + " (KSP frame " + Time.frameCount + "): " + ms.ToString("F1", CultureInfo.InvariantCulture) + " ms (steps " +
+                          unitsMs.ToString("F1", CultureInfo.InvariantCulture) + " ms: " + string.Join(", ", parts) + "; collider rebuild " +
+                          rebuildMs.ToString("F1", CultureInfo.InvariantCulture) + " ms; other " +
+                          Math.Max(0, ms - unitsMs - rebuildMs).ToString("F1", CultureInfo.InvariantCulture) + " ms" +
+                          (collections > 0 ? "; " + collections + " Mono collection(s) in it" : "") + ")";
+            if (j.LongFrames.Count < 50) j.LongFrames.Add(line);
+            Log.Warn("Load: split load of " + j.Outcome.Name + ", long " + line);
         }
 
         /// <summary>The interval since the last frame (it holds the last frame's work).</summary>
@@ -356,7 +417,8 @@ namespace ProceduralGalaxies.Swap
             if (j.UnitMaxMs.TryGetValue(kind, out double ms)) return ms;
             switch (kind)
             {
-                case "Park": return 10;
+                case "Park": return 2;
+                case "ParkVessels": return 10;
                 case "Slot1solid": return 12;
                 case "Slot2solid": return 14;
                 case "Slot3solid": return 6;
@@ -365,7 +427,8 @@ namespace ProceduralGalaxies.Swap
                 case "Slot3other": return 6;
                 case "Hide": return 2;
                 case "Spheres": return 3;
-                case "Restore": return 3;
+                case "Restore": return 10;
+                case "Colliders": return 15;
                 case "CommNet": return 10;
                 default: return 1;
             }
@@ -384,9 +447,11 @@ namespace ProceduralGalaxies.Swap
                     j.Step = Step.Park;
                     return true;
                 case Step.Park: Park(j); return true;
+                case Step.ParkVessels: ParkVessel(j); return true;
                 case Step.Slots: SlotStage(j); return true;
                 case Step.Hide: HideOne(j); return true;
                 case Step.Spheres: ResetOne(j); return true;
+                case Step.Colliders: RebuildColliders(j); return true;
                 case Step.Restore: RestoreOne(j); return true;
                 case Step.Record: Record(j); return true;
                 case Step.CommNet: CommNetReset(j); return true;
@@ -411,7 +476,14 @@ namespace ProceduralGalaxies.Swap
             return true;
         }
 
-        /// <summary>The park frame (see the class summary). A refusal here still leaves everything as it was.</summary>
+        /// <summary>
+        /// The start of parking (see the class summary): the checks again (nothing has changed yet, so a refusal leaves everything
+        /// as it was), targets off the group, the vessels to park listed, the replaced system's terrain pin taken, and the group
+        /// recorded empty. The vessels are then parked (<see cref="ParkVessel"/>: one a step in flight, 2-20 ms each), all of them
+        /// before the first body changes (research 25 §1.4). Between those steps the group still shows the replaced system, its
+        /// vessels partly parked; a save then holds the group empty, its parked vessels in the store and the others live, which
+        /// the next vessel check parks too, as for vessels restored before an interruption.
+        /// </summary>
         private static void Park(Job j)
         {
             SystemLoader.LoadOutcome o = j.Outcome;
@@ -438,35 +510,97 @@ namespace ProceduralGalaxies.Swap
                     return;
                 }
                 o.TargetsCleared = InFlightReskin.ClearPoolTargets(active, false, j.Group);
-                try
-                {
-                    o.Parked = InFlightReskin.Park(sc, active, j.Group, out o.ExpectedToPark);
-                }
-                catch (Exception e)
-                {
-                    // Put back what was parked: the replaced system stays loaded, with all its vessels.
-                    Log.Error("Load in flight: parking failed (" + e.Message + "); restoring what was parked");
-                    if (o.Replaced != null) VesselParking.RestoreSystem(o.Replaced, sc);
-                    Refuse(j, "Loading " + o.Name + " failed: a vessel in " + (o.ReplacedName ?? "the other system") + " could not be parked.");
-                    return;
-                }
-                // From here a failure rolls the group back (hidden, recorded empty), never leaves it shown with its vessels gone.
-                j.Touched = true;
+                j.ParkLive.AddRange(VesselParking.GroupVessels(j.Group, active));
+                o.ExpectedToPark = j.ParkLive.Count;
+            }
+            else
+            {
+                FlightState state = HighLogic.CurrentGame?.flightState;
+                var indices = new HashSet<int>();
+                foreach (PoolSlot s in PoolRegistry.SlotsOf(j.Group))
+                    if (s.Body != null) indices.Add(s.Body.flightGlobalsIndex);
+                if (state?.protoVessels != null)
+                    foreach (ProtoVessel pv in state.protoVessels)
+                        if (pv?.orbitSnapShot != null && indices.Contains(pv.orbitSnapShot.ReferenceBodyIndex)) j.ParkProtos.Add(pv);
+                o.ExpectedToPark = j.ParkProtos.Count;
+            }
+            // The pin a parked vessel's system gets is the version of the group showing it, which is about to be recorded empty.
+            j.ReplacedSystem = sc.MaterializedIn(j.Group);
+            j.ReplacedOrder = sc.LoadOrderOf(j.Group);
+            j.Pin = j.ReplacedSystem != null ? SurfacePins.Of(j.ReplacedSystem) : (int?)null;
+            // Recorded empty from now until the record frame (see the class summary). From here a failure rolls the group back.
+            sc.SetMaterialized(j.Group, null);
+            j.Touched = true;
+            if (j.Flight)
+            {
                 // Q6, as after the one-frame load: from the first change on.
                 sc.RevertBlocked = true;
                 FlightDriver.CanRevertToPostInit = false;
                 FlightDriver.CanRevertToPrelaunch = false;
             }
+            j.Index = 0;
+            j.Step = Step.ParkVessels;
+            if (o.ExpectedToPark == 0) ParkDone(j);
+        }
+
+        /// <summary>
+        /// Parks one vessel of the replaced system (flight: <c>BackupVessel</c> first). One that cannot be parked (it became loaded,
+        /// or its node could not be written) puts everything back: the vessels parked so far restored and the group's record as
+        /// it was, then the load is refused, as the one-frame load does.
+        /// </summary>
+        private static void ParkVessel(Job j)
+        {
+            SystemLoader.LoadOutcome o = j.Outcome;
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            string failed = null;
+            if (j.Flight)
+            {
+                Vessel v = j.ParkLive[j.Index++];
+                // Destroyed meanwhile: nothing to park.
+                if (v != null)
+                {
+                    if (VesselParking.ParkInFlight(v, sc, j.Pin) != null) o.Parked++;
+                    else failed = v.vesselName;
+                }
+            }
             else
             {
-                o.ExpectedToPark = SystemLoader.VesselsToPark(j.Group).Count;
-                j.Touched = true;
-                o.Parked = VesselParking.ParkPoolVessels(sc, j.Group);
+                // The Tracking Station: all of them in this step. Each costs little there (no BackupVessel), but every frame in
+                // which a vessel goes or comes costs 70-130 ms in stock code outside our scripts (measured 2026-12-06 with the dev
+                // routes /park and /restore, our list on or off): one such frame, not one per vessel.
+                while (failed == null && j.Index < j.ParkProtos.Count)
+                {
+                    ProtoVessel pv = j.ParkProtos[j.Index++];
+                    if (pv == null) continue;
+                    if (VesselParking.Park(pv, sc, null, j.Pin) != null) o.Parked++;
+                    else failed = pv.vesselName;
+                }
             }
+            if (failed != null)
+            {
+                Log.Error("Load: '" + failed + "' could not be parked; putting back the " + o.Parked + " parked so far and " + o.ReplacedName + "'s record");
+                if (o.Replaced != null) VesselParking.RestoreSystem(o.Replaced, sc);
+                sc.RestoreMaterialized(j.Group, j.ReplacedSystem, j.ReplacedOrder);
+                j.Touched = false;
+                Refuse(j, "Loading " + o.Name + " failed: a vessel in " + (o.ReplacedName ?? "the other system") + " could not be parked.");
+                return;
+            }
+            if (j.Index >= (j.Flight ? j.ParkLive.Count : j.ParkProtos.Count)) ParkDone(j);
+        }
+
+        /// <summary>Every vessel parked: the bodies may change from the next step on.</summary>
+        private static void ParkDone(Job j)
+        {
+            if (j.Outcome.Parked != j.Outcome.ExpectedToPark)
+                Log.Warn("Load: parked " + j.Outcome.Parked + " of " + j.Outcome.ExpectedToPark + " (the others were gone meanwhile)");
+            j.ParkLive.Clear();
+            j.ParkProtos.Clear();
             FrameSafety.ClearStaleInverseRotation(j.Group);
-            // Recorded empty from now until the record frame (see the class summary).
-            sc.SetMaterialized(j.Group, null);
             j.LooksHold = ScaledLooks.Hold(); // texture jobs start at the record frame: their allocations set off collections
+            // One collider-guard rebuild for the whole system, at the Colliders step, as the one-frame apply does (Batch): a
+            // rebuild costs 8-20 ms in the Tracking Station (measured 2026-12-06), so one a frame broke the budget. See
+            // RebuildColliders for why the bodies' colliders stay safe until then.
+            j.ColliderBatch = FarColliderGuard.Batch();
             SkinApplier.BeginSplit(j.Group, j.System);
             j.Step = Step.Slots;
         }
@@ -539,7 +673,7 @@ namespace ProceduralGalaxies.Swap
                     if (pqs != null && pqs.gameObject.activeInHierarchy) j.Spheres.Add(s);
                 }
             j.Step = Step.Spheres;
-            if (j.Spheres.Count == 0) EnterRestore(j);
+            if (j.Spheres.Count == 0) SpheresDone(j);
         }
 
         /// <summary><c>PQS.ResetAndWait()</c> on one sphere of the group (as <see cref="InFlightReskin.ResetTerrain"/>, per sphere).</summary>
@@ -552,10 +686,10 @@ namespace ProceduralGalaxies.Swap
                 pqs.ResetAndWait();
                 j.SphereNames.Add(s.Definition.InternalName);
             }
-            if (j.Index >= j.Spheres.Count) EnterRestore(j);
+            if (j.Index >= j.Spheres.Count) SpheresDone(j);
         }
 
-        private static void EnterRestore(Job j)
+        private static void SpheresDone(Job j)
         {
             SystemLoader.LoadOutcome o = j.Outcome;
             if (j.Flight)
@@ -565,6 +699,25 @@ namespace ProceduralGalaxies.Swap
                 Log.Info("In-flight re-skin: ResetAndWait on group " + j.Group + "'s spheres: " +
                          (j.SphereNames.Count > 0 ? string.Join(", ", j.SphereNames.ToArray()) : "none"));
             }
+            j.Step = Step.Colliders;
+        }
+
+        /// <summary>
+        /// The collider guard's one rebuild for the whole system (a step of its own: 8-20 ms). Until now its <c>Rebuild</c>
+        /// requests were held (<see cref="Job.ColliderBatch"/>). That is safe, M1-VERIFY: the guard's trackers already cover
+        /// every slot body, hidden ones too (built from <c>FlightGlobals.Bodies</c> at its last rebuild), and hiding or showing
+        /// a slot only switches GameObjects, never <c>Collider.enabled</c> (the reskinner's contract), so a shown body's
+        /// colliders stay as the guard left them (disabled: 1e13 m out); its 4 Hz check keeps the scaled colliders by
+        /// distance; and the apply makes no collider (only <c>PGRockMod</c> does, near a vessel on the ground).
+        /// </summary>
+        private static void RebuildColliders(Job j)
+        {
+            var sw = Stopwatch.StartNew();
+            IDisposable batch = j.ColliderBatch;
+            j.ColliderBatch = null;
+            batch?.Dispose();
+            j.MaxRebuildMs = Math.Max(j.MaxRebuildMs, sw.Elapsed.TotalMilliseconds);
+            SystemLoader.LoadOutcome o = j.Outcome;
             GalaxyScenario sc = GalaxyScenario.Instance;
             j.ToRestore.AddRange(sc.Parked.Get(o.Star));
             o.ExpectedToRestore = j.ToRestore.Count;
@@ -580,15 +733,19 @@ namespace ProceduralGalaxies.Swap
         private static void RestoreOne(Job j)
         {
             SystemLoader.LoadOutcome o = j.Outcome;
-            ConfigNode node = j.ToRestore[j.Index++];
-            try
+            // In flight one a step (13-17 ms each); in the Tracking Station all in this step, for the reason ParkVessel gives.
+            do
             {
-                if (VesselParking.Restore(node, GalaxyScenario.Instance) != null) o.Restored++;
-            }
-            catch (Exception e)
-            {
-                Log.Error("Load: restoring " + VbidStamping.Label(node) + " threw; it stays parked: " + e);
-            }
+                ConfigNode node = j.ToRestore[j.Index++];
+                try
+                {
+                    if (VesselParking.Restore(node, GalaxyScenario.Instance) != null) o.Restored++;
+                }
+                catch (Exception e)
+                {
+                    Log.Error("Load: restoring " + VbidStamping.Label(node) + " threw; it stays parked: " + e);
+                }
+            } while (!j.Flight && j.Index < j.ToRestore.Count);
             if (j.Index < j.ToRestore.Count) return;
             if (o.Restored != o.ExpectedToRestore) Log.Error("Restored " + o.Restored + " of " + o.ExpectedToRestore + " parked vessels of " + o.Star);
             j.Step = Step.Record;
@@ -693,16 +850,21 @@ namespace ProceduralGalaxies.Swap
         {
             SystemLoader.LoadOutcome o = j.Outcome;
             SkinApplier.EndSplit();
+            ReleaseColliders(j);
             ReleaseLooks(j);
             Unlock();
             j.WallMs = j.Wall.Elapsed.TotalMilliseconds;
+            j.EndFrame = Time.frameCount;
+            j.Collections = GC.CollectionCount(0) - j.StartCollections;
             o.Ms = j.WorkMs;
             o.Frames = j.Frames;
             o.LongestWorkMs = j.MaxWorkMs;
             o.WallMs = j.WallMs;
             string split = "split over " + j.Frames + " frames (longest frame of work " + j.MaxWorkMs.ToString("F1", CultureInfo.InvariantCulture) + " ms at " +
                            (j.MaxWorkAt ?? "-") + ", wall " + j.WallMs.ToString("F0", CultureInfo.InvariantCulture) + " ms, terrain worker " +
-                           j.TerrainWallMs.ToString("F0", CultureInfo.InvariantCulture) + " ms)";
+                           j.TerrainWallMs.ToString("F0", CultureInfo.InvariantCulture) + " ms, longest collider rebuild " +
+                           j.MaxRebuildMs.ToString("F1", CultureInfo.InvariantCulture) + " ms, " + j.Collections + " Mono collections (" +
+                           j.CollectionsInWork + " in its work))";
             if (j.Step == Step.Done)
             {
                 o.Error = null;
@@ -731,11 +893,22 @@ namespace ProceduralGalaxies.Swap
             j.ToHide.Clear();
             j.Spheres.Clear();
             j.ToRestore.Clear();
+            j.ParkLive.Clear();
+            j.ParkProtos.Clear();
+            j.ReplacedSystem = null;
             j.KeepFocus = null;
             Last = j;
             j.TailFrames = 1;
             tail = j;
             if (job == j) job = null;
+        }
+
+        private static void ReleaseColliders(Job j)
+        {
+            IDisposable batch = j.ColliderBatch;
+            j.ColliderBatch = null;
+            try { batch?.Dispose(); }
+            catch (Exception e) { Log.Warn("Load: the collider guard's rebuild threw: " + e.Message); }
         }
 
         private static void ReleaseLooks(Job j)
