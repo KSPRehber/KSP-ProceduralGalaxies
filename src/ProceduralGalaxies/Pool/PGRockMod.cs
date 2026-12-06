@@ -26,9 +26,14 @@ namespace ProceduralGalaxies.Pool
     /// corner (shared with the neighbours, blended across the quad): none on dune fields, lava lakes, glowing lava or
     /// under the sea. Colour: the terrain palette under each rock, each rock its own brightness.</item>
     /// <item>Drawing: world matrices are kept per cell and remade only when the quad's transform changes (just the
-    /// translation when only that moved); the per-mesh batches are remade only for a class whose drawn cells changed.
-    /// At most <see cref="MaxInstances"/> are drawn. Rocks and boulders cast shadows when the body-shadows setting is on;
-    /// cobbles only receive them.</item>
+    /// translation when only that moved); a class's list of drawn rocks is remade only when its drawn cells change. At
+    /// most <see cref="MaxInstances"/> are drawn. Rocks and boulders cast shadows when the body-shadows setting is on;
+    /// cobbles only receive them. Rocks and boulders share meshes and draw from the same per-mesh pages (18 draws).
+    /// Which half-classes of a quad's cells are in range is worked out again only once the camera has moved as far as
+    /// the nearest of those decisions could change. A rock wholly past its own fade end by <see cref="CullMarginM"/>
+    /// (the shader would discard every pixel of it, shadows too) is left out of the pages, which are refilled after the
+    /// camera moves that far: about half the rocks of a drawn half-class are past their own range, so this halves the
+    /// instances each frame submits without changing a pixel.</item>
     /// <item>Follows Planet Scatter and its factor like <see cref="PGScatterMod"/> and the pebbles; slots with rock
     /// fields leave the stock-boulder scatter off (<see cref="Covers"/>). Without the rock shader (an older bundle) the
     /// rocks draw in plain colour with the pebble shader; without either, none.</item>
@@ -52,6 +57,12 @@ namespace ProceduralGalaxies.Pool
         /// <summary>Main-thread time spent building per frame, at most (milliseconds).</summary>
         private const double BudgetMs = 0.8;
 
+        /// <summary>
+        /// A rock is left out of the draws while every point of it is at least this much farther from the camera than its
+        /// own fade end; the draws are refilled once the camera has moved this far (metres).
+        /// </summary>
+        private const float CullMarginM = 4;
+
         /// <summary>Cells farther than their class range plus this are dropped (hysteresis).</summary>
         private const double DropExtraM = 60;
 
@@ -71,7 +82,13 @@ namespace ProceduralGalaxies.Pool
         private const int Meshes = Rocks.MeshesPerClass;
         private const int Bins = 2;
         private const int Groups = Bins * Meshes;
-        private const int PageSize = 1023;
+        private const int PageSize = InstancedDraw.PageSize;
+
+        /// <summary>
+        /// Taken off the camera's distance to the nearest drawing decision before a quad's cells are left as they were
+        /// (metres): far more than a float's rounding at a few hundred metres, far less than anything visible.
+        /// </summary>
+        private const double SlackEpsM = 0.001;
 
         // Dev (agent bridge): scale every density; put the stock boulders back for comparison.
         internal static float DebugDensity = 1;
@@ -84,8 +101,10 @@ namespace ProceduralGalaxies.Pool
             public int Count;
             public Matrix4x4[] Local, World;
             public Vector4[] Tint, Fade;
+            public float[] Reach; // per rock: how far its mesh reaches from its origin, in the quad's space (metres)
             public int[] Start; // per group (bin × mesh), offsets into the arrays; Groups + 1 entries
             public Matrix4x4 WorldFor;
+            public float WorldGain; // most the quad's transform stretches a length (1 for a quad)
             public bool HasWorld;
             public int Shown; // bit per bin: drawn this frame
             public int ColStamp; // the last collider walk that wanted this cell
@@ -102,6 +121,11 @@ namespace ProceduralGalaxies.Pool
             public float[] Glow;       // per vertex, UV4.x (glowing worlds only)
             public readonly float[] Biome = { float.NaN, float.NaN, float.NaN, float.NaN }; // corners (0,0) (res,0) (0,res) (res,res)
             public Vector3 ScanAt, CamLocal;
+            // The last Visibility pass: where the camera was, and how far it may move from there before any live cell's
+            // half-classes could come into or go out of range (their live cells unchanged).
+            public Vector3 VisAt;
+            public double VisSlack;
+            public bool VisDone;
             public Matrix4x4 L2W;
             public bool HasL2W;
             public PQ Quad;
@@ -153,6 +177,19 @@ namespace ProceduralGalaxies.Pool
                     n -= k;
                 }
             }
+
+            public void Add(Cell c, int k)
+            {
+                int at = Count / PageSize;
+                if (at == Pages.Count) Pages.Add(new Page());
+                Page p = Pages[at];
+                p.M[p.Count] = c.World[k];
+                p.Tint[p.Count] = c.Tint[k];
+                p.Fade[p.Count] = c.Fade[k];
+                p.Count++;
+                p.Stale = true;
+                Count++;
+            }
         }
 
         [NonSerialized] private TerrainField field;
@@ -163,6 +200,7 @@ namespace ProceduralGalaxies.Pool
         [NonSerialized] private Texture2D rockTex, rockNrm, dustTex;
 
         private static Mesh[][] meshes; // [class][mesh], shared by every slot
+        private static float[][] meshReach; // [class][mesh]: how far each mesh reaches from its origin at unit scale
         private static Material material;
 
         /// <summary>Ground dust on the rocks' upward faces, 0–1 (taste).</summary>
@@ -178,9 +216,16 @@ namespace ProceduralGalaxies.Pool
 
         private readonly Dictionary<PQ, QuadData> quads = new Dictionary<PQ, QuadData>();
         private readonly Dictionary<(long, long, long), float> corners = new Dictionary<(long, long, long), float>();
-        private readonly Batch[][] batches = NewBatches();
+        private readonly Batch[][] batches = NewBatches(); // [draw group][mesh]
         private readonly bool[] dirty = { true, true, true };
         private readonly int[] cappedBy = new int[Classes];
+        // Per class: the rocks the last Rebuild let in (runs of a cell's group, per mesh; the cap counts these), and the
+        // rocks the last Fill put in the draws and left out as past their own range. Per draw group: where the camera was
+        // at its last Fill, and whether it needs one this frame.
+        private readonly List<Run>[][] runs = NewRuns();
+        private readonly int[] included = new int[Classes], keptBy = new int[Classes], culledBy = new int[Classes];
+        private readonly Vector3[] cullAt = new Vector3[Classes];
+        private readonly bool[] refill = new bool[Classes];
         private readonly List<QuadData> drawable = new List<QuadData>();
         private List<Cell> scratchLive = new List<Cell>();
         private readonly List<int> gone = new List<int>();
@@ -188,7 +233,8 @@ namespace ProceduralGalaxies.Pool
         private readonly List<Vector4> uvScratch = new List<Vector4>(400);
         private readonly List<Matrix4x4>[] groupM = NewLists<Matrix4x4>();
         private readonly List<Vector4>[] groupTint = NewLists<Vector4>(), groupFade = NewLists<Vector4>();
-        private readonly Stopwatch build = new Stopwatch();
+        private readonly List<float>[] groupReach = NewLists<float>();
+        private readonly Stopwatch build = new Stopwatch(), frame = new Stopwatch();
         private int drawSignature, drawCount;
         private bool allowed, shadows, texturesSet;
         private float factor;
@@ -232,6 +278,9 @@ namespace ProceduralGalaxies.Pool
 
         /// <summary>Rocks left out of the last batches by <see cref="MaxInstances"/>.</summary>
         public int Capped => cappedBy[0] + cappedBy[1] + cappedBy[2];
+
+        /// <summary>Rocks in drawn half-classes left out of the draws because they are past their own fade (nothing of them shows).</summary>
+        public int Culled => culledBy[0] + culledBy[1] + culledBy[2];
         public bool UsingFallback => fallback;
         public string RockFamily => look != null ? rockFamily.ToString() : null;
         public string DustFamily => look != null ? dustFamily.ToString() : null;
@@ -337,8 +386,14 @@ namespace ProceduralGalaxies.Pool
             ReleaseAllColliders();
             quads.Clear();
             corners.Clear();
+            ClearDrawing();
+        }
+
+        private void ClearDrawing()
+        {
             foreach (Batch[] bs in batches) foreach (Batch b in bs) b.Clear();
-            for (int c = 0; c < Classes; c++) cappedBy[c] = 0;
+            foreach (List<Run>[] rs in runs) foreach (List<Run> r in rs) r.Clear();
+            for (int c = 0; c < Classes; c++) cappedBy[c] = included[c] = keptBy[c] = culledBy[c] = 0;
             drawable.Clear();
             drawSignature = drawCount = 0;
             MarkAllDirty();
@@ -353,11 +408,7 @@ namespace ProceduralGalaxies.Pool
         {
             ReleaseAllColliders();
             foreach (QuadData qd in quads.Values) if (qd != null) Forget(qd);
-            foreach (Batch[] bs in batches) foreach (Batch b in bs) b.Clear();
-            for (int c = 0; c < Classes; c++) cappedBy[c] = 0;
-            drawable.Clear();
-            drawSignature = drawCount = 0;
-            MarkAllDirty();
+            ClearDrawing();
         }
 
         private void MarkAllDirty()
@@ -377,7 +428,9 @@ namespace ProceduralGalaxies.Pool
             if (!allowed || field == null || look == null || quads.Count == 0 || !HighLogic.LoadedSceneIsFlight || MapView.MapIsEnabled) return;
             Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
             if (cam == null || !EnsureAssets()) return;
-            var sw = Stopwatch.StartNew();
+            Stopwatch sw = frame;
+            sw.Reset();
+            sw.Start();
             Vector3 camWorld = cam.transform.position;
             int res = PQS.cacheRes;
             float reach = (float)(Rocks.RangeM(RockClass.Boulder) + DropExtraM);
@@ -413,7 +466,7 @@ namespace ProceduralGalaxies.Pool
                 // on a floating-origin shift (translation only: cheap). If it turned every frame, every class would be
                 // remade every frame (about 5 000 matrix products); GET /scatter's frameMs shows it.
                 Matrix4x4 l2w = qt.localToWorldMatrix;
-                if (!qd.HasL2W || !Same(ref l2w, ref qd.L2W))
+                if (!qd.HasL2W || !InstancedDraw.Same(ref l2w, ref qd.L2W))
                 {
                     qd.L2W = l2w;
                     qd.HasL2W = true;
@@ -447,17 +500,34 @@ namespace ProceduralGalaxies.Pool
                 drawCount = drawable.Count;
                 MarkAllDirty();
             }
+            int groups = DrawGroups;
+            for (int g = 0; g < groups; g++)
+                refill[g] = !fallback && (camWorld - cullAt[g]).sqrMagnitude >= CullMarginM * CullMarginM;
             for (int c = 0; c < Classes; c++)
-                if (dirty[c]) Rebuild(c);
+                if (dirty[c])
+                {
+                    Rebuild(c);
+                    refill[GroupOf(c)] = true;
+                }
+            for (int g = 0; g < groups; g++)
+                if (refill[g]) Fill(g, camWorld);
             Flush(camWorld);
             BuildMs += build.Elapsed.TotalMilliseconds;
             build.Reset();
             FrameMs = sw.Elapsed.TotalMilliseconds;
+            sw.Stop();
         }
 
-        /// <summary>Which half-classes of each live cell are within their range (bit per bin); a change rebuilds the class.</summary>
+        /// <summary>
+        /// Which half-classes of each live cell are within their range (bit per bin); a change rebuilds the class. Skipped
+        /// while the quad's live cells are unchanged and the camera has not moved as far in the quad as the nearest of these
+        /// decisions from its limit, so the bits are exactly those a pass every frame would set.
+        /// </summary>
         private void Visibility(QuadData qd)
         {
+            CellsLive += qd.Live[0].Count + qd.Live[1].Count + qd.Live[2].Count;
+            if (qd.VisDone && (qd.CamLocal - qd.VisAt).magnitude < qd.VisSlack) return;
+            double slack = double.MaxValue;
             for (int c = 0; c < Classes; c++)
             {
                 var rc = (RockClass)c;
@@ -468,6 +538,7 @@ namespace ProceduralGalaxies.Pool
                 {
                     Cell cell = live[k];
                     float dist = (cell.Centre - qd.CamLocal).magnitude - cell.Half;
+                    slack = Math.Min(slack, Math.Min(Math.Abs((double)dist - small), Math.Abs((double)dist - large)));
                     int shown = (dist <= small ? 1 : 0) | (dist <= large ? 2 : 0);
                     if (shown != cell.Shown)
                     {
@@ -475,8 +546,10 @@ namespace ProceduralGalaxies.Pool
                         dirty[c] = true;
                     }
                 }
-                CellsLive += live.Count;
             }
+            qd.VisAt = qd.CamLocal;
+            qd.VisSlack = slack - SlackEpsM;
+            qd.VisDone = true;
         }
 
         private void Forget(QuadData qd)
@@ -484,6 +557,7 @@ namespace ProceduralGalaxies.Pool
             qd.Cells.Clear();
             foreach (List<Cell> l in qd.Live) l.Clear();
             qd.ScanDone = false;
+            qd.VisDone = false;
             MarkAllDirty();
         }
 
@@ -659,6 +733,7 @@ namespace ProceduralGalaxies.Pool
                     qd.Live[c] = scratchLive;
                     scratchLive = old;
                     dirty[c] = true;
+                    qd.VisDone = false;
                 }
             }
             // Forget cells left well behind.
@@ -749,7 +824,7 @@ namespace ProceduralGalaxies.Pool
                 (long)Math.Round(origin.y)), (long)Math.Round(origin.z)), ((((long)rc * 4096 + j) * 4096 + i) << 8) | (long)(sj << 4) | (long)si);
             var d = new Draw(AddressHash.Combine(key, Rocks.Version));
             int count = Math.Min(MaxPerCell, CountOf(ref d, mean));
-            for (int g = 0; g < Groups; g++) { groupM[g].Clear(); groupTint[g].Clear(); groupFade[g].Clear(); }
+            for (int g = 0; g < Groups; g++) { groupM[g].Clear(); groupTint[g].Clear(); groupFade[g].Clear(); groupReach[g].Clear(); }
             bool ocean = field.Spec.HasOcean;
             double sea = sphere.radius;
             double split = Rocks.ClassSplitM(rc);
@@ -784,10 +859,12 @@ namespace ProceduralGalaxies.Pool
                 float gr = (cols[t0].g * w0 + cols[t1].g * w1 + cols[t2].g * w2) / 255f;
                 float bl = (cols[t0].b * w0 + cols[t1].b * w1 + cols[t2].b * w2) / 255f;
                 float range = (float)Rocks.DrawRangeM(rc, size);
-                int group = (size >= split ? Meshes : 0) + Rocks.PickMesh(rc, pick);
+                int mesh = Rocks.PickMesh(rc, pick);
+                int group = (size >= split ? Meshes : 0) + mesh;
                 groupM[group].Add(Matrix4x4.TRS(pos, rot, scale));
                 groupTint[group].Add(new Vector4(r * br, gr * br, bl * br, br));
                 groupFade[group].Add(new Vector4(0.7f * range, range, (float)size, (float)seed));
+                groupReach[group].Add(MeshReach((int)rc, mesh) * Mathf.Max(scale.x, Mathf.Max(scale.y, scale.z)));
             }
             int total = 0;
             for (int g = 0; g < Groups; g++) total += groupM[g].Count;
@@ -797,6 +874,7 @@ namespace ProceduralGalaxies.Pool
             cell.World = new Matrix4x4[total];
             cell.Tint = new Vector4[total];
             cell.Fade = new Vector4[total];
+            cell.Reach = new float[total];
             int k = 0;
             for (int g = 0; g < Groups; g++)
             {
@@ -804,6 +882,7 @@ namespace ProceduralGalaxies.Pool
                 groupM[g].CopyTo(cell.Local, k);
                 groupTint[g].CopyTo(cell.Tint, k);
                 groupFade[g].CopyTo(cell.Fade, k);
+                groupReach[g].CopyTo(cell.Reach, k);
                 k += groupM[g].Count;
             }
             cell.Start[Groups] = k;
@@ -843,14 +922,35 @@ namespace ProceduralGalaxies.Pool
             return l;
         }
 
-        /// <summary>Remakes a class's batches from the drawn half-classes of every drawable quad's live cells.</summary>
+        /// <summary>A run of rocks the drawing takes from one cell: a range of one group (half-class and mesh).</summary>
+        private struct Run
+        {
+            public Cell Cell;
+            public int Start, Count;
+        }
+
+        private static List<Run>[][] NewRuns()
+        {
+            var r = new List<Run>[Classes][];
+            for (int c = 0; c < Classes; c++)
+            {
+                r[c] = new List<Run>[Meshes];
+                for (int m = 0; m < Meshes; m++) r[c][m] = new List<Run>(64);
+            }
+            return r;
+        }
+
+        /// <summary>
+        /// Lists, per mesh, the rocks a class draws: the drawn half-classes of every drawable quad's live cells, up to
+        /// <see cref="MaxInstances"/> over all classes (counted before <see cref="Fill"/> leaves any out).
+        /// </summary>
         private void Rebuild(int c)
         {
-            Batch[] bs = batches[c];
-            foreach (Batch b in bs) b.Clear();
+            List<Run>[] rs = runs[c];
+            foreach (List<Run> r in rs) r.Clear();
             int others = 0;
             for (int o = 0; o < Classes; o++)
-                if (o != c) foreach (Batch b in batches[o]) others += b.Count;
+                if (o != c) others += included[o];
             int room = Math.Max(0, MaxInstances - others), added = 0, capped = 0;
             foreach (QuadData qd in drawable)
             {
@@ -868,7 +968,7 @@ namespace ProceduralGalaxies.Pool
                             int g = bin * Meshes + m, s = cell.Start[g], n = cell.Start[g + 1] - s;
                             if (n == 0) continue;
                             if (added + n > room) { capped += n; continue; }
-                            bs[m].Append(cell, s, n);
+                            rs[m].Add(new Run { Cell = cell, Start = s, Count = n });
                             added += n;
                         }
                     }
@@ -876,13 +976,79 @@ namespace ProceduralGalaxies.Pool
             }
             dirty[c] = false;
             cappedBy[c] = capped;
+            included[c] = added;
+        }
+
+        /// <summary>
+        /// Draw groups: classes whose rocks share pages. Rocks and boulders use the same meshes, material, shadows and
+        /// per-draw properties, so they draw together (18 draws instead of 27); with the plain fallback shader each class
+        /// draws alone, since its fade distances are per draw.
+        /// </summary>
+        private static int DrawGroups => fallback || !RocksShareMeshes ? Classes : 2;
+
+        private static int GroupOf(int c) => fallback || !RocksShareMeshes ? c : c == (int)RockClass.Cobble ? 0 : 1;
+
+        private static readonly bool RocksShareMeshes = Rocks.MeshDetail(RockClass.Rock) == Rocks.MeshDetail(RockClass.Boulder);
+
+        /// <summary>
+        /// Remakes a draw group's batches from its classes' runs, leaving out every rock that cannot show from anywhere
+        /// within <see cref="CullMarginM"/> of the camera: the shader dithers each rock fully away past its own fade end
+        /// (<c>_Fade.y</c>, from <c>_PGCamPos</c>, in every pass, shadows too), and every point of such a rock is farther
+        /// than that by the margin. Kept until the camera has moved the margin, or a class of the group is rebuilt. With
+        /// the plain fallback shader (per-draw fade from the drawing camera) every rock is kept.
+        /// </summary>
+        private void Fill(int group, Vector3 cam)
+        {
+            Batch[] bs = batches[group];
+            foreach (Batch b in bs) b.Clear();
+            for (int c = 0; c < Classes; c++)
+            {
+                if (GroupOf(c) != group) continue;
+                int kept = 0, culled = 0;
+                for (int m = 0; m < Meshes; m++)
+                {
+                    List<Run> rs = runs[c][m];
+                    for (int r = 0; r < rs.Count; r++)
+                    {
+                        Run run = rs[r];
+                        Cell cell = run.Cell;
+                        int end = run.Start + run.Count;
+                        if (fallback)
+                        {
+                            bs[m].Append(cell, run.Start, run.Count);
+                            kept += run.Count;
+                            continue;
+                        }
+                        Matrix4x4[] w = cell.World;
+                        Vector4[] fade = cell.Fade;
+                        float[] reach = cell.Reach;
+                        float gain = cell.WorldGain;
+                        for (int k = run.Start; k < end; k++)
+                        {
+                            float dx = w[k].m03 - cam.x, dy = w[k].m13 - cam.y, dz = w[k].m23 - cam.z;
+                            float far = fade[k].y + reach[k] * gain + CullMarginM;
+                            if (dx * dx + dy * dy + dz * dz >= far * far)
+                            {
+                                culled++;
+                                continue;
+                            }
+                            bs[m].Add(cell, k); // left-out rocks fall anywhere in a run: one at a time
+                            kept++;
+                        }
+                    }
+                }
+                keptBy[c] = kept;
+                culledBy[c] = culled;
+            }
+            cullAt[group] = cam;
         }
 
         /// <summary>The cell's world matrices for the quad's transform: just the translations when only that moved.</summary>
         private static void EnsureWorld(Cell cell, ref Matrix4x4 l2w)
         {
-            if (cell.HasWorld && Same(ref cell.WorldFor, ref l2w)) return;
-            bool turned = !cell.HasWorld || !SameTurn(ref cell.WorldFor, ref l2w);
+            if (cell.HasWorld && InstancedDraw.Same(ref cell.WorldFor, ref l2w)) return;
+            bool turned = !cell.HasWorld || !InstancedDraw.SameTurn(ref cell.WorldFor, ref l2w);
+            if (turned) cell.WorldGain = InstancedDraw.Gain(ref l2w);
             for (int k = 0; k < cell.Count; k++)
             {
                 if (turned)
@@ -900,14 +1066,6 @@ namespace ProceduralGalaxies.Pool
             cell.HasWorld = true;
         }
 
-        private static bool Same(ref Matrix4x4 a, ref Matrix4x4 b) =>
-            a.m03 == b.m03 && a.m13 == b.m13 && a.m23 == b.m23 && SameTurn(ref a, ref b) &&
-            a.m30 == b.m30 && a.m31 == b.m31 && a.m32 == b.m32 && a.m33 == b.m33;
-
-        private static bool SameTurn(ref Matrix4x4 a, ref Matrix4x4 b) =>
-            a.m00 == b.m00 && a.m01 == b.m01 && a.m02 == b.m02 && a.m10 == b.m10 && a.m11 == b.m11 && a.m12 == b.m12 &&
-            a.m20 == b.m20 && a.m21 == b.m21 && a.m22 == b.m22;
-
         private void Flush(Vector3 camWorld)
         {
             if (!fallback && !texturesSet)
@@ -921,14 +1079,18 @@ namespace ProceduralGalaxies.Pool
                     foreach (Batch[] bs in batches) foreach (Batch b in bs) foreach (Page p in b.Pages) p.Stale = true;
                 }
             }
-            for (int c = 0; c < Classes; c++)
+            int groups = DrawGroups;
+            for (int g = 0; g < groups; g++)
             {
+                // The group's first class: its meshes (shared within a group), shadows and fallback fade.
+                int c = 0;
+                while (GroupOf(c) != g) c++;
                 var rc = (RockClass)c;
                 // Cobbles only receive shadows: there are many, and their shadows are a few centimetres.
                 ShadowCastingMode cast = shadows && !fallback && rc != RockClass.Cobble ? ShadowCastingMode.On : ShadowCastingMode.Off;
                 for (int m = 0; m < Meshes; m++)
                 {
-                    Batch b = batches[c][m];
+                    Batch b = batches[g][m];
                     for (int pi = 0; pi < b.Pages.Count; pi++)
                     {
                         Page p = b.Pages[pi];
@@ -937,8 +1099,8 @@ namespace ProceduralGalaxies.Pool
                         if (p.Stale)
                         {
                             p.Block.Clear();
-                            p.Block.SetVectorArray(TintId, p.Tint);
-                            p.Block.SetVectorArray(FadeId, p.Fade);
+                            InstancedDraw.SetVectorArray(p.Block, TintId, p.Tint, p.Count);
+                            InstancedDraw.SetVectorArray(p.Block, FadeId, p.Fade, p.Count);
                             if (fallback)
                             {
                                 float range = (float)Rocks.RangeM(rc);
@@ -958,11 +1120,11 @@ namespace ProceduralGalaxies.Pool
                         }
                         p.Block.SetVector(CamId, camWorld);
                         Graphics.DrawMeshInstanced(meshes[c][m], 0, material, p.M, p.Count, p.Block, cast, true, 15);
-                        Drawn[c] += p.Count;
                         Batches++;
                     }
                 }
             }
+            for (int c = 0; c < Classes; c++) Drawn[c] = keptBy[c];
         }
 
         private static bool EnsureAssets()
@@ -987,22 +1149,46 @@ namespace ProceduralGalaxies.Pool
             if (material.HasProperty("_DustCover")) material.SetFloat("_DustCover", DustCover);
             // Cobbles use the coarser meshes; rocks and boulders share the finer ones.
             var made = new Dictionary<int, Mesh[]>();
-            meshes = new Mesh[Classes][];
+            var madeReach = new Dictionary<int, float[]>();
+            var reach = new float[Classes][];
+            var all = new Mesh[Classes][];
             for (int c = 0; c < Classes; c++)
             {
                 int detail = Rocks.MeshDetail((RockClass)c);
                 if (!made.TryGetValue(detail, out Mesh[] set))
                 {
                     set = new Mesh[Meshes];
+                    var r = new float[Meshes];
                     for (int s = 0; s < Rocks.Shapes; s++)
                         for (int v = 0; v < Rocks.VariantsPerShape; v++)
-                            set[s * Rocks.VariantsPerShape + v] = ToMesh(Rocks.Build((RockShape)s, v, detail), "PG rock " + (RockShape)s + " " + v + " f" + detail);
+                        {
+                            RockMesh rm = Rocks.Build((RockShape)s, v, detail);
+                            set[s * Rocks.VariantsPerShape + v] = ToMesh(rm, "PG rock " + (RockShape)s + " " + v + " f" + detail);
+                            r[s * Rocks.VariantsPerShape + v] = Reach(rm);
+                        }
                     made[detail] = set;
+                    madeReach[detail] = r;
                 }
-                meshes[c] = set;
+                all[c] = set;
+                reach[c] = madeReach[detail];
             }
+            meshReach = reach;
+            meshes = all;
             return true;
         }
+
+        /// <summary>How far a unit rock mesh reaches from its origin (metres), a little over.</summary>
+        private static float Reach(RockMesh rm)
+        {
+            double most = 0;
+            float[] p = rm.Positions;
+            for (int i = 0; i + 2 < p.Length; i += 3)
+                most = Math.Max(most, (double)p[i] * p[i] + (double)p[i + 1] * p[i + 1] + (double)p[i + 2] * p[i + 2]);
+            return (float)Math.Sqrt(most) * 1.001f;
+        }
+
+        /// <summary>How far mesh <paramref name="mesh"/> of class <paramref name="c"/> reaches at unit scale; unknown (never left out) before the meshes are made.</summary>
+        private static float MeshReach(int c, int mesh) => meshReach != null ? meshReach[c][mesh] : float.PositiveInfinity;
 
         private static Mesh ToMesh(RockMesh rm, string name)
         {

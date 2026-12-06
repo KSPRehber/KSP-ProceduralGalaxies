@@ -20,6 +20,24 @@ namespace ProceduralGalaxies.Pool
             a.m20 == b.m20 && a.m21 == b.m21 && a.m22 == b.m22;
 
         /// <summary>
+        /// The most <paramref name="m"/>'s rotation-and-scale part stretches a length: its longest column when the columns
+        /// are square to each other (a turn and a scale per axis, as a transform's matrix is), else the root of the sum of
+        /// its squared entries, which is never less.
+        /// </summary>
+        internal static float Gain(ref Matrix4x4 m)
+        {
+            var x = new Vector3(m.m00, m.m10, m.m20);
+            var y = new Vector3(m.m01, m.m11, m.m21);
+            var z = new Vector3(m.m02, m.m12, m.m22);
+            float lx = x.magnitude, ly = y.magnitude, lz = z.magnitude;
+            const float Square = 1e-4f;
+            if (Math.Abs(Vector3.Dot(x, y)) <= Square * lx * ly && Math.Abs(Vector3.Dot(y, z)) <= Square * ly * lz &&
+                Math.Abs(Vector3.Dot(x, z)) <= Square * lx * lz)
+                return Math.Max(lx, Math.Max(ly, lz)) * (1 + Square);
+            return (float)Math.Sqrt(lx * lx + ly * ly + lz * lz);
+        }
+
+        /// <summary>
         /// Sets the first <paramref name="count"/> values of <paramref name="values"/> as a per-instance array of
         /// <paramref name="block"/>, in an array just long enough (the next power of two). The block copies the array in,
         /// and every <c>DrawMeshInstanced</c> copies the block: a page's full 1023 entries would be 16 KB copied per draw
