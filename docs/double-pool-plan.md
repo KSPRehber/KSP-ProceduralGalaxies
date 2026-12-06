@@ -1,7 +1,7 @@
 # Double pool plan: two generated systems loaded at once
 
 > **Status (2026-12-06): owner said "We may begin now"; recommended answers to §8 below await confirmation. Steps 0 and
-> 1 started (they do not depend on Q3–Q7).** Earlier (2026-12-05): design note for owner review. Owner idea (2026-12-05): "what if we double
+> 1 started (they do not depend on Q3–Q7); step 1 is built and awaits its in-game tests (§7, "Step 1 as built").** Earlier (2026-12-05): design note for owner review. Owner idea (2026-12-05): "what if we double
 > loaded planets from 40 to 80, load one in one place, load second in the other group?" Written from the code on
 > `p5-plan` (2774c6e), `docs/how-it-works.md`, `docs/p4-plan.md`, research 17 and 25, the P3 and P5 results, and the
 > Almost-Stock `KSP.log` of 2026-12-05. File references are to `src/ProceduralGalaxies/` unless another root is named.
@@ -512,13 +512,50 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
 | # | Step | Size | Done when |
 |---|---|---|---|
 | 0 | Measurement 1 with today's code; owner answers to §8 | S | numbers added here; Q1–Q9 answered |
-| 1 | Layout v3: groups in `PoolLayout`, `PoolRegistry` and `PoolInjector`; limits per group; the second star. Nothing uses group 1 yet | M | `layout`, `migrate` (v2 part); `p4step2.py` 148/148 |
+| 1 | Layout v3: groups in `PoolLayout`, `PoolRegistry` and `PoolInjector`; limits per group; the second star. Nothing uses group 1 yet. **Built 2026-12-06; compiles, unit-tested; not yet run in game** (see "Step 1 as built" below) | M | `layout`, `migrate` (v2 part); `p4step2.py` 148/148 |
 | 2 | Group state: scenario and save, `SkinApplier`, `EnsureApplied`, `Reconcile`, `SurfacePins`, `VesselParking`; the lookups of §3 (stars, looks, Scatterer, three sky views); dev routes take `group` | L | `migrate` (v3); a Tracking Station load into group 1 by dev route; `light` |
 | 3 | Where you are: `PoolGroups.Here`, `IsLoaded`; navigation, panels, map ring and route (P4 D3) | S–M | the UI measures from the vessel's system |
 | 4 | Loading into the other group: `SystemLoader` in both scenes, `InFlightReskin` per group, the preload gate, hand-offs for both systems, the confirm text | M | `load`, `map` |
 | 5 | Travel: Core `TripRoute` with tests, `TripCheck`, `TravelTransaction` (insert between groups, re-skin of the there group without a hop, `RefIndexFor`), `Traveller` format 3 | M | `trips` |
 | 6 | Measurements, mod and career checks; docs (how-it-works §4, §5, §7, §8; HANDOFF §5) | S–M | `mem`, `career`, `mods`; budgets met or accepted by the owner |
 | 7 | Later: split preload in the background | M | a preload with no frame over about 20 ms and no pack |
+
+**Step 1 as built (2026-12-06).**
+- **Table in Core:** `SlotRole`, `SlotDefinition` (now with `Group` and `GroupSlot`) and the slot table moved to
+  `ProceduralGalaxies.Core/Ksp/PoolTable.cs`, so the layout rules are unit-tested (`Systems/PoolTableTests.cs`: group 0
+  is v2 slot for slot, group 1 mirrors it 40 on with `ParentSlot` 40, limits per group equal `PoolLimits.Default`,
+  prefixes 1–3, `PG_POOL_SLOTS` truncation per group). `PoolTable.Version` is 3; `PoolLayout.Version` is the same
+  constant. `PoolLayout.Limits` counts group 0 only: no `KspMapper`, `GeneratorVersion` or golden change.
+- **Overrides:** `PG_POOL_SLOTS=N` keeps N slots per group (group 1 then starts at `PGSlotNN` with NN = N);
+  `PG_POOL_GROUPS=1` injects group 0 only.
+- **Second star:** `PGSlot40` gets `PGSlot00`'s orbit with mean anomaly `PoolLayout.SecondProxyPhaseRad` (π; π/2 is
+  the one-line fallback), the same explicit SOI, group 1's slots under it with placeholder orbits by `GroupSlot`. At
+  `OnPSystemReady` it is checked against `PGSlot00`'s live orbit (put back with a warning if stock's spawn changed it,
+  and the separation is logged: "PGSlot40 is … m from PGSlot00 (expected 2E+13 m)"). All 80 slots are parked there
+  and checked on every scene load, as before.
+- **Group 0 only, everywhere else:** `SkinApplier.Build` takes slots from `SkinApplier.Group` (0); `ApplyAll` refuses
+  an assignment outside it; `InFlightReskin.ProxyStar` / `ProxyStarShows` (and so `TravelTransaction.RefIndexFor`) use
+  `PoolRegistry.ProxyOf(0)`. Loops that park, hide or check every slot are unchanged (group 1 is parked anyway) and
+  carry `Double pool step 2:` comments where they must become per group. The save format is unchanged; v1 and v2
+  saves take the prefix path and are written back as poolVersion 3.
+- **Small fixes:** `ProxyOrbitLine` logs once per star (one "last logged" renderer would log every frame with two
+  stars shown); Scatterer planets-list entries name their own group's star.
+- **Dev:** `GET /status` has `pool` (version, `groupCount`, `slotsPerGroup`, distance, phase, `mapMaxDistance`, and per
+  group its star, index, shown slots and `starSeparationM`) and, per slot, `group`, `groupSlot`, `meanAnomalyAtEpoch`,
+  `inPlanetariumOrbits` and `active`.
+- **To check in game** (`layout`, `migrate` v2 part, `p4step2.py`):
+  - 97 bodies; `PGSlot40` index 57, ProxyStar, parent Kerbol, SMA = D; `starSeparationM` = 2D ± 1 m; no "put back
+    on" warning (M1-VERIFY: stock's spawn keeps the prefab mean anomaly);
+  - slots 41–79 under `PGSlot40`, all parked: inactive, not map targets, not in `Planetarium.Orbits`, line off;
+    `mapMaxDistance` the same as before with group 1 empty;
+  - no new exceptions in `KSP.log` from 97 bodies (stock code that sorts or keys Kerbol's children by SMA now sees two
+    equal SMAs; the Sentinel guard covers the one known case);
+  - `pgtravel` (v2) loads ("poolVersion 2, a prefix of this build's 3"), its system in group 0, every pool vessel
+    confirmed ("Pool vessel check: N confirmed, 0 parked"), written back as `poolVersion = 3`, and reloads the same;
+  - startup cost for §6 measurement 2: the three `Pool:` timing lines with and without `PG_POOL_GROUPS=1`.
+- **Known from step 1 on (R6):** `FlightGlobals.Bodies.Count` is 97, so `ExplorationContract`'s `Count / 2` threshold
+  is 48 instead of 28, and lists by body index (Delta-V app) may show 40 more `PGSlotNN`; the `career` test (step 6).
+- **Between steps:** a step 2 save (with a `GROUP` node) opened by a step 1 build loses the node on its next save.
 
 **Where it fits:** after P4 step 3 (cruise), before step 5 (the Travel tab). Step 5 builds the confirm window and the D3
 origin fix, both of which change here; doing them after the double pool means building them once.
