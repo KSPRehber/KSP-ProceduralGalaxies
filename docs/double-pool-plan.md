@@ -585,15 +585,17 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
   keeps 0 until a new system loads into it). Group 1 is `GROUP { index = 1  currentSystem  loadOrder  SLOTMAP  MATERIALIZED }`,
   written only while it holds something, so a save with group 1 empty is v2's plus `poolVersion = 3`. On load: slot map
   entries outside their group are dropped; a stored system naming a slot outside its group is kept as read and not applied;
-  an unknown or repeated `GROUP` node, and every `GROUP` node of a newer layout (case (c)), is kept and written back
-  unchanged; a system in two groups is dropped from the later one (DP4, logged).
+  a `GROUP` node with an index this layout has no group for is kept and written back unchanged, a repeated one is dropped;
+  a newer layout's save (case (c)) keeps group 0's keys and every `GROUP` node exactly as read; a system in two groups is
+  dropped from the later one (DP4, logged).
 - **Scenario API:** `SystemIn`, `MaterializedIn`, `SlotMapOf`, `LoadOrderOf`, `GroupShowing`, `IsLoaded`, `WhyNotShow`,
   `SpecAt`; `SlotVbid` reads the slot's own group's map; `SetMaterialized(group, system)` changes that group only, gives a
   new system the next load order (the same system again keeps it) and throws for DP4. `CurrentSystem` and `Materialized`
   remain, as group 0's, for the callers of steps 3-5.
 - **`SkinApplier`:** `Build`, `Apply` and `ParkGroup` take the group. `Apply` refuses (returns false, nothing changed) a
   system the other group shows in the save or on the live slots, parks only its own group's unused slots, and on a
-  failure hides only its own group (both (!) sites of §3). `FrameSafety.ClearStaleInverseRotation(group)` clears that
+  failure hides only its own group (both (!) sites of §3). Callers ask `WhyNotLoad` (the same check) before they park the
+  group's vessels, so a refusal never leaves them parked under a system still shown. `FrameSafety.ClearStaleInverseRotation(group)` clears that
   group only. `ParkAll` is gone.
 - **`EnsureApplied`:** re-applies each group that differs from the save. A group whose live system the save puts in the
   other group is hidden first ("Pool: group g shows …, which this save puts in group h; hiding group g first"), so a
@@ -601,7 +603,9 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
 - **Vessel stamps:** `Resolve` takes the saved slot (`PG_SLOT`) first and the slot showing the VBID only without a usable
   one: while a save's vessels load, the live pool still shows the previous save's skins, which can hold the same system
   in the other group. With one group the two always agreed. `Reconcile` checks each slot against its own group's map and
-  logs "(confirmed by group: a, b)".
+  logs "(confirmed by group: a, b)". For step 4: once loads move systems between groups within a session, a ProtoVessel
+  built in scene from an older node (mods that store vessel nodes) would take its old group's slot until the next vessel
+  check parks it; prefer the saved slot only while a game loads (marked in `Resolve`).
 - **Parking:** `ParkPoolVessels(sc, group)` (-1 = every group), `InGroup`, `GroupVessels`, `ParkPoolVesselsInFlight(…,
   group, …)`; the surface pin comes from the group showing the system. `PARKED` is unchanged, so a system parked out of one
   group comes back in the other (`Restore` writes the new REF and `PG_SLOT`). `BodyReskinner.ResolveParent` looks for the

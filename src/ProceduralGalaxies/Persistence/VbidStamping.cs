@@ -260,6 +260,9 @@ namespace ProceduralGalaxies.Persistence
             // slot comes first because of the double pool: one system can sit in group 0 in one save and in group 1 in
             // another, and while a save's vessels load the live pool still shows the previous save's skins, so "the slot
             // showing it now" can be in the wrong group. With one group the two agree: a save stamps the slot its skin uses.
+            // Double pool step 4: once loads move systems between groups in a session, a ProtoVessel built in scene from an
+            // older node (a mod storing vessel nodes) would take its old group's slot and wait for the next vessel check to be
+            // parked; prefer the saved slot only while a game loads (a flag set around the load, as SavingGame is for saves).
             PoolSlot slot = savedSlot >= 0 ? PoolRegistry.Get(savedSlot) : null;
             if (slot?.Body == null) slot = PoolRegistry.FindShowing(vbid);
             if (slot?.Body == null)

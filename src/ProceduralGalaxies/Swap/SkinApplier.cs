@@ -138,14 +138,21 @@ namespace ProceduralGalaxies.Swap
         /// Why <paramref name="group"/> cannot take <paramref name="system"/>, or null: no such group, or the system is shown by
         /// another group, in the save or on the live slots (DP4).
         /// </summary>
-        internal static string WhyNotApply(GalaxyScenario scenario, int group, MaterializedSystem system)
+        internal static string WhyNotApply(GalaxyScenario scenario, int group, MaterializedSystem system) =>
+            system == null ? "no system" : WhyNotLoad(scenario, group, system.SystemId);
+
+        /// <summary>
+        /// Why <paramref name="group"/> cannot take <paramref name="star"/>'s system, or null (the checks of
+        /// <see cref="Apply"/>). Callers ask before they park the group's vessels: a refused apply changes nothing, so vessels
+        /// parked first would stay parked while their system is still shown.
+        /// </summary>
+        internal static string WhyNotLoad(GalaxyScenario scenario, int group, Vbid star)
         {
-            if (system == null) return "no system";
             if (PoolRegistry.SlotsOf(group).Count == 0) return "this build has no slot group " + group;
-            string why = scenario.WhyNotShow(group, system.SystemId);
+            string why = scenario.WhyNotShow(group, star);
             if (why != null) return why;
             foreach (PoolSlot s in PoolRegistry.Slots)
-                if (s.Definition.Group != group && s.CurrentId != null && system.SystemId.Equals(VbidStamping.SystemOf(s.CurrentId)))
+                if (s.Definition.Group != group && s.CurrentId != null && star.Equals(VbidStamping.SystemOf(s.CurrentId)))
                     return s.Definition.InternalName + " in group " + s.Definition.Group + " shows " + s.CurrentId;
             return null;
         }
@@ -305,6 +312,7 @@ namespace ProceduralGalaxies.Swap
                 // First hide a group whose live system this save puts in another group (switching between saves that hold
                 // one system in different groups): otherwise that system would be shown twice while the groups are
                 // re-applied, and the apply refuses it (DP4).
+                var hidden = new HashSet<int>();
                 foreach (int g in differ)
                     foreach (PoolSlot slot in PoolRegistry.SlotsOf(g))
                     {
@@ -313,6 +321,7 @@ namespace ProceduralGalaxies.Swap
                         Log.Info("Pool: group " + g + " shows " + VbidStamping.SystemOf(slot.CurrentId) + ", which this save puts in group " +
                                  wanted + "; hiding group " + g + " first");
                         ParkSlots(g, "load");
+                        hidden.Add(g);
                         break;
                     }
                 foreach (int g in differ)
@@ -320,7 +329,8 @@ namespace ProceduralGalaxies.Swap
                     MaterializedSystem want = scenario.MaterializedIn(g);
                     if (want == null && scenario.SlotMapOf(g).Count > 0)
                     {
-                        Log.Error("Save has a slot map for group " + g + " but no readable stored system; leaving that group as it is");
+                        Log.Error("Save has a slot map for group " + g + " but no readable stored system; leaving that group " +
+                                  (hidden.Contains(g) ? "hidden (its vessels will be parked)" : "as it is"));
                         continue;
                     }
                     try

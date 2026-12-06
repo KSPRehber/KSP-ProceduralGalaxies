@@ -133,13 +133,18 @@ namespace ProceduralGalaxies.Rendering
             if (!SkySettings.Enabled || sc == null || !sc.IsInitialized || !SceneShowsSky() || !ShadersReady()) return;
             Want(home, HomeSystem.Id(sc.Seed));
             int viewGroup = ViewGroup(ViewStar());
+            // First drop the sky of every group that shows another system now (a re-skin, or another save), so the choice
+            // below does not depend on the order of the groups.
+            for (int g = 0; g < foreign.Length; g++)
+            {
+                Vbid system = sc.SystemIn(g);
+                if (foreign[g].Want != null && !foreign[g].Want.Equals(system)) Drop(foreign[g]);
+            }
             for (int g = 0; g < foreign.Length; g++)
             {
                 View v = foreign[g];
                 Vbid system = sc.SystemIn(g);
-                if (system == null) { Drop(v); continue; }
-                if (system.Equals(v.Want)) continue; // built, building or waiting for this very system
-                if (v.Want != null) Drop(v); // the group shows another system now (a re-skin): its old sky goes
+                if (system == null || system.Equals(v.Want)) continue; // empty, or built, building or waiting for this system
                 // DP10: build it when the camera needs it, or when it would be the only generated sky held (one loaded
                 // system: built at once, as before the double pool). Otherwise wait until the camera looks at that group.
                 if (g == viewGroup || !OtherForeignHeld(g)) Want(v, system);

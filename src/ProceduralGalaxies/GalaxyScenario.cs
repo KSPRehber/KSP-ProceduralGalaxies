@@ -86,8 +86,23 @@ namespace ProceduralGalaxies
         private readonly GroupState[] groups = NewGroups();
         /// <summary>Each group's system (index = group), kept in step with <see cref="groups"/> for allocation-free lookups.</summary>
         private readonly Vbid[] systemIds = new Vbid[PoolTable.MaxGroups];
-        /// <summary><c>GROUP</c> nodes this build does not read (an unknown or repeated index, or a newer layout), written back unchanged.</summary>
+        /// <summary><c>GROUP</c> nodes this build does not read (an unknown index, or a newer layout), written back unchanged.</summary>
         private readonly List<ConfigNode> rawGroupNodes = new List<ConfigNode>();
+        /// <summary>
+        /// A newer layout's group 0 keys (<c>currentSystem</c>, <c>loadOrder</c>, <c>SLOTMAP</c>, <c>MATERIALIZED</c>) as read,
+        /// written back unchanged until this build records something for group 0; null otherwise.
+        /// </summary>
+        private ConfigNode rawTopLevel;
+
+        private static ConfigNode TopLevelKeys(ConfigNode node)
+        {
+            var keys = new ConfigNode("TOP");
+            foreach (string k in new[] { "currentSystem", "loadOrder" })
+                if (node.GetValue(k) != null) keys.AddValue(k, node.GetValue(k));
+            foreach (string n in new[] { SlotMapNode, MaterializedSystem.NodeName })
+                if (node.GetNode(n) != null) keys.AddNode(node.GetNode(n).CreateCopy());
+            return keys;
+        }
         private static readonly Dictionary<int, Vbid> EmptyMap = new Dictionary<int, Vbid>();
 
         private static GroupState[] NewGroups()
@@ -206,6 +221,9 @@ namespace ProceduralGalaxies
                 string why = WhyNotShow(group, system.SystemId);
                 if (why != null) throw new InvalidOperationException("Group " + group + " cannot show " + system.SystemId + ": " + why);
             }
+            // What this build records replaces anything kept as read for the group (a newer layout's keys).
+            if (group == 0) rawTopLevel = null;
+            else rawGroupNodes.RemoveAll(n => n.GetValue("index") == group.ToString(CultureInfo.InvariantCulture));
             Vbid before = g.Materialized?.SystemId;
             g.Materialized = system;
             g.RawMaterialized = null;
@@ -302,18 +320,26 @@ namespace ProceduralGalaxies
             foreach (GroupState g in groups) g.Clear();
             for (int g = 0; g < systemIds.Length; g++) systemIds[g] = null;
             rawGroupNodes.Clear();
-            ReadGroup(0, node);
             bool newer = SavePoolVersion > Pool.PoolLayout.Version;
+            // Case (c) below, a newer layout: group 0's keys are read for the readouts but written back exactly as read, since
+            // this layout's checks (slots per group) need not hold for it.
+            rawTopLevel = newer ? TopLevelKeys(node) : null;
+            ReadGroup(0, node);
             foreach (ConfigNode gn in node.GetNodes(GroupNode))
             {
                 int index = -1;
-                if (newer || !gn.TryGetValue("index", ref index) || index < 1 || index >= groups.Length || groups[index].HasState)
+                bool readable = gn.TryGetValue("index", ref index);
+                if (!newer && readable && index >= 1 && index < groups.Length && groups[index].HasState)
                 {
-                    // A newer layout's groups (case (c) below), an index with no group in this layout, or a repeat: kept as
-                    // it is and written back, never applied.
+                    // A hand edit: kept, it would come back as the group's state once the group is empty and not written.
+                    Log.Error("GROUP node with index " + index + " is repeated; the repeat is dropped.");
+                    continue;
+                }
+                if (newer || !readable || index < 1 || index >= groups.Length)
+                {
+                    // A newer layout's groups, or an index with no group in this layout: kept as it is and written back, never applied.
                     if (!newer)
-                        Log.Error("GROUP node with index '" + gn.GetValue("index") + "' is not a slot group of this layout, or is repeated; " +
-                                  "kept unchanged in the save, not applied.");
+                        Log.Error("GROUP node with index '" + gn.GetValue("index") + "' is not a slot group of this layout; kept unchanged in the save, not applied.");
                     rawGroupNodes.Add(gn.CreateCopy());
                     continue;
                 }
@@ -365,6 +391,7 @@ namespace ProceduralGalaxies
                 foreach (GroupState g in groups) g.Clear();
                 for (int g = 0; g < systemIds.Length; g++) systemIds[g] = null;
                 rawGroupNodes.Clear();
+                rawTopLevel = null;
                 SavePoolVersion = Pool.PoolLayout.Version;
                 return;
             }
@@ -480,6 +507,12 @@ namespace ProceduralGalaxies
         /// <summary>One group's keys, in the order layout v2 wrote group 0's, with <c>loadOrder</c> after <c>currentSystem</c>.</summary>
         private void WriteGroup(int group, ConfigNode node)
         {
+            if (group == 0 && rawTopLevel != null)
+            {
+                foreach (ConfigNode.Value v in rawTopLevel.values) node.AddValue(v.name, v.value);
+                foreach (ConfigNode n in rawTopLevel.nodes) node.AddNode(n.CreateCopy());
+                return;
+            }
             GroupState g = groups[group];
             if (g.Materialized != null) node.AddValue("currentSystem", g.Materialized.SystemId.ToString());
             if (g.LoadOrder != 0) node.AddValue("loadOrder", g.LoadOrder.ToString(CultureInfo.InvariantCulture));

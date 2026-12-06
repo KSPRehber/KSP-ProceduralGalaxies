@@ -34,9 +34,10 @@ namespace ProceduralGalaxies.Swap
             if (star == null || sc == null) return "No galaxy in this save.";
             if (HomeSystem.IsHome(star)) return "Kerbol is always loaded.";
             if (star.Equals(sc.CurrentSystem)) return null; // already loaded: nothing to do
-            // DP4: never load a system the other group shows (only the dev routes put one there until step 4).
-            string other = sc.WhyNotShow(SkinApplier.LoadGroup, star);
-            if (other != null) return "That system is already loaded in KSP's second slot group.";
+            // DP4: never load a system the other group shows (only the dev routes put one there until step 4). Asked before
+            // anything is parked: a refused apply changes nothing.
+            if (SkinApplier.WhyNotLoad(sc, SkinApplier.LoadGroup, star) != null)
+                return "That system is already loaded in KSP's second slot group.";
             if (SwapTransaction.Instance != null && SwapTransaction.Instance.Busy) return "A swap is running.";
             if (TravelTransaction.Instance != null && TravelTransaction.Instance.Busy) return "A trip is in progress.";
             if (HighLogic.LoadedSceneIsFlight)

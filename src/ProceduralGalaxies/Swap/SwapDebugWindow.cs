@@ -153,7 +153,7 @@ namespace ProceduralGalaxies.Swap
         internal static string MaterializeTest(GalaxyScenario sc, TestSystems.Want want = TestSystems.Want.AnyPlanet, Vbid star = null, int group = 0)
         {
             if (PoolRegistry.SlotsOf(group).Count == 0) throw new InvalidOperationException("This build has no slot group " + group + ".");
-            if (star != null && sc.WhyNotShow(group, star) is string refused) throw new InvalidOperationException(refused);
+            if (star != null && SkinApplier.WhyNotLoad(sc, group, star) is string refused) throw new InvalidOperationException(refused);
             Vbid other = null;
             for (int g = 0; g < sc.GroupCount; g++) if (g != group && sc.SystemIn(g) != null) other = sc.SystemIn(g);
             MaterializeSpec spec = star != null ? TestSystems.Regenerate(star, sc.DensityPerMille, SurfacePins.For(sc, star))
@@ -161,6 +161,7 @@ namespace ProceduralGalaxies.Swap
             if (spec == null) return "No test system found";
             foreach (MaterializeIssue i in spec.Issues)
                 if (i.Severity == IssueSeverity.Invalid) return "Refused: " + spec.Source.Star.Id + " maps with an invalid value: " + i;
+            if (SkinApplier.WhyNotLoad(sc, group, spec.Source.Star.Id) is string refusedFound) throw new InvalidOperationException(refusedFound);
             // Only safe with no vessel around the group's slots; park them first so they are not dragged onto the new bodies.
             int parked = VesselParking.ParkPoolVessels(sc, group);
             MaterializedSystem sys = SkinApplier.Build(spec.Source.Star.Id, spec.Bodies, spec.Profile.Name, group);

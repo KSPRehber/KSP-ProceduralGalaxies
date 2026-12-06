@@ -261,14 +261,18 @@ def file_groups(scen):
                   "materialized": value(mat[0], "system") if mat else None}
     return out
 
-def file_vessels_by_group(vessels):
-    """pid -> group of each pool vessel in the file (by its PG_SLOT)."""
+def file_vessels_by_group(vessels, stock_bodies):
+    """pid -> group of each pool vessel in the file: by its PG_SLOT, else by its REF (slot = REF - the stock body count)."""
     out = {}
     for pid, v in vessels.items():
         orbit = (children(v, "ORBIT") or [None])[0]
         slot = value(orbit, "PG_SLOT") if orbit else None
         body = value(orbit, "PG_BODY") if orbit else None
-        if slot is not None and body and not body.startswith("stock/"):
+        if not body or body.startswith("stock/"):
+            continue
+        if slot is None and value(orbit, "REF") is not None:
+            slot = int(value(orbit, "REF")) - stock_bodies
+        if slot is not None and int(slot) >= 0:
             out[pid] = int(slot) // GROUP_SIZE
     return out
 
@@ -485,7 +489,7 @@ def load_ts():
     call("/probe-focus", {"body": "Kerbin"}); time.sleep(3)
     s_home = call("/p5/sky-status")
     held0 = (s_home.get("foreign") or {}).get("want") == L
-    verdict("loadts.sky.lazy", not held0 or (s_home.get("foreign1") or {}).get("want") is None,
+    verdict("loadts.sky.lazy", held0 and (s_home.get("foreign1") or {}).get("want") is None,
             "foreign %s, foreign1 %s" % ((s_home.get("foreign") or {}).get("want"), (s_home.get("foreign1") or {}).get("want")))
     call("/probe-focus", {"body": PROXY[1]})
     s1 = {}
@@ -567,7 +571,7 @@ def skins(st):
 def check_file(name, want0, want1):
     scen, vessels = read_sfs(name)
     fg = file_groups(scen)
-    by = file_vessels_by_group(vessels)
+    by = file_vessels_by_group(vessels, status().get("stockBodyCount") or 17)
     counts = {g: sum(1 for x in by.values() if x == g) for g in (0, 1)}
     log("migrate.file." + name, {"poolVersion": value(scen, "poolVersion"), "groups": fg, "vessels": counts})
     g1 = fg.get(1) or {}
