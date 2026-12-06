@@ -535,6 +535,7 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
 | 2 | Group state: scenario and save, `SkinApplier`, `EnsureApplied`, `Reconcile`, `SurfacePins`, `VesselParking`; the lookups of §3 (stars, looks, Scatterer, three sky views); dev routes take `group` | L | `migrate` (v3); a Tracking Station load into group 1 by dev route; `light` |
 | 3 | Where you are: `PoolGroups.Here`, `IsLoaded`; navigation, panels, map ring and route (P4 D3) | S–M | the UI measures from the vessel's system |
 | 4 | Loading into the other group: `SystemLoader` in both scenes, `InFlightReskin` per group, the preload gate, hand-offs for both systems, the confirm text | M | `load`, `map` |
+| 4b | Vessels across systems (owner, 2026-12-06: "show vessels on tracking and load their star system when switched to them ... filtering them by star/planet too"): a Vessels tab in the navigator listing every vessel, live and parked, with type, situation, body and star; filters by star, body, type and name; "Fly" loads the vessel's system if needed (the Q3 rule, no confirm), restores its vessels and switches to it; "Show" focuses it in the Tracking Station or map, or its star on the galaxy map; a vessel count on stars with vessels on the galaxy map. Stock's Tracking Station list cannot hold parked vessels (their bodies are not KSP bodies while unloaded), so the list is ours | M | a parked vessel found by star and body filter and flown from the Tracking Station in one click; counts right on the galaxy map |
 | 5 | Travel: Core `TripRoute` with tests, `TripCheck`, `TravelTransaction` (insert between groups, re-skin of the there group without a hop, `RefIndexFor`), `Traveller` format 3 | M | `trips` |
 | 6 | Measurements, mod and career checks; docs (how-it-works §4, §5, §7, §8; HANDOFF §5) | S–M | `mem`, `career`, `mods`; budgets met or accepted by the owner |
 | 7 | Later: split preload in the background | M | a preload with no frame over about 20 ms and no pack |
@@ -622,9 +623,11 @@ origin fix, both of which change here; doing them after the double pool means bu
 2. **Q2:** opposite (mean anomaly π), behind one constant; test R1 in step 1 and fall back to 90° if map view jitters.
    90° only gains √2, so it is a fallback, not a fix.
 3. **Q3:** automatic with a confirm: an empty group, else one holding no vessels, else the one loaded longer ago; never
-   the here group. Picking by hand adds UI for a choice few players care about. The confirm is today's galaxy-map dialog,
-   shown only when the load parks vessels: "Load G into KSP? X leaves KSP, and its N vessels are parked until you load
-   it again." [Load] [Cancel]. With nothing to park, the load just happens.
+   the here group. Picking by hand adds UI for a choice few players care about. **Changed 2026-12-06 (owner: "Isnt even
+   the current confirmation too much?"): no confirm.** The load happens at once and a notice that blocks nothing says
+   what left: "X left KSP; its N vessels are parked and come back when you load it again." Nothing is lost by parking,
+   and the here group is never replaced, so only vessels in some other system are ever parked. Today's galaxy-map
+   dialog goes too (step 4).
 4. **Q4:** explicit and at "Review trip" only. An automatic preload freezes the game for up to about 0.5 s at moments
    the player did not choose; revisit when the split preload (step 7) exists.
 5. **Q5:** in scene (preload plus insert), no flight reload: the reload existed because the traveller's own system was
