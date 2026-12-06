@@ -3,7 +3,7 @@
 > **Status (2026-12-06): owner said "We may begin now" and accepted the recommended answers to §8 ("All good"). Steps
 > 0–5 and 4b are built and checked in game (`dpool.py migrate load-ts light where load map trips`, `tslist.py`,
 > `p4step2.py` 148/148). Step 6 (measurements, mods, career, docs): scripts written, not yet run (§7, "Step 6 as
-> built"). Step 7 (split preload): built and compile-checked, not yet run in game (§7, "Step 7 as built").**
+> built"). Step 7 (split preload): built, run and tuned in game (§7, "Step 7 as built", "Step 7 measured and tuned in game").**
 > Earlier (2026-12-05): design note for owner review. Owner idea (2026-12-05): "what if we double
 > loaded planets from 40 to 80, load one in one place, load second in the other group?" Written from the code on
 > `p5-plan` (2774c6e), `docs/how-it-works.md`, `docs/p4-plan.md`, research 17 and 25, the P3 and P5 results, and the
@@ -558,7 +558,7 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
 | 4b | Tracking Station remake (owner, 2026-12-06: "show vessels on tracking and load their star system when switched to them ... filtering them by star/planet", then "keep tracking station UI close to stock with IMGUI"): stock's vessel list is replaced by an IMGUI list in KSP's own skin with stock's Tracking Station sprites (a UI style exception, docs/ui/ui-design.md): every vessel, live and parked, as star → planet or moon → vessel, parked ones greyed with "parked" and how long ago; star and body filters as a compact header; stock's vessel-type toggles drive the type filter; stock's info and Fly / Recover / Terminate stay, and Fly on a parked vessel loads its system first (the Q3 rule, no confirm) through a patch on stock's Fly. Click-through lock over the list, KSP's UI scale applied, only visible rows drawn. A vessel count on stars with vessels on the galaxy map. Settings switch back to stock's list. Mockup of the content (in our navigator's look, before the IMGUI decision): https://claude.ai/artifact/2DekhFD2eDHu6YspaysJ3n. **Built 2026-12-06, compile-checked, not yet tested in game** ("Step 4b as built" below): our list in stock's list rect (stock's frame, toggles, tab and buttons stay; its rows hidden by a CanvasGroup), Fly on a parked vessel loads its system then flies it with stock's fly, Terminate removes it from the parked store, a "Systems in KSP" box, vessel counts on the galaxy map, the "Stock vessel list" setting, dev routes `GET/POST /ts-list`; Core model with 34 tests. **Done 2026-12-06, checked in game:** `tslist.py` 15/15 (a load into group 1 parking 3 vessels, parked rows and tags, Fly on a parked vessel in 8 s, the navigator's panel covering the list, the stock list switch); the layout points of "To check in game" seen in screenshots, the rest still open | M | a parked vessel found by star and body filter and flown from the Tracking Station in one click; counts right on the galaxy map |
 | 5 | Travel: Core `TripRoute` with tests, `TripCheck`, `TravelTransaction` (insert between groups, re-skin of the there group without a hop, `RefIndexFor`), `Traveller` format 3. **Done 2026-12-06, checked in game:** `dpool.py trips` 270/270 on the first run (see "Step 5 as built"): re-skin trips in scene (Q5), the reload path kept as the fallback | M | `trips` |
 | 6 | Measurements, mod and career checks; docs (how-it-works §4, §5, §7, §8; HANDOFF §5). **Scripts written, not yet run (2026-12-06):** `dpool.py mem`, `career`, `mods` and the dev routes they need (`Dev/DpoolProbe.cs`); docs brought up to steps 1–5 (see "Step 6 as built") | S–M | `mem`, `career`, `mods`; budgets met or accepted by the owner |
-| 7 | Split preload in the background. **Built 2026-12-06, compile-checked, not yet run in game** (see "Step 7 as built"): loads into the other group run as a job a little each frame (a 10 ms budget; each body in three stages; terrain on a worker), nothing packed, saving, scene changes, revert, trips and other loads locked until it ends; the one-frame path is the fallback and a dev switch; `dpool.py split` written | M | a preload with no frame over about 20 ms and no pack (`dpool.py split`) |
+| 7 | Split preload in the background. **Built 2026-12-06 and tuned in game the same day** (see "Step 7 as built" and "Step 7 measured and tuned in game"): loads into the other group run as a job a little each frame (a 10 ms budget; each body in three stages; terrain on a worker; vessels parked one a step in flight; one collider rebuild), nothing packed, saving, scene changes, revert, trips and other loads locked until it ends; the one-frame path is the fallback and a dev switch. After the tuning: the job's longest frame of work 13.7-15.1 ms (was 129.7), the longest frame while loading in flight 22.7-23.0 ms (was 141), no Mono collection in a load in most runs (texture scratch pooled, two texture jobs at a time, one piece applied a frame); the Tracking Station's longest frame (150 ms) is stock's reaction to vessel changes there, RECORDed. `dpool.py split load load-warp` all pass but one (fixed and re-run: `split` all pass bar a flaky "under acceleration" refusal leaving flight at its end, now retried), `tslist.py` 15/15, `p4step2.py` see the report | M | a preload with no frame over about 20 ms and no pack (`dpool.py split`) |
 
 **Step 1 as built (2026-12-06).**
 - **Table in Core:** `SlotRole`, `SlotDefinition` (now with `Group` and `GroupSlot`) and the slot table moved to
@@ -1068,16 +1068,77 @@ packed.
     their uploads (`ScaledLooks` applies every finished job in one frame): `split.*.afterTextures` RECORDs the longest
     frame in the 4 s after each job; these exist after a one-frame load too.
 - **For the owner:**
-  - the park frame still parks every vessel of the replaced system in one frame (research 25 §1.4: all of them before the
-    first body changes), about 1-3 ms a vessel: a system with dozens of vessels makes that one frame long;
-  - texture uploads after a load (every finished texture job applied in one frame) are outside this step; pacing them, one
-    job a frame, is a small follow-up if `split.*.afterTextures` shows long frames;
+  - (as first built; changed by the tuning below) the park frame parked every vessel of the replaced system in one frame,
+    and every finished texture job was applied in one frame;
   - re-skin trips still apply in one frame inside their pack (they need it for the skip and insert); a trip could later
     preload by a split load and then insert;
   - Q4 (automatic preload) can be revisited now that a preload no longer freezes the game;
   - a save that slips past the locks is logged, not refused (refusing inside stock's save-then-leave paths would leave
     them half done); say if it should be refused anyway;
   - revert is blocked from the park frame on, also when the load then fails (the group and its vessels have changed).
+
+**Step 7 measured and tuned in game (2026-12-06, Almost-Stock, pgdouble).** The first run (`dpool.py split`, coordinator,
+r17) passed every behaviour check but not the frame budget: the job's longest frame of work was 129.7 ms (X into group 1
+in flight), 51.5 ms (G back), 80.1 ms (Tracking Station) and 101.6 ms (Fly on a parked vessel); the longest frame intervals
+141, 78 and 154 ms. Attributed with new dev readouts (below), then fixed:
+- **The record frame (118, 43 and 96 ms of "Record")** was a Mono collection. KSP runs Unity's incremental collector
+  (`boot.config`: `gc-max-time-slice=3`; `GarbageCollector.isIncremental` true), and a forced full collection takes about
+  210 ms with KSP's 1.5 GB heap. At the record frame every held texture job started at once: 10-30 workers allocating 30-100
+  MB each (colour, heights, normals, cloud noise in doubles, mip levels), faster than the incremental collector works, so it
+  stopped every thread to finish. Fixes:
+  - `ScaledLooks` builds two texture jobs at a time (`MaxWorkers`; each already spreads its rows over every core, so this
+    costs no time overall) and skips a waiting job whose slot was re-skinned meanwhile;
+  - Core `Imaging/Buffers`: the texture builders (`SurfaceTextures`, `CloudLook`, `GiantLook`, `Dxt`'s mip levels) rent their
+    scratch arrays and give them back; what a builder returns is still new. `ScaledLooks` lets the pool go after 15 s without
+    texture work. Core test `BuffersTests`: a build from reused (dirty) arrays equals a fresh one. After it: no collection in a
+    whole load in most runs (0-1 in the window, against 3-6 before);
+  - tried and dropped: pausing the collector during the job (`GarbageCollector.GCMode`): the held-back work came due at the
+    job's end as a 90-200 ms stop.
+- **"CommNet" as the longest frame** was the same record frame: the job reads each frame's interval one frame later.
+- **Parking (26.5 ms)** parked every vessel in one frame. In flight it is one vessel a step now (5-10 ms each), the group
+  recorded empty first with the replaced system's terrain pin taken before (`VesselParking.Park(…, surfacePin)`, so the pin
+  is that system's own, not the current version), and a vessel that cannot be parked puts the others and the record back
+  (`GalaxyScenario.RestoreMaterialized`, same load order). In the Tracking Station a step parks as many as fit in the budget
+  (about 5 ms each there): every frame in which vessels go or come costs 70-130 ms there in stock code outside our scripts
+  (the dev routes `/park` and `/restore` reproduce it in one frame with our list on or off; the scripts' time of that frame
+  holds it, no timed Update method does), so fewer such frames are better. Restores likewise (one a step in flight, 13-17
+  ms each; as many as fit in the budget in the Tracking Station, about 9 ms each: all three in one step made a 27.7 ms
+  step).
+- **The cost outside the steps (Tracking Station, 80 ms with 10 ms of steps)**: the collider guard's rebuild ran at the end of
+  every frame that touched a body (8-20 ms there; 20 ms after seven hides). It now runs once, in a step of its own after
+  the spheres (`Colliders`), as the one-frame apply does; why the bodies' colliders stay safe until then is in
+  `SplitLoad.RebuildColliders` (M1-VERIFY).
+- **After the job: texture applies of up to 132 ms.** A job's maps took 0.3-11 ms; its cloud layer the rest: each shell
+  sorted 16,000 vertex lengths and normalised them on the main thread (5-12 ms for the sort alone, two shells for a deck),
+  slower still while the texture workers ran. Now `ScaledLooks` applies one piece a frame (a job's maps, then its clouds;
+  `AppliesPerFrame`), and a shell of one of our scaled meshes is the reference geosphere's unit directions times a radius
+  measured on the terrain worker (`TerrainPrep` → `BodyReskinner.ShellRadii`), with its triangles and UVs from the
+  reskinner's cache: 1.4-3.5 ms a shell (measured).
+- **The sky** allocated its 16.8 MB far cubemap in the record frame (`SkyRenderer.Want`); it is made in the first upload step
+  now.
+- **Dev readouts added:** `/perf` and `/perf/stop` give the 12 longest frames with the frame number, whether a Mono
+  collection fell into it and the scripts' (Update to LateUpdate) and physics steps' time of that frame; `/perf/methods`
+  gives each method's longest call and its frame (`sort: max`); `GET /split-load` gives a job's collections, the longest
+  collider rebuild, `longFrames` (every frame of work over 20 ms with its steps, the rebuild and collections; also logged),
+  the start and end frames, the collector's mode, the texture queue and the scratch pool; `POST /split-load` takes
+  `textureWorkers`, `texturesPerFrame`, `scratchPool`. Texture applies log their phases when over 10 ms; cloud layers their
+  time and frame.
+- **Results after the tuning** (`dpool.py split load load-warp`, r18 and r19):
+  | | first run (r17) | tuned |
+  |---|---|---|
+  | X into group 1 in flight: longest frame of work / longest frame | 129.7 / 141 ms | 13.8 / 23.0 ms (quiet sample up to 28 ms) |
+  | G back in flight | 51.5 / 78 ms | 13.7 / 22.7 ms (quiet 9.1 ms) |
+  | X in the Tracking Station | 80.1 / 154 ms | 14.2-14.4 / 150-152 ms (RECORD: stock's reaction to vessel changes) |
+  | Fly on a parked vessel (Tracking Station) | 101.6 ms of work | 14.4 ms |
+  | 4 s after a load (texture phase; RECORD) | 31-66 ms | 42-62 ms (texture applies now 0.3-8 ms each; the rest not attributed yet) |
+  | the one-frame path, for comparison | | X 329 ms, G 794 ms in one frame |
+
+  In flight the job's own work stays at 13.5-15 ms a frame (stage 2 of a solid body, 13.5 ms, is the heaviest step; a
+  restore 13-17 ms). The Tracking Station case records its longest frame instead of judging it (`split.ts.longestFrame`):
+  the stock cost of a frame with vessel changes is there after a one-frame load too.
+- **Still open:** frames of 40-60 ms in the seconds after a load, outside the job (texture applies are 0.3-8 ms now; the CommNet
+  reset's first network update took 27 ms once, flight, method timer; the sky's upload steps up to 15 ms); a single restore of
+  a big vessel can pass 15 ms; under the method timer every frame is slower, so it is for attribution only.
 
 **Where it fits:** after P4 step 3 (cruise), before step 5 (the Travel tab). Step 5 builds the confirm window and the D3
 origin fix, both of which change here; doing them after the double pool means building them once.

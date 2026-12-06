@@ -2678,7 +2678,16 @@ def split():
     if flew:
         wait_unpacked(30)
         shot("split-ts-fly")
-    to_ts(save=True)
+    # Just after it unpacks, stock may still say "under acceleration" and refuse to save: try again for a while.
+    for attempt in range(8):
+        try:
+            to_ts(save=True)
+            break
+        except Exception as e:
+            if attempt == 7:
+                raise
+            print("leaving flight refused (%s); trying again" % e, flush=True)
+            time.sleep(4)
     verdict("split.end", systems() == (L, G) and set(group_vessels(0)) == g0 and set(group_vessels(1)) == g1,
             "groups %s; group 0 vessels %d of %d, group 1 %d of %d" % (systems(), len(set(group_vessels(0)) & g0), len(g0),
                                                                       len(set(group_vessels(1)) & g1), len(g1)))
