@@ -20,6 +20,11 @@ namespace ProceduralGalaxies.Dev
     /// on the main thread; <c>group</c> (a number) overrides the rule for this load. Returns what the load did.</item>
     /// <item>POST /gmap/load-group {group: 0 | 1 | auto}: every later load (the map's too) goes into that group instead of
     /// the rule's choice, until "auto" (regression scripts written for one group, such as p4step2.py's map load).</item>
+    /// <item>POST /gmap/unload {group}: Tracking Station only; parks the group's vessels and hides the group, so a test can
+    /// start from an empty group (players have no such action).</item>
+    /// <item>GET /target; POST /target {vessel (name or pid) | body | clear}: the active vessel's target, in flight.</item>
+    /// <item>POST /focus-vessel {name (or pid), distance}: the map camera on a vessel (Tracking Station, or map view in
+    /// flight), at a distance in scaled-space units when given.</item>
     /// <item>POST /gmap/view {width, headingDeg, pitchDeg, star (VBID), sector "x,y,z", home, current, fly, constellations}: move the
     /// camera (and switch the constellation figures).</item>
     /// <item>POST /gmap/click {x, y, double}: a click at a screen point, as the mouse would.</item>
@@ -45,6 +50,10 @@ namespace ProceduralGalaxies.Dev
                 case "POST /gmap/pick-check": return PickCheck(body);
                 case "POST /gmap/load": return LoadNow(body);
                 case "POST /gmap/load-group": return LoadGroup(body);
+                case "POST /gmap/unload": return Unload(body);
+                case "GET /target": return Target(null);
+                case "POST /target": return Target(body);
+                case "POST /focus-vessel": return FocusVessel(body);
                 case "GET /nav": return NavState();
                 case "POST /nav": return Nav(body);
                 case "POST /sky-click": return SkyClick(body);
@@ -169,6 +178,76 @@ namespace ProceduralGalaxies.Dev
                 Swap.SystemLoader.GroupOverride = g;
             else return Refuse("group must be auto or a slot group of this build (0 to " + (Pool.PoolRegistry.GroupCount - 1) + ").");
             return new Dictionary<string, object> { { "ok", true }, { "groupOverride", Swap.SystemLoader.GroupOverride } };
+        }
+
+        /// <summary>POST /gmap/unload: see the class summary.</summary>
+        private static object Unload(IDictionary<string, object> body)
+        {
+            if (HighLogic.LoadedScene != GameScenes.TRACKSTATION) return Refuse("Only in the Tracking Station.");
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (sc == null) return Refuse("No galaxy.");
+            if (!int.TryParse(Str(body, "group"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int g) || g < 0 || g >= Pool.PoolRegistry.GroupCount)
+                return Refuse("group must be a slot group of this build (0 to " + (Pool.PoolRegistry.GroupCount - 1) + ").");
+            Vbid was = sc.SystemIn(g);
+            int parked = Persistence.VesselParking.ParkPoolVessels(sc, g);
+            bool ok = Swap.SkinApplier.ParkGroup(sc, g, "dev unload");
+            Log.Info("Dev: slot group " + g + " unloaded (was " + (was?.ToString() ?? "none") + "; " + parked + " vessels parked)");
+            return new Dictionary<string, object> { { "ok", ok }, { "group", g }, { "was", was?.ToString() }, { "parked", parked } };
+        }
+
+        private static Vessel FindVessel(string nameOrPid)
+        {
+            if (string.IsNullOrEmpty(nameOrPid) || FlightGlobals.Vessels == null) return null;
+            foreach (Vessel v in FlightGlobals.Vessels)
+                if (v != null && (v.id.ToString("N") == nameOrPid || v.vesselName == nameOrPid || KSP.Localization.Localizer.Format(v.vesselName) == nameOrPid))
+                    return v;
+            return null;
+        }
+
+        /// <summary>GET and POST /target: see the class summary.</summary>
+        private static object Target(IDictionary<string, object> body)
+        {
+            if (!HighLogic.LoadedSceneIsFlight || FlightGlobals.fetch == null) return Refuse("Only in flight.");
+            if (body != null)
+            {
+                if (Str(body, "clear") == "true") FlightGlobals.fetch.SetVesselTarget(null, true);
+                else if (Str(body, "vessel") != null)
+                {
+                    Vessel v = FindVessel(Str(body, "vessel"));
+                    if (v == null) return Refuse("No vessel '" + Str(body, "vessel") + "'.");
+                    FlightGlobals.fetch.SetVesselTarget(v, true);
+                }
+                else if (Str(body, "body") != null)
+                {
+                    CelestialBody b = FlightGlobals.GetBodyByName(Str(body, "body"));
+                    if (b == null) return Refuse("No body '" + Str(body, "body") + "'.");
+                    FlightGlobals.fetch.SetVesselTarget(b, true);
+                }
+                else return Refuse("Give vessel, body or clear.");
+            }
+            ITargetable t = FlightGlobals.fetch.VesselTarget;
+            Vessel tv = t?.GetVessel();
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "target", t != null ? t.GetName() : null }, { "targetPid", tv != null ? tv.id.ToString("N") : null },
+                { "targetGroup", t is CelestialBody cb ? Pool.PoolRegistry.GroupOf(cb) : tv != null ? Pool.PoolRegistry.GroupOf(tv.mainBody) : -1 },
+            };
+        }
+
+        /// <summary>POST /focus-vessel: see the class summary.</summary>
+        private static object FocusVessel(IDictionary<string, object> body)
+        {
+            PlanetariumCamera pc = PlanetariumCamera.fetch;
+            if (pc == null) return Refuse("No map camera in this scene.");
+            Vessel v = FindVessel(Str(body, "name") ?? Str(body, "pid"));
+            if (v == null || v.mapObject == null) return Refuse("No such vessel with a map object.");
+            pc.SetTarget(v.mapObject);
+            if (Str(body, "distance") != null) pc.SetDistance((float)Num(body, "distance", pc.Distance));
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "target", pc.target != null ? pc.target.name : null }, { "distance", pc.Distance },
+                { "group", Pool.PoolRegistry.GroupOf(v.mainBody) }, { "mainBody", v.mainBody != null ? v.mainBody.bodyName : null },
+            };
         }
 
         private static object Click(IDictionary<string, object> body)

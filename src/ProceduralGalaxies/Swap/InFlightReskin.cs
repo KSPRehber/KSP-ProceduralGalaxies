@@ -175,16 +175,18 @@ namespace ProceduralGalaxies.Swap
         /// </summary>
         internal static int ResetTerrain(int group)
         {
-            int n = 0;
+            var names = new List<string>();
             foreach (PoolSlot s in PoolRegistry.SlotsOf(group))
             {
                 if (s.IsParked || s.Body == null) continue;
                 PQS pqs = s.Body.pqsController;
                 if (pqs == null || !pqs.gameObject.activeInHierarchy) continue;
                 pqs.ResetAndWait();
-                n++;
+                names.Add(s.Definition.InternalName);
             }
-            return n;
+            // Named, so a test can see that no sphere of the other group (where a vessel may be landed) was touched.
+            Log.Info("In-flight re-skin: ResetAndWait on group " + group + "'s spheres: " + (names.Count > 0 ? string.Join(", ", names.ToArray()) : "none"));
+            return names.Count;
         }
 
         /// <summary>Restores the vessels parked in <paramref name="star"/>'s system. Returns how many came back.</summary>

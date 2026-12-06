@@ -1732,6 +1732,9 @@ namespace ProceduralGalaxies.GalaxyMap
             d["selected"] = m.Selected?.ToString();
             d["destination"] = Navigation.Destination?.ToString();
             d["systemView"] = m.scene.System == null ? null : (m.scene.System.IsHome ? "home" : m.scene.System.StarId?.ToString());
+            // Drawn from KSP's bodies (a loaded system or home: zooming in hands off to KSP's map), and their slot group.
+            d["systemViewFromKsp"] = m.scene.System != null && m.scene.System.KspStar != null;
+            d["systemViewGroup"] = m.scene.System?.KspStar != null ? Pool.PoolRegistry.GroupOf(m.scene.System.KspStar) : -1;
             d["systemBodies"] = m.scene.System?.Geometry.Bodies.Count;
             d["constellations"] = m.scene.HasConstellations;
             d["lock"] = m.lockKind.ToString() + (m.lockKind == LockKind.Body ? " " + m.lockBodyName : m.lockKind == LockKind.Star ? " " + m.lockStar : "");
