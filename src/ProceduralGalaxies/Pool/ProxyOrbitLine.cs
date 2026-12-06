@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using ProceduralGalaxies.Core.Ksp;
 using UnityEngine;
 
@@ -8,12 +9,14 @@ namespace ProceduralGalaxies.Pool
     /// space center"; zoomed out, Kerbol and the KSC marker sit at the centre of that orbit). The orbit is how the pool
     /// places a system, not part of it. Setting the renderer's draw mode to OFF is not enough: stock then only stops
     /// redrawing, and the Vectrosity line keeps its last shape on screen, so the line itself is switched off too, every
-    /// frame (one renderer: nothing to measure). The star's icon still draws.
+    /// frame (one renderer per group: nothing to measure). The star's icon still draws. Every group's ProxyStar is covered
+    /// (layout v3: <c>PGSlot00</c> and <c>PGSlot40</c>); a parked one has its line switched off by the reskinner's Hide.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.AllGameScenes, false)]
     public sealed class ProxyOrbitLine : MonoBehaviour
     {
-        private OrbitRendererBase logged;
+        // One log line per star per scene. A single "last logged" renderer would log every frame once two stars are shown.
+        private readonly HashSet<OrbitRendererBase> logged = new HashSet<OrbitRendererBase>();
 
         private void LateUpdate()
         {
@@ -25,9 +28,8 @@ namespace ProceduralGalaxies.Pool
                 if (r == null) continue;
                 if (r.drawMode != OrbitRendererBase.DrawMode.OFF) r.drawMode = OrbitRendererBase.DrawMode.OFF;
                 if (r.OrbitLine != null && r.OrbitLine.active) r.OrbitLine.active = false;
-                if (logged != r)
+                if (logged.Add(r))
                 {
-                    logged = r;
                     Log.Info("Pool: " + slot.Definition.InternalName + " orbit line around Kerbol kept off in " + HighLogic.LoadedScene + ".");
                 }
             }
