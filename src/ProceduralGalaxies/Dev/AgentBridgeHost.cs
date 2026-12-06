@@ -116,6 +116,15 @@ namespace ProceduralGalaxies.Dev
                 { "starScaledScale", scene != null && scene.scaledBody != null ? (object)scene.scaledBody.transform.localScale.x : null },
                 { "localTimeAtVessel", HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null && Sun.Instance != null
                     ? (object)Sun.Instance.GetLocalTimeAtPosition(FlightGlobals.ActiveVessel.GetWorldPos3D(), FlightGlobals.ActiveVessel.mainBody) : null },
+                // Tracking Station and map view (Stars/MapStarLight.cs): the star the map's light and flare come from, its slot
+                // group, the luminosity its group's stored spec gives it, and the star spec the flare was last set for.
+                { "mapStar", Stars.MapStarLight.Current != null ? Stars.MapStarLight.Current.bodyName : null },
+                { "mapStarGroup", Stars.MapStarLight.Current != null ? (object)PoolRegistry.GroupOf(Stars.MapStarLight.Current) : null },
+                { "mapStarLuminosityW", Stars.MapStarLight.Current != null && Stars.ActiveStar.LuminosityOf(Stars.MapStarLight.Current) is double ml && !double.IsNaN(ml)
+                    ? (object)ml : null },
+                { "mapFlareFor", Stars.MapStarLight.FlareFor },
+                { "flareMultiplier", SunFlare.Instance != null ? (object)SunFlare.Instance.brightnessMultiplier : null },
+                { "flareColor", SunFlare.Instance != null && SunFlare.Instance.sunFlare != null ? SunFlare.Instance.sunFlare.color.ToString() : null },
             };
             Vessel v = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
             if (v != null)

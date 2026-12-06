@@ -136,10 +136,7 @@ namespace ProceduralGalaxies.Pool
                 Baselines.Remove(kv.Key);
                 r.sharedMaterial = want;
                 Log.Info("Looks " + slot.Definition.InternalName + ": material " + want.name + " for terrain quality " + GameSettings.TERRAIN_SHADER_QUALITY);
-                KspBodySpec spec = null;
-                if (GalaxyScenario.Instance?.Materialized != null)
-                    foreach (var a in GalaxyScenario.Instance.Materialized.Bodies)
-                        if (a.Slot == kv.Key) spec = a.Spec;
+                KspBodySpec spec = SpecOf(kv.Key); // from the slot's own group: giants of both loaded systems are rebuilt
                 if (spec != null && slot.CurrentId != null) RequestGiant(slot, spec);
             }
         }
@@ -584,13 +581,8 @@ namespace ProceduralGalaxies.Pool
             return (float)(Math.Tan(angle) / Math.Tan(cam.fieldOfView * Math.PI / 360) * cam.pixelHeight / 2);
         }
 
-        private static KspBodySpec SpecOf(int slot)
-        {
-            var bodies = GalaxyScenario.Instance?.Materialized?.Bodies;
-            if (bodies == null) return null;
-            foreach (var a in bodies) if (a.Slot == slot) return a.Spec;
-            return null;
-        }
+        /// <summary>The stored spec slot <paramref name="slot"/> shows, from its own group's system (either group).</summary>
+        private static KspBodySpec SpecOf(int slot) => GalaxyScenario.Instance?.SpecAt(slot);
 
         private static void ApplyCloseUp(Job job)
         {

@@ -78,22 +78,26 @@ namespace ProceduralGalaxies.Stars
             HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null ? ForVessel(FlightGlobals.ActiveVessel) : Kerbol;
 
         /// <summary>
-        /// KSP-scale luminosity (W) of a pool star from the materialized system's stored spec; NaN when unknown (not a
-        /// pool slot, or no system materialized).
+        /// KSP-scale luminosity (W) of a pool star from its group's stored system; NaN when unknown (not a pool slot, or its
+        /// group shows no system).
         /// </summary>
         internal static double LuminosityOf(CelestialBody star) => SpecOf(star)?.LuminosityW ?? double.NaN;
 
-        /// <summary>The stored star spec of a pool star (null for Kerbol, a non-star, or no materialized system).</summary>
-        internal static Core.Ksp.KspStarSpec SpecOf(CelestialBody star)
+        /// <summary>
+        /// The stored star spec of a pool star (null for Kerbol, a non-star, or a group showing no system). Each group's star
+        /// is found in its own group's stored system (docs/double-pool-plan.md §4), so both loaded stars light, heat and
+        /// power vessels from their own values.
+        /// </summary>
+        internal static Core.Ksp.KspStarSpec SpecOf(CelestialBody star) => BodySpecOf(star)?.Star;
+
+        /// <summary>The stored body spec of a pool star (with its VBID), or null; see <see cref="SpecOf"/>.</summary>
+        internal static Core.Ksp.KspBodySpec BodySpecOf(CelestialBody star)
         {
             if (IsKerbol(star)) return null;
             PoolSlot slot = PoolRegistry.Find(star);
-            MaterializedSystem sys = GalaxyScenario.Instance?.Materialized;
-            if (slot == null || sys == null) return null;
-            foreach (SlotAssignment a in sys.Bodies)
-                if (a.Slot == slot.Definition.Slot && a.Spec.Star != null)
-                    return a.Spec.Star;
-            return null;
+            if (slot == null) return null;
+            Core.Ksp.KspBodySpec spec = GalaxyScenario.Instance?.SpecAt(slot.Definition.Slot);
+            return spec?.Star != null ? spec : null;
         }
 
         /// <summary>Called from the CalculateValues postfix: remembers stock's Kerbol value, then writes the scene star's.</summary>
