@@ -155,8 +155,9 @@ namespace ProceduralGalaxies.Core.Surface
                          SurfaceGenerator.Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
             else if (!Enum.IsDefined(typeof(SurfaceStyle), Style) || (Version < 2 && Style != SurfaceStyle.Classic)) reason = "style";
             else if (!Features.IsValid(maxAmplitudeM) || (Version < 2 && Features.Any)) reason = "features";
-            else if (!Landforms.IsValid(maxAmplitudeM) || (Version < 3 && Landforms.Any) || Landforms.LavaLakeCount > Features.VolcanoCount)
-                reason = "landforms";
+            else if (!Landforms.IsValid(maxAmplitudeM) || (Landforms.Kinds & ~SurfaceGenerator.LandformsAt(Version)) != 0 ||
+                     Landforms.LavaLakeCount > Features.VolcanoCount)
+                reason = "landforms"; // none before version 3; mesas, rifts and vent fields only from version 4
             else if (!InRange(RadiusM, 1, 1e9)) reason = "radius";
             else if (!InRange(ContinentFrequency, 1e-6, maxFrequency) || ContinentOctaves < 1 || ContinentOctaves > 12 ||
                      !InRange(ContinentGain, 0, 1) || !InRange(ContinentAmplitudeM, 0, maxAmplitudeM)) reason = "continents";
@@ -192,8 +193,8 @@ namespace ProceduralGalaxies.Core.Surface
         public SurfaceFeatures Features { get; }
 
         /// <summary>
-        /// Landform candidates (looks phase B6, opt-in); <see cref="SurfaceLandforms.None"/> unless the generator was asked
-        /// for them.
+        /// Landforms (looks phase B6): from version 3 dune seas, rayed craters and lava lakes, from version 4 also mesas, rift
+        /// valleys and vent fields (<see cref="SurfaceGenerator.LandformsAt"/>); <see cref="SurfaceLandforms.None"/> before.
         /// </summary>
         public SurfaceLandforms Landforms { get; }
 

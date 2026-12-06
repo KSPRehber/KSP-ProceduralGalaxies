@@ -18,15 +18,29 @@ namespace ProceduralGalaxies.Core.Surface
     {
         /// <summary>
         /// Terrain rules version, stored in every <see cref="SurfaceSpec"/>. 2: surface styles (looks phase B2). 3: landforms
-        /// (looks phase B6): <see cref="EnabledLandforms"/> placed by default.
+        /// (looks phase B6): <see cref="Version3Landforms"/> placed by default. 4: all six landforms (<see cref="EnabledLandforms"/>),
+        /// mesas, rift valleys and vent fields added.
         /// </summary>
-        public const int Version = 3;
+        public const int Version = 4;
 
         /// <summary>
-        /// The landforms version 3 places by default (owner, 2026-12-05: rayed craters, dune seas, caldera lava lakes; the
-        /// other candidates later). Version 2 surfaces stay landform-free, so ground parked under version 2 never changes.
+        /// The landforms version 3 places (owner, 2026-12-05: rayed craters, dune seas, caldera lava lakes). A version 3
+        /// surface never holds any other kind, so ground parked under version 3 never changes.
         /// </summary>
-        public const LandformKinds EnabledLandforms = LandformKinds.DuneSeas | LandformKinds.RayedCraters | LandformKinds.LavaLakes;
+        public const LandformKinds Version3Landforms = LandformKinds.DuneSeas | LandformKinds.RayedCraters | LandformKinds.LavaLakes;
+
+        /// <summary>
+        /// The landforms the current version places by default: version 4 adds mesas, rift valleys and vent fields (owner,
+        /// 2026-12-06) to <see cref="Version3Landforms"/>.
+        /// </summary>
+        public const LandformKinds EnabledLandforms = LandformKinds.All;
+
+        /// <summary>
+        /// The landforms a surface of terrain version <paramref name="version"/> places by default and may hold: none before
+        /// version 3, <see cref="Version3Landforms"/> at 3, all six from 4. <see cref="SurfaceSpec.IsValid"/> rejects any other.
+        /// </summary>
+        public static LandformKinds LandformsAt(int version) =>
+            version >= 4 ? LandformKinds.All : version >= 3 ? Version3Landforms : LandformKinds.None;
 
         /// <summary>
         /// The oldest version this build still generates and evaluates. Stored surfaces keep their version, and a system
@@ -52,6 +66,11 @@ namespace ProceduralGalaxies.Core.Surface
         /// At 200 m, the mesh sat up to 27 m off the exact height on crater walls.
         /// </summary>
         private const double MinCraterRadiusM = 300;
+        /// <summary>
+        /// Rift valleys' share of the candidate rules' chances (looks phase B6): those placed rifts on 189 of 720 bodies around
+        /// sector 420.0.0; the owner asked for about one body in twelve.
+        /// </summary>
+        internal const double RiftShare = 0.33;
         /// <summary>A biome is listed only if at least this share of the sampled points falls in it.</summary>
         private const double MinBiomeShare = 0.005;
         /// <summary>Directions sampled to place sea level and the height bands.</summary>
@@ -67,8 +86,9 @@ namespace ProceduralGalaxies.Core.Surface
         /// <c>version</c> picks the terrain rules, <see cref="MinSupportedVersion"/> to <see cref="Version"/>.
         /// <para>Landforms (looks phase B6, version 3 and later): each kind is placed where <see cref="PickLandforms"/> finds the
         /// body suits it and its draw allows it. <paramref name="landforms"/> none means this version's default
-        /// (<see cref="EnabledLandforms"/>); a set picks exactly those (previews of the other candidates);
-        /// <paramref name="forceLandforms"/> skips the draw (previews). Versions 1 and 2 never get landforms.</para>
+        /// (<see cref="LandformsAt"/>); a set picks only those (previews of one kind), never a kind the version does not hold;
+        /// <paramref name="forceLandforms"/> skips the draw (previews). Versions 1 and 2 never get landforms, version 3 only
+        /// <see cref="Version3Landforms"/>.</para>
         /// </remarks>
         public static SurfaceSpec? Generate(BodyData body, KspBodySpec ksp, bool allowOcean = true, double maxSpanM = double.MaxValue,
             int version = Version, LandformKinds landforms = LandformKinds.None, bool forceLandforms = false)
@@ -103,7 +123,7 @@ namespace ProceduralGalaxies.Core.Surface
             double volcanoRoll = d.Uniform();
             double basinRoll = d.Uniform();
             double canyonRoll = d.Uniform();
-            // Looks phase B6 landform candidates (opt-in): drawn always, used only when asked for.
+            // Looks phase B6 landforms: drawn always, used from version 3 (see LandformsAt).
             double duneRoll = d.Uniform();
             double mesaRoll = d.Uniform();
             double riftRoll = d.Uniform();
@@ -130,8 +150,9 @@ namespace ProceduralGalaxies.Core.Surface
             SurfaceFeatures features = version >= 2
                 ? PickFeatures(kind, style, pressureKPa, relief, volcanoRoll, basinRoll, canyonRoll)
                 : SurfaceFeatures.None;
-            LandformKinds wanted = landforms != LandformKinds.None ? landforms : EnabledLandforms;
-            SurfaceLandforms landformSet = version >= 3 && wanted != LandformKinds.None
+            LandformKinds held = LandformsAt(version);
+            LandformKinds wanted = (landforms != LandformKinds.None ? landforms : held) & held;
+            SurfaceLandforms landformSet = wanted != LandformKinds.None
                 ? PickLandforms(wanted, forceLandforms, kind, style, atm != null, pressureKPa, ocean, radius, relief, features,
                     duneRoll, mesaRoll, riftRoll, rayRoll, ventRoll, lakeRoll)
                 : SurfaceLandforms.None;
@@ -154,7 +175,7 @@ namespace ProceduralGalaxies.Core.Surface
             double capStart = PolarCapStart(kind, body.EquilibriumTempK, atm != null) + 0.05 * capRoll;
             if (capStart > 0.98) capStart = 1.5;
 
-            Palette pal = Colors(kind, style, toneRoll, hueRoll, brightRoll, body.Albedo, body.Atmosphere?.HasOxygen == true);
+            Palette pal = Colors(kind, style, toneRoll, hueRoll, brightRoll, body.Albedo, body.Atmosphere?.HasOxygen == true, version);
             double accent = k.AccentMin + (k.AccentMax - k.AccentMin) * accentRoll;
             if (ocean && body.Atmosphere?.HasOxygen != true) accent *= 0.4;
 
@@ -365,7 +386,7 @@ namespace ProceduralGalaxies.Core.Surface
         }
 
         /// <summary>
-        /// Landform candidates (looks phase B6) for a body, from the kinds asked for, the body's kind, style and air, and one
+        /// Landforms (looks phase B6) for a body, from the kinds asked for, the body's kind, style and air, and one
         /// draw per landform (presence, then count from the same draw, as <see cref="PickFeatures"/>). Sizes are shares of
         /// the body's relief. <paramref name="force"/> treats every draw as a hit (previews); the body rules still apply.
         /// Taste.
@@ -373,7 +394,8 @@ namespace ProceduralGalaxies.Core.Surface
         /// <item>Dune seas need air and loose grains: deserts most, red and plain rocky worlds, carbon worlds, and icy worlds
         /// with air (Titan's and Pluto's dunes); never on ocean, lava, sulfur or airless worlds.</item>
         /// <item>Mesas need (or once had) air to erode them: deserts most, red and plain rocky worlds with air.</item>
-        /// <item>Rift valleys on rocky, lava, ocean and icy worlds (graben on icy moons), few on old moons.</item>
+        /// <item>Rift valleys on rocky, lava, ocean and icy worlds (graben on icy moons), few on old moons; about one body in
+        /// twelve in all (<see cref="RiftShare"/>), none on icy bodies that already have B3 rift canyons.</item>
         /// <item>Rayed craters only under 1 kPa of air (rays survive no weather), not on young volcanic worlds, and not on
         /// clean bright ice, where rays do not show (fewer on other icy bodies).</item>
         /// <item>Vent fields only on icy bodies: most on tiger-stripe worlds; dark wind-blown fans where there is air.</item>
@@ -404,17 +426,7 @@ namespace ProceduralGalaxies.Core.Surface
                         break;
                 }
             }
-            switch (style)
-            {
-                case SurfaceStyle.IronRed: riftChance = 0.45; break;
-                case SurfaceStyle.Archipelago: riftChance = 0; break;
-                case SurfaceStyle.DarkRubble: riftChance = 0.1; break;
-                case SurfaceStyle.Sulfur: riftChance = 0.15; break;
-                case SurfaceStyle.TigerStripes: riftChance = 0.2; break;
-                default:
-                    riftChance = kind == BodyKind.Moon ? 0.15 : kind == BodyKind.Ocean ? 0.2 : kind == BodyKind.Lava ? 0.25 : icy ? 0.35 : 0.3;
-                    break;
-            }
+            riftChance = RiftChance(kind, style, features);
             if (pressureKPa < 1 && kind != BodyKind.Lava && kind != BodyKind.Ocean && style != SurfaceStyle.Sulfur)
             {
                 switch (style)
@@ -453,6 +465,31 @@ namespace ProceduralGalaxies.Core.Surface
             int Count(double roll, double chance, int max) =>
                 chance <= 0 || max <= 0 ? 0 : force ? Math.Max(1, Math.Min(max, 1 + (int)(roll * max))) :
                 roll >= chance ? 0 : Math.Min(max, 1 + (int)(roll / chance * max));
+        }
+
+        /// <summary>
+        /// The chance that a body gets rift valleys (looks phase B6; half of those get two): the candidate rules' share by
+        /// style and kind, cut to <see cref="RiftShare"/> of it for version 4 (owner: about one body in twelve), so the
+        /// bodies that keep a rift are a subset of those the candidate rules gave one. Icy bodies whose B3 canyons are
+        /// already "Rifts" get none. Taste.
+        /// </summary>
+        internal static double RiftChance(BodyKind kind, SurfaceStyle style, SurfaceFeatures features)
+        {
+            bool icy = kind == BodyKind.Ice || kind == BodyKind.IcyMoon;
+            if (icy && features.CanyonCount > 0) return 0;
+            double chance;
+            switch (style)
+            {
+                case SurfaceStyle.IronRed: chance = 0.45; break;
+                case SurfaceStyle.Archipelago: chance = 0; break;
+                case SurfaceStyle.DarkRubble: chance = 0.1; break;
+                case SurfaceStyle.Sulfur: chance = 0.15; break;
+                case SurfaceStyle.TigerStripes: chance = 0.2; break;
+                default:
+                    chance = kind == BodyKind.Moon ? 0.15 : kind == BodyKind.Ocean ? 0.2 : kind == BodyKind.Lava ? 0.25 : icy ? 0.35 : 0.3;
+                    break;
+            }
+            return chance * RiftShare;
         }
 
         /// <summary>A style's changes to its kind's relief, craters and accent (taste). Classic returns the rules unchanged.</summary>
@@ -515,7 +552,7 @@ namespace ProceduralGalaxies.Core.Surface
         }
 
         /// <summary>Base colours per kind or style, mixed by a tone draw, shifted in hue and scaled by albedo. Taste.</summary>
-        private static Palette Colors(BodyKind kind, SurfaceStyle style, double tone, double hue, double bright, double albedo, bool oxygen)
+        private static Palette Colors(BodyKind kind, SurfaceStyle style, double tone, double hue, double bright, double albedo, bool oxygen, int version)
         {
             Palette p;
             var polar = new SurfaceColor(0.92, 0.94, 0.97);
@@ -542,9 +579,10 @@ namespace ProceduralGalaxies.Core.Surface
                     p = Mix(tone, C(0.55, 0.36, 0.24), C(0.66, 0.48, 0.34), C(0.74, 0.60, 0.48),
                                   C(0.48, 0.30, 0.22), C(0.60, 0.42, 0.30), C(0.70, 0.56, 0.45), C(0.93, 0.91, 0.87));
                     break;
-                case SurfaceStyle.TigerStripes: // clean ice, blue-grey fractures
+                case SurfaceStyle.TigerStripes: // clean ice, blue-grey fractures (version 4: a muted blue-grey, less saturated)
                     p = Mix(tone, C(0.84, 0.87, 0.90), C(0.90, 0.92, 0.94), C(0.95, 0.96, 0.97),
-                                  C(0.80, 0.84, 0.88), C(0.87, 0.90, 0.93), C(0.93, 0.95, 0.97), C(0.40, 0.55, 0.66));
+                                  C(0.80, 0.84, 0.88), C(0.87, 0.90, 0.93), C(0.93, 0.95, 0.97),
+                                  version >= 4 ? C(0.53, 0.60, 0.65) : C(0.40, 0.55, 0.66));
                     break;
                 case SurfaceStyle.DarkRubble: // dark captured rock
                     p = Mix(tone, C(0.20, 0.19, 0.18), C(0.26, 0.25, 0.23), C(0.33, 0.31, 0.29),

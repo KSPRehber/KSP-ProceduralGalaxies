@@ -1,5 +1,5 @@
-// Looks phase B6: preview sheets of the six landform candidates (SurfaceLandforms, opt-in), so the owner can pick two or
-// three before any of them becomes part of normal generation. One sheet per landform, one row per body:
+// Looks phase B6: preview sheets of the six landforms (SurfaceLandforms; terrain version 3 places three of them, version 4
+// all six). One sheet per landform, one row per body, each body as the current version generates it:
 // globe (landform side), globe (other side), colour map with the landform's biome outlined, a regional top-down close-up
 // (low orbit), a local top-down close-up and an oblique view from a few km up.
 using System;
@@ -12,7 +12,7 @@ using System.Text;
 using System.Threading.Tasks;
 using ProceduralGalaxies.Core.Surface;
 
-internal static class LandformSheets
+internal static partial class LandformSheets
 {
     private sealed class Def
     {
@@ -61,19 +61,31 @@ internal static class LandformSheets
         int g = o.GlobeSize;
         var watch = Stopwatch.StartNew();
         var rules = new SurfaceSpec?[all.Count];
-        Parallel.For(0, all.Count, i => rules[i] = SurfaceGenerator.Generate(all[i].Body, all[i].Ksp, landforms: LandformKinds.All));
+        var v3 = new SurfaceSpec?[all.Count];
+        var every = new SurfaceSpec?[all.Count];
+        Parallel.For(0, all.Count, i =>
+        {
+            rules[i] = SurfaceGenerator.Generate(all[i].Body, all[i].Ksp); // the current version's default picks
+            v3[i] = SurfaceGenerator.Generate(all[i].Body, all[i].Ksp, version: 3);
+            every[i] = SurfaceGenerator.Generate(all[i].Body, all[i].Ksp, landforms: LandformKinds.All, forceLandforms: true);
+        });
         Console.WriteLine($"rules over {all.Count} candidates: {watch.Elapsed.TotalSeconds:0.0} s");
 
-        index.AppendLine("== Landform candidates (looks phase B6, opt-in: SurfaceGenerator.Generate(..., landforms: ...)) ==");
-        index.AppendLine($"Over {all.Count} candidate bodies (all kinds), the placement rules with every landform allowed give:");
+        index.AppendLine($"== Landforms (looks phase B6): default picks of SurfaceGenerator.Version {SurfaceGenerator.Version} ==");
+        index.AppendLine($"Over {all.Count} candidate bodies (all kinds), bodies with each landform: version {SurfaceGenerator.Version} default " +
+                         "(by kind or style) | version 3 default | every body that suits it (draw forced):");
         foreach (Def d in Defs)
         {
             var with = Enumerable.Range(0, all.Count).Where(i => rules[i] != null && (rules[i]!.Landforms.Kinds & d.Kind) != 0).ToList();
             string by = string.Join(", ", with.GroupBy(i => rules[i]!.Style == SurfaceStyle.Classic ? all[i].Body.Kind.ToString() : rules[i]!.Style.ToString())
                 .OrderByDescending(x => x.Count()).Select(x => x.Key + " " + x.Count()));
-            index.AppendLine($"  {d.Kind}: {with.Count} bodies ({by})");
+            int old = v3.Count(s => s != null && (s.Landforms.Kinds & d.Kind) != 0), suits = every.Count(s => s != null && (s.Landforms.Kinds & d.Kind) != 0);
+            index.AppendLine($"  {d.Kind}: {with.Count} bodies ({by}) | {old} | {suits}");
         }
-        index.AppendLine($"  none: {rules.Count(s => s != null && !s.Landforms.Any)} of {rules.Count(s => s != null)} solid bodies");
+        index.AppendLine($"  none: {rules.Count(s => s != null && !s.Landforms.Any)} of {rules.Count(s => s != null)} solid bodies " +
+                         $"(version 3: {v3.Count(s => s != null && !s.Landforms.Any)})");
+        index.AppendLine("  bodies by number of landform kinds: " + string.Join(", ", rules.Where(s => s != null).GroupBy(s => Kinds(s!.Landforms.Kinds))
+            .OrderBy(g => g.Key).Select(g => g.Key + " kinds " + g.Count())));
         index.AppendLine();
         index.AppendLine("Each sheet landform-<name>.png has one row per body (number at the top left of the row); panels left to right:");
         index.AppendLine($"  1. globe ({g} px), centred on the landform, lit from the upper left, slopes x{o.Exaggeration:0.#} at a 600 km radius;");
@@ -90,14 +102,12 @@ internal static class LandformSheets
 
         foreach (Def d in Defs)
         {
+            if (o.LandformOnly.Count > 0 && !o.LandformOnly.Contains(d.Name)) continue;
             watch.Restart();
             var rows = new List<(Program.Candidate C, SurfaceSpec Spec, bool Forced)>();
             List<int> ids = Enumerable.Range(0, all.Count).Where(i => rules[i] != null && (rules[i]!.Landforms.Kinds & d.Kind) != 0).ToList();
             foreach (int i in Spread(ids, all, RowsPerSheet))
-            {
-                SurfaceSpec? s = SurfaceGenerator.Generate(all[i].Body, all[i].Ksp, landforms: d.Kind);
-                if (s != null && (s.Landforms.Kinds & d.Kind) != 0) rows.Add((all[i], s, false));
-            }
+                rows.Add((all[i], rules[i]!, false)); // the body as the current version makes it, with all its landforms
             if (rows.Count < 2)
             {
                 var forced = new SurfaceSpec?[all.Count];
@@ -117,10 +127,10 @@ internal static class LandformSheets
             for (int r = 0; r < rows.Count; r++)
             {
                 var (c, spec, forced) = rows[r];
-                panels.Add(Row(o, d, r + 1, c, spec, forced, index));
+                panels.Add(o.Realism ? RealismRow(o, d, r + 1, c, spec, forced, index) : Row(o, d, r + 1, c, spec, forced, index));
                 Console.WriteLine($"{d.Name} row {r + 1}: {c.Body.Id}{(forced ? " (forced)" : "")}");
             }
-            Png.Write(Path.Combine(o.OutDir, $"landform-{d.Name}.png"), Sheet(panels));
+            Png.Write(Path.Combine(o.OutDir, $"{(o.Realism ? "realism" : "landform")}-{d.Name}.png"), Sheet(panels));
             index.AppendLine();
             Console.WriteLine($"{d.Name}: {rows.Count} rows in {watch.Elapsed.TotalSeconds:0.0} s");
         }
@@ -182,7 +192,7 @@ internal static class LandformSheets
 
         var k = c.Ksp;
         string atm = k.Atmosphere == null ? "airless" : $"{k.Atmosphere.PressureSeaLevelKPa.ToString("0.##", CultureInfo.InvariantCulture)} kPa air";
-        index.AppendLine($"row {row}: {c.Body.Kind} {spec.Style}{(forced ? " (FORCED: the rules' draw said no; the body suits it)" : " (placed by the rules)")}, " +
+        index.AppendLine($"row {row}: {c.Body.Kind} {spec.Style}{(forced ? " (FORCED, this landform only: the rules' draw said no; the body suits it)" : " (default picks of this version)")}, " +
                          $"\"{c.Body.DisplayName}\" in {c.SystemName}, {c.Body.Id}");
         index.AppendLine($"  radius {R / 1000:0} km, {atm}, T_eq {c.Body.EquilibriumTempK:0} K; heights {spec.MinHeightM:0} .. {spec.MaxHeightM:0} m");
         index.AppendLine($"  landforms: {spec.Landforms}");
@@ -203,7 +213,16 @@ internal static class LandformSheets
         switch (d.Kind)
         {
             case LandformKinds.RiftValleys:
+            {
+                // The floor point nearest the centre (the lowest point across can be an old crater).
+                for (int i = 0; i <= 600; i++)
+                {
+                    double a = (i % 2 == 0 ? 1 : -1) * (i / 2) * 0.0002;
+                    Vec p = (centre + across * a).Normalized();
+                    if (f.Biomes[f.Sample(p.X, p.Y, p.Z).Biome] == "Rift Floor") return p;
+                }
                 return Seek(f, centre, across, 0.06, true);
+            }
             case LandformKinds.FrostVents:
                 return Seek(f, centre, across, 0.6 * info.ScaleM / R, true);
             case LandformKinds.Mesas:
@@ -432,6 +451,13 @@ internal static class LandformSheets
             sheet.DrawNumber(4, r * h + 4, r + 1, 4);
         }
         return sheet;
+    }
+
+    private static int Kinds(LandformKinds k)
+    {
+        int n = 0;
+        for (int v = (int)k; v != 0; v &= v - 1) n++;
+        return n;
     }
 
     private static Vec Cross(Vec a, Vec b) => new Vec(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
