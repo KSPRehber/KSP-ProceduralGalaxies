@@ -141,12 +141,13 @@ namespace ProceduralGalaxies.Core.Tests.Surface
 
         /// <summary>
         /// A body that version 4 gives none of the new kinds keeps its version 3 surface exactly (only the version number
-        /// differs), so the new rules touch only the bodies that get a mesa field, a rift or a vent field.
+        /// differs; on tiger-stripe worlds also the muted stripe colour), so the new rules touch only the bodies that get a
+        /// mesa field, a rift or a vent field.
         /// </summary>
         [Fact]
         public void Version4_WithoutTheNewKinds_IsTheVersion3Surface()
         {
-            int same = 0, changed = 0;
+            int same = 0, changed = 0, tigers = 0;
             foreach (var (b, k) in LandformBodies.All)
             {
                 SurfaceSpec v3 = SurfaceGenerator.Generate(b, k, version: 3)!, v4 = SurfaceGenerator.Generate(b, k)!;
@@ -168,13 +169,21 @@ namespace ProceduralGalaxies.Core.Tests.Surface
                 Assert.Equal(v3.CraterDepthScale, v4.CraterDepthScale);
                 TerrainField a = new TerrainField(v3), c = new TerrainField(v4);
                 Assert.Equal(a.Biomes, c.Biomes);
+                // Version 4 mutes the tiger stripes' blue (palette accent and pattern): their colours differ, nothing else.
+                bool stripes = v4.Style == SurfaceStyle.TigerStripes;
+                if (stripes) tigers++;
+                else Assert.Equal(v3.AccentColor, v4.AccentColor);
                 for (int i = 0; i < 64; i++)
                 {
                     SurfaceGenerator.FibonacciDirection(i, 64, out double x, out double y, out double z);
-                    Assert.Equal(a.Sample(x, y, z), c.Sample(x, y, z));
+                    SurfaceSample p = a.Sample(x, y, z), q = c.Sample(x, y, z);
+                    if (!stripes) Assert.Equal(p, q);
+                    Assert.Equal(p.Height, q.Height);
+                    Assert.Equal(p.Biome, q.Biome);
+                    Assert.Equal(p.A, q.A);
                 }
             }
-            _out.WriteLine($"{same} bodies unchanged, {changed} got mesas, rifts or vent fields");
+            _out.WriteLine($"{same} bodies unchanged ({tigers} of them tiger-stripe worlds, colours muted), {changed} got mesas, rifts or vent fields");
             Assert.True(same > 20 && changed > 3, $"{same} unchanged, {changed} changed");
         }
 

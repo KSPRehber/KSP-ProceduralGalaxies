@@ -301,6 +301,8 @@ namespace ProceduralGalaxies.Core.Surface
             /// its caprock; on a rift floor or scarp; ray brightness and fresh crater; vent field, fracture, fan; lava lake.
             /// </summary>
             public double Dune, DuneCrest, Mesa, MesaWall, MesaStrata, MesaCap, Rift, RiftScarp, Ray, RayCrater, Vent, Stripe, Fan, Lake;
+            /// <summary>Version 4 detail, 0–1: mesa talus and washes, rift shoulders and floor washes; mesa and rift floor tone (−1…1).</summary>
+            public double MesaTalus, MesaWash, MesaTone, RiftShoulder, RiftWash, RiftTone;
             /// <summary>Lava depth in metres; share of the detail relief flattened so far, and that relief once computed.</summary>
             public double LakeDepth, Flat, DetailM;
             public bool HasDetail;
@@ -650,6 +652,8 @@ namespace ProceduralGalaxies.Core.Surface
             }
             if (t <= 0) return col;
             if (t > 1) t = 1;
+            // Version 4: tiger stripes vary in tone along their length and never cover the ice completely.
+            if (_s.Style == SurfaceStyle.TigerStripes && _s.Version >= 4) return SurfaceColor.Lerp(col, _s.AccentColor.Scaled(0.9 + 0.12 * v), 0.8 * t);
             return SurfaceColor.Lerp(col, _s.AccentColor, t);
         }
 

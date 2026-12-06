@@ -175,7 +175,7 @@ namespace ProceduralGalaxies.Core.Surface
             double capStart = PolarCapStart(kind, body.EquilibriumTempK, atm != null) + 0.05 * capRoll;
             if (capStart > 0.98) capStart = 1.5;
 
-            Palette pal = Colors(kind, style, toneRoll, hueRoll, brightRoll, body.Albedo, body.Atmosphere?.HasOxygen == true);
+            Palette pal = Colors(kind, style, toneRoll, hueRoll, brightRoll, body.Albedo, body.Atmosphere?.HasOxygen == true, version);
             double accent = k.AccentMin + (k.AccentMax - k.AccentMin) * accentRoll;
             if (ocean && body.Atmosphere?.HasOxygen != true) accent *= 0.4;
 
@@ -552,7 +552,7 @@ namespace ProceduralGalaxies.Core.Surface
         }
 
         /// <summary>Base colours per kind or style, mixed by a tone draw, shifted in hue and scaled by albedo. Taste.</summary>
-        private static Palette Colors(BodyKind kind, SurfaceStyle style, double tone, double hue, double bright, double albedo, bool oxygen)
+        private static Palette Colors(BodyKind kind, SurfaceStyle style, double tone, double hue, double bright, double albedo, bool oxygen, int version)
         {
             Palette p;
             var polar = new SurfaceColor(0.92, 0.94, 0.97);
@@ -579,9 +579,10 @@ namespace ProceduralGalaxies.Core.Surface
                     p = Mix(tone, C(0.55, 0.36, 0.24), C(0.66, 0.48, 0.34), C(0.74, 0.60, 0.48),
                                   C(0.48, 0.30, 0.22), C(0.60, 0.42, 0.30), C(0.70, 0.56, 0.45), C(0.93, 0.91, 0.87));
                     break;
-                case SurfaceStyle.TigerStripes: // clean ice, blue-grey fractures
+                case SurfaceStyle.TigerStripes: // clean ice, blue-grey fractures (version 4: a muted blue-grey, less saturated)
                     p = Mix(tone, C(0.84, 0.87, 0.90), C(0.90, 0.92, 0.94), C(0.95, 0.96, 0.97),
-                                  C(0.80, 0.84, 0.88), C(0.87, 0.90, 0.93), C(0.93, 0.95, 0.97), C(0.40, 0.55, 0.66));
+                                  C(0.80, 0.84, 0.88), C(0.87, 0.90, 0.93), C(0.93, 0.95, 0.97),
+                                  version >= 4 ? C(0.53, 0.60, 0.65) : C(0.40, 0.55, 0.66));
                     break;
                 case SurfaceStyle.DarkRubble: // dark captured rock
                     p = Mix(tone, C(0.20, 0.19, 0.18), C(0.26, 0.25, 0.23), C(0.33, 0.31, 0.29),

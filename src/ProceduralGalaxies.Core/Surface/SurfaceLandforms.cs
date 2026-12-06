@@ -27,8 +27,9 @@ namespace ProceduralGalaxies.Core.Surface
     }
 
     /// <summary>
-    /// Landforms of a surface (looks phase B6). Like <see cref="SurfaceFeatures"/>, only counts and
-    /// base sizes are stored; <see cref="TerrainField"/> places each landform from the surface seed (streams 21–28).
+    /// Landforms of a surface (looks phase B6). Like <see cref="SurfaceFeatures"/>, only counts and base sizes are stored;
+    /// <see cref="TerrainField"/> places each landform from the surface seed (streams 21–28, and 50–51 for the detail of
+    /// mesas, rifts and vent fields).
     /// <see cref="None"/> leaves the terrain exactly as it was without them.
     /// </summary>
     public sealed class SurfaceLandforms
