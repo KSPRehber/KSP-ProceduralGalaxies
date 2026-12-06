@@ -13,7 +13,11 @@ using Xunit;
 
 namespace ProceduralGalaxies.Core.Tests.Travel
 {
-    /// <summary>D4: the traveller record, format 2 (vessel name, trip kind, loaded system at departure).</summary>
+    /// <summary>
+    /// D4: the traveller record's format 2 keys (vessel name, trip kind, loaded system at departure), as the current format
+    /// writes them (format 3 adds the group and the other loaded system: <see cref="TravellerFormat3Tests"/>). Samples use one
+    /// slot group, as format 2 did.
+    /// </summary>
     public class TravellerFormat2Tests
     {
         private const string Pid = "0f8fad5bd9cb469fa165708167b0d7b0";
@@ -30,25 +34,27 @@ namespace ProceduralGalaxies.Core.Tests.Travel
 
         private static Traveller Sample(string name = "Kerbal X", Vbid? loaded = null)
         {
-            TripRoute route = TripRoute.Classify(Home, TripPlannerTests.DestId, loaded ?? Loaded);
+            TripRoute route = TripRoute.Classify(Home, TripPlannerTests.DestId, One(loaded ?? Loaded), 0);
             return Traveller.Start(Pid, name, Plan(Home), route);
         }
+
+        private static Vbid?[] One(Vbid? system) => new[] { system };
 
         [Fact]
         public void Start_TakesTheNameKindAndLoadedSystem()
         {
             Traveller t = Sample();
             Assert.Equal("Kerbal X", t.VesselName);
-            Assert.Equal(TripKind.ParkReskinInsert, t.Kind);
+            Assert.Equal(TripKind.ReskinInsert, t.Kind);
             Assert.Equal(Loaded, t.LoadedAtDeparture);
             Assert.Equal(Home, t.Origin);
             Assert.Equal(TravelPhase.Departing, t.Phase);
 
-            Traveller insert = Traveller.Start(Pid, "Probe", Plan(Home), TripRoute.Classify(Home, TripPlannerTests.DestId, TripPlannerTests.DestId));
+            Traveller insert = Traveller.Start(Pid, "Probe", Plan(Home), TripRoute.Classify(Home, TripPlannerTests.DestId, One(TripPlannerTests.DestId), -1));
             Assert.Equal(TripKind.Insert, insert.Kind);
             Assert.Equal(TripPlannerTests.DestId, insert.LoadedAtDeparture);
 
-            Traveller nothingLoaded = Traveller.Start(Pid, "Probe", Plan(Home), TripRoute.Classify(Home, TripPlannerTests.DestId, null));
+            Traveller nothingLoaded = Traveller.Start(Pid, "Probe", Plan(Home), TripRoute.Classify(Home, TripPlannerTests.DestId, One(null), 0));
             Assert.Null(nothingLoaded.LoadedAtDeparture);
         }
 
@@ -56,10 +62,10 @@ namespace ProceduralGalaxies.Core.Tests.Travel
         public void Start_RejectsRefusedOrForeignRoutes()
         {
             TripPlan plan = Plan(Home);
-            Assert.Throws<ArgumentException>(() => Traveller.Start(Pid, "x", plan, TripRoute.Classify(Home, Home, Loaded)));
+            Assert.Throws<ArgumentException>(() => Traveller.Start(Pid, "x", plan, TripRoute.Classify(Home, Home, One(Loaded), 0)));
             // A route for another destination, or from another origin.
-            Assert.Throws<ArgumentException>(() => Traveller.Start(Pid, "x", plan, TripRoute.Classify(Home, Loaded, Loaded)));
-            Assert.Throws<ArgumentException>(() => Traveller.Start(Pid, "x", plan, TripRoute.Classify(Loaded, TripPlannerTests.DestId, Loaded)));
+            Assert.Throws<ArgumentException>(() => Traveller.Start(Pid, "x", plan, TripRoute.Classify(Home, Loaded, One(Loaded), 0)));
+            Assert.Throws<ArgumentException>(() => Traveller.Start(Pid, "x", plan, TripRoute.Classify(Loaded, TripPlannerTests.DestId, One(Loaded), 0)));
             Assert.Throws<ArgumentNullException>(() => Traveller.Start(Pid, "x", plan, null!));
         }
 
@@ -74,11 +80,12 @@ namespace ProceduralGalaxies.Core.Tests.Travel
                 IReadOnlyList<KeyValuePair<string, string>> values = t.ToValues();
                 Assert.Equal(new[]
                 {
-                    "version", "vesselPid", "vesselName", "origin", "destination", "mode", "phase", "kind", "loadedAtDeparture",
+                    "version", "vesselPid", "vesselName", "origin", "destination", "mode", "phase", "kind", "loadedAtDeparture", "group",
                     "departureUT", "arrivalUT", "distanceLy", "entryPosition", "entryVelocity",
                 }, values.Select(kv => kv.Key));
-                Assert.Equal("2", values[0].Value);
-                Assert.Equal("ParkReskinInsert", values.Single(kv => kv.Key == "kind").Value);
+                Assert.Equal("3", values[0].Value);
+                Assert.Equal("ReskinInsert", values.Single(kv => kv.Key == "kind").Value);
+                Assert.Equal("0", values.Single(kv => kv.Key == "group").Value);
 
                 Assert.True(Traveller.TryFromValues(values, out Traveller? back, out string error), error);
                 AssertSame(t, back!);
@@ -97,11 +104,13 @@ namespace ProceduralGalaxies.Core.Tests.Travel
         {
             var t = new Traveller(Pid, Home, TripPlannerTests.DestId, TravelMode.Jump, TravelPhase.Jumping, 10, 20, 1, default);
             IReadOnlyList<KeyValuePair<string, string>> values = t.ToValues();
-            Assert.DoesNotContain(values, kv => kv.Key == "kind" || kv.Key == "loadedAtDeparture");
+            Assert.DoesNotContain(values, kv => kv.Key == "kind" || kv.Key == "loadedAtDeparture" || kv.Key == "otherAtDeparture" || kv.Key == "group");
             Assert.Equal("", values.Single(kv => kv.Key == "vesselName").Value);
             Traveller back = Traveller.FromConfigText(t.ToConfigText());
             Assert.Null(back.Kind);
             Assert.Null(back.LoadedAtDeparture);
+            Assert.Null(back.OtherAtDeparture);
+            Assert.Equal(-1, back.Group);
             Assert.Equal("", back.VesselName);
         }
 
@@ -130,18 +139,58 @@ namespace ProceduralGalaxies.Core.Tests.Travel
             Assert.Equal(BitConverter.Int64BitsToDouble(unchecked((long)0x40934A456D5CFAADUL)), t.DepartureUt);
             Assert.Equal(-0.0, t.EntryState.Velocity.Z);
             Assert.True(double.IsNegative(t.EntryState.Velocity.Z));
-            // Saved again, it becomes format 2 and keeps everything.
+            // Saved again, it becomes the current format and keeps everything.
             Traveller again = Traveller.FromConfigText(t.ToConfigText());
-            Assert.Contains("version = 2", t.ToConfigText());
+            Assert.Contains("version = 3", t.ToConfigText());
             AssertSame(t, again);
+        }
+
+        [Fact]
+        public void Format2Records_StayReadable_WithTheOldNameOfTheReskinKind()
+        {
+            // Written by format 2 (P4 step 2, one loaded system): a re-skin trip from home with L loaded.
+            string v2 =
+                "version = 2\n" +
+                "vesselPid = " + Pid + "\n" +
+                "vesselName = P4T2-trav\n" +
+                "origin = " + Home + "\n" +
+                "destination = " + TripPlannerTests.DestId + "\n" +
+                "mode = Jump\n" +
+                "phase = Arrived\n" +
+                "kind = ParkReskinInsert\n" +
+                "loadedAtDeparture = " + Loaded + "\n" +
+                "departureUT = 0x40934A456D5CFAAD\n" +
+                "arrivalUT = 0x40D5A0F40000000A\n" +
+                "distanceLy = 0x400E07AE147AE148\n" +
+                "entryPosition = 0x426D1A94A2000000,0xC25D1A94A2000000,0x0000000000000000\n" +
+                "entryVelocity = 0xC0B3880000000000,0x40A3880000000000,0x8000000000000000\n" +
+                "group = 1\n" +                      // keys format 2 never wrote: ignored, as any unknown key
+                "otherAtDeparture = nonsense\n";
+            Assert.True(Traveller.TryFromConfigText(v2, out Traveller? t, out string error), error);
+            Assert.Equal(TripKind.ReskinInsert, t!.Kind);
+            Assert.Equal(Loaded, t.LoadedAtDeparture);
+            Assert.Null(t.OtherAtDeparture);
+            Assert.Equal(-1, t.Group);
+            Assert.Equal("P4T2-trav", t.VesselName);
+            // Saved again, it is format 3 with the kind's new name, and reads back the same.
+            string v3 = t.ToConfigText();
+            Assert.Contains("version = 3", v3);
+            Assert.Contains("kind = ReskinInsert\n", v3);
+            Assert.DoesNotContain("group", v3);
+            AssertSame(t, Traveller.FromConfigText(v3));
+            // Format 2 knew the Insert kind under the same name; format 3's name of the re-skin kind is not format 2's.
+            Assert.Equal(TripKind.Insert, Traveller.FromConfigText(v2.Replace("kind = ParkReskinInsert", "kind = Insert")).Kind);
+            Assert.False(Traveller.TryFromConfigText(v2.Replace("kind = ParkReskinInsert", "kind = ReskinInsert"), out _, out error));
+            Assert.Contains("kind", error);
         }
 
         [Theory]
         [InlineData("vesselName = Kerbal X\n", "")]
-        [InlineData("kind = ParkReskinInsert", "kind = Refused")]
-        [InlineData("kind = ParkReskinInsert", "kind = 2")]
-        [InlineData("kind = ParkReskinInsert", "kind = parkreskininsert")]
-        [InlineData("kind = ParkReskinInsert", "kind = ")]
+        [InlineData("kind = ReskinInsert", "kind = Refused")]
+        [InlineData("kind = ReskinInsert", "kind = 2")]
+        [InlineData("kind = ReskinInsert", "kind = reskininsert")]
+        [InlineData("kind = ReskinInsert", "kind = ParkReskinInsert")] // format 2's name, in a format 3 record
+        [InlineData("kind = ReskinInsert", "kind = ")]
         [InlineData("loadedAtDeparture = G", "loadedAtDeparture = nonsense")]
         public void Format2_RejectsBadNewKeys(string find, string replace)
         {
@@ -165,7 +214,7 @@ namespace ProceduralGalaxies.Core.Tests.Travel
                 default, "x", TripKind.Refused));
             // Home is never "loaded": it reads as nothing.
             Assert.Null(new Traveller(Pid, Home, TripPlannerTests.DestId, TravelMode.Jump, TravelPhase.Jumping, 0, 1, 1, default, "x",
-                TripKind.ParkReskinInsert, Home).LoadedAtDeparture);
+                TripKind.ReskinInsert, Home).LoadedAtDeparture);
         }
 
         [Fact]
@@ -182,8 +231,9 @@ namespace ProceduralGalaxies.Core.Tests.Travel
         {
             Traveller t = Sample().MoveTo(TravelPhase.Cruising).MoveTo(TravelPhase.Arriving);
             Assert.Equal("Kerbal X", t.VesselName);
-            Assert.Equal(TripKind.ParkReskinInsert, t.Kind);
+            Assert.Equal(TripKind.ReskinInsert, t.Kind);
             Assert.Equal(Loaded, t.LoadedAtDeparture);
+            Assert.Equal(0, t.Group);
             Assert.Equal(TravelPhase.Aborted, t.MoveTo(TravelPhase.Aborted).Phase);
             Assert.Equal(Loaded, t.MoveTo(TravelPhase.Aborted).LoadedAtDeparture);
         }
@@ -198,8 +248,10 @@ namespace ProceduralGalaxies.Core.Tests.Travel
             Assert.Equal(5e7 + plan.InterstellarDurationS, t.DurationS);
         }
 
-        private static void AssertSame(Traveller a, Traveller b)
+        internal static void AssertSame(Traveller a, Traveller b)
         {
+            Assert.Equal(a.OtherAtDeparture, b.OtherAtDeparture);
+            Assert.Equal(a.Group, b.Group);
             Assert.Equal(a.VesselPid, b.VesselPid);
             Assert.Equal(a.VesselName, b.VesselName);
             Assert.Equal(a.Origin, b.Origin);

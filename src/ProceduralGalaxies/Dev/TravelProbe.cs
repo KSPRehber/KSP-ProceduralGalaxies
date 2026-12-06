@@ -982,7 +982,8 @@ namespace ProceduralGalaxies.Dev
                 var settings = new TravelSettings(arrivalExcessSpeedMps: vInf, entryRadiusM: rEntry, preferredPeriapsisM: q);
                 if (route == null)
                 {
-                    route = TripRoute.Classify(origin, dest, sc.CurrentSystem);
+                    // P4 step 0's probe works on group 0 alone, as one loaded system (SkinApplier.LoadGroup).
+                    route = TripRoute.Classify(origin, dest, new[] { sc.CurrentSystem }, SkinApplier.LoadGroup);
                     if (route.IsRefused) { why = "Route refused: " + route.RefusalReason; return null; }
                 }
                 TripStar destStar = to == "proxy" ? ProxyTripStar(sc, parameters) : HomeTripStar(sc, parameters);
@@ -1919,7 +1920,8 @@ namespace ProceduralGalaxies.Dev
                 Vbid origin = inPool ? sc.CurrentSystem : home;
                 if (isTrip)
                 {
-                    route = TripRoute.Classify(origin, destination, sc.CurrentSystem);
+                    // P4 step 0's probe works on group 0 alone, as one loaded system: an L -> G trip re-skins L's group, with the hop.
+                    route = TripRoute.Classify(origin, destination, new[] { sc.CurrentSystem }, SkinApplier.LoadGroup);
                     result["route"] = route.ToString();
                     result["kind"] = route.Kind.ToString();
                     if (route.IsRefused) return Refuse("Trip refused: " + route.RefusalReason);

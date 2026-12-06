@@ -11,15 +11,19 @@ FAIL; RECORD lines are for a person to judge. Log errors are stored with their f
 Usage: python3 p4step2.py <case> [<case> ...] [--rounds N] [--switch-save]
   setup     L (G92678FBC1719A9CB/S420.0.-2/300) loaded with its three P4T-L vessels (an orbiting probe, a landed rover, a
             crewed landed lander), a home probe P4T2-home in a 300 km Kerbin orbit, and the crewed traveller P4T2-trav
-  trips     the four trip kinds in a row, each checked: home -> L (Insert, in scene), L -> home (Insert, in scene),
-            home -> G (re-skin, soft reload), G -> L (the "L -> G" kind: from the loaded system to another, with the hop).
-            --rounds N repeats the four (default 1). The checks per trip: same pid and persistentId; REF and PG_BODY (live
-            and in the commit save); SMA, eccentricity and periapsis equal to the plan to 1e-9 relative; the skip equal to
-            the jump duration; parked and restored counts; home vessels untouched; the TRAVELLER record; revert blocked; no
-            exceptions; no PQS restarts
+  trips     the four trip kinds of one loaded system in a row, each checked: home -> L (Insert, in scene), L -> home
+            (Insert, in scene), home -> G (ReskinInsert in scene: L's vessels parked), G -> L (ReskinInsert of the
+            traveller's own system: the hop and the soft reload). --rounds N repeats the four (default 1). The checks per
+            trip: same pid and persistentId; REF and PG_BODY (live and in the commit save); SMA, eccentricity and periapsis
+            equal to the plan to 1e-9 relative; the skip equal to the jump duration; parked and restored counts; home vessels
+            untouched; the TRAVELLER record; revert blocked; no exceptions; no PQS restarts
   fails     one injected failure per step, each recovering from the pre-trip backup: backup, pack, skip, insert, commit on
             home -> L; hop, park, apply, terrain, restore, insert, commit on L -> G. Each time: the traveller back where it
             was, L loaded, every vessel where it was, nothing duplicated, crew unchanged
+            trips and fails pin trip loads to slot group 0 (POST /gmap/load-group), as mapload pins map loads: since double
+            pool step 5 a re-skin trip goes into the other slot group (home -> G into the empty group 1, G -> L then an Insert),
+            and these cases test one group: a re-skin that parks L, and the fallback that re-skins the traveller's own group
+            (dpool.py trips tests the two groups)
   gate      the gate refusing: below Kerbin's rotating-frame altitude (85 km), and with a kerbal on EVA beside the vessel
   mapload   the galaxy map's load in flight (SystemLoader in flight): with the traveller at Kerbin, load G (L's vessels
             parked), then L again (restored). Since double pool step 4 a load at home goes into the empty slot group 1; this
@@ -546,7 +550,7 @@ def check_trip(key, star, kind, mode):
         saved_ut_ok = saved.get("ut") is not None and arr is not None and 0 <= saved["ut"] - arr < 1.0
     verdict(key + ".skip", skip_ok and clock_ok and saved_ut_ok,
             "arrival - departure = %s (jump %s); %s; commit save UT %s" % (None if dep is None or arr is None else arr - dep, jump, clock, saved.get("ut")))
-    if mode == "reload":
+    if kind == "ReskinInsert":   # in scene or by reload (double pool step 5): group 0 re-skinned, its vessels parked
         origin_loaded = before["current"]
         parked_ok = last.get("parked") == last.get("expectedToPark") == len(in_pool_before) and \
             after["bySystem"].get(origin_loaded, 0) == before["bySystem"].get(origin_loaded, 0) + last.get("parked", 0)
@@ -576,19 +580,37 @@ def check_trip(key, star, kind, mode):
     return t
 
 
+def pin_group0():
+    """Trip and map loads into slot group 0 (double pool steps 4 and 5): this script tests one loaded system."""
+    call("/gmap/load-group", {"group": 0})
+    call("/travel/reskin-path", {"path": "scene"})
+
+def unpin():
+    try:
+        call("/gmap/load-group", {"group": "auto"}, tries=3)
+    except Exception as e:
+        print("unpin failed:", e, flush=True)
+
+
 def trips():
     pid = start_position()
     log("trips.start", {"traveller": pid, "current": current()})
-    for n in range(ROUNDS):
-        p = "trips%d." % (n + 1) if ROUNDS > 1 else "trips."
-        if n > 0:
-            kerbin_orbit()
-        check_trip(p + "homeToL", L, "Insert", "scene")
-        check_trip(p + "LToHome", "kerbol", "Insert", "scene")
-        check_trip(p + "homeToG", G, "ParkReskinInsert", "reload")
-        check_trip(p + "LToG", L, "ParkReskinInsert", "reload")   # from G (loaded) to L: the "L -> G" kind, with the hop
-        hop = (R.get(p + "LToG") or {}).get("last", {}).get("hopBody")
-        verdict(p + "LToG.hop", hop == "Sun", "the traveller left the loaded system for %s" % hop)
+    pin_group0()
+    try:
+        for n in range(ROUNDS):
+            p = "trips%d." % (n + 1) if ROUNDS > 1 else "trips."
+            if n > 0:
+                kerbin_orbit()
+            check_trip(p + "homeToL", L, "Insert", "scene")
+            check_trip(p + "LToHome", "kerbol", "Insert", "scene")
+            # Double pool step 5: a re-skin runs in scene (Q5); pinned to group 0 it parks L's vessels, as before.
+            check_trip(p + "homeToG", G, "ReskinInsert", "scene")
+            # From G to L with loads pinned to group 0, the traveller's own: the fallback, with the hop and the reload.
+            check_trip(p + "LToG", L, "ReskinInsert", "reload")
+            hop = (R.get(p + "LToG") or {}).get("last", {}).get("hopBody")
+            verdict(p + "LToG.hop", hop == "Sun", "the traveller left the loaded system for %s" % hop)
+    finally:
+        unpin()
     kerbin_orbit()
     to_ts(save=True)
 
@@ -633,15 +655,19 @@ def fail_case(key, star, step, origin_body):
 def fails():
     start_position()
     call("/travel/fail", {"step": "none"})
-    for step in ("backup", "pack", "skip", "insert", "commit"):
-        fail_case("fails.homeToL." + step, L, step, "Kerbin")
-    # L -> G: the traveller in orbit of L's first planet slot, away from P4T-L-orbit (same default orbit, other anomaly).
-    pg("/orbit-planet-slot", {"slot": 1, "meanAnomalyDeg": 137}); time.sleep(6)
-    wait_unpacked(30)
-    body = active().get("mainBody")
-    for step in ("hop", "park", "apply", "terrain", "restore", "insert", "commit"):
-        fail_case("fails.LToG." + step, G, step, body)
-    call("/travel/fail", {"step": "none"})
+    pin_group0()   # L -> G re-skins L's group, the traveller's own: the hop and the reload path
+    try:
+        for step in ("backup", "pack", "skip", "insert", "commit"):
+            fail_case("fails.homeToL." + step, L, step, "Kerbin")
+        # L -> G: the traveller in orbit of L's first planet slot, away from P4T-L-orbit (same default orbit, other anomaly).
+        pg("/orbit-planet-slot", {"slot": 1, "meanAnomalyDeg": 137}); time.sleep(6)
+        wait_unpacked(30)
+        body = active().get("mainBody")
+        for step in ("hop", "park", "apply", "terrain", "restore", "insert", "commit"):
+            fail_case("fails.LToG." + step, G, step, body)
+    finally:
+        call("/travel/fail", {"step": "none"})
+        unpin()
     kerbin_orbit()
     to_ts(save=True)
 

@@ -18,6 +18,10 @@ namespace ProceduralGalaxies.Swap
     /// <see cref="ExitDetector"/> feeds the cruise row, KSP's rotating-frame altitude feeds the altitude row, and
     /// <see cref="TripPlanner"/> gives the skip (<see cref="TripPlan.DurationS"/>) and the arrival. KSP-side reasons the Core
     /// gate does not know (stock would not save now, an unreadable orbit) are in <see cref="Problems"/>. Main thread.
+    /// <para>Double pool step 5 (docs/double-pool-plan.md §5): the origin is the system the vessel's star's slot group shows,
+    /// the route is classified against every group's system, and a destination that is not loaded goes into the group
+    /// <see cref="SystemLoader.GroupForTrip"/> chooses (the there group in flight; never the traveller's while another
+    /// exists). Only that group's vessels are parked.</para>
     /// </summary>
     internal sealed class TripCheck
     {
@@ -25,6 +29,8 @@ namespace ProceduralGalaxies.Swap
         public Vbid Origin;
         public Vbid Destination;
         public string DestinationName;
+        /// <summary>The traveller's slot group (-1 at home).</summary>
+        public int HereGroup = -1;
         public TripRoute Route;
         public TravelGateInput Input;
         public TravelGateResult Gate;
@@ -37,8 +43,11 @@ namespace ProceduralGalaxies.Swap
         /// <summary>True while a re-skin trip waits for its system to be generated on a worker.</summary>
         public bool Pending;
         public double DistanceLy = double.NaN;
-        /// <summary>Vessels a re-skin trip would park (the loaded system's, not the traveller).</summary>
+        /// <summary>Vessels a re-skin trip would park (those of the system its group shows, never the traveller).</summary>
         public List<Vessel> ToPark = new List<Vessel>();
+
+        /// <summary>The name of the system a re-skin trip takes out of KSP, or null (an Insert, or an empty group).</summary>
+        public string ReplacedName;
 
         public bool CanStart => Route != null && !Route.IsRefused && Gate != null && Gate.CanTravel && Problems.Count == 0 && Plan != null && Plan.IsValid;
 
@@ -92,18 +101,22 @@ namespace ProceduralGalaxies.Swap
             Vbid home = HomeSystem.Id(sc.Seed);
             CelestialBody star = ActiveStar.ForVessel(v);
             bool inPool = PoolRegistry.IsPoolBody(star);
-            // Double pool step 5: the origin is the system of the star's group, the route classifies against both loaded
-            // systems, and trips from and to group 1 are planned. Until then trips work on group 0 alone and refuse the rest.
-            c.Origin = inPool ? sc.CurrentSystem : home;
+            // The origin is the system the star's own slot group shows (home for Kerbol).
+            c.HereGroup = inPool ? PoolRegistry.GroupOf(star) : -1;
+            c.Origin = inPool ? sc.SystemIn(c.HereGroup) : home;
             c.DestinationName = NameOf(sc, destination, destinationSpec);
-            if (inPool && PoolRegistry.GroupOf(star) != SkinApplier.LoadGroup)
-                c.Problems.Add("Trips from the second loaded system are not available yet.");
-            else if (sc.GroupShowing(destination) > SkinApplier.LoadGroup)
-                c.Problems.Add("Trips to the second loaded system are not available yet.");
-            else if (c.Origin == null)
+            if (c.Origin == null)
                 c.Problems.Add("The vessel orbits a star that is not loaded.");
             else
-                c.Route = TripRoute.Classify(c.Origin, destination, sc.CurrentSystem);
+            {
+                int replace = -1;
+                string noGroup = null;
+                if (!HomeSystem.IsHome(destination) && destination.Depth == 0 && !sc.IsLoaded(destination))
+                    replace = SystemLoader.GroupForTrip(destination, out noGroup);
+                c.Route = TripRoute.Classify(c.Origin, destination, LoadedSystems(sc), replace);
+                if (c.Route.Kind == TripKind.Refused && c.Route.RefusalReason == TripRoute.NoGroupReason && noGroup != null)
+                    c.Problems.Add(noGroup);
+            }
 
             // --- the gate's input (plan step 1 note 1-2) ------------------------------------------------------------
             CelestialBody body = v.mainBody;
@@ -132,13 +145,19 @@ namespace ProceduralGalaxies.Swap
             }
             if (c.Route != null && c.Route.Reskins)
             {
-                c.ToPark = VesselParking.GroupVessels(SkinApplier.LoadGroup, v); // the vessels of the group the trip re-skins
+                int group = c.Route.DestinationGroup;
+                c.ToPark = VesselParking.GroupVessels(group, v); // the vessels of the group the trip re-skins, never the traveller
+                c.ReplacedName = c.Route.ParkedSystem != null ? NameOf(sc, c.Route.ParkedSystem, null) : null;
                 input.VesselsToParkCount = c.ToPark.Count;
-                input.ParkedSystemName = sc.CurrentSystem != null ? NameOf(sc, sc.CurrentSystem, null) : null;
+                input.ParkedSystemName = c.ReplacedName;
                 // A loaded vessel cannot be parked (the gate's neighbour row covers 2.5 km; physics range mods reach further).
                 foreach (Vessel o in c.ToPark)
                     if (o.loaded) c.Problems.Add("'" + o.vesselName + "' is loaded near you and would have to be parked. Move away first.");
                 if (SwapTransaction.Reskinner == null) c.Problems.Add("The body pool cannot be changed (no re-skinner).");
+                if (PoolRegistry.SlotsOf(group).Count == 0) c.Problems.Add("This build has no slot group " + group + ".");
+                // DP4, asked before anything is parked: the rule never picks a group that breaks it, so this only fires when the
+                // live slots and the save disagree.
+                else if (SkinApplier.WhyNotLoad(sc, group, destination) != null) c.Problems.Add("KSP's slots do not match this save; see the log.");
             }
             c.Exit = ExitOf(v, star);
             if (c.Exit.HasValue) input.ApplyExitStatus(c.Exit.Value);
@@ -187,8 +206,9 @@ namespace ProceduralGalaxies.Swap
         }
 
         /// <summary>
-        /// The destination star for the planner (plan step 1 note 3): home from KSP's own bodies, the loaded system from its
-        /// stored specs, another system from its generated specs (null with <paramref name="problem"/> until they exist).
+        /// The destination star for the planner (plan step 1 note 3): home from KSP's own bodies, a loaded system from the
+        /// stored specs of the group showing it, another system from its generated specs (null with <paramref name="problem"/>
+        /// until they exist).
         /// </summary>
         internal static TripStar DestinationStar(GalaxyScenario sc, TripRoute route, MaterializeSpec spec, GalaxyParameters galaxy, out string problem,
             out bool pending)
@@ -198,12 +218,14 @@ namespace ProceduralGalaxies.Swap
             if (route.DestinationIsHome) return HomeTripStar(sc, galaxy);
             if (!route.Reskins)
             {
-                if (sc.Materialized == null || !route.Destination.Equals(sc.CurrentSystem))
+                int group = sc.GroupShowing(route.Destination);
+                MaterializedSystem shown = sc.MaterializedIn(group);
+                if (shown == null || shown.Bodies.Count == 0)
                 {
                     problem = "The destination is not loaded.";
                     return null;
                 }
-                return LoadedTripStar(sc, galaxy);
+                return LoadedTripStar(sc, group, galaxy);
             }
             if (spec == null || spec.Source?.Star?.Id == null || !route.Destination.Equals(spec.Source.Star.Id))
             {
@@ -219,12 +241,26 @@ namespace ProceduralGalaxies.Swap
             return TripStar.FromSpecs(spec.Bodies[0], PositionOf(sc, route.Destination, galaxy), spec.Bodies, PoolLayout.ProxySphereOfInfluenceM);
         }
 
-        /// <summary>The loaded system as a destination, from its stored specs (what the pool shows).</summary>
-        internal static TripStar LoadedTripStar(GalaxyScenario sc, GalaxyParameters galaxy)
+        /// <summary>
+        /// The system slot group <paramref name="group"/> shows, as a destination, from its stored specs (what the group's slots
+        /// show). Throws when the group shows nothing.
+        /// </summary>
+        internal static TripStar LoadedTripStar(GalaxyScenario sc, int group, GalaxyParameters galaxy)
         {
+            MaterializedSystem shown = sc.MaterializedIn(group);
+            if (shown == null || shown.Bodies.Count == 0) throw new InvalidOperationException("Slot group " + group + " shows no system.");
             var specs = new List<KspBodySpec>();
-            foreach (SlotAssignment s in sc.Materialized.Bodies) specs.Add(s.Spec);
-            return TripStar.FromSpecs(specs[0], PositionOf(sc, sc.Materialized.SystemId, galaxy), specs, PoolLayout.ProxySphereOfInfluenceM);
+            foreach (SlotAssignment s in shown.Bodies) specs.Add(s.Spec);
+            return TripStar.FromSpecs(specs[0], PositionOf(sc, shown.SystemId, galaxy), specs, PoolLayout.ProxySphereOfInfluenceM);
+        }
+
+        /// <summary>The systems KSP shows, one per slot group this build injected and the save knows (null = empty).</summary>
+        internal static Vbid[] LoadedSystems(GalaxyScenario sc)
+        {
+            int n = Math.Min(sc.GroupCount, PoolRegistry.GroupCount);
+            var systems = new Vbid[Math.Max(0, n)];
+            for (int g = 0; g < systems.Length; g++) systems[g] = sc.SystemIn(g);
+            return systems;
         }
 
         /// <summary>Home as a destination: Kerbol with an infinite SOI and every stock body from KSP's own orbits, parents first.</summary>
@@ -329,8 +365,8 @@ namespace ProceduralGalaxies.Swap
         {
             if (star == null) return null;
             if (HomeSystem.IsHome(star)) return ActiveStar.Kerbol != null ? Clean(ActiveStar.Kerbol.displayName) : "Kerbol";
-            if (sc?.Materialized != null && star.Equals(sc.CurrentSystem) && sc.Materialized.Bodies.Count > 0)
-                return Clean(sc.Materialized.Bodies[0].Spec.DisplayName);
+            MaterializedSystem shown = sc?.MaterializedIn(sc.GroupShowing(star));
+            if (shown != null && shown.Bodies.Count > 0) return Clean(shown.Bodies[0].Spec.DisplayName);
             if (spec?.Source != null && star.Equals(spec.Source.Star?.Id)) return Clean(spec.Source.DisplayName);
             return star.ToString();
         }

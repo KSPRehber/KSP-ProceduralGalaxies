@@ -149,13 +149,13 @@ namespace ProceduralGalaxies
         }
 
         /// <summary>
-        /// Group 0's system: the group trips and the debug swap re-skin (the galaxy map's loads choose their group since double
-        /// pool step 4, and "where you are" is <see cref="Pool.WhereYouAre"/> since step 3). Double pool step 5: the trip code
-        /// (<c>TripCheck</c>, <c>TravelTransaction</c>, the travel probe) moves to <see cref="SystemIn"/>, <see cref="IsLoaded"/> and
-        /// <see cref="GroupShowing"/>; the dev readouts keep it as group 0's.
+        /// Group 0's system, for the callers that work on group 0 on purpose: the M1 debug swap and its window, P4 step 0's
+        /// travel probe, and the dev readouts (<c>currentSystem</c>, which the in-game scripts read). Everything else asks per
+        /// group: <see cref="SystemIn"/>, <see cref="IsLoaded"/>, <see cref="GroupShowing"/> (the galaxy map's loads since double
+        /// pool step 4, "where you are" since step 3, trips since step 5).
         /// </summary>
         public Vbid CurrentSystem => SystemIn(0);
-        /// <summary>Group 0's stored system (see <see cref="CurrentSystem"/>). Double pool step 5: per group.</summary>
+        /// <summary>Group 0's stored system (see <see cref="CurrentSystem"/>); <see cref="MaterializedIn"/> for any group.</summary>
         public MaterializedSystem Materialized => MaterializedIn(0);
 
         /// <summary>
@@ -180,7 +180,7 @@ namespace ProceduralGalaxies
         public ConfigNode SwapJournal { get; set; }
 
         /// <summary>
-        /// The last trip (<c>TRAVELLER</c> node: the Core <see cref="Traveller"/> values, format 2), written by
+        /// The last trip (<c>TRAVELLER</c> node: the Core <see cref="Traveller"/> values, format 3; formats 1 and 2 read), written by
         /// <see cref="Swap.TravelTransaction"/> at the trip's commit with phase Arrived. A log of the trip, not a resume
         /// point: in-flight trips write one commit save and reload the pre-trip backup on any failure (research 25 §3.5).
         /// </summary>

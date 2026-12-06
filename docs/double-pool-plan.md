@@ -2,7 +2,8 @@
 
 > **Status (2026-12-06): owner said "We may begin now" and accepted the recommended answers to §8 ("All good"). Step 0
 > measured; step 1 built and verified in game; step 2 built and awaits its in-game tests (§7, "Step 2 as built"); steps 3
-> and 4 built and await theirs (§7, "Steps 3 and 4 as built").**
+> and 4 built and await theirs (§7, "Steps 3 and 4 as built"); step 5 (travel) built and awaits `dpool.py trips` (§7,
+> "Step 5 as built").**
 > Earlier (2026-12-05): design note for owner review. Owner idea (2026-12-05): "what if we double
 > loaded planets from 40 to 80, load one in one place, load second in the other group?" Written from the code on
 > `p5-plan` (2774c6e), `docs/how-it-works.md`, `docs/p4-plan.md`, research 17 and 25, the P3 and P5 results, and the
@@ -370,8 +371,9 @@ The same system is refused. An origin in a generated system that is not loaded c
 - Revert after a preload could later be allowed, since the vessel's own group did not change (question Q6).
 
 ### Core and the Travel tab
-- **Core:** `TripRoute.Classify(origin, destination, here, there, replaced)`, with tests. The kinds become Insert and
-  ReskinInsert (park the replaced group's vessels). Planner, aiming, clearance and `ArrivalOrbit` do not change: the
+- **Core:** `TripRoute.Classify(origin, destination, here, there, replaced)`, with tests (as built: the systems per group
+  and the replaced group's index, §7 "Step 5 as built"). The kinds become Insert and ReskinInsert (park the replaced
+  group's vessels). Planner, aiming, clearance and `ArrivalOrbit` do not change: the
   arrival reference stays "ProxyStar", and the plugin maps it to a group.
 - **Travel tab (P4 step 5):** the confirm window says "Load G into KSP: X leaves KSP, and its N vessels are parked until
   you load it again."
@@ -552,7 +554,7 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
 | 3 | Where you are: `PoolGroups.Here`, `IsLoaded`; navigation, panels, map ring and route (P4 D3). **Done 2026-12-06, checked in game** (`dpool.py where`, all pass) (see "Steps 3 and 4 as built") | S–M | the UI measures from the vessel's system (`dpool.py where`) |
 | 4 | Loading into the other group: `SystemLoader` in both scenes, `InFlightReskin` per group, the preload gate, hand-offs for both systems; no confirm, a notice after (Q3 as changed); the "loaded in KSP" marker (Q9). **Done 2026-12-06, checked in game:** `dpool.py load` 66/66, `map` all pass (R1 shots of group 1 clean), `p4step2.py` re-run | M | `load`, `map` (`dpool.py load map`); `p4step2.py` 148/148 |
 | 4b | Tracking Station remake (owner, 2026-12-06: "show vessels on tracking and load their star system when switched to them ... filtering them by star/planet", then "keep tracking station UI close to stock with IMGUI"): stock's vessel list is replaced by an IMGUI list in KSP's own skin with stock's Tracking Station sprites (a UI style exception, docs/ui/ui-design.md): every vessel, live and parked, as star → planet or moon → vessel, parked ones greyed with "parked" and how long ago; star and body filters as a compact header; stock's vessel-type toggles drive the type filter; stock's info and Fly / Recover / Terminate stay, and Fly on a parked vessel loads its system first (the Q3 rule, no confirm) through a patch on stock's Fly. Click-through lock over the list, KSP's UI scale applied, only visible rows drawn. A vessel count on stars with vessels on the galaxy map. Settings switch back to stock's list. Mockup of the content (in our navigator's look, before the IMGUI decision): https://claude.ai/artifact/2DekhFD2eDHu6YspaysJ3n. **Built 2026-12-06, compile-checked, not yet tested in game** ("Step 4b as built" below): our list in stock's list rect (stock's frame, toggles, tab and buttons stay; its rows hidden by a CanvasGroup), Fly on a parked vessel loads its system then flies it with stock's fly, Terminate removes it from the parked store, a "Systems in KSP" box, vessel counts on the galaxy map, the "Stock vessel list" setting, dev routes `GET/POST /ts-list`; Core model with 34 tests. **Done 2026-12-06, checked in game:** `tslist.py` 15/15 (a load into group 1 parking 3 vessels, parked rows and tags, Fly on a parked vessel in 8 s, the navigator's panel covering the list, the stock list switch); the layout points of "To check in game" seen in screenshots, the rest still open | M | a parked vessel found by star and body filter and flown from the Tracking Station in one click; counts right on the galaxy map |
-| 5 | Travel: Core `TripRoute` with tests, `TripCheck`, `TravelTransaction` (insert between groups, re-skin of the there group without a hop, `RefIndexFor`), `Traveller` format 3 | M | `trips` |
+| 5 | Travel: Core `TripRoute` with tests, `TripCheck`, `TravelTransaction` (insert between groups, re-skin of the there group without a hop, `RefIndexFor`), `Traveller` format 3. **Built 2026-12-06; compiles, unit-tested (708); not yet run in game** (see "Step 5 as built"): re-skin trips in scene (Q5), the reload path kept as the fallback | M | `trips` |
 | 6 | Measurements, mod and career checks; docs (how-it-works §4, §5, §7, §8; HANDOFF §5) | S–M | `mem`, `career`, `mods`; budgets met or accepted by the owner |
 | 7 | Later: split preload in the background | M | a preload with no frame over about 20 ms and no pack |
 
@@ -826,6 +828,81 @@ vessel list"). Files: Core `Tracking/` (`TrackingTree`, `TrackingText`, `Trackin
   out of KSP even with the other group empty); in the Tracking Station the focused system never leaves KSP, so a load may
   park the other system's vessels where Q3 alone would have replaced a vessel-less focused one; the gate refuses loads in
   flight during time warp or under thrust, where today's load at home set warp to 1× by itself.
+
+**Step 5 as built (2026-12-06).** Travel with two loaded systems (§5). Y is the traveller's system, X the other group's, G
+one no group shows.
+- **Core** (`Travel/TripKind.cs`): `TripRoute.Classify(origin, destination, loaded, replaceGroup)`, where `loaded` is each
+  group's system (index = group, null = empty) and `replaceGroup` the group a load of the destination would use (the
+  plugin's rule). §5's `(origin, destination, here, there, replaced)` did not fit home, where both groups are "there", so
+  the systems are given per group as Core's `PoolGroups` takes them. Kinds `Insert` and `ReskinInsert` (renamed from
+  `ParkReskinInsert`; the traveller record reads the old name). Every destination a group shows is an Insert (home → X or
+  Y, Y → X, Y → home); a destination no group shows is a `ReskinInsert` into `replaceGroup`, refused with "KSP has no slot
+  group to load the destination into." when there is none. The route gives `HereGroup`, `DestinationGroup` (the group
+  showing the destination at arrival), `TripGroup` (that group, or for a trip home the group left), `TripSystem` and
+  `OtherSystem` (what that group and the other showed at departure), `ParkedSystem`, `RestoredSystem`, `LoadedBefore`
+  and `LoadedAfter`, and `ReplacesOrigin`: true only when the re-skinned group holds the traveller, which the rule allows
+  only with one group (`PG_POOL_GROUPS=1`, or a dev pin). Planner, aiming, clearance and `ArrivalOrbit` are unchanged.
+  `TripKindTests` rewritten for two groups plus the one-group cases (14 tests), `TripConfirmTests` gained the two-group
+  parking lines; 708 Core tests in all (690 before).
+- **Traveller format 3** (`Travel/Traveller.cs`): adds `group` (the route's `TripGroup`) and `otherAtDeparture` (its
+  `OtherSystem`), both optional; `loadedAtDeparture` is the route's `TripSystem`, the same thing format 2 wrote with one
+  loaded system. Format 2's `kind = ParkReskinInsert` reads as `ReskinInsert`; format 3 writes and accepts only the new
+  name. Formats 1 and 2 still read (no group); format 4 is refused (`TravellerFormat3Tests`, `TravellerFormat2Tests`).
+- **`Swap/TripCheck.cs`:** the origin is the system of the vessel's star's group (`SystemIn`); the route is classified
+  against `LoadedSystems` (every injected group); the re-skin group comes from `SystemLoader.GroupForTrip` (the load rule
+  with the active vessel's group as here, Q7's sticky group and the dev pin, and, when only the traveller's own group can
+  take it, that group); the park list is that group's vessels only (`GroupVessels`, never the traveller) and the gate's
+  parking warning names its system; DP4 is asked before anything is parked (`WhyNotLoad`). `DestinationStar`,
+  `LoadedTripStar(sc, group, …)` and `NameOf` read the group showing the star. The "not available yet" refusals are gone.
+- **`Swap/TravelTransaction.cs`:**
+  - `Prepared` generates nothing for a system either group shows (`IsLoaded`);
+  - re-skin trips run **in scene** (Q5): backup, pack, park the re-skinned group's vessels, apply, `ResetAndWait` on that
+    group, restore, CommNet reset, plan again from the applied specs, skip, insert, commit. The traveller's group is not
+    touched, so there is no hop and no reload;
+  - **the reload path stays** for a re-skin of the traveller's own group (one group, or a pin: the hop first, as before)
+    and as the fallback (`TravelTransaction.ReskinByReload`, dev route `POST /travel/reskin-path {path: scene|reload}`,
+    not saved, off by default). `InsertByReload` re-plans from the destination's group;
+  - park, apply, terrain and the injected apply rollback act on the route's group; the target is always cleared, the map
+    focus only when it points into the trip's group;
+  - `RefIndexFor` takes the ProxyStar of the group showing the destination, which must be the route's `DestinationGroup`
+    and must show the destination (`TripLog.ArrivalGroup`);
+  - any failure before the commit reloads `pg-before-trip`, as before; revert stays blocked (Q6). The "Arrived" toast adds
+    "X left KSP; its N vessels are parked and come back when you load it again." when the trip parked vessels.
+- **Group 0 on purpose:** the M1 debug swap and `SwapDebugWindow`, and P4 step 0's `TravelProbe` (its routes classify with
+  group 0 as the only group: an L → G trip there still re-skins L's group after the hop). `GalaxyScenario.CurrentSystem`
+  and `Materialized` remain as group 0's for those and for the dev readouts the scripts read (`currentSystem`).
+- **Dev:** `GET /travel` gains `groups` (each group's system), `reskinPath`, `active.group`, and in `check` `hereGroup`,
+  `destinationGroup`, `tripGroup`, `replaces`, `replacedName`, `replacesOrigin`, `path`, and in `last` `hereGroup`,
+  `destinationGroup`, `reskinGroup`, `arrivalGroup`, `replacesOrigin`, `replaced`, `replacedName`. `POST /gmap/load-group`
+  now pins trips' re-skins too.
+- **Tests:** `tools/ingame/dpool.py trips` (save `pgdouble`; docstring): eight trips (home → L, L → G across the groups,
+  G → home, home → L, L → NEW with NEW replacing G in group 1, NEW → home, home → G back into group 1 with its vessels,
+  G → home), each with the plan §7 checks; a failure injected at each step of L → G (backup, pack, skip, insert, commit)
+  and of the in-scene re-skin L → NEW (backup, pack, park, apply, terrain, restore, skip, insert, commit); the gate in group
+  1 (a trip from there is planned; refused in time warp and with a kerbal on EVA). `p4step2.py trips` and `fails` pin trip
+  loads to group 0 so they keep testing one group: home → G is a re-skin in scene that parks L, G → L the fallback with
+  the hop and the reload; the count stays 148.
+- **To check in game** (`python3 tools/ingame/dpool.py trips` on `pgdouble` after `p4step2.py setup` has run on `pgtravel`;
+  then `p4step2.py trips fails gate mapload` on `pgtravel`, 148 checks):
+  - every `trips.*` verdict; by eye the "Arrived" toast after `trips.YToNew` names G and its vessels;
+  - M1-VERIFY: the in-scene re-skin in one frame with the traveller in the other group: park, apply, `ResetAndWait` on the
+    there group, restore and CommNet reset, then the skip and `SetShipOrbit` in the same frame (`trips.YToNew`: the
+    restored and parked counts, `.spheres` naming group 1 only, no PQS restart, `.otherGroupUntouched`);
+  - M1-VERIFY: vessels restored in the frame of the skip are created at the departure UT and propagate across the skip on
+    rails like any other (G's orbiter and lander after `trips.homeToX`: in orbit, and landed where they were parked);
+  - M1-VERIFY: the insert from one generated star to the other (`trips.YToX`, 2e13 m): the orbit at insertion equal to
+    the plan to 1e-9 and still within 1e-6 once unpacked (`.settled`), no NaN or Krakensbane jumps in the log, the vessel
+    on the floating origin;
+  - M1-VERIFY: a failure after the apply into group 1 (`trips.fails.YToNew.apply` to `.commit`): the backup reload puts G
+    back into group 1 with its vessels and L untouched (`EnsureApplied` per group during the load);
+  - M1-VERIFY: CommNet's reset in scene with both groups loaded (R8), every trip;
+  - regression: `p4step2.py` 148/148, now with the pin (`trips.homeToG` in scene, `trips.LToG` by reload with the hop).
+- **For the owner:**
+  - a trip from home to a system no group shows takes the load rule's group: with both groups holding vessels, the one
+    loaded longer ago leaves KSP and its vessels are parked (§5's table; nothing asks, the toast says what left);
+  - the reload path is kept only as a dev switch and for one-group layouts; say if it should become a setting;
+  - `ReplacesOrigin` keeps one-group play (`PG_POOL_GROUPS=1`) able to travel from a generated system to another, with
+    the hop and the reload; with two groups it never happens.
 
 **Where it fits:** after P4 step 3 (cruise), before step 5 (the Travel tab). Step 5 builds the confirm window and the D3
 origin fix, both of which change here; doing them after the double pool means building them once.
