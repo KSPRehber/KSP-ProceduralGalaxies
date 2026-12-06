@@ -74,6 +74,39 @@ namespace ProceduralGalaxies.TrackingStation
         }
     }
 
+    /// <summary>
+    /// Stock's <c>FlyVessel</c> (its Fly button, a double-click on a map icon or a row) while a split load runs (double pool step
+    /// 7): it would save and start flight in the middle of the load, so the vessel is flown once the load is done instead
+    /// (<see cref="TrackingList.FlyWhenLoaded"/>). Our own Fly after a load calls it once the load has ended.
+    /// </summary>
+    [HarmonyPatch(typeof(SpaceTracking), "FlyVessel", new[] { typeof(Vessel) })]
+    internal static class SpaceTracking_FlyVessel
+    {
+        private static bool Prepare()
+        {
+            if (AccessTools.Method(typeof(SpaceTracking), "FlyVessel", new[] { typeof(Vessel) }) != null) return true;
+            Log.Warn("Tracking Station: SpaceTracking.FlyVessel(Vessel) not found; Fly during a split load is not held back.");
+            return false;
+        }
+
+        // M1-VERIFY: stock's Fly button and the double-click on a map icon both reach FlyVessel(Vessel) (decompile, 1.12.5).
+        private static bool Prefix(Vessel v)
+        {
+            if (!Swap.SplitLoad.Busy) return true;
+            try
+            {
+                TrackingList list = TrackingList.Instance;
+                if (list != null) list.FlyWhenLoaded(v);
+                else Swap.SplitLoad.Refused("Fly");
+            }
+            catch (Exception e)
+            {
+                Log.Error("Tracking Station: Fly during a split load: " + e);
+            }
+            return false;
+        }
+    }
+
     [HarmonyPatch(typeof(SpaceTracking), "BtnOnClick_DeleteSelectedVessel")]
     internal static class SpaceTracking_Terminate
     {

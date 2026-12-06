@@ -1076,7 +1076,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (shown && (sys.IsHome || sys.KspStar != null)) return null;
             Vbid star = shown ? sys.StarId : lockStar;
             if (star == null || IsLoaded(star)) return null;
-            if (star.Equals(loadStar)) return "Loading into KSP…";
+            if (star.Equals(loadStar) || (loadPending != null && star.Equals(loadPending.Star))) return "Loading into KSP…";
             string why = Swap.SystemLoader.WhyNot(star);
             if (why != null) return "Not in KSP yet. " + why;
             // Said before, never asked (owner, 2026-12-06): which loaded system would leave KSP.
@@ -1087,7 +1087,7 @@ namespace ProceduralGalaxies.GalaxyMap
         /// <summary>The shown system when it can be loaded into KSP now (the HUD's Load into KSP button), else null.</summary>
         internal Vbid LoadableShown()
         {
-            if (loadStar != null || SystemLine() == null) return null;
+            if (loadStar != null || loadPending != null || SystemLine() == null) return null;
             MapSystemView sys = scene?.System;
             bool shown = sys != null && sys.FadeFor(view.ViewWidthLy) > 0.05f;
             if (shown && (sys.IsHome || sys.KspStar != null)) return null;
@@ -1126,6 +1126,16 @@ namespace ProceduralGalaxies.GalaxyMap
 
         private void UpdateLoad()
         {
+            if (loadPending != null)
+            {
+                // A split load (double pool step 7) runs over the next frames; its line comes when it is done.
+                if (loadPending.Pending) return;
+                Swap.SystemLoader.LoadOutcome done = loadPending;
+                string doneName = loadPendingName;
+                loadPending = null;
+                LoadDone(done, doneName);
+                return;
+            }
             if (loadTask == null || !loadTask.IsCompleted) return;
             if (loadTask.IsFaulted || loadTask.Result == null)
             {
@@ -1139,6 +1149,17 @@ namespace ProceduralGalaxies.GalaxyMap
             string name = Describe(loadStar).Name;
             CancelLoad();
             Swap.SystemLoader.LoadOutcome o = Swap.SystemLoader.Load(spec);
+            if (o.Pending)
+            {
+                loadPending = o;
+                loadPendingName = name;
+                return;
+            }
+            LoadDone(o, name);
+        }
+
+        private void LoadDone(Swap.SystemLoader.LoadOutcome o, string name)
+        {
             if (!o.Ok) { ShowLoadMessage(o.Error); return; }
             // The notice (a toast) names what left and its parked vessels; the HUD's line just says it.
             ShowLoadMessage(name + " is loaded in KSP." + (o.Replaced != null ? " " + o.ReplacedName + " left KSP." : ""));
@@ -1149,20 +1170,29 @@ namespace ProceduralGalaxies.GalaxyMap
             nextSystemCheck = 0;
         }
 
+        /// <summary>The map's own load while it runs as a split load (double pool step 7), and the shown name; null otherwise.</summary>
+        private Swap.SystemLoader.LoadOutcome loadPending;
+        private string loadPendingName;
+
         private void ShowLoadMessage(string text)
         {
             loadMessage = text;
             loadMessageUntil = Time.unscaledTime + 5;
         }
 
+        /// <summary>
+        /// Drops a load not applied yet. A split load already running goes on (it cannot be stopped half-way); the map only
+        /// stops waiting for its line (the loader's notice still comes).
+        /// </summary>
         internal void CancelLoad()
         {
             loadStar = null;
             loadTask = null;
+            loadPending = null;
         }
 
-        /// <summary>Dev: the pending load, as "VBID ready|preparing", or null.</summary>
-        internal string LoadStatus => loadStar == null ? null
+        /// <summary>Dev: the pending load, as "VBID ready|preparing|loading", or null.</summary>
+        internal string LoadStatus => loadPending != null ? loadPending.Star + " loading" : loadStar == null ? null
             : loadStar + " " + (loadTask != null && loadTask.IsCompleted ? "ready" : "preparing");
 
         // ------------------------------------------------------------------ the roll (step 6d)
@@ -1745,7 +1775,9 @@ namespace ProceduralGalaxies.GalaxyMap
             d["standInBlocks"] = m.scene.CloudBlocks;
             d["stars"] = m.scene.StarCount;
             d["resolvedSectors"] = m.resolved.Count;
-            d["workerBusy"] = m.workerBusy;
+            // Busy also while the map's own load runs as a split load (double pool step 7), so the scripts' settle waits for it.
+            d["workerBusy"] = m.workerBusy || m.loadPending != null;
+            d["splitLoad"] = Swap.SplitLoad.Busy;
             d["workerFailure"] = m.worker?.Failure;
             d["lastFrame"] = m.lastFrame == null ? null : new Dictionary<string, object>
             {

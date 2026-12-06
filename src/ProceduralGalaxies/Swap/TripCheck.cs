@@ -97,6 +97,12 @@ namespace ProceduralGalaxies.Swap
                 c.Problems.Add("Choose a destination first.");
                 return c;
             }
+            if (SplitLoad.Busy)
+            {
+                // A slot group is half-loaded and recorded empty until the split load ends (double pool step 7): no route yet.
+                c.Problems.Add(SplitLoad.BusyMessage);
+                return c;
+            }
             var galaxy = new GalaxyParameters(densityPerMille: sc.DensityPerMille);
             Vbid home = HomeSystem.Id(sc.Seed);
             CelestialBody star = ActiveStar.ForVessel(v);

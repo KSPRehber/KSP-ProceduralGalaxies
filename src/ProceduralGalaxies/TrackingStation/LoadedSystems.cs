@@ -33,8 +33,11 @@ namespace ProceduralGalaxies.TrackingStation
         internal static List<LoadedSystem> All()
         {
             var list = new List<LoadedSystem>();
+            int loading = Swap.SplitLoad.LoadingGroup;
             for (int g = 0; g < PoolRegistry.GroupCount; g++)
             {
+                // A group a split load is still applying (double pool step 7) is not loaded yet: the scenario records it empty.
+                if (g == loading) continue;
                 PoolSlot proxy = PoolRegistry.ProxyOf(g);
                 if (proxy?.Body != null && proxy.CurrentId != null) list.Add(new LoadedSystem(proxy.CurrentId, proxy.Body, g));
             }

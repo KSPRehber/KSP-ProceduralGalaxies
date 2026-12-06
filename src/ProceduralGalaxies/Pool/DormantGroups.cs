@@ -11,7 +11,7 @@ namespace ProceduralGalaxies.Pool
     /// A loaded system nobody is in or looking at stops its bodies' per-frame visual work (docs/double-pool-plan.md step 6:
     /// a second loaded system cost 15-25 % of script time, mostly stock's per-body scaled-space components, research in
     /// tools/ingame/dpoolprof.py). A slot group is awake while the active vessel is in it, or while map view or the Tracking
-    /// Station looks at one of its bodies or vessels; a trip or swap in progress keeps every group awake. In a dormant group,
+    /// Station looks at one of its bodies or vessels; a trip, swap or split load in progress keeps every group awake. In a dormant group,
     /// every shown body that is not the star has these switched off (<c>Behaviour.enabled</c>): stock's
     /// <c>ScaledMovement</c> (it moves the scaled-space object every frame), <c>ScaledSpaceFader</c>, <c>MaterialSetDirection</c>,
     /// <c>AtmosphereFromGround</c>, our cloud, lava-glow and ring overlays, and its orbit renderer (after hiding its line
@@ -91,7 +91,8 @@ namespace ProceduralGalaxies.Pool
 
         private static bool Busy() =>
             (SwapTransaction.Instance != null && SwapTransaction.Instance.Busy) ||
-            (TravelTransaction.Instance != null && TravelTransaction.Instance.Busy);
+            (TravelTransaction.Instance != null && TravelTransaction.Instance.Busy) ||
+            SplitLoad.Busy; // double pool step 7: a group loads over many frames; nothing sleeps until it is done
 
         private static void Sleep(int group)
         {

@@ -69,9 +69,10 @@ namespace ProceduralGalaxies.TrackingStation
         private Vessel lastStock, pendingSelect;
         private int pendingTries;
 
-        // Fly on a parked vessel: 1 generating, 2 select, 3 fly.
+        // Fly on a parked vessel: 1 generating, 4 waiting for its split load (double pool step 7), 2 select, 3 fly.
         private int flyStage;
         private Task<MaterializeSpec> flyTask;
+        private SystemLoader.LoadOutcome flyOutcome;
         private Guid flyPid;
         private string flyName, flySystem, flyLeaving;
         private int flyLeavingCount, flyWait;
@@ -148,6 +149,7 @@ namespace ProceduralGalaxies.TrackingStation
         private void Update()
         {
             st = SpaceTracking.Instance;
+            UpdateFlyLater(); // stock's Fly that waited for a split load, whichever list shows
             bool want = WantActive();
             if (want != Active) SetActive(want);
             if (!Active)
@@ -419,9 +421,9 @@ namespace ProceduralGalaxies.TrackingStation
 
         /// <summary>
         /// Stock's Fly with a parked vessel selected (docs/double-pool-plan.md §8 Q3, no confirm): its system is generated on a
-        /// worker and loaded through the galaxy map's Tracking Station path (<see cref="SystemLoader.Load"/>: the loaded
-        /// system's vessels are parked, the pool re-skinned, this system's vessels restored), a notice says what left KSP, and
-        /// the vessel, now live, is selected and flown with stock's own fly.
+        /// worker and loaded through the galaxy map's Tracking Station path (<see cref="SystemLoader.Load(MaterializeSpec)"/>: the
+        /// loaded system's vessels are parked, the pool re-skinned, this system's vessels restored; a split load since step 7,
+        /// which Fly waits for), a notice says what left KSP, and the vessel, now live, is selected and flown with stock's own fly.
         /// </summary>
         internal void FlyParked()
         {
@@ -504,28 +506,20 @@ namespace ProceduralGalaxies.TrackingStation
                         err = "Loading " + flySystem + " failed. See KSP.log.";
                     }
                     flyTask = null;
-                    sourceDirty = true;
-                    if (err != null)
+                    if (outcome != null && outcome.Pending)
                     {
-                        EndFly(err);
+                        // A split load (double pool step 7): Fly waits for it, then flies.
+                        flyOutcome = outcome;
+                        flyStage = 4;
                         return;
                     }
-                    // The loader shows its own notice in this scene; flight shows it again once loaded.
-                    if (outcome?.Notice != null) TrackingNotice.Set(outcome.Notice);
-                    Log.Info("Tracking Station: loaded " + flySystem + " into group " + outcome?.Group +
-                             (outcome?.ReplacedName != null ? "; " + outcome.ReplacedName + " left KSP, " + outcome.Parked + " vessels parked" : "") +
-                             "; " + outcome?.Restored + " of " + outcome?.ExpectedToRestore + " restored");
-                    flyVessel = FlightGlobals.FindVessel(flyPid);
-                    if (flyVessel == null)
-                    {
-                        Log.Error("Tracking Station: '" + flyName + "' (pid " + flyPid.ToString("N") + ") is not live after loading " + flySystem);
-                        EndFly(flyName + " did not come back from parking. See KSP.log.");
-                        return;
-                    }
-                    parked = null;
-                    flyWait = 0;
-                    if (!StockTracking.Knows(st, flyVessel)) StockTracking.Rebuild(st);
-                    flyStage = 2;
+                    AfterFlyLoad(outcome, err);
+                    return;
+                case 4:
+                    if (flyOutcome == null || flyOutcome.Pending) return;
+                    SystemLoader.LoadOutcome done = flyOutcome;
+                    flyOutcome = null;
+                    AfterFlyLoad(done, done.Error);
                     return;
                 case 2:
                     // Stock registers restored vessels in buildVesselsList (here, or its own after the parked ones' destroy).
@@ -559,6 +553,82 @@ namespace ProceduralGalaxies.TrackingStation
             }
         }
 
+        /// <summary>After the load Fly started (at once, or when its split load ends): the vessel, now live, is selected and flown.</summary>
+        private void AfterFlyLoad(SystemLoader.LoadOutcome outcome, string err)
+        {
+            sourceDirty = true;
+            if (err != null)
+            {
+                EndFly(err);
+                return;
+            }
+            // The loader shows its own notice in this scene; flight shows it again once loaded.
+            if (outcome?.Notice != null) TrackingNotice.Set(outcome.Notice);
+            Log.Info("Tracking Station: loaded " + flySystem + " into group " + outcome?.Group +
+                     (outcome?.ReplacedName != null ? "; " + outcome.ReplacedName + " left KSP, " + outcome.Parked + " vessels parked" : "") +
+                     "; " + outcome?.Restored + " of " + outcome?.ExpectedToRestore + " restored" +
+                     (outcome != null && outcome.Split ? " (split load, " + outcome.Frames + " frames)" : ""));
+            flyVessel = FlightGlobals.FindVessel(flyPid);
+            if (flyVessel == null)
+            {
+                Log.Error("Tracking Station: '" + flyName + "' (pid " + flyPid.ToString("N") + ") is not live after loading " + flySystem);
+                EndFly(flyName + " did not come back from parking. See KSP.log.");
+                return;
+            }
+            parked = null;
+            flyWait = 0;
+            if (!StockTracking.Knows(st, flyVessel)) StockTracking.Rebuild(st);
+            flyStage = 2;
+        }
+
+        // ------------------------------------------------------------------ Fly while a split load runs
+
+        /// <summary>
+        /// Stock's Fly on a live vessel while a split load runs (double pool step 7; <see cref="SpaceTracking_FlyVessel"/>): the
+        /// vessel is flown once the load is done. Not while our own Fly on a parked vessel waits for its load (that one flies).
+        /// </summary>
+        internal void FlyWhenLoaded(Vessel v)
+        {
+            if (v == null) return;
+            if (flyStage != 0)
+            {
+                SplitLoad.Refused("Fly");
+                return;
+            }
+            flyLaterPid = v.id;
+            flyLaterName = v.vesselName;
+            Log.Info("Tracking Station: Fly on '" + v.vesselName + "' waits for the split load");
+            Message(SplitLoad.BusyMessage + " " + v.vesselName + " flies once it is loaded.", 4);
+        }
+
+        private Guid flyLaterPid;
+        private string flyLaterName;
+
+        private void UpdateFlyLater()
+        {
+            if (flyLaterPid == Guid.Empty || SplitLoad.Busy || st == null) return;
+            Guid pid = flyLaterPid;
+            string name = flyLaterName;
+            flyLaterPid = Guid.Empty;
+            Vessel v = FlightGlobals.FindVessel(pid);
+            if (v == null)
+            {
+                // The load parked it: its system left KSP.
+                Message(name + " was parked by the load; its system left KSP.");
+                return;
+            }
+            Log.Info("Tracking Station: flying '" + v.vesselName + "' after the split load");
+            try
+            {
+                StockTracking.Fly(st, v);
+            }
+            catch (Exception e)
+            {
+                Log.Error("Tracking Station: stock's fly on '" + v.vesselName + "' threw: " + e);
+                Message(v.vesselName + " could not be flown from here. Select it and press Fly.");
+            }
+        }
+
         /// <summary>Stock's SetVessel, which throws for a vessel stock never registered; false when it threw.</summary>
         private bool TrySetVessel(Vessel v)
         {
@@ -578,6 +648,7 @@ namespace ProceduralGalaxies.TrackingStation
         {
             flyStage = 0;
             flyTask = null;
+            flyOutcome = null;
             flyVessel = null;
             viewDirty = true;
             if (message != null) Message(message);

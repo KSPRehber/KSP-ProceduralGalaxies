@@ -20,10 +20,13 @@ namespace ProceduralGalaxies.Swap
     /// <item>Which group (<see cref="GroupFor"/>, Q3 and Q7): the group already showing the system (nothing to do); never the
     /// here group (in flight the active vessel's, in the Tracking Station the map target's); the group the system last used
     /// when it is empty; else an empty group, else one holding no vessels, else the one loaded longer ago.</item>
-    /// <item><see cref="Prepare"/> generates and maps the system on a worker (pure Core); <see cref="Load"/> applies it on the
-    /// main thread (about 300 ms for a full system). In the Tracking Station every vessel is a ProtoVessel, which is what
-    /// parking works on. In flight it is the in-flight re-skin of P4 step 2 (<see cref="InFlightReskin"/>) on the there
-    /// group, allowed wherever the vessel is (in a generated system too, since step 4) once the preload gate passes
+    /// <item><see cref="Prepare"/> generates and maps the system on a worker (pure Core); <see cref="Load(MaterializeSpec)"/>
+    /// applies it on the main thread. Since double pool step 7 that is a split load (<see cref="SplitLoad"/>): a little each
+    /// frame, nothing packed, saving and scene changes locked until it ends; the outcome comes back
+    /// <see cref="LoadOutcome.Pending"/>. The one-frame path below (about 300 ms in one frame for a full system) stays for the
+    /// dev switch and when the split load refuses. In the Tracking Station every vessel is a ProtoVessel, which is what parking
+    /// works on. In flight it is the in-flight re-skin of P4 step 2 (<see cref="InFlightReskin"/>) on the there group, allowed
+    /// wherever the vessel is (in a generated system too, since step 4); the one-frame path also needs the preload gate
     /// (<see cref="InFlightReskin.WhyNotNow"/>).</item>
     /// <item>Nothing is asked first (owner, 2026-12-06): when the load parked vessels, a notice that blocks nothing says what
     /// left KSP (<see cref="PoolGroups.LeftKspNotice"/>).</item>
@@ -72,6 +75,16 @@ namespace ProceduralGalaxies.Swap
             /// <summary>Flight only: the time warp rate when the load started, and whether physics warp was stopped for it.</summary>
             public float WarpRate = 1f;
             public bool WarpStopped;
+            /// <summary>
+            /// True while a split load (double pool step 7, <see cref="SplitLoad"/>) still runs: the other fields fill in as it
+            /// goes, and <see cref="Error"/> is final only once this is false. Callers poll it once a frame.
+            /// </summary>
+            public bool Pending;
+            /// <summary>True when the load ran as a split load, false for the one-frame path.</summary>
+            public bool Split;
+            /// <summary>Split loads: frames with work, the longest frame of work and the wall time from start to end (ms).</summary>
+            public int Frames;
+            public double LongestWorkMs, WallMs;
 
             internal static LoadOutcome Refused(Vbid star, string why) => new LoadOutcome { Star = star, Name = NameOf(star), Error = why };
         }
@@ -93,13 +106,25 @@ namespace ProceduralGalaxies.Swap
             return whyCached;
         }
 
-        private static string WhyNotNow(Vbid star)
+        private static string WhyNotNow(Vbid star) => WhyNotNow(star, UsesSplit());
+
+        /// <summary>True when a load now would run as a split load (double pool step 7), false for the one-frame path.</summary>
+        private static bool UsesSplit() => SplitLoad.WhyNot() == null;
+
+        /// <summary>
+        /// As <see cref="WhyNot"/> for the path a load would take. The preload gate (<see cref="InFlightReskin.WhyNotNow"/>:
+        /// not flying in an atmosphere, stock's clear-to-save) belongs to the one-frame path only: its rows guard the pack and
+        /// unpack hold that path puts every loaded vessel through. A split load packs nothing and never touches the vessel's own
+        /// group, so it needs only <see cref="InFlightReskin.WhyNot"/> (the target group holds no loaded vessel).
+        /// </summary>
+        private static string WhyNotNow(Vbid star, bool split)
         {
             GalaxyScenario sc = GalaxyScenario.Instance;
             if (star == null || sc == null || !sc.IsInitialized) return "No galaxy in this save.";
             if (HomeSystem.IsHome(star)) return "Kerbol is always loaded.";
             if (star.Depth != 0) return "Only a star's system can be loaded.";
             if (sc.IsLoaded(star)) return null; // already loaded: nothing to do
+            if (SplitLoad.Busy) return SplitLoad.BusyMessage;
             if (SwapTransaction.Instance != null && SwapTransaction.Instance.Busy) return "A swap is running.";
             if (TravelTransaction.Instance != null && TravelTransaction.Instance.Busy) return "A trip is in progress.";
             bool flight = HighLogic.LoadedSceneIsFlight;
@@ -110,7 +135,7 @@ namespace ProceduralGalaxies.Swap
             if (flight)
             {
                 Vessel active = FlightGlobals.ActiveVessel;
-                why = InFlightReskin.WhyNot(active, group) ?? InFlightReskin.WhyNotNow(active);
+                why = InFlightReskin.WhyNot(active, group) ?? (split ? null : InFlightReskin.WhyNotNow(active));
                 if (why != null) return why;
             }
             // DP4, asked before anything is parked: a refused apply changes nothing. The rule never picks a group that would
@@ -262,10 +287,9 @@ namespace ProceduralGalaxies.Swap
         }
 
         /// <summary>
-        /// The Tracking Station's entry (double pool step 4b: its vessel list loads a parked vessel's system before Fly): loads
-        /// <paramref name="star"/>'s system now, by the group rule, without asking, and says what it did: the group, the system
-        /// that left KSP, the vessels parked and restored, the notice shown. The system is generated on the calling (main)
-        /// thread, a fraction of a second; nothing happens when it is loaded already (<see cref="LoadOutcome.AlreadyLoaded"/>).
+        /// The Tracking Station's one-call entry (double pool step 4b): loads <paramref name="star"/>'s system now, by the group
+        /// rule, without asking, in one frame (<see cref="LoadNow"/>), generated on the calling (main) thread. The Tracking
+        /// Station list itself generates on a worker and loads through <see cref="Load"/> (a split load since step 7).
         /// </summary>
         internal static LoadOutcome LoadInTrackingStation(Vbid star)
         {
@@ -274,15 +298,29 @@ namespace ProceduralGalaxies.Swap
         }
 
         /// <summary>
-        /// Loads <paramref name="star"/>'s system now in the Tracking Station or in flight (<see cref="Load"/>), generating it
-        /// on the calling (main) thread. The dev route POST /gmap/load and <see cref="LoadInTrackingStation"/> use it.
+        /// Loads <paramref name="star"/>'s system now in the Tracking Station or in flight. The dev route POST /gmap/load uses
+        /// it. Without <paramref name="split"/>: the one-frame path (<see cref="Load(MaterializeSpec, bool)"/>), the system
+        /// generated on the calling (main) thread, the outcome final on return (the step 4-6 scripts read it from the route's
+        /// reply). With it: a split load (double pool step 7) that generates the system on a worker; the outcome is
+        /// <see cref="LoadOutcome.Pending"/> until the job ends (GET /split-load).
         /// </summary>
-        internal static LoadOutcome LoadNow(Vbid star)
+        internal static LoadOutcome LoadNow(Vbid star, bool split = false)
         {
             GalaxyScenario sc = GalaxyScenario.Instance;
-            string why = WhyNotNow(star);
+            if (split)
+            {
+                string refused = SplitLoad.WhyNot();
+                if (refused != null) return LoadOutcome.Refused(star, "The split load cannot run: " + refused + ".");
+            }
+            string why = WhyNotNow(star, split);
             if (why != null) return LoadOutcome.Refused(star, why);
             if (sc.IsLoaded(star)) return new LoadOutcome { Star = star, Name = NameOf(star), AlreadyLoaded = true, Group = sc.GroupShowing(star) };
+            if (split)
+            {
+                int group = GroupFor(star, out why);
+                if (group < 0) return LoadOutcome.Refused(star, why);
+                return SplitLoad.StartGenerating(Prepare(star), NewOutcome(sc, star, NameOf(star), group));
+            }
             MaterializeSpec spec;
             try
             {
@@ -293,19 +331,40 @@ namespace ProceduralGalaxies.Swap
                 Log.Error("Load: generating " + star + " failed: " + e);
                 return LoadOutcome.Refused(star, "The system could not be generated; see the log.");
             }
-            return Load(spec);
+            return Load(spec, false);
+        }
+
+        private static LoadOutcome NewOutcome(GalaxyScenario sc, Vbid star, string name, int group)
+        {
+            var o = new LoadOutcome { Star = star, Name = name, Group = group, Replaced = sc.SystemIn(group) };
+            o.ReplacedName = o.Replaced != null ? NameOf(o.Replaced) : null;
+            return o;
         }
 
         /// <summary>
-        /// Applies a prepared system (main thread, Tracking Station or flight) into the group <see cref="GroupFor"/> chooses:
+        /// Loads a prepared system (main thread, Tracking Station or flight) into the group <see cref="GroupFor"/> chooses:
         /// parks the vessels of the system that group showed, re-skins the group, restores the vessels parked in this one
-        /// earlier, and shows the notice when vessels were parked. The other group is not touched.
+        /// earlier, and shows the notice when vessels were parked. The other group is not touched. Since double pool step 7 this
+        /// is a split load (<see cref="SplitLoad"/>): the outcome comes back <see cref="LoadOutcome.Pending"/> and fills in over
+        /// the next frames. The one-frame path runs when the split load is switched off (dev) or refuses.
         /// </summary>
-        internal static LoadOutcome Load(MaterializeSpec spec)
+        internal static LoadOutcome Load(MaterializeSpec spec) => Load(spec, SplitLoad.Enabled);
+
+        /// <summary>As <see cref="Load(MaterializeSpec)"/>; <paramref name="split"/> false loads in one frame.</summary>
+        internal static LoadOutcome Load(MaterializeSpec spec, bool split)
         {
             Vbid star = spec?.Source?.Star?.Id;
             string name = spec?.Source?.DisplayName ?? NameOf(star);
-            string why = WhyNotNow(star);
+            if (split)
+            {
+                string refused = SplitLoad.WhyNot();
+                if (refused != null)
+                {
+                    Log.Warn("Load: the split load cannot take " + name + " (" + refused + "); loading it in one frame");
+                    split = false;
+                }
+            }
+            string why = WhyNotNow(star, split);
             if (why != null) return new LoadOutcome { Star = star, Name = name, Error = why };
             GalaxyScenario sc = GalaxyScenario.Instance;
             if (sc.IsLoaded(star)) return new LoadOutcome { Star = star, Name = name, AlreadyLoaded = true, Group = sc.GroupShowing(star) };
@@ -313,8 +372,8 @@ namespace ProceduralGalaxies.Swap
                 if (i.Severity == IssueSeverity.Invalid) return new LoadOutcome { Star = star, Name = name, Error = name + " maps with an invalid value: " + i.Message };
             int group = GroupFor(star, out why);
             if (group < 0) return new LoadOutcome { Star = star, Name = name, Error = why };
-            var o = new LoadOutcome { Star = star, Name = name, Group = group, Replaced = sc.SystemIn(group) };
-            o.ReplacedName = o.Replaced != null ? NameOf(o.Replaced) : null;
+            LoadOutcome o = NewOutcome(sc, star, name, group);
+            if (split) return SplitLoad.Start(sc, spec, o);
             var sw = Stopwatch.StartNew();
             if (HighLogic.LoadedSceneIsFlight) ApplyInFlight(sc, spec, o);
             else ApplyInTrackingStation(sc, spec, o);
@@ -346,7 +405,9 @@ namespace ProceduralGalaxies.Swap
         }
 
         /// <summary>
-        /// The load in flight, into the there group (research 25 §1, P0.9, P0.10, P0.16; double pool §5 "Preloading"): physics
+        /// The one-frame load in flight (the split load's fallback since double pool step 7; <see cref="SplitLoad"/> does the
+        /// same steps over many frames without the pack), into the there group (research 25 §1, P0.9, P0.10, P0.16; double pool
+        /// §5 "Preloading"): physics
         /// warp stopped (rails warp goes on), every loaded vessel packed, targets and map focus off the group being replaced, its vessels parked
         /// (<c>BackupVessel</c> first), the apply, <c>ResetAndWait</c> on that group's spheres, the restore, the CommNet reset.
         /// The vessel's own group, its vessels, targets and terrain are not touched. Revert is blocked afterwards, as after a
@@ -414,7 +475,7 @@ namespace ProceduralGalaxies.Swap
         /// The notice after a load that parked vessels (owner, 2026-12-06: no confirm before, a notice after that blocks
         /// nothing): a toast in the navigator's corner, or KSP's screen message where the navigator is not up.
         /// </summary>
-        private static void Notify(LoadOutcome o)
+        internal static void Notify(LoadOutcome o)
         {
             if (o.Replaced == null || o.Parked <= 0) return;
             o.Notice = PoolGroups.LeftKspNotice(o.ReplacedName, o.Parked);
