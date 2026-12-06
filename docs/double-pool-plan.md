@@ -2,8 +2,8 @@
 
 > **Status (2026-12-06): owner said "We may begin now" and accepted the recommended answers to §8 ("All good"). Steps
 > 0–5 and 4b are built and checked in game (`dpool.py migrate load-ts light where load map trips`, `tslist.py`,
-> `p4step2.py` 148/148). Step 6 (measurements, mods, career, docs): scripts written, not yet run (§7, "Step 6 as
-> built"). Step 7 (split preload): built, run and tuned in game (§7, "Step 7 as built", "Step 7 measured and tuned in game").**
+> `p4step2.py` 148/148). Step 6: memory, trips, career and frame time measured in game (§7, "Step 6 measured in game"); EVE and
+> Scatterer checks still to run. Step 7 (split preload): built, run and tuned in game (§7, "Step 7 as built", "Step 7 measured and tuned in game").**
 > Earlier (2026-12-05): design note for owner review. Owner idea (2026-12-05): "what if we double
 > loaded planets from 40 to 80, load one in one place, load second in the other group?" Written from the code on
 > `p5-plan` (2774c6e), `docs/how-it-works.md`, `docs/p4-plan.md`, research 17 and 25, the P3 and P5 results, and the
@@ -557,7 +557,7 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
 | 4 | Loading into the other group: `SystemLoader` in both scenes, `InFlightReskin` per group, the preload gate, hand-offs for both systems; no confirm, a notice after (Q3 as changed); the "loaded in KSP" marker (Q9). **Done 2026-12-06, checked in game:** `dpool.py load` 66/66, `map` all pass (R1 shots of group 1 clean), `p4step2.py` re-run | M | `load`, `map` (`dpool.py load map`); `p4step2.py` 148/148 |
 | 4b | Tracking Station remake (owner, 2026-12-06: "show vessels on tracking and load their star system when switched to them ... filtering them by star/planet", then "keep tracking station UI close to stock with IMGUI"): stock's vessel list is replaced by an IMGUI list in KSP's own skin with stock's Tracking Station sprites (a UI style exception, docs/ui/ui-design.md): every vessel, live and parked, as star → planet or moon → vessel, parked ones greyed with "parked" and how long ago; star and body filters as a compact header; stock's vessel-type toggles drive the type filter; stock's info and Fly / Recover / Terminate stay, and Fly on a parked vessel loads its system first (the Q3 rule, no confirm) through a patch on stock's Fly. Click-through lock over the list, KSP's UI scale applied, only visible rows drawn. A vessel count on stars with vessels on the galaxy map. Settings switch back to stock's list. Mockup of the content (in our navigator's look, before the IMGUI decision): https://claude.ai/artifact/2DekhFD2eDHu6YspaysJ3n. **Built 2026-12-06, compile-checked, not yet tested in game** ("Step 4b as built" below): our list in stock's list rect (stock's frame, toggles, tab and buttons stay; its rows hidden by a CanvasGroup), Fly on a parked vessel loads its system then flies it with stock's fly, Terminate removes it from the parked store, a "Systems in KSP" box, vessel counts on the galaxy map, the "Stock vessel list" setting, dev routes `GET/POST /ts-list`; Core model with 34 tests. **Done 2026-12-06, checked in game:** `tslist.py` 15/15 (a load into group 1 parking 3 vessels, parked rows and tags, Fly on a parked vessel in 8 s, the navigator's panel covering the list, the stock list switch); the layout points of "To check in game" seen in screenshots, the rest still open | M | a parked vessel found by star and body filter and flown from the Tracking Station in one click; counts right on the galaxy map |
 | 5 | Travel: Core `TripRoute` with tests, `TripCheck`, `TravelTransaction` (insert between groups, re-skin of the there group without a hop, `RefIndexFor`), `Traveller` format 3. **Done 2026-12-06, checked in game:** `dpool.py trips` 270/270 on the first run (see "Step 5 as built"): re-skin trips in scene (Q5), the reload path kept as the fallback | M | `trips` |
-| 6 | Measurements, mod and career checks; docs (how-it-works §4, §5, §7, §8; HANDOFF §5). **Scripts written, not yet run (2026-12-06):** `dpool.py mem`, `career`, `mods` and the dev routes they need (`Dev/DpoolProbe.cs`); docs brought up to steps 1–5 (see "Step 6 as built") | S–M | `mem`, `career`, `mods`; budgets met or accepted by the owner |
+| 6 | Measurements, mod and career checks; docs (how-it-works §4, §5, §7, §8; HANDOFF §5). **Run in game 2026-12-06** (see "Step 6 measured in game"): memory 94 MB for the largest system (budget 250), trips flat, career 12/12; frame time over the 2 % budget, traced to stock per-body work and cut by dormant groups (`Pool/DormantGroups.cs`); `mods` (EVE, Scatterer) not yet run | S–M | `mem`, `career`, `mods`; budgets met or accepted by the owner |
 | 7 | Split preload in the background. **Built 2026-12-06 and tuned in game the same day** (see "Step 7 as built" and "Step 7 measured and tuned in game"): loads into the other group run as a job a little each frame (a 10 ms budget; each body in three stages; terrain on a worker; vessels parked one a step in flight; one collider rebuild), nothing packed, saving, scene changes, revert, trips and other loads locked until it ends; the one-frame path is the fallback and a dev switch. After the tuning: the job's longest frame of work 13.7-15.1 ms (was 129.7), the longest frame while loading in flight 22.7-23.0 ms (was 141), no Mono collection in a load in most runs (texture scratch pooled, two texture jobs at a time, one piece applied a frame); the Tracking Station's longest frame (150 ms) is stock's reaction to vessel changes there, RECORDed. `dpool.py split load load-warp` all pass but one (fixed and re-run: `split` all pass bar a flaky "under acceleration" refusal leaving flight at its end, now retried), `tslist.py` 15/15, `p4step2.py` see the report | M | a preload with no frame over about 20 ms and no pack (`dpool.py split`) |
 
 **Step 1 as built (2026-12-06).**
@@ -942,6 +942,33 @@ one no group shows.
   progress there (`career.progress.flight`, a RECORD).
 - **Not done here:** DP9's "Keep two systems loaded" setting (Q8 kept it, default on) is in no step; build it or drop it
   once `mem` has run.
+
+**Step 6 measured in game (2026-12-06).** Save pgdouble, Almost-Stock, RTX 4080, 144 Hz monitor with vsync (frame
+intervals at 6.94 ms are the vsync cap, not work). Group 1 loaded with the largest generated system of sector 420.0.0
+(S717, 29 bodies), the player in group 0 (L).
+- **Memory** (`mem`): 93.8 MB for group 1 loaded with its sky built (Unity 36.0, Mono 57.8), in the Tracking Station;
+  budget 250 MB. **Trips:** Mono after a GC per round of L → G → home → L: 1334.9, 1319.2, 1320.0, 1321.4 MB (flat).
+  **Preloads in flight:** 20 of 20 loaded; Mono grows 3.2 MB per preload over the second half (budget 0.5), 1310 MB
+  after a scene change against 1341.6 after the last preload: the known growth within one flight scene, given back
+  at a scene change. **GC:** forced collection 175 → 184 ms (median of 3); Mono collections in 300 s: 3 and 3.
+- **Career** (`career`, save pgcareer): 12/12. No contract names a pool body with group 1 empty or loaded and reached;
+  97 progress trees for 97 bodies; R5 as expected (a body shown in group 1 has its own subject, `crewReport@PGSlot41…`);
+  Q7's sticky group brings L back into its last group and its science with it.
+- **Frame time** (`mem`, then `tools/ingame/dpoolprof.py` and `dpoolab.py`): with group 1 loaded, in orbit the physics
+  step went 1.38 → 1.61 ms and Update to LateUpdate 2.46 → 3.00 ms (p50); the frame interval stayed at the vsync cap.
+  A Harmony timer on every Unity message method (`Dev/MethodTimer.cs`, `POST /perf/methods`) put the extra time in
+  stock's per-body components (MapObject/ScaledMovement, OrbitRendererBase, ScaledSpaceFader, MaterialSetDirection,
+  AtmosphereFromGround, Planetarium.FixedUpdate, PQS and OrbitDriver steps) and our cloud overlay and ground mods
+  (about a quarter). **Dormant groups** (`Pool/DormantGroups.cs`): a group nobody is in or looking at switches off its
+  bodies' scaled-space work; in orbit Update to LateUpdate is 2.53 (empty) / 2.95 (loaded, awake) / 2.72 ms (loaded,
+  dormant); the physics step stays at about +0.2 ms (stock orbit stepping). A typical 3-body system costs about a tenth.
+  Landed runs were unusable for this A/B: frame times swung between visits with heavy builds running on the same PC
+  (`tools/ingame/landdrift.py`: calls per frame constant, every method slower per call, a rover on Kerbin the same).
+- **Found on the way:** our pebbles and rocks cost about 1.9 ms per landed frame; cut to 0.33 + 0.22 ms (merged, same
+  drawing, collider counts unchanged in `rockdrive.py`). Loads in flight no longer refuse time warp: rails warp goes on,
+  physics warp is stopped by the load (`dpool.py load-warp` 8/8; owner, 2026-12-06).
+- **Still to run:** `mods` on Looks-EVE and Looks-Scatterer. **DP9's setting:** not built; the owner: "Does not seem
+  necessary rn, lets see if we can fix the issue first" (dormant groups were the fix).
 
 **Step 7 as built (2026-12-06): built and compile-checked (both bridge builds, Core 708/708, golden OK), not yet run in
 game.** A load into the other slot group no longer freezes the game: it runs as a job a little each frame, with nothing
