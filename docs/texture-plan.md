@@ -11,6 +11,14 @@ a fresh texture system perhaps?"
 Tags: [code] read in our code or the stock decompile (`acs/`); [measured] from the experiment or an earlier in-game
 run; [derived] arithmetic on those; UNVERIFIED where neither.
 
+**Owner decisions (2026-12-06): "go with recs".** All eight open questions in §7 take the recommended answer:
+shading first and geometry only if tests still show teeth; build the ground map for N = 1024 and set the default
+after step 3's measurements; one background worker steady, up to three at a cold start; generated textures first, CC0
+cliffs decided after step 4; steps 1-6 apply to every stored and pinned surface, only step 7 is version-gated; both
+true and plausible detail, the shader's share subtle and tied to materials; crisp strata from a bed table; Terrain
+Detail is the only switch. Steps 0 and 1 are built on top of the `landforms-preview` branch, so mesas, rifts and vent
+fields exist in game; both go into `p5-plan` together once the owner approves the landforms' look.
+
 ## Summary
 
 ### What is wrong
@@ -544,6 +552,8 @@ the same renderer, so these cancel out, but absolute looks will differ from KSP.
 ---
 
 ## 7. Open questions for the owner
+
+**Answered 2026-12-06: "go with recs"** (every recommended answer below holds).
 
 1. **Order:** shading first (ground map, materials, far field), geometry band-limiting only if tests still show teeth?
    *Recommended: yes; the experiment says shading is most of it.*
