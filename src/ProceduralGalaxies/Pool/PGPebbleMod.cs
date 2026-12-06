@@ -128,10 +128,22 @@ namespace ProceduralGalaxies.Pool
                     if (at == Pages.Count) Pages.Add(new Page());
                     Page p = Pages[at];
                     int k = Math.Min(n, InstancedDraw.PageSize - p.Count);
-                    Array.Copy(c.World, start, p.M, p.Count, k);
-                    if (tint.HasValue)
-                        for (int i = 0; i < k; i++) p.Tint[p.Count + i] = tint.Value;
-                    else Array.Copy(c.Tint, start, p.Tint, p.Count, k);
+                    if (k <= 16)
+                    {
+                        // A cell holds a few clumps per mesh: element by element is cheaper than Array.Copy's checks.
+                        for (int i = 0; i < k; i++)
+                        {
+                            p.M[p.Count + i] = c.World[start + i];
+                            p.Tint[p.Count + i] = tint ?? c.Tint[start + i];
+                        }
+                    }
+                    else
+                    {
+                        Array.Copy(c.World, start, p.M, p.Count, k);
+                        if (tint.HasValue)
+                            for (int i = 0; i < k; i++) p.Tint[p.Count + i] = tint.Value;
+                        else Array.Copy(c.Tint, start, p.Tint, p.Count, k);
+                    }
                     p.Count += k;
                     p.Stale = true;
                     Count += k;
