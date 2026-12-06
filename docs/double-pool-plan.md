@@ -550,7 +550,7 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
 | 2 | Group state: scenario and save, `SkinApplier`, `EnsureApplied`, `Reconcile`, `SurfacePins`, `VesselParking`; the lookups of §3 (stars, looks, Scatterer, three sky views); dev routes take `group`. **Built 2026-12-06; compiles, unit-tested (652); not yet run in game** (see "Step 2 as built" below) | L | `migrate` (v3); a Tracking Station load into group 1 by dev route; `light` (`dpool.py migrate load-ts light`) |
 | 3 | Where you are: `PoolGroups.Here`, `IsLoaded`; navigation, panels, map ring and route (P4 D3) | S–M | the UI measures from the vessel's system |
 | 4 | Loading into the other group: `SystemLoader` in both scenes, `InFlightReskin` per group, the preload gate, hand-offs for both systems, the confirm text | M | `load`, `map` |
-| 4b | Tracking Station remake (owner, 2026-12-06: "show vessels on tracking and load their star system when switched to them ... filtering them by star/planet", then "keep tracking station UI close to stock with IMGUI"): stock's vessel list is replaced by an IMGUI list in KSP's own skin with stock's Tracking Station sprites (a UI style exception, docs/ui/ui-design.md): every vessel, live and parked, as star → planet or moon → vessel, parked ones greyed with "parked" and how long ago; star and body filters as a compact header; stock's vessel-type toggles drive the type filter; stock's info and Fly / Recover / Terminate stay, and Fly on a parked vessel loads its system first (the Q3 rule, no confirm) through a patch on stock's Fly. Click-through lock over the list, KSP's UI scale applied, only visible rows drawn. A vessel count on stars with vessels on the galaxy map. Settings switch back to stock's list. Mockup of the content (in our navigator's look, before the IMGUI decision): https://claude.ai/artifact/2DekhFD2eDHu6YspaysJ3n | M | a parked vessel found by star and body filter and flown from the Tracking Station in one click; counts right on the galaxy map |
+| 4b | Tracking Station remake (owner, 2026-12-06: "show vessels on tracking and load their star system when switched to them ... filtering them by star/planet", then "keep tracking station UI close to stock with IMGUI"): stock's vessel list is replaced by an IMGUI list in KSP's own skin with stock's Tracking Station sprites (a UI style exception, docs/ui/ui-design.md): every vessel, live and parked, as star → planet or moon → vessel, parked ones greyed with "parked" and how long ago; star and body filters as a compact header; stock's vessel-type toggles drive the type filter; stock's info and Fly / Recover / Terminate stay, and Fly on a parked vessel loads its system first (the Q3 rule, no confirm) through a patch on stock's Fly. Click-through lock over the list, KSP's UI scale applied, only visible rows drawn. A vessel count on stars with vessels on the galaxy map. Settings switch back to stock's list. Mockup of the content (in our navigator's look, before the IMGUI decision): https://claude.ai/artifact/2DekhFD2eDHu6YspaysJ3n. **Built 2026-12-06, compile-checked, not yet tested in game** ("Step 4b as built" below): our list in stock's list rect (stock's frame, toggles, tab and buttons stay; its rows hidden by a CanvasGroup), Fly on a parked vessel loads its system then flies it with stock's fly, Terminate removes it from the parked store, a "Systems in KSP" box, vessel counts on the galaxy map, the "Stock vessel list" setting, dev routes `GET/POST /ts-list`; Core model with 34 tests | M | a parked vessel found by star and body filter and flown from the Tracking Station in one click; counts right on the galaxy map |
 | 5 | Travel: Core `TripRoute` with tests, `TripCheck`, `TravelTransaction` (insert between groups, re-skin of the there group without a hop, `RefIndexFor`), `Traveller` format 3 | M | `trips` |
 | 6 | Measurements, mod and career checks; docs (how-it-works §4, §5, §7, §8; HANDOFF §5) | S–M | `mem`, `career`, `mods`; budgets met or accepted by the owner |
 | 7 | Later: split preload in the background | M | a preload with no frame over about 20 ms and no pack |
@@ -663,6 +663,80 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
     ↔ L trips and the map load must leave it untouched; not scripted); `p5step4.py` (the `foreign` sky label).
 - **Between steps:** a step 2 save opened by a step 1 build drops the `GROUP` node on its next save; group 1's vessels are
   then parked by the vessel check (by their stamps), not lost.
+
+**Step 4b as built (2026-12-06).** The Tracking Station list (docs/ui/ui-design.md, "Exception: the Tracking Station
+vessel list"). Files: Core `Tracking/` (`TrackingTree`, `TrackingText`, `TrackingTypes`, `TrackingNames`, the model types;
+34 tests in `Tracking/TrackingTests.cs`) and `TrackingStation/` in the plugin. Outside those, small additions only:
+`NavigatorSettings.StockVesselList` and a Settings card (`UI/Panels/SettingsPanel.cs`), the galaxy map's count labels
+(`GalaxyMap/GalaxyMapHud.cs`, `GalaxyMapMode.VesselCountLabels`), one dispatch in `Dev/AgentBridgeHost.cs`. Scenario,
+`SkinApplier`, `VesselParking`, `ParkedVesselStore` and `SystemLoader` are only called (`Parked.AllVessels/Systems/Get/Remove`,
+`SystemLoader.WhyNot/Prepare/Load/VesselsToPark`, `VbidStamping.SystemOf/ReadPid`, `AwayCrew.CrewOf`, `PoolRegistry`).
+- **Stock's list hidden, not replaced:** a CanvasGroup (alpha 0, not interactable, no raycasts) on `SpaceTracking.listContainer`
+  and on the scroll view's scrollbar. Stock keeps building its rows and selecting them, its frame still takes map clicks under
+  the list. Taken away again (stock's list back) when "Stock vessel list" is on, the Mission tab shows, our drawing throws
+  (for the rest of the scene) or the scene ends.
+- **Our list:** IMGUI in `HighLogic.Skin`, in the rect of stock's scroll view (`sideBarScrollRect`, world corners to screen),
+  scaled by `GameSettings.UI_SCALE` through `GUI.matrix`. Row background, selected and hover sprites, type icons, text colours
+  and sizes and row height come from stock's row prefab (`listItemPrefab`: its toggle's target graphic, checkmark graphic and
+  transition, its `VesselIconSprite.vesselTypeIcons`, its TMP texts). Header: Star and Planet-or-moon pickers (a button that
+  opens its choices), All / In KSP / Parked. Under the list: the selection's name and status, and for a parked one the green
+  "Fly loads X first, into the free slot." ("in place of Y; its N vessels are parked." while a generated system is loaded).
+- **Model:** `TrackingSource` rebuilds the Core inputs on vessel create, destroy, rename, situation and SOI changes, knowledge
+  and type-toggle changes, and once a second (statuses, "left KSP 2 h ago"); only rows in view are drawn and OnGUI builds no
+  strings. Live vessels follow stock's rules (state vectors known; `MapViewFiltering.CheckAgainstFilter`; the status is stock's
+  row text, first letter in capitals). Parked ones: `DISCOVERY/state`, `type`, `sit`, `landedAt` and `PG_PARKED_UT` from the
+  node, stock's situation strings with the body's generated name (generated per system on a worker; the catalogue designation
+  until then), "Parked · ...". Names are KSP's, not the navigator's renames.
+- **Selection:** a live vessel is selected with stock's `SetVessel` on the next frame (as stock's `RequestVessel`), after stock's
+  `buildVesselsList` when stock does not know it (vessels restored by a load in this scene; also run once a second whenever a
+  live vessel is unknown to stock, which makes their map icons clickable after a galaxy-map load). A parked one clears stock's
+  selection. Double-click on the selected row flies, as in stock's list.
+- **Patches on `SpaceTracking`** (`TrackingStation/SpaceTrackingPatches.cs`): `SetVessel` postfix (a live selection from
+  anywhere drops the parked one; with a parked one kept, Fly and Terminate are unlocked again), `unlockUI` postfix (the same
+  after dialogs and UI locks), prefixes on `BtnOnClick_FlySelectedVessel`, `BtnOnClick_DeleteSelectedVessel` and
+  `BtnOnclick_RecoverSelectedVessel` that act only with a parked selection. Private members are found by name
+  (`StockTracking`); if any is missing, stock's list stays and the log says which.
+- **Fly on a parked vessel:** `SystemLoader.WhyNot`, `Prepare` on a worker, `Load` (the Tracking Station path), the notice
+  "X left KSP; its N vessels are parked and come back when you load it again." (ScreenMessages, shown again once flight has
+  loaded: `TrackingNotice`), the vessel found by pid, stock's `buildVesselsList`, `SetVessel`, stock's `FlyVessel`. No confirm.
+  A parked vessel of a loaded system (its body did not come back) says so instead.
+- **Terminate on a parked vessel:** stock's dialog and wording (`TerminateMission`, `#autoLOC_481625`/`5050048`/`481626`/`481627`,
+  `lockUI` and `OnDialogDismiss` as stock), then `ParkedVesselStore.Remove`, `StartRespawnPeriod` for its crew and a save of
+  `persistent`, as stock's terminate. Recover stays locked; Fly and Terminate are locked for parked objects we do not own.
+- **Input lock** `PG_TrackingList`: over the list `CAMERACONTROLS`, plus `MAP_UI` only where no stock UI is under the pointer
+  (locking `MAP_UI` greys stock's type toggles); over the box `CAMERACONTROLS | MAP_UI`; never `TRACKINGSTATION_UI` (stock locks
+  Fly, Recover and Terminate on it). Released when the pointer leaves, when the list hides (F2, galaxy map open, setting,
+  Mission tab), on the scene change request and in OnDisable/OnDestroy.
+- **"Systems in KSP"** box at the map's right edge: Kerbol and every pool group whose ProxyStar shows a star
+  (`LoadedSystems.All`), so group 1 appears once step 2 loads into it. A button points `PlanetariumCamera` at that star.
+  Still single-group: `TrackingList.Leaving` (Fly's note and notice) takes the loaded system as the one that leaves; step 4
+  must ask `SystemLoader` which group a load uses.
+- **Galaxy map:** "3 vessels" 16 px under each star whose system holds vessels, live or parked (`VesselCensus`, every 2 s;
+  craft, EVAs, flags, unknown objects; not debris, space objects or deployed and dropped parts); hidden once a system's own
+  view is up.
+- **Settings:** "Stock vessel list" (Tracking Station card), `PG_TRACKING { stockVesselList }` in `PluginData/Settings.cfg`.
+- **Dev routes** (`Dev/TrackingRoutes.cs`): `GET /ts-list` (active, filters, type filter, rows with star, body, name, status,
+  parked, key and selected, the pickers' choices, selection ours and stock's, stock's button states, scroll, Fly busy,
+  Systems in KSP, galaxy map counts); `POST /ts-list {star?, body?, scope?, select?, fly?, stockList?}` (star and body by key
+  or label, "all" clears; scope all, inksp or parked; select by pid; `fly: true` presses stock's Fly for the selection, through
+  its listener and so the patch for a parked one). A test: `POST {scope: "parked"}`, pick a row's `starKey` and body, `POST
+  {star, body, select: key, fly: true}`, then poll `GET /status` until the scene is FLIGHT on that vessel.
+- **To check in game:**
+  - layout (UI-VERIFY): our list fills the scroll view under the "Tracked Objects" tab and above Fly / Recover / Terminate;
+    rows look like stock's (sprites, selected and hover look, icon size, fonts); the box clears the top bar and launcher;
+    counts sit clear of the ring labels; content at UI scale 0.8, 1 and 1.5;
+  - stock's rows invisible and unclickable, its frame still blocking the map under the list; the type toggles not greyed while
+    hovering the list; camera scroll and map clicks blocked over the list and the box, back when the pointer leaves;
+  - selection both ways (row → stock's info, orbit and buttons; map icon → our row), double-click flies;
+  - a parked vessel found by star and body and flown in one click: notice in the Tracking Station and again in flight, the
+    vessel live and focused; a parked vessel of the loaded system; Fly with a trip or swap busy (refused with stock's reason);
+  - Terminate on a parked vessel: dialog, removed, crew Missing with stock's respawn, saved; Recover locked;
+  - M1-VERIFY: stock's Fly listener runs the patched method; a restored vessel has a map object once stock's
+    `buildVesselsList` ran (`SetVessel` targets it); stock's `FlyVessel` index matches the saved order after park and restore;
+    the loaded ProxyStar is a map camera target; terminating a parked vessel fires no `onVesselTerminated` (contracts tied to
+    it are not told);
+  - "Stock vessel list" on and off in the scene; F2; the galaxy map opened over the Tracking Station; the Mission tab in a
+    Making History mission.
 
 **Where it fits:** after P4 step 3 (cruise), before step 5 (the Travel tab). Step 5 builds the confirm window and the D3
 origin fix, both of which change here; doing them after the double pool means building them once.
