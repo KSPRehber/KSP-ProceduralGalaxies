@@ -401,7 +401,26 @@ The same system is refused. An origin in a generated system that is not loaded c
   nothing there. UNVERIFIED for a far sphere after `ResetAndWait`.
 - **Close-up map:** one body at a time across all slots (11 MB, `ScaledLooks.cs:513-575`): unchanged.
 
-### Estimate (UNVERIFIED)
+### Measured in step 0 (2026-12-06, `tools/ingame/dpoolmem.py`, save `pgdouble`, Almost-Stock, RTX 4080)
+Each system loaded in the Tracking Station against an empty one (star 5 of sector 420.0.0, a brown dwarf with no bodies),
+two rounds, after a forced GC. Sizes are the census of sector 420.0.0 (1 566 stars: bodies p50 3, p90 10, p99 19,
+max 29; `scan` over `KspMapper` with `PoolLimits.Default`).
+
+| System | Load (TS) | Unity allocated | Mono used | Left after the empty one again |
+|---|---|---|---|---|
+| S794, median, 3 bodies | 0.22–0.25 s | +7.0–7.1 MB | +1–16 MB (noisy) | 0 |
+| S1062, p90, 10 bodies | 0.26–0.30 s | +8.0–8.7 MB | +4–7 MB | under 1 MB |
+| S1190, p99, 19 bodies | 0.64–0.70 s | +18.4–19.8 MB | −8 to +6 MB | under 1.5 MB |
+| S717, largest, 29 bodies | 1.13 s | +35.6–38.6 MB | +10–14 MB | under 3 MB |
+
+- GPU memory (`nvidia-smi`, empty against loaded, p99 and largest, two rounds): changes within ±18 MiB, the driver's own
+  noise. The generated textures are not visible as a step; the driver pools memory, so a real cost of a few tens of
+  MiB cannot be ruled out.
+- Private bytes are not reported under Proton (0).
+- **Result:** a second live system costs about 7–40 MB of RAM by size, far under the estimate below and the 250 MB
+  budget. The estimate is kept for its reasoning.
+
+### Estimate (UNVERIFIED, before step 0)
 - **40 more hidden slots, always, even if group 1 is never used:** +0.15–0.2 s of startup and +26 MB managed. Our
   131 ms scales with the slot count, and stock's spawn of the extra bodies comes on top: in P3, about 45 of the 95 ms
   were stock's.
@@ -511,7 +530,7 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
 
 | # | Step | Size | Done when |
 |---|---|---|---|
-| 0 | Measurement 1 with today's code; owner answers to §8 | S | numbers added here; Q1–Q9 answered |
+| 0 | Measurement 1 with today's code; owner answers to §8 | S | **measured (§6, 2026-12-06)**; Q1–Q9 recommended, awaiting confirmation |
 | 1 | Layout v3: groups in `PoolLayout`, `PoolRegistry` and `PoolInjector`; limits per group; the second star. Nothing uses group 1 yet | M | `layout`, `migrate` (v2 part); `p4step2.py` 148/148 |
 | 2 | Group state: scenario and save, `SkinApplier`, `EnsureApplied`, `Reconcile`, `SurfacePins`, `VesselParking`; the lookups of §3 (stars, looks, Scatterer, three sky views); dev routes take `group` | L | `migrate` (v3); a Tracking Station load into group 1 by dev route; `light` |
 | 3 | Where you are: `PoolGroups.Here`, `IsLoaded`; navigation, panels, map ring and route (P4 D3) | S–M | the UI measures from the vessel's system |
