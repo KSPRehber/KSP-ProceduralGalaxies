@@ -36,6 +36,17 @@ namespace ProceduralGalaxies.Core.Ksp
         public List<string> Problems { get; } = new List<string>();
     }
 
+    /// <summary>Where "where you are" comes from in a scene (docs/double-pool-plan.md §1, DP11; P4's D3).</summary>
+    public enum HereSource
+    {
+        /// <summary>Kerbol's system: the Space Center, the editors, the main menu.</summary>
+        Home,
+        /// <summary>Flight outside map view: the active vessel's star.</summary>
+        ActiveVessel,
+        /// <summary>The Tracking Station, and map view in flight: the star of the map's target.</summary>
+        MapTarget,
+    }
+
     /// <summary>
     /// The double pool's rules about groups, without KSP (docs/double-pool-plan.md §1, §2, DP4-DP6, Q3): which group shows a
     /// system, whether a group may show one, which group a new system goes into, and the checks on a group's saved state.
@@ -43,6 +54,51 @@ namespace ProceduralGalaxies.Core.Ksp
     /// </summary>
     public static class PoolGroups
     {
+        /// <summary>
+        /// Where "where you are" comes from (DP11): in flight the active vessel's star, or the map target's in map view; in the
+        /// Tracking Station the map target's; anywhere else home.
+        /// </summary>
+        public static HereSource HereSourceFor(bool flight, bool mapView, bool trackingStation)
+        {
+            if (flight) return mapView ? HereSource.MapTarget : HereSource.ActiveVessel;
+            return trackingStation ? HereSource.MapTarget : HereSource.Home;
+        }
+
+        /// <summary>
+        /// The there group (DP2): with the player in <paramref name="here"/>, the one other group when there is exactly one;
+        /// -1 at home (<paramref name="here"/> -1: every group is "there") or when no single other group exists.
+        /// </summary>
+        public static int There(int here, int groupCount)
+        {
+            if (here < 0 || here >= groupCount || groupCount != 2) return -1;
+            return 1 - here;
+        }
+
+        /// <summary>
+        /// The group a load of <paramref name="star"/>'s system goes into: the group already showing it (nothing to load), else
+        /// <see cref="Choose"/> (never <paramref name="here"/>; Q7's <paramref name="preferred"/> group when it is empty).
+        /// -1 when no group may take it.
+        /// </summary>
+        public static int LoadGroupFor(Vbid? star, IReadOnlyList<Vbid?> systems, IReadOnlyList<long> loadOrders, IReadOnlyList<bool> holdsVessels,
+            int here, int preferred = -1)
+        {
+            int showing = GroupShowing(systems, star);
+            return showing >= 0 ? showing : Choose(systems, loadOrders, holdsVessels, here, preferred);
+        }
+
+        /// <summary>
+        /// The notice after a load took a system out of KSP (Q3 as changed by the owner, 2026-12-06: no confirm, a notice that
+        /// blocks nothing): "X left KSP; its N vessels are parked and come back when you load it again."
+        /// </summary>
+        public static string LeftKspNotice(string? name, int parkedVessels)
+        {
+            if (name == null || name.Length == 0) name = "The other system";
+            if (parkedVessels <= 0) return name + " left KSP.";
+            if (parkedVessels == 1) return name + " left KSP; its vessel is parked and comes back when you load it again.";
+            return name + " left KSP; its " + parkedVessels.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                   " vessels are parked and come back when you load it again.";
+        }
+
         /// <summary>The group showing <paramref name="star"/>'s system, or -1 (also for a null star).</summary>
         public static int GroupShowing(IReadOnlyList<Vbid?> systems, Vbid? star)
         {
