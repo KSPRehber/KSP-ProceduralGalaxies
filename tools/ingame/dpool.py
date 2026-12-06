@@ -1454,9 +1454,961 @@ def trips():
     to_ts(save=True)
 
 
+# ------------------------------------------------------------------ step 6: options and shared helpers
+
+STEP6_USAGE = """
+Step 6 (docs/double-pool-plan.md §6 measurements 3-5 and §7 mem, career, mods). These cases need the dev routes of
+src/ProceduralGalaxies/Dev/DpoolProbe.cs (/perf, /perf/gc, /career/subject, /compat/eve, /compat/scatterer): build the plugin
+with PGAgentBridge=true from a branch that has them (mem falls back to the bridge's frames block without them).
+  mem       on pgdouble (Almost-Stock), flying p4step2.py's vessels in L (group 0). ts: in the Tracking Station, memory after a
+            forced GC with group 1 empty, loaded with the measured system (and its sky built), and empty again: the cost of
+            a second live system (budget 250 MB). frames: group 1 empty, then loaded; in each, in orbit (P4T-L-orbit) and
+            landed (P4T-L-lander): frame interval p50/p95, physics-step script time (FixedUpdate) and update time over
+            --frame-s; in orbit also three timed forced GCs and the longest frame over --gc-s (budget: frame time within 2 %).
+            preloads: --preloads loads into group 1 from flight in group 0 (POST /gmap/load, the map's in-flight path),
+            cycling --preload-stars, Mono and Unity after a forced GC after each; the slope of the second half must be at most
+            0.5 MB per preload (the P0.9 method); then once more after a scene change. trips: the traveller DP5-trav (as
+            trips) flies home -> L, then --rounds rounds of L -> G -> home -> L (the plan's Y -> X -> home -> Y, insert
+            trips), Mono and Unity after a forced GC in the Tracking Station after each round; the slope must stay under
+            --trip-slope-mb per round. Ends with L in group 0 and G in group 1. Prints a summary table; numbers in dpool.json
+            under mem.*. About 35 min with the defaults, about 10 with --quick
+  career    on saves/pgcareer, a new career game this case makes through the bridge's New Game (actions/new-game, from the
+            main menu: it saves and leaves pgdouble first; never pgtest or pgrings) with the galaxy seed of pgdouble, density
+            100 %. Progress for Kerbin, the Mun and Minmus is marked complete so stock offers contracts beyond Kerbin.
+            contracts: with L in group 0 and group 1 empty, then with G in group 1 and a vessel (DP6-career-orbit) put in orbit
+            of its first planet: --career-days days pass at the Space Center, the save is written, and no contract in it
+            may name a pool body (slots 40-79 and the rest); the home guards' lists hold none either. progress: a progress
+            tree for every body (97), the group 1 planet's orbit as reached, the R6 numbers (bodies, the ExplorationContract
+            threshold). subjects (R5, Q7): a crew report subject for a planet of L shown in group 0 (data submitted), the same
+            planet shown in group 1 (another subject: PGSlot4x, no science yet), the sticky group (both groups empty: L
+            goes back into group 1, the same subject as there), and back in group 0 when group 1 is taken (the first subject
+            with its science). About 10 min
+  mods      on the Looks installs: run with KAB_KSP_DIR (and KAB_COMPAT_DATA) set to Looks-EVE or Looks-Scatterer. When the
+            install has no saves/pgdouble, Almost-Stock's is copied in first (or PG_DPOOL_SOURCE=<save folder>), and the
+            script says so. Systems with air: Y (S420.0.0/0) in group 0, G (S420.0.0/2) and then S420.0.0/643 in group 1.
+            EVE (R3): group 0 alone emits layers for its bodies only; a rover (DP6-mods-rover) landed under group 0's clouds;
+            G loaded into group 1 from flight: group 1's layers appear, group 0's are rebuilt the same (names, altitudes,
+            their own live textures, the right body), the rover's planet keeps its layers, no failure or exception; again
+            with S420.0.0/643 replacing G; shots before and after (RECORD: judge by eye). Scatterer (R4): every pool slot's
+            planets-list entry names its group's star (PGSlot00 or PGSlot40) with that star's colour, off in the Tracking
+            Station; in orbit of a group 0 planet the sky manager's sun is PGSlot00; S420.0.0/643 preloaded into group 1
+            leaves it so and re-colours group 1's entries; the vessel moved in the same scene to a group 1 planet gets a sky
+            whose sun is PGSlot40 (else a fresh flight there). About 10 min per install
+Options (--name=value, or DPOOL_<NAME> in the environment with dashes as underscores; --quick or DPOOL_QUICK=1 for a short run):
+  --frame-s=60 (quick 10)  --gc-s=300 (quick 30)  --settle-s=20 (quick 8)  --preloads=20 (quick 6)  --rounds=4 (quick 2)
+  --mem-star=420.0.0/717 (the largest system of sector 420.0.0, 29 bodies; L, G, X, Y or any sector/index or VBID)
+  --preload-stars=420.0.0/717,G  --mem-parts=ts,frames,preloads,trips  --trip-slope-mb=10  --career-days=30 (quick 10)
+"""
+__doc__ += STEP6_USAGE
+
+QUICK = "--quick" in sys.argv or os.environ.get("DPOOL_QUICK") == "1"
+MB = 1024 * 1024
+LARGEST = S("420.0.0/717")          # step 0's largest system in sector 420.0.0 (29 bodies)
+CAREER = "pgcareer"
+AIR0, AIR1, AIR2 = Y, G, S("420.0.0/643")   # systems with air and clouds (lookseve.py); Y holds no vessels in pgdouble
+
+def opt(name, default, quick=None):
+    """A step 6 option: --name=value, else DPOOL_NAME, else the default (the quick one with --quick)."""
+    flag = "--" + name + "="
+    text = next((a[len(flag):] for a in sys.argv[1:] if a.startswith(flag)), None)
+    if text is None:
+        text = os.environ.get("DPOOL_" + name.upper().replace("-", "_"))
+    base = quick if QUICK and quick is not None else default
+    if text is None or text == "":
+        return base
+    if isinstance(base, list):
+        return [x.strip() for x in text.split(",") if x.strip()]
+    return type(base)(text)
+
+def star_arg(text):
+    """L, G, X or Y, a full VBID, or a sector/index such as 420.0.0/717."""
+    named = {"L": L, "G": G, "X": X, "Y": Y}
+    return named.get(text) or (text if text.startswith("G") else S(text))
+
+def has_route(path):
+    """Whether this build answers GET `path` (an older build has no such route: one 404, no retries)."""
+    for _ in range(5):
+        try:
+            pg(path)
+            return True
+        except Exception as e:
+            if "404" in str(e) or "not_found" in str(e):
+                return False
+            time.sleep(2)
+    return False
+
+def mem_gc():
+    """Mono used and heap, Unity allocated and reserved (MB) after two forced collections (as dpoolmem.py)."""
+    call("/gc", {}); time.sleep(1)
+    m = call("/gc", {}).get("memory") or {}
+    return {k: round(m[k] / MB, 1) for k in ("monoUsed", "monoHeap", "unityAllocated", "unityReserved") if m.get(k) is not None}
+
+def slope(ys):
+    """Least-squares slope of ys against 0, 1, 2 ...; None for fewer than two values."""
+    ys = [y for y in ys if y is not None]
+    n = len(ys)
+    if n < 2:
+        return None
+    mx, my = (n - 1) / 2.0, sum(ys) / float(n)
+    return sum((x - mx) * (y - my) for x, y in enumerate(ys)) / sum((x - mx) ** 2 for x in range(n))
+
+def pct(a, b):
+    """b against a in per cent (None when either is missing)."""
+    return None if a in (None, 0) or b is None else round(100.0 * (b - a) / a, 2)
+
+def air_planet(group, st=None):
+    """The first shown solid planet with air of a group (a Planet before an OceanPlanet)."""
+    rows = [s for s in (st or status()).get("slots") or [] if s.get("group") == group and not s.get("parked") and s.get("atmosphere")]
+    return next((s for s in rows if s.get("role") == "Planet"), None) or next((s for s in rows if s.get("role") == "OceanPlanet"), None)
+
+def land_spot(slot):
+    """A dry spot within 40° of the equator on a slot's terrain (as lookseve.py)."""
+    pts = call("/terrain-at", {"slot": slot, "grid": 12}).get("points") or []
+    return next((p for p in pts if abs(p.get("lat", 90)) < 40 and p.get("biome") != "Water"), {"lat": 7, "lon": 23})
+
+def noon(slot, lon):
+    """Moves the clock so that `lon` on the slot's body is at noon (Tracking Station or Space Center; daylight shots)."""
+    for _ in range(5):
+        r = call("/noon-at", {"slot": slot, "lon": lon}); time.sleep(1.5)
+        if (r.get("offDeg") or 0) < 3 or r.get("tidallyLocked"):
+            break
+
+def launch_buggy(name):
+    """A Bug-E Buggy from the runway, renamed `name`; earlier DP6- test vessels of the shown systems removed first."""
+    to_sc()
+    try:
+        call("/remove-vessels", {"prefix": "DP6-"})
+    except Exception as e:
+        print("remove-vessels failed:", e, flush=True)
+    ksp.launch_craft("Bug-E Buggy", facility="SPH"); time.sleep(8)
+    tp("rename", {"name": name})
+
+def log_lines(mark, pattern):
+    try:
+        return re.findall(pattern, ksp.log_since(mark))
+    except Exception:
+        return []
+
+
+# ------------------------------------------------------------------ mem (§6 measurements 3-5)
+
+def sample(seconds, perf):
+    """Frame interval (and with /perf the physics-step and update script times and Mono collections) over `seconds`."""
+    paused = bool(ksp.state().get("paused"))
+    if perf:
+        call("/perf/start", {})
+        time.sleep(seconds)
+        r = call("/perf/stop", {})
+        r["paused"] = paused or bool(ksp.state().get("paused"))
+        try:
+            r["bridge"] = {k: ksp.frames().get(k) for k in ("meanMs", "p50Ms", "p95Ms", "p99Ms", "maxMs", "fps")}
+        except Exception:
+            pass
+        return r
+    # Without the route: the bridge's frames block (its last 600 frames), polled every 3 s; percentiles are medians of
+    # the windows' percentiles, the maximum is exact as long as 600 frames last longer than 3 s.
+    windows, t0 = [], time.time()
+    while time.time() - t0 < seconds:
+        time.sleep(3)
+        try:
+            windows.append(ksp.frames())
+        except Exception:
+            pass
+    med = lambda k: sorted(w.get(k) or 0 for w in windows)[len(windows) // 2] if windows else None
+    return {"approx": True, "paused": paused, "seconds": seconds,
+            "frames": {"count": len(windows), "meanMs": med("meanMs"), "p50Ms": med("p50Ms"), "p95Ms": med("p95Ms"), "p99Ms": med("p99Ms"),
+                       "maxMs": max((w.get("maxMs") or 0) for w in windows) if windows else None}}
+
+def gc_times(perf, n=3):
+    """n forced collections: their duration in ms (/perf/gc), or without it the round trip of POST /gc (two collections)."""
+    out = []
+    for _ in range(n):
+        if perf:
+            out.append(round(call("/perf/gc", {}).get("collectMs") or 0, 1))
+        else:
+            t0 = time.time()
+            call("/gc", {})
+            out.append(round((time.time() - t0) * 1000, 1))
+        time.sleep(1)
+    return out
+
+def set_group1(star):
+    """In the Tracking Station: L in group 0 and group 1 empty (star None: its vessels parked) or showing `star`."""
+    to_ts()
+    if star is None:
+        if systems()[1] is not None:
+            call("/gmap/unload", {"group": 1}); time.sleep(3)
+        if systems()[0] != L:
+            materialize(L, 0)
+    else:
+        arrange(L, star)
+
+def mem_ts(star1):
+    """A second live system's cost in the Tracking Station: empty, loaded (and its sky built), empty again, after GCs."""
+    call("/probe-focus", {"body": "Kerbin"}); time.sleep(2)
+    set_group1(None); time.sleep(6)
+    e1 = mem_gc()
+    set_group1(star1); time.sleep(12)
+    ld = mem_gc()
+    call("/probe-focus", {"body": PROXY[1]})
+    sky = {}
+    for _ in range(40):
+        sky = call("/p5/sky-status")
+        if not sky.get("enabled") or (sky.get("foreign1") or {}).get("ready"):
+            break
+        time.sleep(1)
+    time.sleep(2)
+    ld_sky = mem_gc()
+    call("/probe-focus", {"body": "Kerbin"}); time.sleep(2)
+    set_group1(None); time.sleep(6)
+    e2 = mem_gc()
+    base = {k: (e1[k] + e2[k]) / 2 for k in e1 if k in e2}
+    cost = {k: round(ld[k] - base[k], 1) for k in base if k in ld}
+    cost_sky = {k: round(ld_sky[k] - base[k], 1) for k in base if k in ld_sky}
+    out = {"star": star1, "bodies": None, "emptyBefore": e1, "loaded": ld, "loadedWithSky": ld_sky, "emptyAfter": e2,
+           "costMB": cost, "costWithSkyMB": cost_sky, "leftMB": {k: round(e2[k] - e1[k], 1) for k in e1 if k in e2},
+           "skyBuilt": bool((sky.get("foreign1") or {}).get("ready"))}
+    log("mem.ts", out)
+    total = (cost_sky.get("unityAllocated") or 0) + max(cost_sky.get("monoUsed") or 0, 0)
+    verdict("mem.budget.memory", total <= 250, "group 1 loaded costs %.1f MB (Unity %s, Mono %s, its sky %s) in the Tracking Station; budget 250 MB"
+            % (total, cost_sky.get("unityAllocated"), cost_sky.get("monoUsed"), "built" if out["skyBuilt"] else "not built"))
+    return out
+
+def mem_frames(perf, star1, frame_s, gc_s, settle_s):
+    """Flight in group 0 with group 1 empty, then loaded: frame and step times in orbit and landed; GC pauses in orbit."""
+    out = {}
+    for state, star in (("empty", None), ("loaded", star1)):
+        set_group1(star)
+        st = status()
+        out[state] = {"groups": list(systems()), "group1Bodies": (groups(st).get(1) or {}).get("bodies"),
+                      "group1Vessels": len(group_vessels(1, st))}
+        for situation, vessel in (("orbit", L_ORBIT), ("landed", L_LANDER)):
+            key = "mem.%s.%s" % (state, situation)
+            a = fly(vessel)
+            if situation == "landed":
+                a = calm_landed() or a
+            time.sleep(settle_s)
+            m = mem_gc()
+            s = sample(frame_s, perf)
+            row = {"vessel": a.get("name"), "situation": a.get("situation"), "groups": out[state]["groups"], "memory": m,
+                   "seconds": frame_s, "frames": s.get("frames"), "fixed": s.get("fixed"), "update": s.get("update"),
+                   "gcCollections": s.get("gcCollections"), "paused": s.get("paused"), "approx": s.get("approx", False),
+                   "cap": {k: s.get(k) for k in ("targetFrameRate", "vSyncCount", "fixedDeltaTime", "timeScale")}, "bridge": s.get("bridge")}
+            if situation == "orbit":
+                row["gcMs"] = gc_times(perf)
+                long_ = sample(gc_s, perf)
+                row["long"] = {"seconds": gc_s, "frames": long_.get("frames"), "gcCollections": long_.get("gcCollections"),
+                               "paused": long_.get("paused")}
+            log(key, row)
+            out[state][situation] = row
+        to_ts(save=True)
+    return out
+
+def mem_preloads(n, stars, settle_s):
+    """n loads into group 1 from flight in group 0 (P4T-L-orbit): Mono and Unity after a GC after each; then a scene change."""
+    to_ts()
+    arrange(L, G)
+    call("/gmap/load-group", {"group": "auto"})
+    fly(L_ORBIT)
+    # Start with a system group 1 does not show, so that every load re-skins.
+    cycle = [star_arg(s) for s in stars]
+    while cycle and cycle[0] == systems()[1]:
+        cycle = cycle[1:] + cycle[:1]
+    before = mem_gc()
+    rows = []
+    for i in range(n):
+        star = cycle[i % len(cycle)]
+        t0 = time.time()
+        r = call("/gmap/load", {"star": star, "group": 1})
+        took = round(time.time() - t0, 2)
+        time.sleep(settle_s)
+        row = {"n": i + 1, "star": star, "ok": r.get("ok"), "reason": r.get("reason"), "ms": r.get("ms"), "seconds": took,
+               "parked": r.get("parked"), "restored": r.get("restored")}
+        row.update(mem_gc())
+        rows.append(row)
+        log("mem.preloads", rows)
+        if not r.get("ok"):
+            break
+    half = rows[len(rows) // 2:]
+    fit = {"monoPerPreloadMB": slope([r.get("monoUsed") for r in half]), "unityPerPreloadMB": slope([r.get("unityAllocated") for r in half]),
+           "monoAllMB": slope([r.get("monoUsed") for r in rows]), "before": before, "preloads": len(rows)}
+    to_ts(save=True)
+    fit["afterSceneChange"] = mem_gc()
+    log("mem.preloads.fit", fit)
+    ok_all = len(rows) == n and all(r.get("ok") for r in rows)
+    verdict("mem.preloads.ok", ok_all, "%d of %d loads into group 1 from flight; %s" % (sum(1 for r in rows if r.get("ok")), n,
+                                                                                        next((r.get("reason") for r in rows if not r.get("ok")), "all loaded")))
+    mono = fit["monoPerPreloadMB"]
+    verdict("mem.preloads.slope", mono is not None and mono <= 0.5,
+            "Mono %s MB per preload over the second half (budget 0.5), Unity %s; Mono %s MB before, %s after the last, %s after a scene change"
+            % (None if mono is None else round(mono, 2), None if fit["unityPerPreloadMB"] is None else round(fit["unityPerPreloadMB"], 2),
+               before.get("monoUsed"), rows[-1].get("monoUsed") if rows else None, fit["afterSceneChange"].get("monoUsed")))
+    return {"rows": rows, "fit": fit}
+
+def soak_trip(star):
+    """One trip of the traveller to `star` (a VBID or "kerbol"), without step 5's checks: arrived or not, and its time."""
+    t = plan_trip(star)
+    chk = t.get("check") or {}
+    if not chk.get("canStart"):
+        return {"star": star, "ok": False, "reason": "; ".join(chk.get("reasons") or [])}
+    t0 = time.time()
+    r = call("/travel/start", {})
+    if not r.get("ok"):
+        return {"star": star, "ok": False, "reason": r.get("reason")}
+    t = travel() if r.get("state") == "arrived" else wait_trip()
+    last = t.get("last") or {}
+    wait_unpacked(40)
+    time.sleep(1)
+    return {"star": star, "ok": last.get("state") == "arrived", "state": last.get("state"), "kind": last.get("kind"),
+            "ms": last.get("totalMs"), "seconds": round(time.time() - t0, 1), "reason": last.get("failure")}
+
+def mem_trips(rounds, slope_mb):
+    """The traveller home -> L, then rounds of L -> G -> home -> L; Mono and Unity after a GC in the Tracking Station."""
+    trav_start()
+    first = soak_trip(L)
+    rows = []
+    for k in range(rounds):
+        trips_ = [soak_trip(G), soak_trip("kerbol"), soak_trip(L)]
+        flight = mem_gc()
+        to_ts(save=True)
+        row = {"round": k + 1, "trips": trips_, "inFlight": flight, "ts": mem_gc()}
+        rows.append(row)
+        log("mem.trips.rounds", rows)
+        verdict("mem.trips.round%d.arrived" % (k + 1), all(t.get("ok") for t in trips_),
+                "; ".join("%s %s" % (t.get("star"), t.get("state") or t.get("reason")) for t in trips_))
+        if not all(t.get("ok") for t in trips_):
+            break
+        fly(TRAV)
+    if scene_now() != "FLIGHT":
+        fly(TRAV)
+    home = soak_trip("kerbol")
+    kerbin_orbit()
+    to_ts(save=True)
+    mono = [r["ts"].get("monoUsed") for r in rows]
+    fit = {"first": first, "home": home, "monoMB": mono, "unityMB": [r["ts"].get("unityAllocated") for r in rows],
+           "monoPerRoundMB": slope(mono), "unityPerRoundMB": slope([r["ts"].get("unityAllocated") for r in rows])}
+    log("mem.trips.fit", fit)
+    s = fit["monoPerRoundMB"]
+    verdict("mem.trips.flat", s is not None and s <= slope_mb and len(rows) == rounds,
+            "Mono after a GC in the Tracking Station per round: %s MB; %s MB per round (at most %s; P4 step 2: 1264, 1321, 1237, 1263)"
+            % (mono, None if s is None else round(s, 1), slope_mb))
+    return {"rows": rows, "fit": fit}
+
+def dig(row, *path):
+    for p in path:
+        row = row.get(p) if isinstance(row, dict) else None
+    return row
+
+def mem_summary(res, conf):
+    """The table printed at the end of mem (also stored as mem.summary) and the frame-time budget verdicts."""
+    fr = res.get("frames") or {}
+    e, l = fr.get("empty") or {}, fr.get("loaded") or {}
+    rows = []
+
+    def add(what, a, b, change=None, unit=""):
+        rows.append({"what": what, "empty": a, "loaded": b, "change": change, "unit": unit})
+
+    med = lambda v: sorted(v)[len(v) // 2] if v else None
+    for situation in ("orbit", "landed"):
+        for block, label in (("frames", "frame interval"), ("fixed", "physics step"), ("update", "Update to LateUpdate")):
+            for q in ("p50Ms", "p95Ms"):
+                a, b = dig(e, situation, block, q), dig(l, situation, block, q)
+                if a is not None or b is not None:
+                    add("%s, %s %s (ms)" % (situation, label, q[:3]), a, b, pct(a, b), "%")
+    a, b = med(dig(e, "orbit", "gcMs")), med(dig(l, "orbit", "gcMs"))
+    add("forced GC, median of 3 (ms)", a, b, pct(a, b), "%")
+    a, b = dig(e, "orbit", "long", "frames", "maxMs"), dig(l, "orbit", "long", "frames", "maxMs")
+    add("longest frame in %s s (ms)" % conf.get("gcS"), a, b, pct(a, b), "%")
+    add("frames over 50 ms in %s s" % conf.get("gcS"), dig(e, "orbit", "long", "frames", "over50"), dig(l, "orbit", "long", "frames", "over50"))
+    add("Mono collections in %s s" % conf.get("gcS"), dig(e, "orbit", "long", "gcCollections"), dig(l, "orbit", "long", "gcCollections"))
+    ts = res.get("ts") or {}
+    for k, label in (("unityAllocated", "Unity allocated, Tracking Station (MB)"), ("monoUsed", "Mono used, Tracking Station (MB)")):
+        add(label, dig(ts, "emptyBefore", k), dig(ts, "loadedWithSky", k), dig(ts, "costWithSkyMB", k), "MB")
+    for k, label in (("unityAllocated", "Unity allocated, in orbit (MB)"), ("monoUsed", "Mono used, in orbit (MB)")):
+        a, b = dig(e, "orbit", "memory", k), dig(l, "orbit", "memory", k)
+        add(label, a, b, None if a is None or b is None else round(b - a, 1), "MB")
+    pre = dig(res, "preloads", "fit") or {}
+    trp = dig(res, "trips", "fit") or {}
+    soak = [("preloads: Mono per preload, second half (MB)", pre.get("monoPerPreloadMB")),
+            ("preloads: Unity per preload, second half (MB)", pre.get("unityPerPreloadMB")),
+            ("preloads: Mono after the last, then after a scene change (MB)",
+             [(dig(res, "preloads", "rows") or [{}])[-1].get("monoUsed"), dig(pre, "afterSceneChange", "monoUsed")]),
+            ("trips: Mono per round, Tracking Station (MB)", trp.get("monoMB")),
+            ("trips: Mono slope (MB per round)", trp.get("monoPerRoundMB"))]
+
+    def fmt(v):
+        if isinstance(v, list):
+            return ", ".join(fmt(x) for x in v)
+        return "-" if v is None else ("%.2f" % v if isinstance(v, float) else str(v))
+
+    print("\nmem summary: group 1 empty against group 1 showing %s%s" % (conf.get("star"), "" if conf.get("perf") else " (frame times approximate: no /perf route)"), flush=True)
+    print("%-48s %12s %12s %12s" % ("", "empty", "loaded", "change"), flush=True)
+    for r in rows:
+        ch = "-" if r["change"] is None else ("%+.2f %s" % (r["change"], r["unit"])).strip()
+        print("%-48s %12s %12s %12s" % (r["what"], fmt(r["empty"]), fmt(r["loaded"]), ch), flush=True)
+    for what, v in soak:
+        if v is not None:
+            print("%-48s %s" % (what, fmt(v)), flush=True)
+    log("mem.summary", {"rows": rows, "soak": {w: v for w, v in soak}, "config": conf})
+    # Budget: frame time within 2 % with group 1 loaded. A capped frame rate hides CPU cost: the step and update times show it.
+    for situation in ("orbit", "landed"):
+        f0, f1 = dig(e, situation, "frames"), dig(l, situation, "frames")
+        if not f0 or not f1:
+            continue
+        cap = dig(e, situation, "cap") or {}
+        capped = (cap.get("targetFrameRate") or 0) > 0 or (cap.get("vSyncCount") or 0) > 0
+        d50, d95 = pct(f0.get("p50Ms"), f1.get("p50Ms")), pct(f0.get("p95Ms"), f1.get("p95Ms"))
+        verdict("mem.budget.frames.%s" % situation, d50 is not None and d95 is not None and d50 <= 2 and d95 <= 2,
+                "p50 %s -> %s ms (%s %%), p95 %s -> %s ms (%s %%)%s; physics step p50 %s %%, update p50 %s %%"
+                % (fmt(f0.get("p50Ms")), fmt(f1.get("p50Ms")), d50, fmt(f0.get("p95Ms")), fmt(f1.get("p95Ms")), d95,
+                   " (frame rate capped: targetFrameRate %s, vSync %s)" % (cap.get("targetFrameRate"), cap.get("vSyncCount")) if capped else "",
+                   pct(dig(e, situation, "fixed", "p50Ms"), dig(l, situation, "fixed", "p50Ms")),
+                   pct(dig(e, situation, "update", "p50Ms"), dig(l, situation, "update", "p50Ms"))))
+    paused = ["%s %s" % (k, s) for k, v in (("empty", e), ("loaded", l)) for s in ("orbit", "landed") if dig(v, s, "paused")]
+    if paused:
+        verdict("mem.notPaused", False, "KSP was paused during %s: those frame numbers mean nothing" % paused)
+
+def mem():
+    """§6 measurements 3-5 with both groups: frame and step times, GC pauses, memory, preload and trip soaks."""
+    ensure_save()
+    perf = has_route("/perf")
+    star1 = star_arg(opt("mem-star", "420.0.0/717"))
+    conf = {"perf": perf, "quick": QUICK, "star": star1, "frameS": opt("frame-s", 60, 10), "gcS": opt("gc-s", 300, 30),
+            "settleS": opt("settle-s", 20, 8), "preloads": opt("preloads", 20, 6), "rounds": opt("rounds", 4, 2),
+            "preloadStars": [star_arg(s) for s in opt("preload-stars", ["420.0.0/717", "G"])],
+            "parts": opt("mem-parts", ["ts", "frames", "preloads", "trips"]), "tripSlopeMB": opt("trip-slope-mb", 10.0),
+            "install": ksp.root}
+    log("mem.config", conf)
+    if not perf:
+        record("mem.perf", "this build has no /perf route (Dev/DpoolProbe.cs): frame times come from the bridge's 600-frame window "
+                           "polled every 3 s, there are no step times, and a GC is timed by the round trip of POST /gc")
+    to_ts()
+    arrange(L, G)
+    make_group1_vessels()
+    to_ts()
+    arrange(L, G)
+    res = {}
+    if "ts" in conf["parts"]:
+        res["ts"] = mem_ts(star1)
+    if "frames" in conf["parts"]:
+        res["frames"] = mem_frames(perf, star1, conf["frameS"], conf["gcS"], conf["settleS"])
+    if "preloads" in conf["parts"]:
+        res["preloads"] = mem_preloads(conf["preloads"], conf["preloadStars"], min(conf["settleS"], 6))
+    if "trips" in conf["parts"]:
+        res["trips"] = mem_trips(conf["rounds"], conf["tripSlopeMB"])
+    to_ts(save=True)
+    arrange(L, G)
+    mem_summary(res, conf)
+
+
+# ------------------------------------------------------------------ career (§7, R5, R6)
+
+# Every key the 1.12.5 contracts (Contracts, FinePrint, SentinelMission) save a body under, by index or by name.
+BODY_KEYS = ("body", "bodyName", "targetBody", "TargetBody", "deliveryBody", "finalBody", "focusBody", "FocusBody", "innerBody", "outerBody")
+SLOT_NAME = re.compile(r"^PGSlot(\d\d)$")
+
+def career_save():
+    """saves/pgcareer loaded in the Tracking Station: made with the bridge's New Game when missing (from the main menu,
+    after saving and leaving pgdouble), with pgdouble's galaxy seed and 100 % density."""
+    saves = os.path.join(ksp.root, "saves")
+    st = ksp.state()
+    if st.get("save") in FORBIDDEN:
+        raise SystemExit("Refusing: the loaded save is " + str(st.get("save")) + ".")
+    if st.get("gameLoaded") and st.get("save") not in (SAVE, CAREER) and not SWITCH_SAVE:
+        raise SystemExit("The loaded save is " + str(st.get("save")) + ": leave it yourself (or pass --switch-save) first.")
+    if not os.path.isdir(os.path.join(saves, CAREER)):
+        if st.get("gameLoaded"):
+            if st.get("scene") == "FLIGHT":
+                scene("TRACKSTATION", save=True); time.sleep(4)
+            scene("MAINMENU", save=True); time.sleep(4)
+        ksp.new_game(CAREER, "CAREER"); time.sleep(6)
+        ksp.guard_save([CAREER])
+        g = call("/galaxy", {"seed": SEED, "densityPerMille": 1000})
+        if not g.get("ok"):
+            raise SystemExit("The new career game did not take the galaxy seed: " + str(g.get("reason")) + " (saves/pgcareer is left as made).")
+        time.sleep(2)
+        ksp.save("persistent")
+        print("made saves/pgcareer: a new career game (the bridge's New Game, Normal) with galaxy seed " + SEED, flush=True)
+        log("career.made", {"galaxy": g})
+    elif st.get("save") != CAREER or not st.get("gameLoaded"):
+        if st.get("scene") == "FLIGHT":
+            scene("TRACKSTATION", save=True); time.sleep(4)
+        ksp.load_save(CAREER, scene="TRACKSTATION"); time.sleep(6)
+    ksp.guard_save([CAREER])
+    st = ksp.state()
+    if st.get("gameMode") != "CAREER":
+        raise SystemExit("saves/pgcareer is not a career game (mode %s). Move it away and run career again to make a new one." % st.get("gameMode"))
+    seed = galaxy().get("seed")
+    if seed != SEED:
+        raise SystemExit("saves/pgcareer has galaxy seed %s, not %s. Move it away and run career again to make a new one." % (seed, SEED))
+    to_ts()
+
+def contract_targets(stock):
+    """Every contract in saves/pgcareer/persistent.sfs with the bodies its nodes name (by index or by name)."""
+    path = os.path.join(ksp.root, "saves", CAREER, "persistent.sfs")
+    root = parse_cfg(open(path, encoding="utf-8", errors="replace").read())
+    game = (children(root, "GAME") or [root])[0]
+    cs = next((s for s in children(game, "SCENARIO") if value(s, "name") == "ContractSystem"), None)
+    out = []
+
+    def walk(node, refs):
+        for k, v in node["values"]:
+            if k in BODY_KEYS and v != "":
+                for part in v.split(","):
+                    part = part.strip()
+                    slot = None
+                    if part.lstrip("-").isdigit():
+                        i = int(part)
+                        slot = i - stock if i >= stock else None
+                    else:
+                        m = SLOT_NAME.match(part)
+                        slot = int(m.group(1)) if m else None
+                    refs.append({"key": k, "value": part, "slot": slot, "group": None if slot is None else slot // GROUP_SIZE})
+        for _, sub in node["nodes"]:
+            walk(sub, refs)
+
+    for holder in children(cs, "CONTRACTS") if cs else []:
+        for c in children(holder, "CONTRACT"):
+            refs = []
+            walk(c, refs)
+            out.append({"type": value(c, "type"), "state": value(c, "state"), "refs": refs})
+    return out
+
+def warp_days(days):
+    """Lets `days` Kerbin days pass at the Space Center, five at a time, so stock's contract system offers and expires."""
+    to_sc()
+    left = days
+    while left > 0:
+        step = min(5, left)
+        ut0 = ksp.state().get("ut") or 0
+        target = ut0 + step * 21600
+        ksp.warp(seconds=step * 21600)
+        t0 = time.time()
+        while time.time() - t0 < 120 and (ksp.state().get("ut") or 0) < target - 1:
+            time.sleep(2)
+        time.sleep(4)
+        left -= step
+
+def career_contracts(key, days, stock):
+    """Days pass; the save's contracts and the home guards' lists must name no pool body."""
+    warp_days(days)
+    ksp.save("persistent"); time.sleep(2)
+    cons = contract_targets(stock)
+    pool = [{"type": c["type"], "state": c["state"], "ref": r} for c in cons for r in c["refs"] if r["slot"] is not None]
+    named = {}
+    for c in cons:
+        for r in c["refs"]:
+            named[r["value"]] = named.get(r["value"], 0) + 1
+    states = {}
+    for c in cons:
+        states[c["state"]] = states.get(c["state"], 0) + 1
+    log(key, {"contracts": len(cons), "byState": states, "withBodies": sum(1 for c in cons if c["refs"]), "bodiesNamed": named,
+              "types": sorted({c["type"] for c in cons if c["type"]}), "poolTargets": pool})
+    verdict(key + ".noGroup1", not [p for p in pool if p["ref"]["group"] == 1],
+            "%d contracts (%s), %d name a body (%s); pool targets: %s" % (len(cons), states, sum(1 for c in cons if c["refs"]), named, pool[:4]))
+    verdict(key + ".noPool", not pool, pool[:4])
+    hg = call("/home-guards")
+    lists = {k: v for k, v in hg.items() if k not in ("ok", "message", "enabled", "hits")}
+    leaks = {k: v for k, v in lists.items() if "PGSlot" in json.dumps(v)}
+    log(key + ".guards", {"lists": lists, "hits": hg.get("hits"), "enabled": hg.get("enabled")})
+    verdict(key + ".guards", hg.get("enabled") and not leaks, "pool bodies in %s" % leaks if leaks else "hits %s" % hg.get("hits"))
+
+def career_progress(stock):
+    """A vessel in orbit of group 1's first planet: its progress tree and orbit node; every body has a tree; the R6 numbers."""
+    p = first_planet(1)
+    if p is None:
+        verdict("career.progress.setup", False, "group 1 shows no solid planet")
+        return
+    name = p["internalName"]
+    flown = None
+    try:
+        launch_buggy("DP6-career-orbit")
+        flown = call("/orbit-planet-slot", {"slot": p["slot"]}).get("message")
+        time.sleep(8)
+        wait_unpacked()
+        time.sleep(4)
+    except Exception as e:
+        flown = "launch or orbit failed: %r" % e
+    a = active()
+    tree = next(iter(tp("progress", {"body": name}).get("trees") or []), {})
+    log("career.progress.flight", {"slot": name, "displayName": p.get("displayName"), "flown": flown,
+                                   "vessel": {k: a.get(k) for k in ("name", "mainBody", "situation")}, "tree": tree})
+    record("career.progress.flight", "%s (%s): a vessel %s; its progress orbit %s, flyby %s" %
+           (name, p.get("displayName"), a.get("situation") or flown, tree.get("orbit"), tree.get("flyby")))
+    if tree.get("orbit") not in ("reached", "complete"):
+        tp("progress", {"body": name, "action": "reach", "part": "orbit"})   # so the next contracts round sees a reached group 1 body
+    to_sc(save=True)
+    allp = tp("progress", {"all": "true"})
+    trees = allp.get("trees") or []
+    st = status()
+    count = st.get("bodyCount")
+    reached = [t["body"] for t in trees if t.get("reached")]
+    log("career.progress", {"treeCount": allp.get("treeCount"), "bodyCount": count, "reached": reached,
+                            "explorationThreshold": (count or 0) // 2, "slot": name})
+    verdict("career.progress.trees", allp.get("treeCount") == count and any(t.get("body") == name for t in trees),
+            "%s progress trees for %s bodies; %s has one" % (allp.get("treeCount"), count, name))
+    verdict("career.progress.group1Reached", name in reached, "%s reached: %s" % (name, name in reached))
+    record("career.progress.r6", "%s bodies: ExplorationContract's threshold is %d reached bodies (28 in stock); reached now: %d (%s)"
+           % (count, (count or 0) // 2, len(reached), ", ".join(reached[:12])))
+
+def career_subjects():
+    """R5 and Q7: a planet of L keys its science on the slot it is shown in; the sticky group brings back the same subject."""
+    to_ts()
+    call("/probe-focus", {"body": "Kerbin"}); time.sleep(2)
+    if systems()[1] is not None:
+        call("/gmap/unload", {"group": 1}); time.sleep(2)
+    if group_of(L) != 0:
+        materialize(L, 0)
+    p = first_planet(0)
+    if p is None:
+        verdict("career.subjects.setup", False, "L shows no solid planet in group 0")
+        return
+    planet = p["live"]
+
+    def where_planet():
+        return next((s for s in status().get("slots") or [] if s.get("live") == planet and not s.get("parked")), {})
+
+    def subj(slot_name, submit=0):
+        return call("/career/subject", {"body": slot_name, "experiment": "crewReport", "situation": "InSpaceLow", "submit": submit})
+
+    def load(star, group=None):
+        r = call("/gmap/load", {"star": star} if group is None else {"star": star, "group": group})
+        time.sleep(3)
+        return r
+
+    a = subj(p["internalName"], submit=8)
+    a = subj(p["internalName"])
+    log("career.subjects.group0", a)
+    # L out of group 0 (X takes it), then back by the load rule: group 1 is the only empty group.
+    load(X, 0)
+    r1 = load(L)
+    p1 = where_planet()
+    b = subj(p1.get("internalName") or "")
+    log("career.subjects.group1", {"load": {k: r1.get(k) for k in ("ok", "group", "reason")}, "slot": p1.get("internalName"), "subject": b})
+    verdict("career.r5.otherSlot", r1.get("group") == 1 and b.get("id") and b.get("id") != a.get("id")
+            and b.get("id") == (a.get("id") or "").replace(p["internalName"], p1.get("internalName") or "?") and (b.get("science") or 0) == 0
+            and (a.get("science") or 0) > 0,
+            "group 0: %s (%s science); group 1: %s (%s science)" % (a.get("id"), a.get("science"), b.get("id"), b.get("science")))
+    record("career.r5", "%s keys its crew report on %s in group 0 and on %s in group 1: science for it can be collected twice (R5)"
+           % (p.get("displayName"), p["internalName"], p1.get("internalName")))
+    # Sticky (Q7): both groups emptied; L goes back into group 1, its last group, though group 0 is free too.
+    last = (galaxy().get("lastGroups") or {}).get(L)
+    call("/gmap/unload", {"group": 1}); call("/gmap/unload", {"group": 0}); time.sleep(2)
+    r2 = load(L)
+    p2 = where_planet()
+    c = subj(p2.get("internalName") or "")
+    log("career.subjects.sticky", {"lastGroup": last, "load": {k: r2.get(k) for k in ("ok", "group", "reason")}, "slot": p2.get("internalName"), "subject": c})
+    verdict("career.q7.sticky", last == 1 and r2.get("group") == 1 and c.get("id") == b.get("id"),
+            "last group %s; loaded into %s; subject %s (want %s)" % (last, r2.get("group"), c.get("id"), b.get("id")))
+    # Group 1 taken (Y): L goes into group 0 and finds its first subject with its science.
+    call("/gmap/unload", {"group": 1}); time.sleep(2)
+    load(Y, 1)
+    r3 = load(L)
+    p3 = where_planet()
+    d = subj(p3.get("internalName") or "")
+    log("career.subjects.back", {"load": {k: r3.get(k) for k in ("ok", "group", "reason")}, "slot": p3.get("internalName"), "subject": d})
+    verdict("career.q7.backInGroup0", r3.get("group") == 0 and d.get("id") == a.get("id") and d.get("science") == a.get("science"),
+            "loaded into %s; subject %s with %s science (want %s with %s)" % (r3.get("group"), d.get("id"), d.get("science"), a.get("id"), a.get("science")))
+
+def career():
+    """Career checks on pgcareer: contracts with group 1 empty and loaded, progress for group 1, science subjects (R5, Q7)."""
+    if not has_route("/compat/eve"):
+        raise SystemExit("This build has no step 6 dev routes (Dev/DpoolProbe.cs): build the plugin with PGAgentBridge=true from this branch.")
+    career_save()
+    mark = ksp.mark("dpool-career")
+    days = opt("career-days", 30, 10)
+    st = status()
+    stock = st.get("stockBodyCount") or 17
+    log("career.setup", {"bodyCount": st.get("bodyCount"), "stockBodyCount": stock, "groups": list(systems()), "days": days})
+    for body, parts in (("Kerbin", ("orbit",)), ("Mun", ("flyby", "orbit", "landing")), ("Minmus", ("flyby", "orbit"))):
+        for part in parts:
+            tp("progress", {"body": body, "action": "complete", "part": part})
+    to_ts()
+    call("/probe-focus", {"body": "Kerbin"}); time.sleep(2)
+    if systems()[1] is not None:
+        call("/gmap/unload", {"group": 1}); time.sleep(2)
+    if systems()[0] != L:
+        materialize(L, 0)
+    career_contracts("career.contracts.group1Empty", days, stock)
+    to_ts()
+    if systems()[1] != G:
+        materialize(G, 1)
+    career_progress(stock)
+    career_contracts("career.contracts.group1Loaded", days, stock)
+    career_subjects()
+    to_ts(save=True)
+    errs = errors_since(mark)
+    log("career.errors", errs)
+    verdict("career.noExceptions", not exceptions(errs), exceptions(errs)[:3])
+    # Back to pgdouble, so that the other cases run without --switch-save.
+    if os.path.isdir(os.path.join(ksp.root, "saves", SAVE)):
+        ksp.load_save(SAVE, scene="TRACKSTATION"); time.sleep(6)
+
+
+# ------------------------------------------------------------------ mods (§7, R3 EVE, R4 Scatterer)
+
+def mods_save():
+    """pgdouble in this install: copied from Almost-Stock's saves (or PG_DPOOL_SOURCE) when missing, then loaded."""
+    dst = os.path.join(ksp.root, "saves", SAVE)
+    if not os.path.isdir(dst):
+        src = os.environ.get("PG_DPOOL_SOURCE") or os.path.join(os.path.dirname(ksp.root.rstrip("/")), "Almost-Stock", "saves", SAVE)
+        if not os.path.isfile(os.path.join(src, "persistent.sfs")):
+            raise SystemExit("This install (%s) has no saves/%s and there is none at %s to copy. Run dpool.py on Almost-Stock first "
+                             "(it makes pgdouble from pgtravel), or set PG_DPOOL_SOURCE to a pgdouble save folder." % (ksp.root, SAVE, src))
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns("*.kabbackup-*", "pg-before-trip*", "dpool-a*", "dpool-b*", "quicksave*"))
+        print("copied %s to %s: this install had no %s save" % (src, dst, SAVE), flush=True)
+        log("mods.copied", {"from": src, "to": dst, "at": time.strftime("%Y-%m-%d %H:%M:%S")})
+    ensure_save()
+
+def eve_state():
+    e = call("/compat/eve")
+    by = {}
+    for o in e.get("objects") or []:
+        if o.get("alive"):
+            by.setdefault(o.get("body"), []).append(o)
+    return e, by
+
+def eve_in_group(by, group):
+    return {b: objs for b, objs in by.items() if objs and objs[0].get("group") == group}
+
+def eve_sig(by, group):
+    """What a group's layers must keep when the other group's clouds are emitted: per body, each layer's name, altitude and
+    texture name (the texture object itself is new at every emit)."""
+    return {b: sorted([o.get("name") or "", round(float(o.get("altitude") or 0), 1), o.get("texture") or ""] for o in objs)
+            for b, objs in eve_in_group(by, group).items()}
+
+def eve_problems(by, group=None):
+    """Layers not built right: the body did not resolve to itself, the texture is missing, destroyed or another slot's, no shell."""
+    out = []
+    for b, objs in by.items():
+        for o in objs:
+            if o.get("group") is None or (group is not None and o.get("group") != group):
+                continue   # a stock body's layers (a config pack) are not ours
+            if o.get("resolved") != b:
+                out.append("%s resolved to %s" % (b, o.get("resolved")))
+            if not o.get("textureAlive"):
+                out.append("%s: texture gone" % b)
+            elif "/%s/" % b not in (o.get("texture") or ""):
+                out.append("%s: texture %s" % (b, o.get("texture")))
+            if o.get("layer2D") and not o.get("mesh"):
+                out.append("%s: no shell mesh" % b)
+    return out
+
+def eve_wait(pred, timeout=90):
+    """Polls /compat/eve until pred(e, by) holds and the layers stay the same for 3 s (EVE's settle and the texture worker)."""
+    t0, last, same = time.time(), None, 0
+    e, by = eve_state()
+    while time.time() - t0 < timeout:
+        e, by = eve_state()
+        sig = json.dumps([eve_sig(by, 0), eve_sig(by, 1)], sort_keys=True)
+        same = same + 1 if sig == last else 0
+        last = sig
+        if pred(e, by) and same >= 3:
+            break
+        time.sleep(1)
+    return e, by
+
+def eve_shots(tag):
+    for hdg, pitch, dist in ((0, -6, 12), (120, 30, 40)):
+        call("/flight-camera", {"headingDeg": hdg, "pitchDeg": pitch, "distance": dist}); time.sleep(3)
+        shot("mods-eve-%s-h%d" % (tag, hdg))
+
+def mods_eve():
+    """R3: group 1's clouds emitted while the player is under group 0's; group 0's rebuilt the same."""
+    to_ts()
+    call("/probe-focus", {"body": "Kerbin"}); time.sleep(2)
+    if systems()[1] is not None:
+        call("/gmap/unload", {"group": 1}); time.sleep(2)
+    if systems()[0] != AIR0:
+        materialize(AIR0, 0)
+    e0, by0 = eve_wait(lambda e, by: eve_in_group(by, 0))
+    log("mods.eve.ts", {"eve": {k: e0.get(k) for k in ("present", "active", "emitted", "setupMs", "failure", "stubBodies", "reason")},
+                        "bodies": {b: len(o) for b, o in by0.items()}})
+    if (e0.get("objects") is None or e0.get("reason")) and not by0:
+        verdict("mods.eve.ts.group0", False, e0.get("reason") or "no live EVE layers")
+        return
+    verdict("mods.eve.ts.group0", eve_in_group(by0, 0) and not eve_in_group(by0, 1) and not eve_problems(by0) and not e0.get("failure"),
+            "group 0 bodies with layers %s; group 1 %s; problems %s; failure %s" % (sorted(eve_in_group(by0, 0)), sorted(eve_in_group(by0, 1)),
+                                                                                  eve_problems(by0)[:4], e0.get("failure")))
+    p = air_planet(0)
+    if p is None:
+        verdict("mods.eve.setup", False, "group 0 shows no planet with air")
+        return
+    spot = land_spot(p["slot"])
+    noon(p["slot"], spot["lon"])
+    launch_buggy("DP6-mods-rover")
+    call("/orbit-planet-slot", {"slot": p["slot"]}); time.sleep(6)
+    wait_unpacked()
+    call("/land-on-planet-slot", {"slot": p["slot"], "lat": spot["lat"], "lon": spot["lon"], "height": 10})
+    ksp.group("brakes", True)
+    a0 = calm_landed() or {}
+    e1, by1 = eve_wait(lambda e, by: eve_in_group(by, 0), 30)
+    sig0 = eve_sig(by1, 0)
+    eve_shots("before")
+    log("mods.eve.landed", {"planet": p["internalName"], "displayName": p.get("displayName"), "spot": spot,
+                            "vessel": {k: a0.get(k) for k in ("name", "mainBody", "situation", "latitude", "longitude")},
+                            "layers": by1.get(p["internalName"])})
+    for step, star in (("preload", AIR1), ("replace", AIR2)):
+        key = "mods.eve." + step
+        before1 = eve_sig(by1, 1)
+        mark = ksp.mark("dpool-" + key)
+        r = call("/gmap/load", {"star": star, "group": 1})
+        e2, by2 = eve_wait(lambda e, by: eve_in_group(by, 1) and eve_sig(by, 1) != before1)
+        errs = errors_since(mark)
+        setup = log_lines(mark, r"EVE: (\d+) generated cloud layers applied in (\d+) ms")
+        a = active()
+        log(key, {"load": {k: r.get(k) for k in ("ok", "reason", "group", "ms", "parked", "restored")}, "setups": setup,
+                  "eve": {k: e2.get(k) for k in ("active", "emitted", "setupMs", "failure")},
+                  "group0": sorted(eve_in_group(by2, 0)), "group1": sorted(eve_in_group(by2, 1)), "errors": errs})
+        verdict(key + ".loaded", r.get("ok") and group_of(star) == 1 and group_of(AIR0) == 0,
+                "%s; groups %s" % (r.get("reason") or "loaded into group %s" % r.get("group"), systems()))
+        verdict(key + ".group1Emitted", eve_in_group(by2, 1) and not eve_problems(by2, 1),
+                "group 1 bodies with layers %s; problems %s" % (sorted(eve_in_group(by2, 1)), eve_problems(by2, 1)[:4]))
+        g0 = eve_sig(by2, 0)
+        verdict(key + ".group0Same", g0 == sig0 and not eve_problems(by2, 0),
+                "changed: %s; problems %s" % ([b for b in set(g0) | set(sig0) if g0.get(b) != sig0.get(b)][:4], eve_problems(by2, 0)[:4]))
+        mine = by2.get(p["internalName"]) or []
+        still = a.get("situation") == "LANDED" and abs((a.get("latitude") or 0) - (a0.get("latitude") or 0)) < 5e-5 \
+            and abs((a.get("longitude") or 0) - (a0.get("longitude") or 0)) < 5e-5
+        verdict(key + ".overTheRover", mine and all(o.get("textureAlive") and o.get("mesh") for o in mine) and still,
+                "%d layers over %s; the rover %s at %s, %s" % (len(mine), p["internalName"], a.get("situation"), a.get("latitude"), a.get("longitude")))
+        verdict(key + ".noFailure", e2.get("active") and not e2.get("failure"), e2.get("failure"))
+        verdict(key + ".noExceptions", not exceptions(errs), exceptions(errs)[:3])
+        record(key + ".setup", "EVE setups during the load: %s (layers, ms)" % setup)
+        eve_shots("after-" + step)
+        by1 = by2
+    record("mods.eve.look", "compare shots/mods-eve-before-*.png with mods-eve-after-*.png: the clouds over the rover should look the same")
+    to_ts(save=True)
+
+def scat_rows():
+    s = call("/compat/scatterer")
+    return s, {r.get("name"): r for r in s.get("slots") or []}
+
+def colour_close(a, b, tol=2e-3):
+    try:
+        x = [float(v) for v in str(a).split(",")]
+        y = [float(v) for v in str(b).split(",")]
+    except ValueError:
+        return False
+    return len(x) == len(y) == 3 and all(abs(p - q) <= tol for p, q in zip(x, y))
+
+def scat_wait(name, timeout=240):
+    """Polls /compat/scatterer until the slot's sky manager is up (a first visit builds its tables: minutes)."""
+    t0 = time.time()
+    s, rows = scat_rows()
+    while time.time() - t0 < timeout and not (rows.get(name) or {}).get("managerSun"):
+        time.sleep(5)
+        s, rows = scat_rows()
+    return rows.get(name) or {}, s, rows
+
+def scat_shots(tag):
+    for hdg in (0, 180):
+        call("/flight-camera", {"headingDeg": hdg, "pitchDeg": -25, "distance": 25}); time.sleep(3)
+        shot("mods-scat-%s-h%d" % (tag, hdg))
+
+def scat_entries(key, rows, scene_name):
+    """Every non-star slot's entry names its group's star; shown slots with air carry their group's star colour."""
+    wrong = [r["name"] for r in rows.values() if r.get("configSun") != r.get("wantSun") or (r.get("liveSun") is not None and r.get("liveSun") != r.get("wantSun"))]
+    air = [r for r in rows.values() if r.get("atmosphere")]
+    colour = [r["name"] for r in air if not colour_close(r.get("configSunColor"), r.get("wantSunColor"))
+              or (r.get("liveSunColor") is not None and not colour_close(r.get("liveSunColor"), r.get("wantSunColor")))]
+    verdict(key + ".sun", rows and not wrong, "%d slots; naming another star: %s" % (len(rows), wrong[:6]))
+    verdict(key + ".colour", air and not colour, "%d shown slots with air; colour not their star's: %s" % (len(air), colour[:6]))
+    if scene_name == "TRACKSTATION":
+        on = [r["name"] for r in rows.values() if (r.get("liveLoadDistance") or 0) > 0]
+        verdict(key + ".offInTs", not on, "entries on in the Tracking Station: %s" % on[:6])
+    return air
+
+def mods_scatterer():
+    """R4: each planet's Scatterer sun is its own group's star, in the Tracking Station, in flight, and after a preload."""
+    to_ts()
+    call("/probe-focus", {"body": "Kerbin"}); time.sleep(2)
+    arrange(AIR0, AIR1)
+    s, rows = scat_rows()
+    log("mods.scat.ts", {"scatterer": {k: s.get(k) for k in ("present", "active", "failure", "atmoNodes", "instance", "liveEntries")},
+                         "air": [r for r in rows.values() if r.get("atmosphere")]})
+    air = scat_entries("mods.scat.ts", rows, "TRACKSTATION")
+    cols = {r.get("group"): r.get("wantSunColor") for r in air}
+    record("mods.scat.ts.colours", "group 0's star colour %s, group 1's %s%s" % (cols.get(0), cols.get(1),
+                                                                               " (the same: the colour check cannot tell the groups apart)" if cols.get(0) == cols.get(1) else ""))
+    p0 = air_planet(0)
+    if p0 is None:
+        verdict("mods.scat.setup", False, "group 0 shows no planet with air")
+        return
+    mark = ksp.mark("dpool-mods-scat")
+    launch_buggy("DP6-mods-orbiter")
+    call("/orbit-planet-slot", {"slot": p0["slot"]}); time.sleep(6)
+    wait_unpacked()
+    m0, s, rows = scat_wait(p0["internalName"])
+    log("mods.scat.group0", {"planet": p0["internalName"], "row": m0})
+    verdict("mods.scat.group0.sun", m0.get("managerSun") == PROXY[0] and m0.get("managerParent") == p0["internalName"],
+            "%s: sky manager sun %s, parent %s (want %s)" % (p0["internalName"], m0.get("managerSun"), m0.get("managerParent"), PROXY[0]))
+    scat_entries("mods.scat.flight", rows, "FLIGHT")
+    scat_shots("group0")
+    # A preload into group 1 from flight: group 0's sky stays as it is; group 1's entries take the new star.
+    r = call("/gmap/load", {"star": AIR2, "group": 1}); time.sleep(5)
+    s, rows = scat_rows()
+    m0b = rows.get(p0["internalName"]) or {}
+    log("mods.scat.preload", {"load": {k: r.get(k) for k in ("ok", "reason", "group", "ms")}, "group0Row": m0b,
+                              "group1Air": [x for x in rows.values() if x.get("atmosphere") and x.get("group") == 1]})
+    verdict("mods.scat.preload.loaded", r.get("ok") and group_of(AIR2) == 1, r.get("reason") or "loaded into group %s" % r.get("group"))
+    verdict("mods.scat.preload.group0Kept", m0b.get("managerSun") == PROXY[0] and m0b.get("managerParent") == p0["internalName"],
+            "%s: sun %s, parent %s" % (p0["internalName"], m0b.get("managerSun"), m0b.get("managerParent")))
+    air1 = [x for x in scat_entries("mods.scat.preload", rows, "FLIGHT") if x.get("group") == 1]
+    off = [x["name"] for x in air1 if not (x.get("liveLoadDistance") or 0) > 0]
+    verdict("mods.scat.preload.group1On", air1 and not off, "group 1 slots with air %s; off in flight: %s" % ([x["name"] for x in air1], off))
+    # The same scene, moved to a group 1 planet (2e13 m): Scatterer reads its new Atmo node (ScattererAtmo's M1-VERIFY).
+    p1 = air_planet(1)
+    if p1 is None:
+        verdict("mods.scat.group1.setup", False, "group 1 shows no planet with air")
+        return
+    call("/orbit-planet-slot", {"slot": p1["slot"]}); time.sleep(6)
+    wait_unpacked()
+    m1, s, rows = scat_wait(p1["internalName"])
+    same_scene = m1.get("managerSun") == PROXY[1] and m1.get("managerParent") == p1["internalName"]
+    log("mods.scat.group1.sameScene", {"planet": p1["internalName"], "row": m1})
+    verdict("mods.scat.group1.sameScene", same_scene, "%s: sky manager sun %s, parent %s (want %s)" % (p1["internalName"], m1.get("managerSun"),
+                                                                                                   m1.get("managerParent"), PROXY[1]))
+    scat_shots("group1-same-scene")
+    if not same_scene:
+        launch_buggy("DP6-mods-orbiter")
+        call("/orbit-planet-slot", {"slot": p1["slot"]}); time.sleep(6)
+        wait_unpacked()
+        m1, s, rows = scat_wait(p1["internalName"])
+        log("mods.scat.group1.newScene", {"planet": p1["internalName"], "row": m1})
+        verdict("mods.scat.group1.sun", m1.get("managerSun") == PROXY[1] and m1.get("managerParent") == p1["internalName"],
+                "%s: sky manager sun %s, parent %s (want %s)" % (p1["internalName"], m1.get("managerSun"), m1.get("managerParent"), PROXY[1]))
+        scat_shots("group1-new-scene")
+    errs = errors_since(mark)
+    scat = [x for x in errs if "catterer" in x]
+    log("mods.scat.errors", errs)
+    verdict("mods.scat.noExceptions", not exceptions(errs), exceptions(errs)[:3])
+    record("mods.scat.look", "shots/mods-scat-*.png: the lit side of each planet faces its own group's star; Scatterer lines in the log: %s" % scat[:3])
+    to_ts(save=True)
+
+def mods():
+    """R3 on Looks-EVE, R4 on Looks-Scatterer (whichever this install has; both on Looks-Volumetric)."""
+    if not has_route("/compat/eve"):
+        raise SystemExit("This build has no step 6 dev routes (Dev/DpoolProbe.cs): build the plugin with PGAgentBridge=true from this branch.")
+    mods_save()
+    c = call("/clouds")
+    eve, scat = c.get("eve") or {}, c.get("scatterer") or {}
+    log("mods.install", {"root": ksp.root, "eve": eve, "scatterer": scat})
+    if not eve.get("present") and not scat.get("present"):
+        verdict("mods.install", False, "neither EVE nor Scatterer in %s: set KAB_KSP_DIR and KAB_COMPAT_DATA to Looks-EVE or Looks-Scatterer" % ksp.root)
+        return
+    if eve.get("present"):
+        if eve.get("volumetricBuild"):
+            record("mods.eve.build", "EVE's volumetric build loads layers near the camera only: its object list says less than 1.11's")
+        mods_eve()
+    if scat.get("present"):
+        mods_scatterer()
+
+
 # ------------------------------------------------------------------ main
 
 CASE_FUNCS = {"load-ts": load_ts, "light": light, "migrate": migrate, "where": where, "load": load, "map": map_case, "trips": trips}
+CASE_FUNCS.update({"mem": mem, "career": career, "mods": mods})   # step 6
 
 if __name__ == "__main__":
     if not CASES or any(c not in CASE_FUNCS for c in CASES):
