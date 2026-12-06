@@ -2089,7 +2089,7 @@ namespace ProceduralGalaxies.Dev
                 });
                 Time("park", () =>
                 {
-                    int toPark = SystemLoader.VesselsToPark().Count;
+                    int toPark = SystemLoader.VesselsToPark(SkinApplier.LoadGroup).Count;
                     result["parked"] = VesselParking.ParkPoolVessels(sc, SkinApplier.LoadGroup);
                     result["expectedToPark"] = toPark;
                     Fail("park");

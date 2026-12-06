@@ -1,7 +1,8 @@
-"""Double pool in game (docs/double-pool-plan.md §7, "In-game tests"), step 2's cases, through the dev routes of
+"""Double pool in game (docs/double-pool-plan.md §7, "In-game tests"), steps 2 to 4, through the dev routes of
 src/ProceduralGalaxies/Dev/AgentBridgeHost.cs (/materialize, /park and /restore with a group, /status with galaxy.groups,
-galaxy.lastVesselCheck, pool.groups and the star block), TemplateProbe.cs (/verify-applied, /probe-focus) and
-TravelProbe.cs (/travel/probe/state, rename).
+galaxy.here, galaxy.lastGroups, galaxy.lastVesselCheck, pool.groups and the star block), TemplateProbe.cs (/verify-applied,
+/probe-focus), TravelProbe.cs (/travel/probe/state, rename) and MapProbe.cs (/gmap, /gmap/view, /gmap/click,
+/gmap/handoff, /gmap/load, /gmap/unload, /nav with its where-you-are fields and check, /target, /focus-vessel).
 
 Save: pgdouble only (copied from pgtravel when missing; step 0's dpoolmem.py uses it too). The script never loads pgtest or
 pgrings and refuses to run while either is loaded. It writes two more files in saves/pgdouble: dpool-a.sfs and dpool-b.sfs.
@@ -23,7 +24,23 @@ Usage: python3 dpool.py <case> [<case> ...] [--switch-save]
             skins and every vessel confirmed. Then G in group 0 and L in group 1 (both through parking: a system parked out of
             one group comes back in the other), saved as dpool-b. Then dpool-a, dpool-b and dpool-a again loaded over each
             other: each time the groups as the file says, the same skins, every vessel confirmed in its group, none parked
-Order: load-ts, light, migrate (each sets up what it needs).
+  where     step 3 (P4's D3): with L in group 0 and G in group 1, where you are (/nav: here, the panels' origin, where a trip
+            starts, CannotTarget) is Kerbol, L and G as the Tracking Station focuses Kerbin, PGSlot00 and PGSlot40; the galaxy
+            map's ring, route and Current start there and both systems carry the "loaded in KSP" marker; in flight in group 1
+            it is G, in map view on L's star it is L while a trip still starts from G; in flight in group 0 L; at Kerbin home
+  load      step 4: in flight in group 0 (P4T-L-orbit in orbit, then P4T-L-lander landed), from the galaxy map (open, view,
+            double-click, no question): X replaces G in group 1 (G's vessels parked, the notice names G and its vessels), then
+            G replaces X (its vessels back, no notice). Each time group 0 untouched: its vessels, its slots, the target, the
+            active vessel's orbit or landing spot, no sphere of group 0 reset, no PQS restart; revert blocked. Then in the
+            Tracking Station by POST /gmap/load (SystemLoader's own path, as the Tracking Station list uses): the empty group,
+            then the one holding no vessels, then the one loaded longer ago (with the notice), never the map target's group,
+            and the sticky group (Q7) once both are emptied; it ends with L in group 0 and G in group 1, every vessel back
+  map       hand-offs into both loaded systems (the map draws each from KSP's bodies, zooming in hands over to KSP's map on
+            that group's star, zooming out comes back to it) from the Tracking Station and from flight in group 0; R1
+            screenshots from flight in group 0, KSP's map close on group 1's smallest moon and orbiter, and on group 0's as a
+            baseline (RECORD: judge jitter and missing lines by eye)
+Order: load-ts, light, migrate, where, load, map (each sets up what it needs; where, load and map need p4step2.py's setup
+vessels in L, P4T2-home at Kerbin, and make the group 1 vessels when missing).
 """
 import json, os, re, shutil, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -665,9 +682,386 @@ def migrate():
         shot("migrate-" + key)
 
 
+# ------------------------------------------------------------------ steps 3 and 4: shared helpers
+
+HOME = S("420.0.0/2147483647")                      # HomeSystem.Id: Kerbol's synthetic VBID (star index int.MaxValue)
+L_ORBIT, L_ROVER, L_LANDER = "P4T-L-orbit", "P4T-L-rover", "P4T-L-lander"   # p4step2.py setup's vessels in L (pgtravel)
+HOME_PROBE = "P4T2-home"                            # p4step2.py's probe in a 300 km Kerbin orbit
+SPHERES_LINE = re.compile(r"ResetAndWait on group (\d+)'s spheres: ([^\n]*)")
+LOAD_LINE = re.compile(r"Load: .* loaded into slot group (\d) in flight in \d+ ms; the vessel is in group (-?\d+); was (\S+); "
+                       r"packed (\d+), parked (\d+) of (\d+), restored (\d+) of (\d+), (\d+) spheres reset")
+
+def nav(body=None):
+    return call("/nav", body) if body else call("/nav")
+
+def cannot(star):
+    return nav({"check": star}).get("cannotTarget")
+
+def gmap():
+    return call("/gmap")
+
+def gmap_settle(t=60):
+    time.sleep(0.5)
+    s = {}
+    for _ in range(t * 2):
+        s = gmap()
+        if not s.get("open") or (not s.get("flying") and not s.get("workerBusy") and not s.get("pendingUploads")):
+            return s
+        time.sleep(0.5)
+    return s
+
+def group_of(star):
+    """The slot group showing `star`'s system, or None."""
+    return next((g for g, info in groups().items() if info.get("system") == star), None)
+
+def gmap_load(star, timeout=90):
+    """The galaxy map's own path: open, look at the star, click and double-click it; wait until a group shows it. Returns the
+    map's state right after the double-click (its note, its pending load, no question) and the seconds waited."""
+    call("/gmap", {"action": "open"}); gmap_settle()
+    call("/gmap/view", {"star": star, "width": 20, "pitchDeg": 70}); time.sleep(3)
+    call("/gmap/click", {}); time.sleep(0.3)
+    call("/gmap/click", {"double": "true"}); time.sleep(1)
+    s = gmap()
+    t0 = time.time()
+    while time.time() - t0 < timeout and group_of(star) is None:
+        time.sleep(0.5)
+    took = round(time.time() - t0, 1)
+    gmap_settle(); time.sleep(2)
+    after = gmap()
+    call("/gmap", {"action": "close"}); time.sleep(1)
+    return s, after, took
+
+def probe_vessels():
+    return tp("state").get("vessels") or []
+
+def find_vessel(name):
+    return next((v for v in probe_vessels() if v.get("name") == name), None)
+
+def fly(name):
+    """The named vessel as the active one (from the Tracking Station), off rails."""
+    st = status()
+    a = st.get("activeVessel") or {}
+    if st.get("scene") == "FLIGHT" and a.get("name") == name:
+        return wait_unpacked()
+    to_ts(save=True)
+    v = find_vessel(name)
+    if v is None:
+        raise RuntimeError("%s is not in the flight state (parked, or p4step2.py setup has not run on pgtravel)" % name)
+    ksp.fly_vessel(v["pid"]); time.sleep(6)
+    return wait_unpacked(30)
+
+def active():
+    return status().get("activeVessel") or {}
+
+def target():
+    return call("/target")
+
+def group_vessels(g, st=None):
+    """pid -> mainBody of the live vessels in group g (/status galaxy.groups: live in flight, protos by REF elsewhere)."""
+    return {v["pid"]: v.get("body") for v in (groups(st).get(g) or {}).get("vessels") or []}
+
+def pqs_restarts(errs):
+    return [e for e in errs if "PQS" in e and "Restarted" in e]
+
+
+# ------------------------------------------------------------------ where (step 3)
+
+def where():
+    """Step 3 (P4's D3): the panels' origin, the destination check, the map's ring, route and Current measure from where you
+    are: the map target's star in the Tracking Station, the vessel's star in flight, the map target's in map view (where a
+    trip would start stays the vessel's), home at Kerbin."""
+    ensure_save()
+    arrange(L, G)
+    make_group1_vessels()
+    to_ts()
+    arrange(L, G)
+    call("/nav", {"clear": "true"})
+
+    def check(key, want, group, trip=None, origin=None):
+        n = nav()
+        trip = trip or want
+        origin = want if origin is None else origin
+        log(key, {k: n.get(k) for k in ("hereStar", "hereGroup", "there", "here", "tripFrom", "tripStar", "originStar", "originLabel")})
+        origin_ok = (n.get("originStar") is None and (n.get("originLabel") or "").startswith("Distances from the centre")) if origin == HOME \
+            else n.get("originStar") == origin
+        verdict(key + ".here", n.get("here") == want and n.get("hereGroup") == group and n.get("tripFrom") == trip,
+                "here %s (group %s), trip from %s; want %s (group %s), trip from %s" % (n.get("here"), n.get("hereGroup"), n.get("tripFrom"),
+                                                                                    want, group, trip))
+        verdict(key + ".origin", origin_ok, "panels measure from %s (%s)" % (n.get("originStar"), n.get("originLabel")))
+        reasons = {s: cannot(s) for s in (HOME, L, G)}
+        verdict(key + ".cannotTarget", reasons[trip] is not None and "already" in reasons[trip]
+                and all(reasons[s] is None for s in (HOME, L, G) if s != trip), reasons)
+
+    # The Tracking Station: the map target's star.
+    for body, want, group in (("Kerbin", HOME, -1), (PROXY[0], L, 0), (PROXY[1], G, 1)):
+        call("/probe-focus", {"body": body}); time.sleep(2)
+        check("where.ts." + body, want, group)
+
+    # The galaxy map from there (focus in group 1): the ring, the route and Current start at G; both systems carry the
+    # "loaded in KSP" marker (Q9).
+    call("/nav", {"destination": X})
+    call("/gmap", {"action": "open"}); gmap_settle()
+    s = gmap()
+    verdict("where.ts.map", s.get("here") == G and s.get("routeFrom") == G and s.get("hereGroup") == 1,
+            "here %s (group %s), route from %s" % (s.get("here"), s.get("hereGroup"), s.get("routeFrom")))
+    f_here = call("/gmap/view", {"current": "true", "width": 3000, "pitchDeg": 90}).get("focus")
+    f_g = call("/gmap/view", {"star": G, "width": 3000, "pitchDeg": 90}).get("focus")
+    verdict("where.ts.mapCurrent", f_here is not None and f_here == f_g, "Current %s, G %s" % (f_here, f_g))
+    time.sleep(3); gmap_settle(); time.sleep(1)
+    s = gmap()
+    markers = s.get("loadedMarkers") or []
+    verdict("where.ts.loadedMarkers", L in markers and G in markers, "markers on screen: %s" % markers)
+    shot("where-ts-map")
+    call("/gmap", {"action": "close"}); time.sleep(1)
+
+    # Flight in group 1.
+    fly(G1_ORBIT)
+    check("where.flight.group1", G, 1)
+    # Map view on L's star: where you are follows the map (the panels, the ring); a trip still starts from G.
+    call("/map", {"on": "true"}); time.sleep(2)
+    call("/probe-focus", {"body": PROXY[0]}); time.sleep(2)
+    check("where.flight.mapView", L, 0, trip=G)
+    call("/focus-vessel", {"name": G1_ORBIT}); time.sleep(1)
+    call("/map", {"on": "false"}); time.sleep(2)
+    # The galaxy map opened in flight (map view off): the route and the ring from the vessel's system.
+    call("/gmap", {"action": "open"}); gmap_settle()
+    s = gmap()
+    verdict("where.flight.map", s.get("here") == G and s.get("routeFrom") == G, "here %s, route from %s" % (s.get("here"), s.get("routeFrom")))
+    call("/gmap/view", {"current": "true", "width": 3000, "pitchDeg": 90}); time.sleep(3); gmap_settle()
+    shot("where-flight-map")
+    call("/gmap", {"action": "close"}); time.sleep(1)
+
+    # Flight in group 0, then at home.
+    fly(L_ORBIT)
+    check("where.flight.group0", L, 0)
+    fly(HOME_PROBE)
+    check("where.flight.home", HOME, -1)
+    call("/nav", {"clear": "true"})
+    to_ts(save=True)
+
+
+# ------------------------------------------------------------------ load (step 4)
+
+def load():
+    """Step 4: loads into the other slot group. In flight in group 0 (in orbit, and landed): from the galaxy map, X replaces
+    G in group 1 (G's vessels parked, a notice, no question), then G replaces X (its vessels back); group 0 untouched each
+    time. In the Tracking Station (POST /gmap/load, SystemLoader's own path): the empty group, else the one holding no
+    vessels, else the one loaded longer ago; never the map target's group; the group a system last used when it is empty."""
+    ensure_save()
+    to_ts()
+    arrange(L, G)
+    make_group1_vessels()
+    to_ts()
+    arrange(L, G)
+    g1 = set(group_vessels(1))
+    g0 = set(group_vessels(0))
+    log("load.setup", {"systems": list(systems()), "group0Vessels": len(g0), "group1Vessels": len(g1), "lastGroups": galaxy().get("lastGroups")})
+    verdict("load.setup", systems() == (L, G) and g0 and g1, "groups %s; vessels %d / %d" % (systems(), len(g0), len(g1)))
+
+    for variant, vessel, tgt in (("orbit", L_ORBIT, L_ROVER), ("landed", L_LANDER, L_ORBIT)):
+        key = "load." + variant
+        to_ts()
+        if systems() != (L, G):
+            arrange(L, G)
+        a0 = fly(vessel)
+        a0 = active()
+        if variant == "landed" and a0.get("situation") != "LANDED":
+            a0 = calm_landed() or a0
+        t = call("/target", {"vessel": tgt}); time.sleep(1)
+        log(key + ".start", {"active": {k: a0.get(k) for k in ("name", "mainBody", "situation", "latitude", "longitude", "altitude", "sma")},
+                             "target": t.get("target"), "groups": list(systems())})
+        st0 = status()
+        before0 = group_vessels(0, st0)
+        slots0 = slot_rows(st0, 0)
+        parked0 = parked_by_system(st0)
+        g_name = (groups(st0).get(1) or {}).get("name") or ""
+        notice0 = gmap().get("lastNotice")
+
+        for step, star, leaves in (("x", X, G), ("g", G, X)):
+            k = key + "." + step
+            mark = ksp.mark("dpool-" + k)
+            asked, after_map, took = gmap_load(star)
+            st = status()
+            errs = errors_since(mark)
+            try:
+                text = ksp.log_since(mark)
+            except Exception:
+                text = ""
+            m = LOAD_LINE.search(text)
+            line = m.groups() if m else None
+            sp = SPHERES_LINE.search(text)
+            reset = [n.strip() for n in sp.group(2).split(",")] if sp and sp.group(2).strip() != "none" else []
+            a = st.get("activeVessel") or {}
+            by = parked_by_system(st)
+            log(k, {"asked": {q: asked.get(q) for q in ("systemNote", "load", "loadConfirm", "lastNotice")}, "seconds": took, "loadLine": line,
+                    "groups": list(systems()), "parked": by, "notice": after_map.get("lastNotice"), "noticeAge": after_map.get("lastNoticeAgeS"),
+                    "active": {q: a.get(q) for q in ("name", "mainBody", "situation", "latitude", "longitude", "altitude", "sma", "srfSpeed")},
+                    "errors": errs})
+            verdict(k + ".group1", group_of(star) == 1 and group_of(L) == 0, "groups now %s" % (systems(),))
+            verdict(k + ".noQuestion", "loadConfirm" not in asked and took < 60, "no question asked; loaded in %s s" % took)
+            verdict(k + ".flightLine", line is not None and line[0] == "1" and line[1] == "0",
+                    "log: %s" % (line,) if line else "no 'loaded into slot group' line in the log")
+            if step == "x":
+                verdict(k + ".parked", by.get(G, 0) == parked0.get(G, 0) + len(g1) and not (set(group_vessels(1, st)) & g1),
+                        "G parked %s (was %s, + %d)" % (by.get(G, 0), parked0.get(G, 0), len(g1)))
+                notice = after_map.get("lastNotice") or ""
+                count_ok = ("its vessel is parked" in notice) if len(g1) == 1 else ("its %d vessels are parked" % len(g1)) in notice
+                verdict(k + ".notice", notice != notice0 and "left KSP" in notice and g_name.split("^")[0] in notice and count_ok, notice)
+            else:
+                verdict(k + ".restored", by.get(G, 0) == 0 and set(group_vessels(1, st)) == g1,
+                        "G parked %s; group 1 vessels %d of %d" % (by.get(G, 0), len(set(group_vessels(1, st)) & g1), len(g1)))
+                verdict(k + ".noNotice", "Load: notice:" not in text, "X had no vessels: nothing to say")
+            now0 = group_vessels(0, st)
+            verdict(k + ".group0Vessels", now0 == before0, "%d before, %d after; changed %s" %
+                    (len(before0), len(now0), [p for p in set(before0) | set(now0) if before0.get(p) != now0.get(p)][:4]))
+            after_slots = slot_rows(st, 0)
+            verdict(k + ".group0Slots", after_slots == slots0, "changed group 0 slots: %s" % [s for s in slots0 if after_slots.get(s) != slots0[s]][:6])
+            tt = target()
+            verdict(k + ".targetKept", tt.get("target") == t.get("target") and tt.get("targetGroup") == 0, "%s -> %s" % (t.get("target"), tt.get("target")))
+            same_body = a.get("name") == a0.get("name") and a.get("mainBody") == a0.get("mainBody")
+            if variant == "landed":
+                # Packed for the apply and put down again after the unpack hold: within centimetres.
+                still = a.get("situation") == "LANDED" and abs((a.get("latitude") or 0) - (a0.get("latitude") or 0)) < 2e-5 \
+                    and abs((a.get("longitude") or 0) - (a0.get("longitude") or 0)) < 2e-5 and abs((a.get("altitude") or 0) - (a0.get("altitude") or 0)) < 1.0
+            else:
+                still = close(a.get("sma"), a0.get("sma"), 1e-6)
+            verdict(k + ".vesselStill", same_body and still, "%s %s lat %s lon %s alt %s sma %s" %
+                    (a.get("mainBody"), a.get("situation"), a.get("latitude"), a.get("longitude"), a.get("altitude"), a.get("sma")))
+            group0_reset = [n for n in reset if n.startswith("PGSlot") and n[6:].isdigit() and int(n[6:]) < GROUP_SIZE]
+            verdict(k + ".spheres", sp is not None and sp.group(1) == "1" and not group0_reset and not pqs_restarts(errs),
+                    "reset: group %s %s; group 0 spheres reset: %s; PQS restarts: %s" % (sp.group(1) if sp else "?", reset, group0_reset,
+                                                                                         pqs_restarts(errs)[:3]))
+            verdict(k + ".revertBlocked", galaxy(st).get("canRevertToLaunch") is False, galaxy(st).get("canRevertToLaunch"))
+            verdict(k + ".noExceptions", not exceptions(errs), exceptions(errs)[:3])
+            shot("load-%s-%s" % (variant, step))
+        call("/target", {"clear": "true"})
+    to_ts(save=True)
+
+    # The Tracking Station, through SystemLoader's own path (the Tracking Station list's entry uses it too).
+    arrange(L, G)
+    call("/probe-focus", {"body": "Kerbin"}); time.sleep(2)
+
+    def ts_load(k, star, want_group, want_replaced, want_parked, notice):
+        mark = ksp.mark("dpool-" + k)
+        r = call("/gmap/load", {"star": star})
+        time.sleep(3)
+        errs = errors_since(mark)
+        log(k, {"reply": r, "groups": list(systems()), "errors": errs})
+        verdict(k, r.get("ok") and r.get("group") == want_group and r.get("replaced") == want_replaced and r.get("parked") == want_parked
+                and (r.get("notice") is not None) == notice,
+                "group %s (want %s), replaced %s (want %s), parked %s (want %s), notice %s" %
+                (r.get("group"), want_group, r.get("replaced"), want_replaced, r.get("parked"), want_parked, r.get("notice")))
+        verdict(k + ".noExceptions", not exceptions(errs), exceptions(errs)[:3])
+        return r
+
+    # a) An empty group: group 1 emptied (G's vessels parked) takes X.
+    u = call("/gmap/unload", {"group": 1}); time.sleep(2)
+    log("load.ts.unload1", u)
+    ts_load("load.ts.empty", X, 1, None, 0, False)
+    # b) A group holding no vessels: X's (loaded after L) takes Y, not L's (L has vessels).
+    ts_load("load.ts.noVessels", Y, 1, X, 0, False)
+    # c) G back into group 1 (Y has no vessels), its vessels restored; then both groups hold vessels and X goes into the
+    #    one loaded longer ago, with a notice.
+    r = ts_load("load.ts.gBack", G, 1, Y, 0, False)
+    verdict("load.ts.gBack.restored", r.get("restored") == len(g1) and set(group_vessels(1)) == g1, "restored %s of %d" % (r.get("restored"), len(g1)))
+    orders = {g: info.get("loadOrder") for g, info in groups().items()}
+    older = min((0, 1), key=lambda g: orders.get(g) or 0)
+    held = len(group_vessels(older))
+    ts_load("load.ts.older", X, older, systems()[older], held, held > 0)
+    # d) Never the map target's group: focus group 0's star (X now, no vessels); Y goes into group 1 although group 0 holds none.
+    s0, s1 = systems()
+    call("/probe-focus", {"body": PROXY[0]}); time.sleep(2)
+    held1 = len(group_vessels(1))
+    ts_load("load.ts.neverHere", Y, 1, s1, held1, held1 > 0)
+    call("/probe-focus", {"body": "Kerbin"}); time.sleep(2)
+    # e) Sticky (Q7): both groups emptied; G goes back into group 1 (the rule alone would take group 0), L into group 0.
+    last = galaxy().get("lastGroups") or {}
+    log("load.ts.lastGroups", last)
+    call("/gmap/unload", {"group": 0}); call("/gmap/unload", {"group": 1}); time.sleep(2)
+    verdict("load.ts.sticky.recorded", last.get(G) == 1 and last.get(L) == 0, "LASTGROUP: G %s, L %s" % (last.get(G), last.get(L)))
+    ts_load("load.ts.sticky", G, 1, None, 0, False)
+    ts_load("load.ts.stickyL", L, 0, None, 0, False)
+    verdict("load.ts.end", systems() == (L, G) and set(group_vessels(0)) == g0 and set(group_vessels(1)) == g1,
+            "groups %s; group 0 vessels %d of %d, group 1 %d of %d" % (systems(), len(set(group_vessels(0)) & g0), len(g0),
+                                                                      len(set(group_vessels(1)) & g1), len(g1)))
+    to_ts(save=True)
+
+
+# ------------------------------------------------------------------ map (step 4)
+
+def smallest_body(group, st=None):
+    """The smallest shown moon of a group (else its smallest shown solid body): R1's close-zoom subject."""
+    rows = [s for s in (st or status()).get("slots") or [] if s.get("group") == group and not s.get("parked") and s.get("radius")
+            and s.get("role") in ("Moon", "Planet", "OceanPlanet")]
+    moons = [s for s in rows if s.get("role") == "Moon"]
+    pick = moons or rows
+    return min(pick, key=lambda s: s["radius"]) if pick else None
+
+def map_case():
+    """Hand-offs into both loaded systems from the Tracking Station and from flight; R1 screenshots at close zoom on a small
+    moon and on a vessel of the other group, seen from flight in group 0."""
+    ensure_save()
+    arrange(L, G)
+    make_group1_vessels()
+    to_ts()
+    arrange(L, G)
+    call("/gmap/handoff", {"enabled": "true"})
+
+    def handoffs(where_):
+        for star, group in ((L, 0), (G, 1)):
+            key = "map.%s.%d" % (where_, group)
+            mark = ksp.mark("dpool-" + key)
+            call("/gmap", {"action": "open"}); gmap_settle()
+            call("/gmap/view", {"star": star, "width": 3e-4, "pitchDeg": 45}); time.sleep(4); gmap_settle(); time.sleep(1)
+            s = gmap()
+            verdict(key + ".view", s.get("systemView") == star and s.get("systemViewFromKsp") and s.get("systemViewGroup") == group,
+                    "view %s from KSP %s group %s" % (s.get("systemView"), s.get("systemViewFromKsp"), s.get("systemViewGroup")))
+            h = call("/gmap/handoff", {"direction": "in"}); time.sleep(3)
+            st = status()
+            star_block = st.get("star") or {}
+            verdict(key + ".handoff", h.get("ok") is not False and not gmap().get("open") and star_block.get("mapStarGroup") == group,
+                    "%s; KSP's map target %s; map star %s (group %s)" % (h.get("reason") or "handed off", h.get("stockTarget"),
+                                                                         star_block.get("mapStar"), star_block.get("mapStarGroup")))
+            shot("map-%s-%d-ksp" % (where_, group))
+            out = call("/gmap/handoff", {"direction": "out"}); time.sleep(2); gmap_settle()
+            s2 = gmap()
+            verdict(key + ".back", s2.get("open") and star in (s2.get("lock") or ""), "%s; lock %s" % (out.get("reason") or "opened", s2.get("lock")))
+            call("/gmap", {"action": "close"}); time.sleep(1)
+            errs = errors_since(mark)
+            verdict(key + ".noExceptions", not exceptions(errs), exceptions(errs)[:3])
+
+    handoffs("ts")
+    fly(L_ORBIT)
+    handoffs("flight")
+
+    # R1: from flight in group 0, KSP's map close on group 1's smallest moon and on its orbiter (2e13 m from the floating
+    # origin), with group 0's as the baseline. Judged by eye: jitter, missing or jumping icons, orbit lines.
+    if not (status().get("activeVessel") or {}).get("name") == L_ORBIT:
+        fly(L_ORBIT)
+    call("/map", {"on": "true"}); time.sleep(3)
+    st = status()
+    for group, vessel in ((1, G1_ORBIT), (0, L_ROVER)):
+        moon = smallest_body(group, st)
+        if moon:
+            # Scaled-space units are 1/6000 of a metre-scale body: about four radii away.
+            r = call("/probe-focus", {"body": moon["internalName"], "distance": moon["radius"] / 6000.0 * 4})
+            time.sleep(4)
+            shot("map-r1-group%d-moon" % group)
+            record("map.r1.group%d.moon" % group, "%s (r %.0f km) at %s: look at map-r1-group%d-moon.png for jitter and missing lines"
+                   % (moon["internalName"], moon["radius"] / 1000, r.get("message"), group))
+        f = call("/focus-vessel", {"name": vessel, "distance": 2})
+        time.sleep(4)
+        shot("map-r1-group%d-vessel" % group)
+        record("map.r1.group%d.vessel" % group, "%s (%s, group %s) at distance %s: look at map-r1-group%d-vessel.png"
+               % (vessel, f.get("mainBody"), f.get("group"), f.get("distance"), group))
+    call("/focus-vessel", {"name": L_ORBIT}); time.sleep(1)
+    call("/map", {"on": "false"}); time.sleep(2)
+    to_ts(save=True)
+
+
 # ------------------------------------------------------------------ main
 
-CASE_FUNCS = {"load-ts": load_ts, "light": light, "migrate": migrate}
+CASE_FUNCS = {"load-ts": load_ts, "light": light, "migrate": migrate, "where": where, "load": load, "map": map_case}
 
 if __name__ == "__main__":
     if not CASES or any(c not in CASE_FUNCS for c in CASES):

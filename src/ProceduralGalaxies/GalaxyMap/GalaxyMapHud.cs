@@ -9,8 +9,9 @@ namespace ProceduralGalaxies.GalaxyMap
 {
     /// <summary>
     /// The map's HUD (docs/ui/ui-design.md §7), on its own overlay canvas just under the navigator's: zoom, "Current",
-    /// "Home" and "Close" bottom-right with the scale readout, a hover label at the cursor, and rings with labels on the
-    /// current system and the selected star. Built and destroyed with the map.
+    /// "Home" and "Close" bottom-right with the scale readout, a hover label at the cursor, and rings with labels on where
+    /// you are, the destination and the selected star. A wider ring marks every system KSP has loaded (double pool Q9: it
+    /// is not where you are, and it is why only those systems hand off to KSP's map). Built and destroyed with the map.
     /// </summary>
     internal sealed class GalaxyMapHud : IDisposable
     {
@@ -18,9 +19,14 @@ namespace ProceduralGalaxies.GalaxyMap
         private readonly GalaxyMapMode mode;
         private readonly GameObject root;
         private readonly Canvas canvas;
-        private readonly Lbl scale, status, hover, selectedLabel, currentLabel, destinationLabel, systemLine, systemNote, confirmText;
-        private readonly El confirmBox, loadRow;
+        private readonly Lbl scale, status, hover, selectedLabel, currentLabel, destinationLabel, systemLine, systemNote;
+        private readonly El loadRow;
         private readonly El selectedRing, currentRing, destinationRing, hoverBox;
+        /// <summary>One "loaded in KSP" marker per slot group (Q9), with the star it was last placed on and that star's position.</summary>
+        private readonly El[] loadedRings;
+        private readonly Vbid[] loadedFor;
+        private readonly GalaxyPosition[] loadedAt;
+        private const int LoadedRing = 32;
         private Vbid describedDestination;
         private Btn constellationsButton;
         private readonly El labelRoot;
@@ -153,7 +159,30 @@ namespace ProceduralGalaxies.GalaxyMap
             root.AddComponent<GraphicRaycaster>();
             El top = new El(root);
 
-            // Markers first, so the panel draws over them.
+            // Markers first, so the panel draws over them. The loaded-in-KSP rings first of all: wider, around the others.
+            // UI-VERIFY: a 32 px ring around the 22 px "you are here" ring reads as two marks, with its label below.
+            int groups = Pool.PoolRegistry.GroupCount;
+            loadedRings = new El[groups];
+            loadedFor = new Vbid[groups];
+            loadedAt = new GalaxyPosition[groups];
+            Color loadedColor = Theme.Alpha(Theme.Status("info"), 0.85f);
+            for (int g = 0; g < groups; g++)
+            {
+                El ring = UIF.Node(top, "Loaded " + g).Dot(new Color(0, 0, 0, 0), LoadedRing, loadedColor).Raycast(false);
+                ring.IgnoreLayout();
+                ring.Rt.sizeDelta = new Vector2(LoadedRing, LoadedRing);
+                Pin(ring.Rt, new Vector2(0.5f, 0.5f));
+                Lbl l = UIF.Label(ring, "Loaded in KSP", Theme.FontXs, loadedColor);
+                l.E.IgnoreLayout();
+                RectTransform rt = l.E.Rt;
+                rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0);
+                rt.pivot = new Vector2(0.5f, 1);
+                rt.anchoredPosition = new Vector2(0, -2);
+                rt.sizeDelta = new Vector2(120, 16);
+                l.Align(TextAlign.Center);
+                ring.Go.SetActive(false);
+                loadedRings[g] = ring;
+            }
             currentRing = Marker(top, "Current", Theme.Primary);
             currentLabel = MarkerLabel(currentRing, Theme.Primary);
             destinationRing = Marker(top, "Destination", GalaxyMapScene.RouteColor);
@@ -185,20 +214,15 @@ namespace ProceduralGalaxies.GalaxyMap
             labelRoot.Rt.anchorMin = labelRoot.Rt.anchorMax = labelRoot.Rt.pivot = Vector2.zero;
             labelRoot.Rt.SetAsFirstSibling();
             systemLine = UIF.Label(panel, "", Theme.FontSm);
-            systemNote = UIF.Muted(panel, "");
+            // Wrapped at the buttons' width: "Loading it replaces X; its N vessels will be parked." is longer than one row.
+            // UI-VERIFY: the note wraps inside the panel and the panel keeps its width.
+            systemNote = UIF.Muted(panel, "").Wrap();
+            systemNote.E.W(380);
             // A system KSP can load now: one button (a double-click on its star does the same, step 7c).
             loadRow = UIF.Box(panel, "Load").Row(6).Fit(true, true);
             UIF.Button(loadRow, "Load into KSP", mode.LoadShown, BtnStyle.Primary).E.W(130);
             loadRow.Go.SetActive(false);
-            // Loading a system that parks vessels asks first (step 7c).
-            confirmBox = UIF.Box(panel, "Confirm load").Column(4).Fit(false, true);
-            confirmBox.W(380);
-            confirmText = UIF.Label(confirmBox, "", Theme.FontSm).Wrap();
-            confirmText.E.W(380);
-            El confirmRow = UIF.Box(confirmBox, "Confirm buttons").Row(6).Fit(true, true);
-            UIF.Button(confirmRow, "Load and park", mode.ConfirmLoad, BtnStyle.Primary).E.W(120);
-            UIF.Button(confirmRow, "Cancel", mode.CancelLoad).E.W(74);
-            confirmBox.Go.SetActive(false);
+            // Nothing is asked before a load (owner, 2026-12-06): the note says what it would replace, a notice what it did.
             scale = UIF.Label(panel, "", Theme.FontSm);
             status = UIF.Muted(panel, "");
         }
@@ -241,9 +265,6 @@ namespace ProceduralGalaxies.GalaxyMap
             if (systemLine.E.Go.activeSelf != (line != null)) systemLine.E.Go.SetActive(line != null);
             bool loadable = mode.LoadableShown() != null;
             if (loadRow.Go.activeSelf != loadable) loadRow.Go.SetActive(loadable);
-            string ask = mode.LoadConfirmText;
-            confirmText.Text = ask ?? "";
-            if (confirmBox.Go.activeSelf != (ask != null)) confirmBox.Go.SetActive(ask != null);
             string note = mode.SystemNote();
             systemNote.Text = note ?? "";
             if (systemNote.E.Go.activeSelf != (note != null)) systemNote.E.Go.SetActive(note != null);
@@ -297,13 +318,27 @@ namespace ProceduralGalaxies.GalaxyMap
                 hoverBox.Rt.anchoredPosition = new Vector2(m.x / k + 14, m.y / k - 34);
             }
 
-            GalaxyPosition? current = mode.CurrentSystemPosition();
+            // Where you are (double pool step 3): the vessel's system in flight, the map target's in the Tracking Station.
+            GalaxyPosition? current = mode.HerePosition();
             PlaceRing(cam, currentRing, current, k);
-            if (current != null && currentRing.Go.activeSelf)
+            if (currentRing.Go.activeSelf)
             {
-                GalaxyScenario sc = GalaxyScenario.Instance;
-                Vbid id = sc?.CurrentSystem; // Double pool step 3: where you are; Q9's "loaded in KSP" marker on both systems
-                currentLabel.Text = id == null || Core.Sky.HomeSystem.IsHome(id) ? "Kerbol (current)" : mode.Describe(id).Name + " (current)";
+                Vbid id = Pool.WhereYouAre.System();
+                string text = id == null || Core.Sky.HomeSystem.IsHome(id) ? "Kerbol (you are here)" : mode.Describe(id).Name + " (you are here)";
+                if (currentLabel.Text != text) currentLabel.Text = text;
+            }
+
+            // Every system a slot group shows (Q9).
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            for (int g = 0; g < loadedRings.Length; g++)
+            {
+                Vbid shown = sc != null ? sc.SystemIn(g) : null;
+                if (shown != null && !shown.Equals(loadedFor[g]))
+                {
+                    loadedFor[g] = shown;
+                    loadedAt[g] = mode.PositionOf(shown);
+                }
+                PlaceRing(cam, loadedRings[g], shown != null ? loadedAt[g] : (GalaxyPosition?)null, k);
             }
 
             GalaxyPosition? destination = null;
@@ -313,6 +348,15 @@ namespace ProceduralGalaxies.GalaxyMap
             GalaxyPosition? selected = null;
             if (mode.Selected != null) selected = mode.Describe(mode.Selected).Position;
             PlaceRing(cam, selectedRing, selected, k);
+        }
+
+        /// <summary>Dev: the systems whose "loaded in KSP" marker is on screen now.</summary>
+        internal System.Collections.Generic.List<string> LoadedMarkersShown()
+        {
+            var list = new System.Collections.Generic.List<string>();
+            for (int g = 0; g < loadedRings.Length; g++)
+                if (loadedRings[g].Go.activeSelf && loadedFor[g] != null) list.Add(loadedFor[g].ToString());
+            return list;
         }
 
         private static void PlaceRing(MapCameraSnapshot cam, El ring, GalaxyPosition? at, float k)

@@ -20,8 +20,8 @@ namespace ProceduralGalaxies.Swap
     public static class SkinApplier
     {
         /// <summary>
-        /// The group the galaxy map, trips and the debug swap load into until the double pool's steps 4 and 5 choose one
-        /// (the there group, or an empty one). Double pool step 4/5: callers pass the group they chose.
+        /// The group trips, the debug swap and the travel probe re-skin. The galaxy map's loads choose theirs since double pool
+        /// step 4 (<see cref="SystemLoader.GroupFor"/>). Double pool step 5: trips pass the group they choose (the there group).
         /// </summary>
         internal const int LoadGroup = 0;
 

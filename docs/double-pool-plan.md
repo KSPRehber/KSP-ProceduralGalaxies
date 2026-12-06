@@ -1,7 +1,8 @@
 # Double pool plan: two generated systems loaded at once
 
 > **Status (2026-12-06): owner said "We may begin now" and accepted the recommended answers to §8 ("All good"). Step 0
-> measured; step 1 built and verified in game; step 2 built and awaits its in-game tests (§7, "Step 2 as built").**
+> measured; step 1 built and verified in game; step 2 built and awaits its in-game tests (§7, "Step 2 as built"); steps 3
+> and 4 built and await theirs (§7, "Steps 3 and 4 as built").**
 > Earlier (2026-12-05): design note for owner review. Owner idea (2026-12-05): "what if we double
 > loaded planets from 40 to 80, load one in one place, load second in the other group?" Written from the code on
 > `p5-plan` (2774c6e), `docs/how-it-works.md`, `docs/p4-plan.md`, research 17 and 25, the P3 and P5 results, and the
@@ -548,8 +549,8 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
 | 0 | Measurement 1 with today's code; owner answers to §8 | S | **done (2026-12-06)**: measured (§6); Q1–Q9 answered |
 | 1 | Layout v3: groups in `PoolLayout`, `PoolRegistry` and `PoolInjector`; limits per group; the second star. Nothing uses group 1 yet. **Done 2026-12-06, checked in game:** 80 slots in 2 groups, `PGSlot40` at index 57 opposite `PGSlot00` (2e13 m), group 1 parked and hidden (no map target, not in `Planetarium.Orbits`, lines off), map limit unchanged, no errors in KSP.log; a pgtravel (v2) copy loads as a prefix, 20 pool vessels confirmed, written back as v3 and reloaded the same; `p4step2.py setup trips fails gate mapload` 148/148. Startup: injection 154 ms (58 ms for 40), pool ready 1.43 s after spawn (0.92 s before, one launch each: to measure over several, §6 measurement 2) | M | `layout`, `migrate` (v2 part); `p4step2.py` 148/148 |
 | 2 | Group state: scenario and save, `SkinApplier`, `EnsureApplied`, `Reconcile`, `SurfacePins`, `VesselParking`; the lookups of §3 (stars, looks, Scatterer, three sky views); dev routes take `group`. **Built 2026-12-06; compiles, unit-tested (652); not yet run in game** (see "Step 2 as built" below) | L | `migrate` (v3); a Tracking Station load into group 1 by dev route; `light` (`dpool.py migrate load-ts light`) |
-| 3 | Where you are: `PoolGroups.Here`, `IsLoaded`; navigation, panels, map ring and route (P4 D3) | S–M | the UI measures from the vessel's system |
-| 4 | Loading into the other group: `SystemLoader` in both scenes, `InFlightReskin` per group, the preload gate, hand-offs for both systems, the confirm text | M | `load`, `map` |
+| 3 | Where you are: `PoolGroups.Here`, `IsLoaded`; navigation, panels, map ring and route (P4 D3). **Built 2026-12-06; compiles, unit-tested (656); not yet run in game** (see "Steps 3 and 4 as built") | S–M | the UI measures from the vessel's system (`dpool.py where`) |
+| 4 | Loading into the other group: `SystemLoader` in both scenes, `InFlightReskin` per group, the preload gate, hand-offs for both systems; no confirm, a notice after (Q3 as changed); the "loaded in KSP" marker (Q9). **Built 2026-12-06; compiles, unit-tested; not yet run in game** | M | `load`, `map` (`dpool.py load map`); `p4step2.py` 148/148 |
 | 4b | Tracking Station remake (owner, 2026-12-06: "show vessels on tracking and load their star system when switched to them ... filtering them by star/planet", then "keep tracking station UI close to stock with IMGUI"): stock's vessel list is replaced by an IMGUI list in KSP's own skin with stock's Tracking Station sprites (a UI style exception, docs/ui/ui-design.md): every vessel, live and parked, as star → planet or moon → vessel, parked ones greyed with "parked" and how long ago; star and body filters as a compact header; stock's vessel-type toggles drive the type filter; stock's info and Fly / Recover / Terminate stay, and Fly on a parked vessel loads its system first (the Q3 rule, no confirm) through a patch on stock's Fly. Click-through lock over the list, KSP's UI scale applied, only visible rows drawn. A vessel count on stars with vessels on the galaxy map. Settings switch back to stock's list. Mockup of the content (in our navigator's look, before the IMGUI decision): https://claude.ai/artifact/2DekhFD2eDHu6YspaysJ3n. **Built 2026-12-06, compile-checked, not yet tested in game** ("Step 4b as built" below): our list in stock's list rect (stock's frame, toggles, tab and buttons stay; its rows hidden by a CanvasGroup), Fly on a parked vessel loads its system then flies it with stock's fly, Terminate removes it from the parked store, a "Systems in KSP" box, vessel counts on the galaxy map, the "Stock vessel list" setting, dev routes `GET/POST /ts-list`; Core model with 34 tests | M | a parked vessel found by star and body filter and flown from the Tracking Station in one click; counts right on the galaxy map |
 | 5 | Travel: Core `TripRoute` with tests, `TripCheck`, `TravelTransaction` (insert between groups, re-skin of the there group without a hop, `RefIndexFor`), `Traveller` format 3 | M | `trips` |
 | 6 | Measurements, mod and career checks; docs (how-it-works §4, §5, §7, §8; HANDOFF §5) | S–M | `mem`, `career`, `mods`; budgets met or accepted by the owner |
@@ -737,6 +738,91 @@ vessel list"). Files: Core `Tracking/` (`TrackingTree`, `TrackingText`, `Trackin
     it are not told);
   - "Stock vessel list" on and off in the scene; F2; the galaxy map opened over the Tracking Station; the Mission tab in a
     Making History mission.
+
+**Steps 3 and 4 as built (2026-12-06).**
+- **Core:** `Ksp/PoolGroups.cs` gains `HereSource` and `HereSourceFor` (the vessel in flight, the map target in map view and
+  the Tracking Station, else home), `There` (the other group; -1 at home), `LoadGroupFor` (the group already showing the
+  system, else `Choose`) and `LeftKspNotice`. 4 more tests (`Systems/PoolGroupsTests.cs`; 656 in all).
+- **Where you are (step 3):** `Pool/WhereYouAre.cs` is the plan's `PoolGroups.Here()` (another name because Core's
+  `PoolGroups` holds the pure rules): `Star()` (DP11: the active vessel's star in flight, the map target's star in map view
+  and the Tracking Station, Kerbol elsewhere), `Group()`, `There()`, `System()` / `SystemOf(star)` (home is
+  `HomeSystem.Id`), and `TripStar()` (the vessel's star in flight whatever map view looks at: where a trip starts).
+  - `UI/GalaxyContext` takes its origin from it, so every panel measures from where you are (Galaxy, Favorites, System,
+    the detail pane, Travel); home is the sector centre, as before any load. The Travel tab rebuilds when the origin changes
+    and says "from where you are"; the System tab's home notice says "You are in the home system." (it said no system was
+    loaded, which stops being true).
+  - `Navigation.CannotTarget` refuses only the system a trip would start from (`TripStar`).
+  - Galaxy map: the route, the "you are here" ring (label "(you are here)"), the Current button, `/gmap/view current` and
+    every distance (`Describe`) start at `WhereYouAre.System()`.
+  - Visible change with group 1 empty: at home a loaded system is no longer "current" (P4's D3 fix): the panels measure from
+    Kerbol, the System tab shows the home notice, and the loaded system can be the travel destination.
+- **Loading into the other group (step 4):** `Swap/SystemLoader.cs`:
+  - `GroupFor(star)`: the group showing it (nothing to do), else `PoolGroups.LoadGroupFor` with here =
+    `HereGroupForLoad()` (in flight the active vessel's group, whatever map view looks at; in the Tracking Station the map
+    target's group; with a single group the Tracking Station may still use it) and Q7's preferred group.
+  - **Sticky group (Q7):** `GalaxyScenario` records the group every system is shown in (`SetMaterialized`), in a new
+    top-level node of the scenario: `LASTGROUP { SYSTEM { id = <star VBID>  group = g } }`, one entry per system ever shown,
+    sorted. A save without it (v2, step 2) records the groups it shows on load. The preference is Core's `Choose` as built in
+    step 2: the last group wins only when it is empty (never over an empty group, never the here group).
+  - In flight the load is allowed wherever the vessel is (today it was refused in a generated system) and re-skins the there
+    group only: `InFlightReskin.WhyNot(active, group)` refuses only a target group holding the active vessel or a loaded
+    one; `ClearPoolTargets`, parking, `ResetTerrain` (now logged by sphere name) and the proxy act on that group alone.
+  - **The preload gate** (`InFlightReskin.WhyNotNow`, §5, R2) for every load in flight: time warp at 1× ("Stop time warp
+    first."), no loaded vessel off the ground below its body's atmosphere top ("Your vessel is flying in an atmosphere.
+    Climb above it or land first." / "'X' is flying in an atmosphere near you. Wait until it has landed or is out of
+    range."), and `TripCheck.ClearToSaveProblem` (stock's save rules: not under acceleration, not moving over the ground,
+    not about to crash, not on a ladder). Landed and splashed vessels may stay: stock packs them on every scene load, and
+    `Pack` still packs everything. Today's load at home set warp to 1× itself; now it refuses instead.
+  - **No confirm** (owner, 2026-12-06): the map's dialog, `LoadConfirmText`, `ConfirmLoad` and the `confirmLoad` dev action
+    are gone. Before a load, the map's note says what it would replace ("Not in KSP yet. Loading it replaces X; its N
+    vessels will be parked."); after a load that parked vessels, a toast titled "G is loaded in KSP" says "X left KSP; its N
+    vessels are parked and come back when you load it again." (KSP's screen message where the navigator is not up); the
+    map's own line says "G is loaded in KSP. X left KSP." "Show on map" therefore loads without asking too.
+  - `Load(spec)` returns a `LoadOutcome` (`Ok`/`Error`, `AlreadyLoaded`, `Group`, `Replaced` and its name, `Parked` of
+    `ExpectedToPark`, `Restored` of `ExpectedToRestore`, `Packed`, `SpheresReset`, `TargetsCleared`, `Notice`, `Ms`).
+    **The Tracking Station list's entry (step 4b):** `internal static SystemLoader.LoadOutcome
+    SystemLoader.LoadInTrackingStation(Vbid star)`: refuses outside the Tracking Station, generates the system on the main
+    thread (`LoadNow`), loads it by the group rule without asking, shows the notice, and says what it parked.
+  - Both paths assign the slots (`SkinApplier.Build`) before parking anything: a system that gets no slots used to leave
+    the replaced system's vessels parked under a system still shown.
+  - Revert stays blocked after a load in flight (Q6).
+- **Galaxy map:** "is it loaded" is `IsLoaded` everywhere (system view, prefetch, frame width, the note, the button);
+  `ShowLoadedSystem` draws either group's system from KSP's bodies, so both hand off to KSP's map; a view drawn from KSP's
+  bodies whose system left KSP (a load from elsewhere) is dropped, and a generated view of a system loaded since is redrawn
+  from KSP's bodies. Q9: a wider ring in the info colour, labelled "Loaded in KSP", on every system a group shows, under
+  the "you are here" ring.
+- **Vessel stamps:** outside a game load, `VbidStamping.Resolve` prefers the slot showing the VBID now over the saved slot
+  (step 2's note): systems move between groups within a session now. A game load is the building of a `FlightState` from
+  its node (a constructor patch counts it; decompile: every ProtoVessel of a game load is made there).
+- **Dev:** `POST /gmap/load {star, group}` (SystemLoader's path now, generated on the main thread; `group` overrides the
+  rule for that load; replies with the outcome), `POST /gmap/load-group {group | auto}` (pins every load, the map's too),
+  `POST /gmap/unload {group}` (Tracking Station: parks a group's vessels and hides it), `GET/POST /target`, `POST
+  /focus-vessel`; `/gmap` gains `here`, `hereGroup`, `routeFrom`, `lastNotice`, `lastNoticeAgeS`, `loadedMarkers`,
+  `systemViewFromKsp`, `systemViewGroup` (and loses `loadConfirm`); `/nav` gains where you are (`here`, `hereStar`,
+  `hereGroup`, `there`, `tripFrom`, `originStar`, `originLabel`) and `check` (CannotTarget for a star); `/status` galaxy
+  gains `here` and `lastGroups`; `/materialize group=auto` with a star uses `GroupFor`.
+- **Tests:** `tools/ingame/dpool.py where load map` (docstring); `p4step2.py mapload` pins its loads to group 0 through
+  `/gmap/load-group` (at home the rule would use the empty group 1), so its checks keep their meaning and group 1 stays
+  empty for its trips; `p5step7c.py`'s confirm steps are obsolete (its second load now goes into group 1).
+- **Marked for step 5:** `TripCheck` (origin, `Classify`, the park list, `DestinationStar`, `LoadedTripStar`, `NameOf`),
+  `TravelTransaction` (`Prepared`, the hop, `RefIndexFor`, the park and apply group), `SkinApplier.LoadGroup` (trips, the
+  debug swap, the travel probe), `GalaxyScenario.CurrentSystem` / `Materialized` (the trip code; the dev readouts keep
+  group 0's). The debug swap and `SwapDebugWindow` stay on group 0 on purpose.
+- **To check in game** (`python3 tools/ingame/dpool.py where load map` on `pgdouble`, after `p4step2.py setup` has run on
+  `pgtravel`; then `p4step2.py trips fails gate mapload`, 148 checks):
+  - `where`: /nav and /gmap as the docstring lists; by eye, the Galaxy tab's "Distances from …" line and the Travel tab's
+    distance follow the focus in the Tracking Station and the vessel in flight;
+  - `load`: every verdict; by eye the toast over the galaxy map and in flight, and no dialog;
+  - `map`: the hand-offs, and R1 by eye on `map-r1-group1-moon.png` and `map-r1-group1-vessel.png` against group 0's;
+  - M1-VERIFY: the `FlightState` constructor patch applies, and a quickload, a scene change through the persistent save and
+    the main menu's load each confirm every vessel ("Pool vessel check"); a landed vessel in group 0 packed for a load into
+    group 1 is put down where it was (`load.landed.*.vesselStill`); CommNet's reset with both groups loaded (R8);
+  - UI-VERIFY: the "Loaded in KSP" ring and label around the "you are here" ring; the map's note wrapping at 380 px; the
+    toast over the galaxy map (the navigator's canvas sorts above the map's HUD).
+- **For the owner:** the sticky group wins only when its group is empty (a stronger rule would take a vessel-less system
+  out of KSP even with the other group empty); in the Tracking Station the focused system never leaves KSP, so a load may
+  park the other system's vessels where Q3 alone would have replaced a vessel-less focused one; the gate refuses loads in
+  flight during time warp or under thrust, where today's load at home set warp to 1× by itself.
 
 **Where it fits:** after P4 step 3 (cruise), before step 5 (the Travel tab). Step 5 builds the confirm window and the D3
 origin fix, both of which change here; doing them after the double pool means building them once.

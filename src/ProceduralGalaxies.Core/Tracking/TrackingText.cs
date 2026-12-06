@@ -72,17 +72,5 @@ namespace ProceduralGalaxies.Core.Tracking
             return "Fly loads " + system + " first, in place of " + leaving + "; " +
                    (leavingVessels == 1 ? "its vessel is parked." : "its " + leavingVessels.ToString("N0", Inv) + " vessels are parked.");
         }
-
-        /// <summary>
-        /// The notice after a load parked vessels (docs/double-pool-plan.md §8 Q3): "X left KSP; its N vessels are parked and
-        /// come back when you load it again." Null when nothing was parked.
-        /// </summary>
-        public static string? ParkedNotice(string system, int parked)
-        {
-            if (parked <= 0) return null;
-            return parked == 1
-                ? system + " left KSP; its vessel is parked and comes back when you load it again."
-                : system + " left KSP; its " + parked.ToString("N0", Inv) + " vessels are parked and come back when you load it again.";
-        }
     }
 }

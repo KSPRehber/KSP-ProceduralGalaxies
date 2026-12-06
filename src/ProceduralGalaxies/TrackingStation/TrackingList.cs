@@ -434,7 +434,7 @@ namespace ProceduralGalaxies.TrackingStation
                 return;
             }
             string system = source.SystemName(p.System);
-            if (LoadedSystems.Find(p.System) != null || (sc != null && p.System.Equals(sc.CurrentSystem)))
+            if (LoadedSystems.Find(p.System) != null || (sc != null && sc.IsLoaded(p.System)))
             {
                 // Its system is loaded but the vessel stayed parked: its body did not come back (see the load's log).
                 Log.Error("Tracking Station: '" + p.Name + "' is parked although " + p.System + " is loaded; its body " + p.Body + " is not in KSP");
@@ -463,19 +463,20 @@ namespace ProceduralGalaxies.TrackingStation
 
         /// <summary>
         /// The generated system that loading <paramref name="system"/> would take out of KSP, and its vessels that would be parked;
-        /// null when none would. Today the pool holds one generated system, so it is the loaded one. Double pool step 4: ask
-        /// <see cref="SystemLoader"/> which group the load uses (an empty group means nothing leaves).
+        /// null when none would: <see cref="SystemLoader.GroupFor"/> picks the slot group (never the one the map looks at), and
+        /// an empty group means nothing leaves.
         /// </summary>
         private static void Leaving(Vbid system, out string name, out int vessels)
         {
             name = null;
             vessels = 0;
-            List<LoadedSystem> loaded = LoadedSystems.All();
-            if (loaded.Count == 0) return;
-            LoadedSystem goes = loaded[0];
-            if (goes.Star.Equals(system)) return;
-            name = goes.Name;
-            vessels = SystemLoader.VesselsToPark().Count;
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (sc == null || sc.IsLoaded(system)) return;
+            int group = SystemLoader.GroupFor(system, out _);
+            Vbid goes = group >= 0 ? sc.SystemIn(group) : null;
+            if (goes == null) return;
+            name = SystemLoader.NameOf(goes);
+            vessels = SystemLoader.VesselsToPark(group).Count;
         }
 
         private void UpdateFly()
@@ -491,9 +492,11 @@ namespace ProceduralGalaxies.TrackingStation
                         return;
                     }
                     string err;
+                    SystemLoader.LoadOutcome outcome = null;
                     try
                     {
-                        err = SystemLoader.Load(flyTask.Result);
+                        outcome = SystemLoader.Load(flyTask.Result);
+                        err = outcome.Error;
                     }
                     catch (Exception e)
                     {
@@ -507,12 +510,11 @@ namespace ProceduralGalaxies.TrackingStation
                         EndFly(err);
                         return;
                     }
-                    string notice = flyLeaving != null ? TrackingText.ParkedNotice(flyLeaving, flyLeavingCount) : null;
-                    if (notice != null)
-                    {
-                        Message(notice, 8);
-                        TrackingNotice.Set(notice);
-                    }
+                    // The loader shows its own notice in this scene; flight shows it again once loaded.
+                    if (outcome?.Notice != null) TrackingNotice.Set(outcome.Notice);
+                    Log.Info("Tracking Station: loaded " + flySystem + " into group " + outcome?.Group +
+                             (outcome?.ReplacedName != null ? "; " + outcome.ReplacedName + " left KSP, " + outcome.Parked + " vessels parked" : "") +
+                             "; " + outcome?.Restored + " of " + outcome?.ExpectedToRestore + " restored");
                     flyVessel = FlightGlobals.FindVessel(flyPid);
                     if (flyVessel == null)
                     {

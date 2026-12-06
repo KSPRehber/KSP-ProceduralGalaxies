@@ -151,9 +151,6 @@ namespace ProceduralGalaxies.Core.Tests.Tracking
             Assert.Equal("Fly loads Aardvark first, in place of Bee.", TrackingText.FlyNote("Aardvark", "Bee", 0));
             Assert.Equal("Fly loads Aardvark first, in place of Bee; its vessel is parked.", TrackingText.FlyNote("Aardvark", "Bee", 1));
             Assert.Equal("Fly loads Aardvark first, in place of Bee; its 3 vessels are parked.", TrackingText.FlyNote("Aardvark", "Bee", 3));
-            Assert.Null(TrackingText.ParkedNotice("Bee", 0));
-            Assert.Equal("Bee left KSP; its vessel is parked and comes back when you load it again.", TrackingText.ParkedNotice("Bee", 1));
-            Assert.Equal("Bee left KSP; its 4 vessels are parked and come back when you load it again.", TrackingText.ParkedNotice("Bee", 4));
         }
 
         [Fact]

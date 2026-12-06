@@ -17,29 +17,57 @@ namespace ProceduralGalaxies.Swap
     /// <see cref="ResetTerrain"/>, <see cref="Restore"/>, <see cref="ResetCommNet"/>, all in one frame (no physics tick may
     /// run between parking and the apply, research 25 §1.4). Main thread, flight only.
     /// <para>Each step acts on the target slot group only (docs/double-pool-plan.md §3): the other group's system, its
-    /// vessels, targets and terrain are left alone. Callers pass <see cref="SkinApplier.LoadGroup"/> until the double pool's
-    /// steps 4 and 5 choose the group.</para>
+    /// vessels, targets and terrain are left alone. The galaxy map's loads pass the group <see cref="SystemLoader.GroupFor"/>
+    /// chose (double pool step 4); trips pass <see cref="SkinApplier.LoadGroup"/> until step 5 chooses theirs.</para>
     /// </summary>
     internal static class InFlightReskin
     {
         /// <summary>
-        /// Why a re-skin cannot run in flight now, or null. Double pool step 4: refuse only for the target group (today any
-        /// generated system refuses, the conservative rule while loads in flight go into group 0 only).
+        /// Why <paramref name="group"/> cannot be re-skinned in flight now, or null (double pool step 4: only the target group
+        /// matters; the vessel may be in the other generated system). <c>BodyReskinner.CheckQuiet</c> refuses a slot with any
+        /// vessel in its SOI; parking empties the group's system, but a loaded vessel cannot be parked, and the active vessel
+        /// never is.
         /// </summary>
-        internal static string WhyNot(Vessel active)
+        internal static string WhyNot(Vessel active, int group)
         {
             if (!HighLogic.LoadedSceneIsFlight) return "Not in flight.";
             if (active == null) return "No active vessel.";
             if (!PoolRegistry.IsReady) return "The body pool is not ready.";
             if (SwapTransaction.Reskinner == null) return "The body pool cannot be changed (no re-skinner).";
-            // BodyReskinner.CheckQuiet refuses a slot with any vessel in its SOI; parking empties the loaded system, but a
-            // loaded vessel cannot be parked, and the active vessel never is.
-            if (VesselParking.InPoolSystem(active)) return "The vessel is in the loaded system.";
+            if (PoolRegistry.SlotsOf(group).Count == 0) return "This build has no slot group " + group + ".";
+            if (VesselParking.InGroup(active, group)) return "Your vessel is in the system that would leave KSP.";
             if (FlightGlobals.VesselsLoaded != null)
                 foreach (Vessel v in FlightGlobals.VesselsLoaded)
-                    if (v != null && v != active && VesselParking.InPoolSystem(v))
-                        return "'" + v.vesselName + "' is loaded near you and is in the loaded system.";
+                    if (v != null && v != active && VesselParking.InGroup(v, group))
+                        return "'" + v.vesselName + "' is loaded near you and is in the system that would leave KSP.";
             return null;
+        }
+
+        /// <summary>
+        /// The preload gate (docs/double-pool-plan.md §5, "Gate"; R2): <see cref="Pack"/> puts every loaded vessel on rails for
+        /// the unpack hold, the vessel's own included, so until the split apply exists (step 7) a load in flight needs the trip
+        /// gate's rows: time warp at 1×, no loaded vessel flying in an atmosphere, and a state where stock would save
+        /// (<see cref="TripCheck.ClearToSaveProblem"/>). Landed and splashed vessels may stay where they are: stock packs them
+        /// on every scene load. Returns the first reason, as a sentence, or null.
+        /// </summary>
+        internal static string WhyNotNow(Vessel active)
+        {
+            if (active == null) return "No active vessel.";
+            if (TimeWarp.fetch != null && TimeWarp.CurrentRate > 1.0001f) return "Stop time warp first.";
+            if (FlyingInAtmosphere(active)) return "Your vessel is flying in an atmosphere. Climb above it or land first.";
+            if (FlightGlobals.VesselsLoaded != null)
+                foreach (Vessel v in FlightGlobals.VesselsLoaded)
+                    if (v != null && v != active && FlyingInAtmosphere(v))
+                        return "'" + v.vesselName + "' is flying in an atmosphere near you. Wait until it has landed or is out of range.";
+            return TripCheck.ClearToSaveProblem();
+        }
+
+        /// <summary>Off the ground and below its body's atmosphere top (the trip gate's "in an atmosphere" row, for any vessel).</summary>
+        internal static bool FlyingInAtmosphere(Vessel v)
+        {
+            if (v == null || OnGround(v)) return false;
+            CelestialBody b = v.mainBody;
+            return b != null && b.atmosphere && v.altitude < b.atmosphereDepth;
         }
 
         /// <summary>
@@ -128,6 +156,12 @@ namespace ProceduralGalaxies.Swap
         {
             MaterializedSystem sys = SkinApplier.Build(star, spec.Bodies, spec.Profile.Name, group);
             if (sys == null) throw new InvalidOperationException("The system could not be assigned to the body pool.");
+            return Apply(sc, group, sys, why);
+        }
+
+        /// <summary>As above, for a system already assigned to <paramref name="group"/>'s slots (<see cref="SkinApplier.Build"/>).</summary>
+        internal static MaterializedSystem Apply(GalaxyScenario sc, int group, MaterializedSystem sys, string why)
+        {
             if (!SkinApplier.Apply(sc, group, sys, why))
                 throw new InvalidOperationException("The re-skin failed or was refused (the target group's slots may be hidden); see the log.");
             return sys;
@@ -141,16 +175,18 @@ namespace ProceduralGalaxies.Swap
         /// </summary>
         internal static int ResetTerrain(int group)
         {
-            int n = 0;
+            var names = new List<string>();
             foreach (PoolSlot s in PoolRegistry.SlotsOf(group))
             {
                 if (s.IsParked || s.Body == null) continue;
                 PQS pqs = s.Body.pqsController;
                 if (pqs == null || !pqs.gameObject.activeInHierarchy) continue;
                 pqs.ResetAndWait();
-                n++;
+                names.Add(s.Definition.InternalName);
             }
-            return n;
+            // Named, so a test can see that no sphere of the other group (where a vessel may be landed) was touched.
+            Log.Info("In-flight re-skin: ResetAndWait on group " + group + "'s spheres: " + (names.Count > 0 ? string.Join(", ", names.ToArray()) : "none"));
+            return names.Count;
         }
 
         /// <summary>Restores the vessels parked in <paramref name="star"/>'s system. Returns how many came back.</summary>

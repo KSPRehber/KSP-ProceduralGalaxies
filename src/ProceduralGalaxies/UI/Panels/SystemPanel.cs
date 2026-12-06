@@ -98,9 +98,10 @@ namespace ProceduralGalaxies.UI
             {
                 UIF.PanelHeader(Host, "System", null);
                 // Between systems (P4's data-only traveller) the spec's notice is "You are between systems. Cruising to
-                // <name>. Bodies appear when you arrive." Until travel exists, no generated system means home.
-                UIF.Notice(Host, "No generated system is loaded.",
-                    "You are in the home system, which stays stock. To browse another system, open a star in the Galaxy tab and choose View system.");
+                // <name>. Bodies appear when you arrive." Until cruise exists, no generated system here means home (where you
+                // are, double pool step 3: other systems may be loaded in KSP all the same).
+                UIF.Notice(Host, "You are in the home system.",
+                    "Kerbol's system stays stock. To browse another system, open a star in the Galaxy tab and choose View system.");
                 return;
             }
 

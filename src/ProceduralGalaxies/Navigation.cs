@@ -50,9 +50,10 @@ namespace ProceduralGalaxies
             if (star == null) return "Nothing selected.";
             if (star.Seed != sc.Seed) return "That star belongs to another galaxy.";
             if (star.Depth != 0) return "Only a star can be a travel destination.";
-            // Double pool step 3: the system the vessel is in (PoolGroups.Here), not group 0's.
-            Vbid current = sc.CurrentSystem ?? HomeSystem.Id(sc.Seed);
-            if (star.Equals(current) || (current != null && HomeSystem.IsHome(current) && HomeSystem.IsHome(star))) return "You are already in that system.";
+            // The system a trip would start from (double pool step 3, P4's D3): the vessel's in flight, where you are elsewhere.
+            // Not "the loaded system": with a vessel at home, a loaded system is a destination like any other.
+            Vbid current = Pool.WhereYouAre.SystemOf(Pool.WhereYouAre.TripStar()) ?? HomeSystem.Id(sc.Seed);
+            if (star.Equals(current) || (HomeSystem.IsHome(current) && HomeSystem.IsHome(star))) return "You are already in that system.";
             return null;
         }
 

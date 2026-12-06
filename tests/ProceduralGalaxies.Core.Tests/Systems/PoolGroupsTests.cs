@@ -81,6 +81,61 @@ namespace ProceduralGalaxies.Core.Tests.Systems
         }
 
         [Fact]
+        public void HereSourceFor_VesselInFlight_MapTargetInMapViewAndTrackingStation_ElseHome()
+        {
+            Assert.Equal(HereSource.ActiveVessel, PoolGroups.HereSourceFor(flight: true, mapView: false, trackingStation: false));
+            Assert.Equal(HereSource.MapTarget, PoolGroups.HereSourceFor(flight: true, mapView: true, trackingStation: false));
+            Assert.Equal(HereSource.MapTarget, PoolGroups.HereSourceFor(flight: false, mapView: false, trackingStation: true));
+            Assert.Equal(HereSource.Home, PoolGroups.HereSourceFor(flight: false, mapView: false, trackingStation: false));
+            // Map view is a flight thing: the flag alone does not make the Space Center look at a map target.
+            Assert.Equal(HereSource.Home, PoolGroups.HereSourceFor(flight: false, mapView: true, trackingStation: false));
+        }
+
+        [Fact]
+        public void There_IsTheOtherGroup_NoneAtHome()
+        {
+            Assert.Equal(1, PoolGroups.There(0, 2));
+            Assert.Equal(0, PoolGroups.There(1, 2));
+            Assert.Equal(-1, PoolGroups.There(-1, 2)); // home: both groups are "there"
+            Assert.Equal(-1, PoolGroups.There(0, 1));  // PG_POOL_GROUPS=1: no other group
+            Assert.Equal(-1, PoolGroups.There(2, 2));
+        }
+
+        [Fact]
+        public void LoadGroupFor_KeepsTheShowingGroup_ElseChooses()
+        {
+            var systems = new Vbid?[] { Star(1), null };
+            var orders = new long[] { 3, 0 };
+            var holds = new[] { true, false };
+            // Already shown: that group, even when it is here (nothing is loaded).
+            Assert.Equal(0, PoolGroups.LoadGroupFor(Star(1), systems, orders, holds, here: 0));
+            // A new system with the player in group 0 (flight): the there group.
+            Assert.Equal(1, PoolGroups.LoadGroupFor(Star(2), systems, orders, holds, here: 0));
+            // At home: the empty group.
+            Assert.Equal(1, PoolGroups.LoadGroupFor(Star(2), systems, orders, holds, here: -1));
+            // Both loaded, the player in group 1: group 0 whatever its vessels or age (the rule never takes the here group).
+            var both = new Vbid?[] { Star(1), Star(3) };
+            Assert.Equal(0, PoolGroups.LoadGroupFor(Star(2), both, new long[] { 9, 1 }, new[] { true, false }, here: 1));
+            // Sticky (Q7): the group the system last used, when it is empty and not here.
+            Assert.Equal(1, PoolGroups.LoadGroupFor(Star(2), new Vbid?[] { null, null }, new long[] { 0, 0 }, new[] { false, false }, -1, preferred: 1));
+            // ...but not when the player is in it.
+            Assert.Equal(0, PoolGroups.LoadGroupFor(Star(2), new Vbid?[] { null, null }, new long[] { 0, 0 }, new[] { false, false }, 1, preferred: 1));
+            // One group only and the player in it (PG_POOL_GROUPS=1 in flight): no group.
+            Assert.Equal(-1, PoolGroups.LoadGroupFor(Star(2), new Vbid?[] { Star(1) }, new long[] { 1 }, new[] { true }, here: 0));
+        }
+
+        [Fact]
+        public void LeftKspNotice_NamesTheSystemAndItsParkedVessels()
+        {
+            Assert.Equal("Hjalmar's Star left KSP.", PoolGroups.LeftKspNotice("Hjalmar's Star", 0));
+            Assert.Equal("Hjalmar's Star left KSP; its vessel is parked and comes back when you load it again.",
+                PoolGroups.LeftKspNotice("Hjalmar's Star", 1));
+            Assert.Equal("Hjalmar's Star left KSP; its 3 vessels are parked and come back when you load it again.",
+                PoolGroups.LeftKspNotice("Hjalmar's Star", 3));
+            Assert.Equal("The other system left KSP.", PoolGroups.LeftKspNotice(null, 0));
+        }
+
+        [Fact]
         public void Choose_Preferred_WinsOnlyWhenEmptyAndNotHere()
         {
             var none = new[] { false, false };

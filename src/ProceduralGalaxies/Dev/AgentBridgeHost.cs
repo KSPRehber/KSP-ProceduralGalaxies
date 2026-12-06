@@ -289,6 +289,8 @@ namespace ProceduralGalaxies.Dev
                 { "poolCompatible", sc.PoolCompatible },
                 { "currentSystem", sc.CurrentSystem?.ToString() },
                 { "groups", GalaxyGroups(sc) },
+                { "here", HereStatus() },
+                { "lastGroups", LastGroups(sc) },
                 { "lastVesselCheck", new Dictionary<string, object>
                     {
                         { "confirmedByGroup", new List<object>(Array.ConvertAll(VbidStamping.LastConfirmedByGroup, n => (object)n)) },
@@ -332,6 +334,30 @@ namespace ProceduralGalaxies.Dev
                 });
             }
             return list;
+        }
+
+        /// <summary>
+        /// Where you are (double pool step 3, <see cref="WhereYouAre"/>) and the group a load would never replace (step 4,
+        /// <see cref="SystemLoader.HereGroupForLoad"/>), with the dev override of the load group.
+        /// </summary>
+        private static Dictionary<string, object> HereStatus()
+        {
+            CelestialBody star = WhereYouAre.Star();
+            CelestialBody trip = WhereYouAre.TripStar();
+            return new Dictionary<string, object>
+            {
+                { "star", star != null ? star.bodyName : null }, { "group", WhereYouAre.Group() }, { "there", WhereYouAre.There() },
+                { "system", WhereYouAre.System()?.ToString() }, { "tripStar", trip != null ? trip.bodyName : null },
+                { "loadHereGroup", SystemLoader.HereGroupForLoad() }, { "loadGroupOverride", SystemLoader.GroupOverride },
+            };
+        }
+
+        /// <summary>The sticky group of every system shown so far (Q7; the save's <c>LASTGROUP</c>).</summary>
+        private static Dictionary<string, object> LastGroups(GalaxyScenario sc)
+        {
+            var d = new Dictionary<string, object>();
+            foreach (KeyValuePair<string, int> kv in sc.LastGroups()) d[kv.Key] = kv.Value;
+            return d;
         }
 
         /// <summary>
@@ -763,8 +789,9 @@ namespace ProceduralGalaxies.Dev
         /// <summary>
         /// Body: <c>want</c> = comma list of TestSystems.Want flags (Giant, Moons, Ocean, Companion, MoonWithAir), or
         /// <c>star</c> = a star VBID to materialize exactly; <c>group</c> = the slot group to load it into (default 0), or
-        /// "auto" for the group choice of docs/double-pool-plan.md Q3 (an empty group, else one holding no vessels, else the
-        /// one loaded longer ago). A system the other group shows is refused (DP4).
+        /// "auto" for the galaxy map's group choice (docs/double-pool-plan.md Q3, Q7: <see cref="SystemLoader.GroupFor"/>; for a
+        /// "want" search, an empty group, else one holding no vessels, else the one loaded longer ago). A system the other
+        /// group shows is refused (DP4). Unlike the galaxy map's load (POST /gmap/load) it shows no notice.
         /// </summary>
         private static object Materialize(IDictionary<string, object> body)
         {
@@ -783,7 +810,14 @@ namespace ProceduralGalaxies.Dev
                     orders[g] = sc.LoadOrderOf(g);
                     holds[g] = VesselsInGroup(g).Count > 0;
                 }
-                group = Core.Ksp.PoolGroups.Choose(systems, orders, holds, -1); // Tracking Station: no here group
+                // With a star: the galaxy map's rule (SystemLoader.GroupFor: sticky group, never the map target's group). Without
+                // one (a "want" search): Q3's order with no here group.
+                if (Vbid.TryParse(Str(body, "star"), out Vbid wanted) && wanted != null)
+                {
+                    group = SystemLoader.GroupFor(wanted, out string why);
+                    if (group < 0) return Refuse(why ?? "No slot group can take that system now.");
+                }
+                else group = Core.Ksp.PoolGroups.Choose(systems, orders, holds, -1);
                 if (group < 0) return Refuse("No slot group can take a system now.");
             }
             else if (!GroupArg(body, out group, out string error)) return Refuse(error); // default 0, or the group already showing star
