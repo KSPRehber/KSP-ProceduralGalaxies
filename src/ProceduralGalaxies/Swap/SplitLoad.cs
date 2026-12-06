@@ -24,8 +24,8 @@ namespace ProceduralGalaxies.Swap
     /// so a refusal up to here leaves everything as it was.</item>
     /// <item><b>Park</b>: targets and map focus off the group (flight), the replaced system's terrain pin taken, the group
     /// recorded <b>empty</b> in the scenario, then every vessel of the replaced system parked, one a step in flight (2-20 ms
-    /// each), all in one step in the Tracking Station (every frame in which vessels go or come costs 70-130 ms in stock code
-    /// there), all of them before the first body changes (research 25 §1.4: every vessel's orbit checks its SOI each tick);
+    /// each), as many a step as fit in the budget in the Tracking Station (every frame in which vessels go or come costs 70-130
+    /// ms in stock code there), all of them before the first body changes (research 25 §1.4: every vessel's orbit checks its SOI each tick);
     /// stale <c>inverseRotation</c> cleared. From the record-empty on, a save, or a scene change that slipped past the locks,
     /// finds the group consistent: no system, the vessels parked so far in the store and the others live, which the next
     /// scene's vessel check parks (the next scene's pool check hides the half-applied group, <c>SkinApplier.EnsureApplied</c>).
@@ -34,7 +34,7 @@ namespace ProceduralGalaxies.Swap
     /// <item><b>Hide</b> the group's unused slots, children first; <b>spheres</b>: <c>ResetAndWait</c> on each (flight,
     /// research 25 §1.2 item 4); <b>colliders</b>: the collider guard's one rebuild for the system (held until here, as the
     /// one-frame apply holds it; see <see cref="RebuildColliders"/>); <b>restore</b> this system's parked vessels (one a step in
-    /// flight, all in one in the Tracking Station; still recorded empty: a vessel restored before an interruption is parked
+    /// flight, as many as fit in the budget in the Tracking Station; still recorded empty: a vessel restored before an interruption is parked
     /// again by the next scene's vessel check).</item>
     /// <item><b>Record</b>: the group shows the system (<c>SetMaterialized</c>), texture jobs start (<c>ScaledLooks</c> held
     /// until here; it builds two at a time and applies one piece a frame); <b>CommNet</b> reset (flight); the notice; unlock.</item>
@@ -565,11 +565,14 @@ namespace ProceduralGalaxies.Swap
             }
             else
             {
-                // The Tracking Station: all of them in this step. Each costs little there (no BackupVessel), but every frame in
-                // which a vessel goes or comes costs 70-130 ms in stock code outside our scripts (measured 2026-12-06 with the dev
-                // routes /park and /restore, our list on or off): one such frame, not one per vessel.
-                while (failed == null && j.Index < j.ParkProtos.Count)
+                // The Tracking Station: as many as fit in the budget in this step (about 5 ms each there, no BackupVessel). Every
+                // frame in which a vessel goes or comes costs 70-130 ms in stock code outside our scripts there (measured
+                // 2026-12-06 with the dev routes /park and /restore, our list on or off): fewer such frames, not one per vessel.
+                var sw = Stopwatch.StartNew();
+                bool first = true;
+                while (failed == null && j.Index < j.ParkProtos.Count && (first || sw.Elapsed.TotalMilliseconds < BudgetMs))
                 {
+                    first = false;
                     ProtoVessel pv = j.ParkProtos[j.Index++];
                     if (pv == null) continue;
                     if (VesselParking.Park(pv, sc, null, j.Pin) != null) o.Parked++;
@@ -733,7 +736,9 @@ namespace ProceduralGalaxies.Swap
         private static void RestoreOne(Job j)
         {
             SystemLoader.LoadOutcome o = j.Outcome;
-            // In flight one a step (13-17 ms each); in the Tracking Station all in this step, for the reason ParkVessel gives.
+            // In flight one a step (13-17 ms each); in the Tracking Station as many as fit in the budget (about 9 ms each), for the
+            // reason ParkVessel gives.
+            var sw = Stopwatch.StartNew();
             do
             {
                 ConfigNode node = j.ToRestore[j.Index++];
@@ -745,7 +750,7 @@ namespace ProceduralGalaxies.Swap
                 {
                     Log.Error("Load: restoring " + VbidStamping.Label(node) + " threw; it stays parked: " + e);
                 }
-            } while (!j.Flight && j.Index < j.ToRestore.Count);
+            } while (!j.Flight && j.Index < j.ToRestore.Count && sw.Elapsed.TotalMilliseconds < BudgetMs);
             if (j.Index < j.ToRestore.Count) return;
             if (o.Restored != o.ExpectedToRestore) Log.Error("Restored " + o.Restored + " of " + o.ExpectedToRestore + " parked vessels of " + o.Star);
             j.Step = Step.Record;
