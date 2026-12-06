@@ -13,7 +13,10 @@
 // families fade to neutral far away. Since the texture plan's step 1 (docs/texture-plan.md, 2026-12-06) the large-scale
 // layers no longer fade by distance but each by its own size on screen (gone once a tile spans only a few pixels, where
 // its mottle would be pixel noise), and two far layers (about 5 and 14 km, on KSP's planet-relative coordinate in uv and
-// uv2.x) vary the tone over tens of kilometres. KSP's fade-out value _PlanetOpacity dithers the terrain away as scaled space takes over.
+// uv2.x) vary the tone over tens of kilometres. Step 3: where the ground map (Pool/GroundMapDriver.cs) is ready, its
+// colour and normal per pixel replace the vertex colour and normal. Step 4: its material weights move rock to the steep
+// family and fines, crust and frost to the band slots the body's look names, and mesa walls take their bed colours from
+// the body's strata table. KSP's fade-out value _PlanetOpacity dithers the terrain away as scaled space takes over.
 // Aerial fog under AERIAL_ON, the keyword stock's terrain materials use and Scatterer switches off (research 24 §2.5):
 // stock's inputs (PQSMod_AerialPerspectiveMaterial's globals, PQSMod_MaterialSetDirection's _sunLightDirection in
 // planet axes, the material's _globalDensity and _fogColorRamp); the formula is our approximation, per vertex as stock.
@@ -47,6 +50,14 @@ Shader "ProceduralGalaxies/TerrainPQS"
         _FarContrast ("Far layers' contrast", Float) = 0.3
         _LayerFadeStartPx ("A large-scale layer fades out below this many pixels per tile", Float) = 48
         _LayerFadeEndPx ("... and is whole above this many", Float) = 192
+        _PGMapOn ("Ground map on (GroundMapDriver sets it)", Float) = 0
+        _PGMapBlend ("Texels over which a ground map level gives way to the next coarser one", Float) = 24
+        _PGMapPixelFactor ("A ground map level is used once its texel is at least this share of a pixel", Float) = 0.5
+        _FinesSlot ("Band slot of the map's fines (one-hot)", Vector) = (0, 0, 0, 0)
+        _CrustSlot ("Band slot of the map's crust (one-hot)", Vector) = (0, 0, 0, 0)
+        _FrostSlot ("Band slot of the map's frost (one-hot)", Vector) = (0, 0, 0, 0)
+        _MaterialStrength ("How far the map's materials override the height bands", Float) = 1
+        _StrataStrength ("How much of a wall's colour the strata table gives", Float) = 0.85
         _Contrast ("Albedo contrast", Float) = 1
         _Grain ("Normal strength", Float) = 1
         _Turns ("Quarter turns", Float) = 0
@@ -74,6 +85,74 @@ Shader "ProceduralGalaxies/TerrainPQS"
         float _TileM, _Tile2M, _PeriodM, _MacroTileM, _MacroMidTileM, _MacroFarTileM, _MacroContrast, _MacroGrain;
         float _FadeStartM, _FadeEndM, _Contrast, _Grain, _Turns, _Mirror;
         float _MacroFade, _FarTileM, _Far2TileM, _FarContrast, _LayerFadeStartPx, _LayerFadeEndPx;
+        float _PGMapOn, _PGMapBlend, _PGMapPixelFactor;
+        float4 _FinesSlot, _CrustSlot, _FrostSlot;
+        float _MaterialStrength, _StrataStrength;
+        // The body's strata table (texture plan step 4): bed colours from the plain (u 0) to its highest mesa top (u 1).
+        UNITY_DECLARE_TEX2D_NOSAMPLER(_PGStrataTex);
+        float _PGStrataTop, _PGMapStrataScale;
+
+        // The ground map (texture plan step 3, Pool/GroundMapDriver.cs): colour (strata height in alpha), normal (face-local
+        // x in alpha, y in green) and material weights baked from the terrain field around the vessel, one array slice per
+        // level, texel (i, j) of a level at (i mod size, j mod size). Globals, set every frame by the driver. One inline
+        // bilinear, repeating sampler serves all three (the shader is near its sampler limit; a texture's own sampler would
+        // vanish from passes that drop that texture, as the colour in passes that only need the normal).
+        UNITY_DECLARE_TEX2DARRAY_NOSAMPLER(_PGMapColour);
+        UNITY_DECLARE_TEX2DARRAY_NOSAMPLER(_PGMapNormal);
+        UNITY_DECLARE_TEX2DARRAY_NOSAMPLER(_PGMapWeights);
+        #if defined(SHADER_API_D3D11) || defined(SHADER_API_XBOXONE) || defined(UNITY_COMPILER_HLSLCC) || defined(SHADER_API_PSSL) || (defined(SHADER_TARGET_SURFACE_ANALYSIS) && !defined(SHADER_TARGET_SURFACE_ANALYSIS_MOJOSHADER))
+        SamplerState sampler_linear_repeat;
+        #endif
+        float4 _PGMapFaceN, _PGMapFaceU, _PGMapFaceV;
+        float4 _PGMapRect[8];   // per level: the texels it holds and may show, [x, z) x [y, w)
+        float4 _PGMapLevel[8];  // per level: x texel size in face units, y fade-in 0-1
+        float _PGMapSize, _PGMapLevels, _PGMapTexelM0;
+
+        // The ground map at planet position p (metres, planet axes) where a pixel covers fp metres: its colour, normal (planet
+        // axes) and weights, from the finest level whose texel is not much smaller than the pixel (the arrays have no mips),
+        // each level giving way to the next coarser one near its window's edge. Returns the map's share, 0 where no level is
+        // ready (the vertex look stays there).
+        float GroundMapAt(float3 p, float fp, out float4 col, out float3 nrm, out float4 wts)
+        {
+            col = 0;
+            nrm = 0;
+            wts = 0;
+            float facing = dot(p, _PGMapFaceN.xyz);
+            if (_PGMapOn < 0.5 || facing <= 0) return 0;
+            float2 fuv = float2(dot(p, _PGMapFaceU.xyz), dot(p, _PGMapFaceV.xyz)) / facing;
+            float kmin = max(0, ceil(log2(max(fp * _PGMapPixelFactor / _PGMapTexelM0, 1e-6))));
+            float share = 0, left = 1;
+            float3 nl = 0;
+            [loop] for (int k = 0; k < 8; k++)
+            {
+                if (k >= _PGMapLevels || left <= 0.001) break;
+                float4 lv = _PGMapLevel[k];
+                if (k < kmin || lv.y <= 0) continue;
+                float2 tc = fuv / lv.x;
+                float4 r = _PGMapRect[k];
+                // Texels inside the held rectangle, one kept free for the bilinear neighbour.
+                float edge = min(min(tc.x - r.x, r.z - tc.x), min(tc.y - r.y, r.w - tc.y)) - 1;
+                if (edge <= 0) continue;
+                float e = saturate(edge / _PGMapBlend) * lv.y * left;
+                float3 uvw = float3(tc / _PGMapSize, k);
+                col += UNITY_SAMPLE_TEX2DARRAY_SAMPLER_LOD(_PGMapColour, _linear_repeat, uvw, 0) * e;
+                float4 sn = UNITY_SAMPLE_TEX2DARRAY_SAMPLER_LOD(_PGMapNormal, _linear_repeat, uvw, 0);
+                float2 xy = sn.ag * 2 - 1;
+                nl += float3(xy, sqrt(saturate(1 - dot(xy, xy)))) * e;
+                wts += UNITY_SAMPLE_TEX2DARRAY_SAMPLER_LOD(_PGMapWeights, _linear_repeat, uvw, 0) * e;
+                share += e;
+                left -= e;
+            }
+            if (share <= 0) return 0;
+            col /= share;
+            wts /= share;
+            // Back to planet axes: the face's U made perpendicular to up, and up x that (as Core's GroundMap bakes it).
+            float3 d = normalize(p);
+            float3 tu = normalize(_PGMapFaceU.xyz - d * dot(_PGMapFaceU.xyz, d));
+            float3 tv = cross(d, tu);
+            nrm = normalize(tu * nl.x + tv * nl.y + d * nl.z);
+            return share;
+        }
 
         // How much of a large-scale layer of the given tile shows where a pixel covers fp metres: whole while a tile spans
         // many pixels, gone once it shrinks to a few (then its mottle is only pixel noise). Losing detail with distance,
@@ -313,6 +392,17 @@ Shader "ProceduralGalaxies/TerrainPQS"
             float macroFade = lerp(1, detail, saturate(_MacroFade));
             float fp = max(max(length(ppx), length(ppy)), 1e-3); // metres per pixel on the ground
 
+            // Texture plan step 3: the ground map's colour and normal replace the vertex ones where it is ready; the geometry
+            // normal stays only for the tangent frame.
+            float4 mapCol;
+            float3 mapN;
+            float4 mapW;
+            float mapShare = GroundMapAt(IN.planet.xyz, fp, mapCol, mapN, mapW);
+            float3 baseCol = lerp(IN.color.rgb, mapCol.rgb, mapShare);
+            float3 geo = n;
+            n = normalize(lerp(n, mapN, mapShare));
+            float steep = lerp(IN.planet.w, 1 - dot(normalize(IN.planet.xyz), n), mapShare);
+
             // Large-scale layers, fixed in the world: near (patches of tens of metres, with relief), middle and far, the
             // last two on permuted axes (coordinates and normal alike: the period is the same on every axis, so the seams
             // stay hidden) so no two patterns line up.
@@ -332,9 +422,29 @@ Shader "ProceduralGalaxies/TerrainPQS"
             float wLow = 1 - smoothstep(_BandLowEnd - _BandBlend, _BandLowEnd + _BandBlend, band);
             float wHigh = smoothstep(_BandHighStart - _BandBlend, _BandHighStart + _BandBlend, band);
             float wMid = saturate(1 - wLow - wHigh);
-            float wSteep = smoothstep(_SteepStart, _SteepEnd, IN.planet.w);
-            float4 w = float4(wLow, wMid, wHigh, 0) * (1 - wSteep);
+            // Texture plan step 4: the map's materials move their share to their families: rock to the steep family,
+            // fines, crust and frost to the band slots the body's look names, whatever the height band says.
+            float4 mw = mapW * mapShare;
+            float wSteep = max(smoothstep(_SteepStart, _SteepEnd, steep), mw.x * _MaterialStrength);
+            float4 bandW = float4(wLow, wMid, wHigh, 0);
+            float4 matW = _FinesSlot * mw.y + _CrustSlot * mw.z + _FrostSlot * mw.w;
+            float matSum = matW.x + matW.y + matW.z;
+            bandW = lerp(bandW, matW / max(matSum, 1e-4), saturate(matSum) * _MaterialStrength);
+            float4 w = bandW * (1 - wSteep);
             w.w = wSteep;
+
+            // Strata (step 4): on the walls the bed colour comes from the body's table by the map's strata height, so the
+            // beds stay crisp lines at every distance (owner, 2026-12-06). The table's mip follows how many metres of height
+            // a pixel spans (about a pixel's width on a wall).
+            [branch] if (_PGStrataTop > 0 && mw.x > 0.01)
+            {
+                float strataM = mapCol.a * _PGMapStrataScale;
+                float lod = log2(max(fp * 256 / _PGStrataTop, 1));
+                float2 suv = float2(clamp(strataM / _PGStrataTop, 0.5 / 256, 1 - 0.5 / 256), 0.5);
+                float3 bed = UNITY_SAMPLE_TEX2D_SAMPLER_LOD(_PGStrataTex, _linear_repeat, suv, lod).rgb;
+                // Only inside mesa fields (strata height 0 elsewhere: canyon walls and slopes keep their own colour).
+                baseCol = lerp(baseCol, bed, saturate(mw.x * 1.5) * saturate(strataM * 0.2) * _StrataStrength);
+            }
 
             float4 ah[4];
             float3 nd[4];
@@ -366,13 +476,13 @@ Shader "ProceduralGalaxies/TerrainPQS"
             float3 far = (FarAlbedo(IN.planet.xyz, n, _FarTileM, ppx, ppy) - 0.5) * 0.7 * Keep(_FarTileM, fp) +
                          (FarAlbedo(IN.planet.yzx, n.yzx, _Far2TileM, ppx.yzx, ppy.yzx) - 0.5) * 0.9 * Keep(_Far2TileM, fp);
             macro *= 1 + far * 2 * _FarContrast;
-            o.Albedo = saturate(IN.color.rgb * mult * macro);
+            o.Albedo = saturate(baseCol * mult * macro);
 
             // Normal: perturb the planet-axes normal, then express it in the tangent frame the vertex stage built.
             float3 pn = normalize(n + offset * _Grain * detail + mnNear * _MacroGrain * macroFade * kNear);
-            float3 t = normalize(IN.objT - n * dot(IN.objT, n));
-            float3 b = cross(n, t);
-            o.Normal = normalize(float3(dot(pn, t), dot(pn, b), dot(pn, n)));
+            float3 t = normalize(IN.objT - geo * dot(IN.objT, geo));
+            float3 b = cross(geo, t);
+            o.Normal = normalize(float3(dot(pn, t), dot(pn, b), dot(pn, geo)));
             o.Alpha = 1;
         }
         ENDCG

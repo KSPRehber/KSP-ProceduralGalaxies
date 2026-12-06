@@ -71,16 +71,41 @@ OLD = {"_MacroFade": 1, "_FarContrast": 0, "_LayerFadeStartPx": 0, "_LayerFadeEn
 NEW = {"_MacroFade": 0, "_FarContrast": 0.3, "_LayerFadeStartPx": 48, "_LayerFadeEndPx": 192}
 
 
+# Phases from step 3 on compare the ground map on and off in the same second instead ("-old": map off); step 4's
+# phases compare the materials and strata on and off (the map on in both).
+MAP_PHASE = PHASE.startswith("step")
+STEP4 = PHASE.startswith("step4")
+MAT_OFF = {"_MaterialStrength": 0, "_StrataStrength": 0}
+MAT_ON = {"_MaterialStrength": 1, "_StrataStrength": 0.85}
+
+
 def ab_shot(slot, name, setup):
-    """The shot, and in phases after "before" the same shot with the old switches; setup() puts the vessel and the
-    camera back before each, so a falling vessel is at the same height in both."""
+    """The shot, and in phases after "before" the same shot with the old switches (step 1's, or the ground map off from
+    step 3 on); setup() puts the vessel and the camera back before each, so a falling vessel is at the same height in both."""
+    if MAP_PHASE: wait_map(20)
     setup()
     shot(name)
     if PHASE == "before": return
-    pg("/tex/material", {"slot": slot, "set": OLD})
+    if STEP4: pg("/tex/material", {"slot": slot, "set": MAT_OFF})
+    elif MAP_PHASE: pg("/tex/groundmap", {"on": "false"})
+    else: pg("/tex/material", {"slot": slot, "set": OLD})
     setup()
     shot(name + "-old")
-    pg("/tex/material", {"slot": slot, "set": NEW})
+    if STEP4: pg("/tex/material", {"slot": slot, "set": MAT_ON})
+    elif MAP_PHASE: pg("/tex/groundmap", {"on": "true"})
+    else: pg("/tex/material", {"slot": slot, "set": NEW})
+
+
+def wait_map(timeout):
+    """Waits until the ground map has nothing queued or running (or the timeout); returns its state."""
+    t0 = time.time()
+    st = {}
+    while time.time() - t0 < timeout:
+        st = pg("/tex/groundmap")
+        if st.get("status") == "ready" or not st.get("enabled", True): break
+        time.sleep(1)
+    st["waitedS"] = round(time.time() - t0, 1)
+    return st
 
 
 def gpu_busy(seconds, out):
@@ -160,6 +185,10 @@ for tag, star, name, lat, lon, biome, what in TARGETS:
     log(tag + ".landed", pg("/ground-check"))
     pg("/tex/uv5", {"slot": slot, "op": "mark"})
     log(tag + ".pqsLanded", pg("/tex/pqs", {"slot": slot, "reset": "true"}))
+    if MAP_PHASE:
+        st = wait_map(90)
+        log(tag + ".mapCold", {k: st.get(k) for k in ("status", "waitedS", "coldStartS", "stripsUploaded", "bakeMsMean", "uploadMsMean",
+                                                      "uploadMsMax", "samplesTotal", "neededLevel", "vramMB", "body", "face")})
     if PHASE != "before": log(tag + ".material", pg("/tex/material", {"slot": slot, "set": NEW}).get("floats"))
     for d, p in LANDED:
         cam = {"headingDeg": 40, "pitchDeg": p, "distance": d}
@@ -167,7 +196,12 @@ for tag, star, name, lat, lon, biome, what in TARGETS:
         else:
             pg("/flight-camera", cam); time.sleep(5)
             shot(f"{tag}-landed-{d}m")
-        if d == 400: timing(tag + ".landed400")
+        if d == 400:
+            timing(tag + ".landed400")
+            if MAP_PHASE:
+                pg("/tex/groundmap", {"on": "false"}); time.sleep(2)
+                timing(tag + ".landed400mapOff")
+                pg("/tex/groundmap", {"on": "true"}); wait_map(30)
     if tag == "mesa":
         # Ours (Terrain Detail 3) against the stock donor (1) at the 400 m view, then back.
         pg("/flight-camera", {"headingDeg": 40, "pitchDeg": 18, "distance": 400}); time.sleep(3)
@@ -194,6 +228,25 @@ for tag, star, name, lat, lon, biome, what in TARGETS:
             timing(tag + ".fly10km")
             log(tag + ".pqsFly10km", pg("/tex/pqs", {"slot": slot}))
     log(tag + ".uv5", pg("/tex/uv5", {"slot": slot, "op": "check"}))
+    if MAP_PHASE and tag == "mesa":
+        # A fast low pass: the vessel put 2 km up every 0.25 s along a line, 1 km/s for 20 s (strip updates under way),
+        # first with the ground map off (what the teleports cost alone), then on, on the same line.
+        import math
+        for mode in ("off", "on"):
+            pg("/tex/groundmap", {"on": "true" if mode == "on" else "false", "reset": "true"}); time.sleep(2)
+            pg("/perf/start", {})
+            for step in range(80):
+                pg("/tex/place", {"slot": slot, "lat": lat + step * 0.25 * 1000 / (row.get("radius") or 660000) * 180 / math.pi, "lon": lon, "alt": 2000})
+                if step == 0: pg("/flight-camera", {"headingDeg": 40, "pitchDeg": 20, "distance": 400})
+                time.sleep(0.25)
+            perf = pg("/perf/stop", {})
+            st = pg("/tex/groundmap")
+            log(tag + ".mapPass." + mode, {"frames": perf.get("frames"), "longest": perf.get("longest"), "gc": perf.get("gcCollections"),
+                                           "map": {k: st.get(k) for k in ("status", "queued", "stripsUploaded", "bakeMsMean", "uploadMsMean",
+                                                                           "uploadMsMax", "levels")}})
+            shot(f"{tag}-pass-end-{mode}")
+            pg("/land-on-planet-slot", {"slot": slot, "lat": lat, "lon": lon, "height": 10}); time.sleep(10)
+        pg("/tex/groundmap", {"on": "true"})
     # Quad build time over a full rebuild of the sphere (same Terrain Detail, so the same material), vessel back on the spot.
     pg("/land-on-planet-slot", {"slot": slot, "lat": lat, "lon": lon, "height": 10}); time.sleep(15)
     pg("/tex/pqs", {"slot": slot, "reset": "true"})

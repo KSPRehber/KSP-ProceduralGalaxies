@@ -69,12 +69,22 @@ namespace ProceduralGalaxies.Core.Imaging
         /// </summary>
         public static byte[] EncodeLevel0(byte[] rgba, int width, int height, bool bc3)
         {
-            if (rgba == null) throw new ArgumentNullException(nameof(rgba));
-            if (width % 4 != 0 || height % 4 != 0 || rgba.Length != width * height * 4)
-                throw new ArgumentException("Width and height must be multiples of 4 and match the pixel array.");
-            var dst = new byte[(width / 4) * (height / 4) * (bc3 ? 16 : 8)];
-            EncodeLevel(rgba, width, height, bc3, dst, 0);
+            var dst = new byte[Level0Size(width, height, bc3)];
+            EncodeLevel0(rgba, width, height, bc3, dst);
             return dst;
+        }
+
+        /// <summary>Bytes of one level of BC1 (8 per 4 × 4 block) or BC3 (16).</summary>
+        public static int Level0Size(int width, int height, bool bc3) => ((width + 3) / 4) * ((height + 3) / 4) * (bc3 ? 16 : 8);
+
+        /// <summary><see cref="EncodeLevel0(byte[], int, int, bool)"/> into <paramref name="dst"/> (at least <see cref="Level0Size"/> bytes), so workers can reuse it.</summary>
+        public static void EncodeLevel0(byte[] rgba, int width, int height, bool bc3, byte[] dst)
+        {
+            if (rgba == null) throw new ArgumentNullException(nameof(rgba));
+            if (dst == null) throw new ArgumentNullException(nameof(dst));
+            if (width % 4 != 0 || height % 4 != 0 || rgba.Length < width * height * 4 || dst.Length < Level0Size(width, height, bc3))
+                throw new ArgumentException("Width and height must be multiples of 4 and the arrays large enough.");
+            EncodeLevel(rgba, width, height, bc3, dst, 0);
         }
 
         private static int EncodeLevel(byte[] img, int w, int h, bool bc3, byte[] dst, int offset)

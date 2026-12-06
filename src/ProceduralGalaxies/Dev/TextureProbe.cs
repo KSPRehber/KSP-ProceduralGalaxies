@@ -52,6 +52,8 @@ namespace ProceduralGalaxies.Dev
                     case "GET /tex/frametiming": return Timing();
                     case "POST /tex/material": return MaterialFloats(body);
                     case "POST /tex/noon": return Noon(body);
+                    case "GET /tex/groundmap": return GroundMapState(null);
+                    case "POST /tex/groundmap": return GroundMapState(body);
                     default: return null;
                 }
             }
@@ -389,6 +391,32 @@ namespace ProceduralGalaxies.Dev
                     floats[n] = m.GetFloat(n);
                 }
             d["floats"] = floats;
+            return d;
+        }
+
+        // ------------------------------------------------------------------ ground map
+
+        /// <summary>
+        /// GET /tex/groundmap: the ground map's state (levels, valid texels, queue, bake and upload times, cold start).
+        /// POST {on, size, texel, levels, ssFrom, coldWorkers, steadyWorkers, uploads, reset}: switches and settings (a new
+        /// size, texel or level count rebuilds the map), reset zeroes the timings.
+        /// </summary>
+        private static object GroundMapState(IDictionary<string, object> body)
+        {
+            if (body != null)
+            {
+                if (Str(body, "on") != null) GroundMapDriver.Enabled = Str(body, "on") != "false";
+                GroundMapSettings s = GroundMapDriver.Settings;
+                if (Str(body, "size") != null || Str(body, "texel") != null || Str(body, "levels") != null || Str(body, "ssFrom") != null)
+                    GroundMapDriver.Settings = new GroundMapSettings((int)Num(body, "size", s.Size), Num(body, "texel", s.TexelM),
+                        (int)Num(body, "levels", s.Levels), (int)Num(body, "ssFrom", s.SupersampleFromLevel));
+                GroundMapDriver.ColdWorkers = (int)Num(body, "coldWorkers", GroundMapDriver.ColdWorkers);
+                GroundMapDriver.SteadyWorkers = (int)Num(body, "steadyWorkers", GroundMapDriver.SteadyWorkers);
+                GroundMapDriver.UploadsPerFrame = (int)Num(body, "uploads", GroundMapDriver.UploadsPerFrame);
+                if (Str(body, "reset") == "true") GroundMapDriver.Instance?.ResetStats();
+            }
+            var d = GroundMapDriver.Instance != null ? GroundMapDriver.Instance.Readout() : new Dictionary<string, object> { { "status", "no driver (not in flight)" } };
+            d["ok"] = true;
             return d;
         }
 

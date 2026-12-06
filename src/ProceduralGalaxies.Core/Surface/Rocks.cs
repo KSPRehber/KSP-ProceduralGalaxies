@@ -221,15 +221,40 @@ namespace ProceduralGalaxies.Core.Surface
         /// on <paramref name="slope"/> (1 − cos of the slope angle): the families' weights blended as the shader blends
         /// the families (its default band and steep limits), so the density has no edge along a height contour.
         /// </summary>
-        public static double GroundWeight(GroundLook look, double band, double slope)
+        public static double GroundWeight(GroundLook look, double band, double slope) => GroundWeight(look, band, slope, default);
+
+        /// <summary>
+        /// As above, with the ground map's material weights moved to their families as the ground shader moves them
+        /// (texture plan step 4): rock raises the steep family's share, and fines, crust and frost take their share of the
+        /// flat ground to the slots <see cref="GroundLook.FinesSlot"/>, <see cref="GroundLook.CrustSlot"/> and
+        /// <see cref="GroundLook.FrostSlot"/> name. A default <paramref name="material"/> gives the plain band and slope weight.
+        /// </summary>
+        public static double GroundWeight(GroundLook look, double band, double slope, GroundMaterial material)
         {
             if (look == null) throw new ArgumentNullException(nameof(look));
             double wLow = 1 - Smooth01((band - 0.25) / 0.16);
             double wHigh = Smooth01((band - 0.58) / 0.16);
             double wMid = DetMath.Clamp(1 - wLow - wHigh, 0, 1);
-            double wSteep = Smooth01((slope - 0.12) / 0.18);
+            double wSteep = Math.Max(Smooth01((slope - 0.12) / 0.18), material.Rock);
+            var slots = new double[3];
+            AddSlot(slots, look.FinesSlot, material.Fines);
+            AddSlot(slots, look.CrustSlot, material.Crust);
+            AddSlot(slots, look.FrostSlot, material.Frost);
+            double sum = slots[0] + slots[1] + slots[2];
+            if (sum > 0)
+            {
+                double k = Math.Min(1, sum);
+                wLow = wLow * (1 - k) + slots[0] / sum * k;
+                wMid = wMid * (1 - k) + slots[1] / sum * k;
+                wHigh = wHigh * (1 - k) + slots[2] / sum * k;
+            }
             double flat = wLow * FamilyWeight(look.Low) + wMid * FamilyWeight(look.Mid) + wHigh * FamilyWeight(look.High);
             return (1 - wSteep) * flat + wSteep * FamilyWeight(look.Steep);
+        }
+
+        private static void AddSlot(double[] slots, int slot, double weight)
+        {
+            if (slot >= 0 && weight > 0) slots[slot] += weight;
         }
 
         /// <summary>
@@ -272,7 +297,7 @@ namespace ProceduralGalaxies.Core.Surface
 
         /// <summary>
         /// Rocks of class <paramref name="c"/> per square metre at a spot: the class's peak density times the ground's
-        /// weight (<see cref="GroundWeight"/>), the biome's (<see cref="BiomeWeight"/>), the field there
+        /// weight (<see cref="GroundWeight(GroundLook, double, double)"/>), the biome's (<see cref="BiomeWeight"/>), the field there
         /// (<see cref="RockField.At"/>, 0–1) and the lie of the land. Rough ground is rocky even outside the fields and
         /// carries more rocks inside them; steep faces carry few. Cheap: the plugin calls it once per build cell.
         /// </summary>

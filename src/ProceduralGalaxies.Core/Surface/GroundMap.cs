@@ -65,8 +65,8 @@ namespace ProceduralGalaxies.Core.Surface
     }
 
     /// <summary>
-    /// One baked block (<see cref="GroundMap.Bake"/>): per texel, row 0 first (j = J0), RGBA bytes ready for the
-    /// textures. <see cref="ColourStrata"/>: the surface colour (as the vertex colour) and in alpha the strata height over
+    /// One baked block (<see cref="GroundMap.Bake(TerrainField, GroundMapSettings, GroundMapRect)"/>): per texel, row 0
+    /// first (j = J0), RGBA bytes ready for the textures. <see cref="ColourStrata"/>: the surface colour (as the vertex colour) and in alpha the strata height over
     /// <see cref="StrataScaleM"/>. <see cref="Normal"/>: the ground's normal in the face's local frame, x in alpha and y in
     /// green (DXT5nm, as the ground families). <see cref="Weights"/>: rock, fines, crust, frost. <see cref="Heights"/>: the
     /// texel heights in metres (tests and previews).
@@ -84,9 +84,10 @@ namespace ProceduralGalaxies.Core.Surface
             Heights = new float[n];
         }
 
-        public GroundMapRect Rect { get; }
+        /// <summary>The block these arrays hold now (a tile is reused for blocks of as many texels).</summary>
+        public GroundMapRect Rect { get; internal set; }
         /// <summary>Metres of strata height that alpha 255 stands for (the body's <see cref="TerrainField.StrataTopM"/>, at least 1).</summary>
-        public float StrataScaleM { get; }
+        public float StrataScaleM { get; internal set; }
         public byte[] ColourStrata { get; }
         public byte[] Normal { get; }
         public byte[] Weights { get; }
@@ -100,6 +101,14 @@ namespace ProceduralGalaxies.Core.Surface
         public byte[] EncodeNormal() => Dxt.EncodeLevel0(Normal, Rect.Width, Rect.Height, true);
 
         public byte[] EncodeWeights() => Dxt.EncodeLevel0(Weights, Rect.Width, Rect.Height, true);
+
+        /// <summary>The three textures' blocks into caller arrays of <see cref="Dxt.Level0Size"/> bytes (no allocation).</summary>
+        public void Encode(byte[] colourStrata, byte[] normal, byte[] weights)
+        {
+            Dxt.EncodeLevel0(ColourStrata, Rect.Width, Rect.Height, true, colourStrata);
+            Dxt.EncodeLevel0(Normal, Rect.Width, Rect.Height, true, normal);
+            Dxt.EncodeLevel0(Weights, Rect.Width, Rect.Height, true, weights);
+        }
     }
 
     /// <summary>
@@ -191,7 +200,13 @@ namespace ProceduralGalaxies.Core.Surface
         /// normal from the neighbouring texels' heights (one ring of heights around the block is sampled for the edges),
         /// and rock raised to <see cref="RockFromSlope"/> of that normal. Single-threaded; callers split the work.
         /// </summary>
-        public static GroundMapTile Bake(TerrainField field, GroundMapSettings settings, GroundMapRect rect)
+        public static GroundMapTile Bake(TerrainField field, GroundMapSettings settings, GroundMapRect rect) => Bake(field, settings, rect, null);
+
+        /// <summary>
+        /// The same into <paramref name="reuse"/> when it holds as many texels (a worker's own tile: the bake then allocates
+        /// nothing, which keeps Mono's collector, and so the main thread, quiet).
+        /// </summary>
+        public static GroundMapTile Bake(TerrainField field, GroundMapSettings settings, GroundMapRect rect, GroundMapTile? reuse)
         {
             if (field == null) throw new ArgumentNullException(nameof(field));
             if (settings == null) throw new ArgumentNullException(nameof(settings));
@@ -200,10 +215,19 @@ namespace ProceduralGalaxies.Core.Surface
             double d = TexelFace(settings, R, rect.Level);
             int ss = rect.Level >= settings.SupersampleFromLevel ? 2 : 1;
             float strataScale = (float)Math.Max(1, field.StrataTopM);
-            var tile = new GroundMapTile(rect, strataScale);
+            GroundMapTile tile;
+            if (reuse != null && reuse.Heights.Length == rect.Texels)
+            {
+                tile = reuse;
+                tile.Rect = rect;
+                tile.StrataScaleM = strataScale;
+            }
+            else tile = new GroundMapTile(rect, strataScale);
             int w = rect.Width, h = rect.Height, bw = w + 2;
-            // Heights with a one-texel ring (row-major from (I0 − 1, J0 − 1)), and the unit directions of the texel centres.
-            double[] ring = Buffers.Doubles((w + 2) * (h + 2));
+            // Heights with a one-texel ring (row-major from (I0 − 1, J0 − 1)), kept per thread between bakes.
+            int ringLength = (w + 2) * (h + 2);
+            double[]? ring = _ring;
+            if (ring == null || ring.Length < ringLength) _ring = ring = new double[ringLength];
             int samples = 0;
             for (int jj = -1; jj <= h; jj++)
                 for (int ii = -1; ii <= w; ii++)
@@ -281,9 +305,10 @@ namespace ProceduralGalaxies.Core.Surface
                     double rockSlope = RockFromSlope(1 - up);
                     if (rockSlope * 255 > tile.Weights[o]) tile.Weights[o] = Byte(rockSlope);
                 }
-            Buffers.Return(ring);
             return tile;
         }
+
+        [ThreadStatic] private static double[]? _ring;
 
         private static void Point(int face, double u, double v, double r, out double x, out double y, out double z)
         {

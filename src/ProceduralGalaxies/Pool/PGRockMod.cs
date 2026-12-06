@@ -120,6 +120,7 @@ namespace ProceduralGalaxies.Pool
             public byte[] Diagonal;    // per grid cell: 1 = the a–e diagonal, 2 = b–c, 0 = unknown (a–e assumed)
             public float[] Glow;       // per vertex, UV4.x (glowing worlds only)
             public readonly float[] Biome = { float.NaN, float.NaN, float.NaN, float.NaN }; // corners (0,0) (res,0) (0,res) (res,res)
+            public readonly GroundMaterial[] Material = new GroundMaterial[4]; // the same corners' ground map materials
             public Vector3 ScanAt, CamLocal;
             // The last Visibility pass: where the camera was, and how far it may move from there before any live cell's
             // half-classes could come into or go out of range (their live cells unchanged).
@@ -215,7 +216,27 @@ namespace ProceduralGalaxies.Pool
         private static readonly int FadeStartId = Shader.PropertyToID("_FadeStartM"), FadeEndId = Shader.PropertyToID("_FadeEndM");
 
         private readonly Dictionary<PQ, QuadData> quads = new Dictionary<PQ, QuadData>();
-        private readonly Dictionary<(long, long, long), float> corners = new Dictionary<(long, long, long), float>();
+        private readonly Dictionary<(long, long, long), Corner> corners = new Dictionary<(long, long, long), Corner>();
+
+        /// <summary>One terrain-field sample at a quad corner: the biome's rock weight and the ground map's materials.</summary>
+        private struct Corner
+        {
+            public float Biome;
+            public GroundMaterial Material;
+        }
+
+        /// <summary>The corners' materials, bilinear at (u, v) across the quad.</summary>
+        private static GroundMaterial Mix(GroundMaterial[] m, double u, double v)
+        {
+            float w0 = (float)((1 - u) * (1 - v)), w1 = (float)(u * (1 - v)), w2 = (float)((1 - u) * v), w3 = (float)(u * v);
+            return new GroundMaterial
+            {
+                Rock = m[0].Rock * w0 + m[1].Rock * w1 + m[2].Rock * w2 + m[3].Rock * w3,
+                Fines = m[0].Fines * w0 + m[1].Fines * w1 + m[2].Fines * w2 + m[3].Fines * w3,
+                Crust = m[0].Crust * w0 + m[1].Crust * w1 + m[2].Crust * w2 + m[3].Crust * w3,
+                Frost = m[0].Frost * w0 + m[1].Frost * w1 + m[2].Frost * w2 + m[3].Frost * w3,
+            };
+        }
         private readonly Batch[][] batches = NewBatches(); // [draw group][mesh]
         private readonly bool[] dirty = { true, true, true };
         private readonly int[] cappedBy = new int[Classes];
@@ -668,19 +689,20 @@ namespace ProceduralGalaxies.Pool
                 if (!float.IsNaN(qd.Biome[k])) continue;
                 Vector3d at = origin + (Vector3d)verts[PQS.vi((k & 1) != 0 ? res : 0, (k & 2) != 0 ? res : 0)];
                 var key = ((long)Math.Round(at.x), (long)Math.Round(at.y), (long)Math.Round(at.z));
-                if (!corners.TryGetValue(key, out float w))
+                if (!corners.TryGetValue(key, out Corner c))
                 {
                     if (sw.Elapsed.TotalMilliseconds > BudgetMs) return false;
                     build.Start();
                     Vector3d dir = at.normalized;
-                    SurfaceSample s = field.Sample(dir.x, dir.y, dir.z);
-                    w = (float)Rocks.BiomeWeight(field.CategoryOf(s.Biome));
+                    SurfaceSample s = field.Sample(dir.x, dir.y, dir.z, out GroundMaterial m);
+                    c = new Corner { Biome = (float)Rocks.BiomeWeight(field.CategoryOf(s.Biome)), Material = m };
                     build.Stop();
                     BiomeSamples++;
                     if (corners.Count > 20000) corners.Clear();
-                    corners[key] = w;
+                    corners[key] = c;
                 }
-                qd.Biome[k] = w;
+                qd.Biome[k] = c.Biome;
+                qd.Material[k] = c.Material;
             }
             qd.BiomeDone = true;
             return true;
@@ -814,7 +836,9 @@ namespace ProceduralGalaxies.Pool
             double gu = (i + uc) / res, gv = (j + vc) / res;
             double biome = (qd.Biome[0] * (1 - gu) + qd.Biome[1] * gu) * (1 - gv) + (qd.Biome[2] * (1 - gu) + qd.Biome[3] * gu) * gv;
             if (qd.Glow != null && Math.Max(Math.Max(qd.Glow[vA], qd.Glow[vB]), Math.Max(qd.Glow[vC], qd.Glow[vE])) > 0.05f) biome = 0;
-            double ground = Rocks.GroundWeight(look, band, slope);
+            // The ground map's materials across the quad (texture plan step 4), as the shader moves the families.
+            GroundMaterial gm = Mix(qd.Material, gu, gv);
+            double ground = Rocks.GroundWeight(look, band, slope, gm);
             double fieldAt = rockField.At(centreAt.x, centreAt.y, centreAt.z);
             double area = 0.5 * (Vector3.Cross(b - a, c3 - a).magnitude + Vector3.Cross(b - e, c3 - e).magnitude) / (n * n);
             double mean = Rocks.Density(rc, ground, biome, fieldAt, slope, bulge) * area * factor * DebugDensity;

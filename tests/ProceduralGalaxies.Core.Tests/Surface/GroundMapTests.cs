@@ -159,6 +159,14 @@ namespace ProceduralGalaxies.Core.Tests.Surface
             Assert.Equal(small.ColourStrata, again.ColourStrata);
             Assert.Equal(small.Normal, again.Normal);
             Assert.Equal(small.Weights, again.Weights);
+            // Baked into a reused tile that held another block: the same bytes.
+            var other = GroundMap.Bake(f, s, new GroundMapRect(face, level, ci + 40, cj - 9, 8, 4));
+            var reused = GroundMap.Bake(f, s, new GroundMapRect(face, level, ci - 4, cj, 8, 4), other);
+            Assert.Same(other, reused);
+            Assert.Equal(small.ColourStrata, reused.ColourStrata);
+            Assert.Equal(small.Normal, reused.Normal);
+            Assert.Equal(small.Weights, reused.Weights);
+            Assert.Equal(small.Heights, reused.Heights);
         }
 
         [Fact]
@@ -247,6 +255,33 @@ namespace ProceduralGalaxies.Core.Tests.Surface
             List<GroundMapRect> moved = w.Update(x, y, z);
             Assert.Equal(0, w.Face);
             Assert.Equal(4, moved.Count);
+        }
+
+        [Fact]
+        public void MaterialSlotsNameFamiliesOfTheirKind()
+        {
+            var fines = new[] { GroundFamily.Sand, GroundFamily.RustDust, GroundFamily.CarbonSoot, GroundFamily.Soil };
+            var crust = new[] { GroundFamily.Basalt, GroundFamily.SulfurCrust, GroundFamily.Regolith, GroundFamily.WaterIce };
+            var frost = new[] { GroundFamily.Snow, GroundFamily.NitrogenFrost };
+            int withFines = 0, withCrust = 0;
+            foreach (var (b, k) in LandformBodies.All)
+            {
+                SurfaceSpec? spec = SurfaceGenerator.Generate(b, k);
+                if (spec == null) continue;
+                GroundLook look = GroundLook.For(spec);
+                GroundFamily[] f = look.Families;
+                if (look.FinesSlot >= 0) { Assert.Contains(f[look.FinesSlot], fines); withFines++; }
+                if (look.CrustSlot >= 0) { Assert.Contains(f[look.CrustSlot], crust); withCrust++; }
+                if (look.FrostSlot >= 0) Assert.Contains(f[look.FrostSlot], frost);
+                foreach (int s in new[] { look.FinesSlot, look.CrustSlot, look.FrostSlot }) Assert.InRange(s, -1, 2);
+                // No material: the plain band and slope weight.
+                Assert.Equal(Rocks.GroundWeight(look, 0.4, 0.05), Rocks.GroundWeight(look, 0.4, 0.05, default));
+                // All rock: the steep family's weight.
+                Assert.Equal(Rocks.FamilyWeight(look.Steep), Rocks.GroundWeight(look, 0.4, 0.0, new GroundMaterial { Rock = 1 }), 9);
+                if (look.CrustSlot >= 0)
+                    Assert.Equal(Rocks.FamilyWeight(f[look.CrustSlot]), Rocks.GroundWeight(look, 0.1, 0.0, new GroundMaterial { Crust = 1 }), 9);
+            }
+            Assert.True(withFines > 10 && withCrust > 10, $"fines on {withFines}, crust on {withCrust} bodies");
         }
 
         [Fact]
