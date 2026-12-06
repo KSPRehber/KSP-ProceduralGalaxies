@@ -25,13 +25,13 @@ S = lambda i: "G92678FBC1719A9CB/S420.0.0/" + str(i)
 # (tag, star, body display name, lat, lon, biome, what). pgtravel parks vessels in S420.0.0/2 (version 2) and /136 and
 # S417.0.0/0 (version 1), so their ground is pinned: none of these targets is in them.
 TARGETS = [
-    ("mesa", S(6), "PG 420.0.0-6 b", -27.20, 159.12, "Mesas",
+    ("mesa", S(6), "PG 420.0.0-6 b", -24.79, 161.19, "Mesas",
      "mesa top; desert world, 1.06 g, 13.7 kPa; mesas 336 m tall, 3 terraces"),
-    ("rift", S(6), "PG 420.0.0-6 b", -13.38, 123.48, "Rift Floor",
-     "rift floor; same body; rift 410 km long, floor 20.9 km wide, 5 segments"),
-    ("vents", S(8), "Jeivon", -42.46, 9.22, "Vent Fields",
+    ("rift", S(6), "PG 420.0.0-6 b", -13.41, 123.79, "Rift Floor",
+     "rift floor; same body; rift 410 km long, floor 33.6 km wide, 5 segments"),
+    ("vents", S(8), "Jeivon", -42.45, 9.23, "Vent Fields",
      "fracture trough in a vent field; ice world, 0.33 g, 6 kPa; 3 fractures 199 km long, dark fans"),
-    ("vents-airless", S(18), "PG 420.0.0-18 d I", -74.00, 114.54, "Vent Fields",
+    ("vents-airless", S(18), "PG 420.0.0-18 d I", -74.02, 115.02, "Vent Fields",
      "vent field near the south pole of a small airless tiger-stripe moon, 0.02 g, bright fallout (optional)"),
 ]
 DEFAULT = ("mesa", "rift", "vents")
@@ -97,7 +97,7 @@ for tag, star, name, lat, lon, biome, what in TARGETS:
     probes = [p for p in terrain.get("featureProbes") or [] if p.get("biome") == biome]
     if probes:
         best = min(probes, key=lambda p: angle(lat, lon, p["lat"], p["lon"]))
-        if angle(lat, lon, best["lat"], best["lon"]) < 1.0: lat, lon = best["lat"], best["lon"]
+        if angle(lat, lon, best["lat"], best["lon"]) < 3.0: lat, lon = best["lat"], best["lon"]
     slot = row["slot"]
     spot = biome_at(slot, lat, lon)
     verdict(tag + ".spot", spot.get("biome") == biome and spot.get("stockBiome") == biome and

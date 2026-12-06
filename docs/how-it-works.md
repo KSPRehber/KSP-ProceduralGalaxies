@@ -538,8 +538,9 @@ within reach of home; `--regions`, `--constellations` and `--deepsky` dump other
 `--landform-digest` are benchmarks and digests.
 
 **Research tools** (`tools/research`): `TerrainPreview` writes PNG maps, globes and biome maps of generated surfaces
-(`--ground` for ground families, `--landforms` for one sheet per landform); `PoolStats` sizes the pool from body-count
-distributions; `unity-assets` reads stock prefab values from KSP's asset files.
+(`--ground` for ground families, `--landforms` for one sheet per landform, with `--realism` far views at true relief
+and haze); `PoolStats` sizes the pool from body-count distributions; `unity-assets` reads stock prefab values from
+KSP's asset files.
 
 **Tests.** `tests/ProceduralGalaxies.Core.Tests` holds about 490 xUnit test methods (Browse, Map, MapData, Orbits, Sky,
 Surface, Systems, Travel, determinism, golden). Guesses about stock behaviour are marked `// M1-VERIFY:` in the code,

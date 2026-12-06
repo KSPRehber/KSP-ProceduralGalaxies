@@ -279,14 +279,51 @@ they were **not part of normal generation**: no stored or golden surface had any
     by style and kind but times `RiftShare` 0.33, so the bodies that keep a rift are a subset of the candidates' (half
     of them get two). Icy bodies whose B3 canyons are already called "Rifts" get none. Mean chance over the test sample
     1 in 12.8.
-  - **Rift looks:** floors 9–24 km wide (was 3.6–10; at most 0.1 rad on small bodies), so a rift reads as a valley
-    from orbit rather than a dark line; segments step 0.4–0.8 floor widths sideways (en echelon, visible from low
-    orbit) and taper over longer overlaps. Same draws, same placement.
-  - **Mesa looks:** terrace steps of uneven height (each 0.45–1.35 of the mean, from a per-field draw; risers as
-    steep as before, steepest 20 m step 1.85); wall beds of uneven thickness (0.2–1.8 of a mean bed, a sixth of the
-    plateau height) and rock: pale cliff-formers, darker slope-formers, a few dark marker beds, one sequence per body
-    that runs level through every mesa and butte. At KSP's vertex spacing (about 70 m) a wall shows a few beds.
-  - **Vent fields:** unchanged.
+  - **Rift looks (first pass):** floors 9–24 km wide (was 3.6–10), segments stepping 0.4–0.8 floor widths sideways
+    with longer tapers. Widened again in the realism pass below.
+  - **Mesa looks (first pass):** terrace steps of uneven height (each 0.45–1.35 of the mean, from a per-field draw;
+    risers as steep as before); wall beds of uneven thickness (0.2–1.8 of a mean bed, a sixth of the plateau height)
+    and rock: pale cliff-formers, darker slope-formers, a few dark marker beds, one sequence per body that runs level
+    through every mesa and butte. At KSP's vertex spacing (about 70 m) a wall shows a few beds.
+  - **Realism pass (owner, 2026-12-06: "do our landforms look too dull and miniature-alike from far away?").** Still
+    version 4 (no save holds it yet), all of it in mesas, rifts and vent fields, which version 3 never has, plus the
+    tiger-stripe colour, which is gated on `Version >= 4`; dune seas, rayed craters and lava lakes are unchanged.
+    Version 3 stays bit-identical: rendered at surface version 3 the golden file equals the one before version 4
+    (.NET and Mono). Two new noises on the surface seed, streams 50 (detail) and 51 (warp), only for these kinds.
+    - *Mesas:* the outline noise is domain-warped (bays and spurs a few km across) with a fourth octave; side canyons
+      along a coarser noise's zero lines cut back into the plateau edges (not the interiors); each bench above the
+      first widens by up to half its step where a 2–4 km noise says so, so benches pinch and swell instead of
+      following the outline at a fixed offset (widening only moves risers apart, so no riser gets steeper); plateau
+      height varies ±25 % over a few plateaus, the talus share 7–17 %, the apron with a 900 m texture; the erosion
+      plain and benches carry 1.5 km hummocks (4 % of the height) and dry washes along 6 km noise lines. Cliff band
+      1.1 × the smooth design's for the rougher outlines, the cut shifted so plateaus keep their extent.
+    - *Rifts:* floors 9–40 km wide (at most 0.16 rad), width ±35 % and depth ±30 % along strike (90 km noise), scarps
+      wandering ±450 m at 1.5–6 km (spurs and re-entrants), rounded segment ends (the floor narrows as a segment
+      tapers out), shoulders up 40 % of the depth (was 22 %) over 1.25–2.25 floor half-widths, scarp band widened for
+      the extra height and wander; the floor is filled but not flat: 2.5 km hummocks (5 % of the depth) and braided
+      washes.
+    - *Vent fields:* the fractures wander together (8 % of their spacing, 20 km cells) and each on its own (7 %),
+      vary in width ±40 % and in depth from a quarter to 1.35 × along their length (they run in stretches), and are
+      V-shaped with rounded rims; vents and probes sit on the wandering lines; pits 450–1700 m across (most small),
+      fans 6–46 km (dark) or 3–23 km (bright), headings ±0.6 rad around the wind, spreads 0.08–0.4, each its own
+      strength, with streaks.
+    - *Colour for the orbit view* (albedo tied to the geology; steep parts known from each landform's own marks, so no
+      extra height samples): mesas get a pale plain (paler in washes), mid-toned talus and benches, banded walls only
+      on the risers and a dark caprock (about half the plain's brightness) with tone variation; rifts a dark floor
+      (paler sediment in the washes), slightly paler shoulders and bright fault faces; vent troughs a muted
+      blue-grey over darkened ground, varying along them; fans of varying tone. The tiger-stripe lineae (B2 style) use
+      a muted blue-grey (0.53, 0.60, 0.65; was 0.40, 0.55, 0.66) that varies in tone and never covers the ice fully.
+    - *Slopes* (`Slopes` scratch scan: 40 000 random points per landform on the 120 first systems of 420.0.0,
+      steepest of four 20 m steps): mesas max 2.13 (was 2.31), share steeper than 50° 0.07 % (was 0.21 %); rifts
+      0.09 % (was 0.35 %); vents unchanged (0.15 %). The extremes there (up to 6) are old craters, as before. Test
+      walks: mesas 2.10, rifts 1.27, combined landforms 2.15 (limit 2.5).
+    - *Cost* inside a landform's cap (`TerrainPreview --landforms` rows): mesas +0.8–1.1 µs per `Sample` (was
+      +0.25–0.4), rifts +0.1–1.1, vents +0.45–0.8; over the sphere at most +0.15 µs; `--bench-terrain` over the golden
+      bodies shows no measurable change.
+    - *Previews:* `TerrainPreview <out> --landforms --realism --per-kind 12` writes `realism-<name>.png`: the orbit
+      globe at true relief with the sun 35° up and haze by the body's air (limb glow), a low-orbit view, a far view
+      from 15–50 km up toward the horizon and a near view from a few km up, both at true relief with aerial
+      perspective. The usual landform sheets exaggerate slopes 1.5–8×, which made everything look like a clay model.
   - **Bodies with each landform** (720 candidates around sector 420.0.0, `TerrainPreview --landforms`):
 
     | Landform | version 3 default | version 4 default | every body that suits it |
@@ -301,21 +338,25 @@ they were **not part of normal generation**: no stored or golden surface had any
 
     The candidate rules before the cut gave rifts to 189. Version 4: 305 bodies with one kind, 49 with two, 7 with
     three or four.
-  - **Checks:** golden regenerated (212 surface lines, 75 mapper digests moved; generation unchanged), OK under .NET
-    and Mono; `GoldenCheck --validate`: 100 000 systems, 544 715 bodies, OK. `--landform-digest` (all six forced; its
-    contract is the same digest on every runtime) is now 22492CD0D1577176 under .NET and Mono (was 1200C38395CEC6C8:
-    the version number, the new rift and mesa shapes and the icy-canyon rule). `--bench-terrain`: no measurable change
-    (mean `Sample` 1.0–1.6 µs both, run-to-run noise larger than any difference). Core tests 717 pass, among them the
-    version gate, version 4 bodies without the new kinds equal to version 3, the rift frequency, and walks through
-    combined landforms (steepest 20 m step 2.23, a rift scarp across a mesa wall).
-  - **Weak spots left:** rifts are still narrow on the largest worlds (a 20 km floor on a 700 km planet) and their
-    shoulders barely show; the segment ends are squarish close up; mesa beds show only a few colour bands at KSP's
-    vertex spacing (the ground shader adds no strata); lava lakes, rays on clean ice and barchan grids as before.
+  - **Checks (after the realism pass):** golden regenerated (against the pre-version-4 file: 212 surface lines plus
+    the header, and 68 mapper digests moved; generation, regions, small bodies and deep sky unchanged), OK under .NET
+    and Mono; `GoldenCheck --validate`: 100 000 systems, 544 715 bodies, OK. `--landform-digest` (all six forced; its contract is the same digest on every runtime) is CD6FC078647DA89F under
+    .NET and Mono (1200C38395CEC6C8 before version 4, 22492CD0D1577176 after the first pass). Core tests 717 pass, among
+    them the version gate, version 4 bodies without the new kinds equal to version 3 (tiger-stripe worlds: heights and
+    biomes equal, colours muted), the rift frequency, and walks through combined landforms.
+  - **Weak spots left:** at true scale from a few km up, plains and rift floors still look smooth between the
+    hummocks (the base terrain's own relief is the same as everywhere); the plateau tops are flat and evenly dark at
+    close range (the ground textures carry the rest in game); mesa beds show only a few colour bands at KSP's vertex
+    spacing; rifts on the largest worlds are still narrow next to the planet (a 40 km floor on a 700 km planet); vent
+    troughs are smooth V-shapes without fine fracturing; the tiger-stripe lineae network still dominates those
+    worlds' far view; heavy air (over 150 kPa) hides most of it from afar, as it should. Lava lakes, rays on clean
+    ice and barchan grids as before.
   - **In game:** `tools/ingame/b6landforms4.py` on save `pgland` (a copy of pgtravel; never pgtest or pgrings), not run
-    yet. Targets: a mesa top and a rift floor on PG 420.0.0-6 b (desert, 1.06 g, 13.7 kPa; mesa probe lat −27.20 lon
-    159.12, rift floor lat −13.38 lon 123.48), a vent-field fracture on Jeivon (S420.0.0/8, ice, 0.33 g, 6 kPa, dark
-    fans; lat −42.46 lon 9.22), optionally the airless tiger-stripe moon PG 420.0.0-18 d I (0.02 g, lat −74.00 lon
-    114.54). pgtravel parks vessels in S420.0.0/2 (version 2), /136 and S417.0.0/0 (version 1), so those are avoided.
+    yet. Targets: a mesa top and a rift floor on PG 420.0.0-6 b (desert, 1.06 g, 13.7 kPa; mesa probe lat −24.79 lon
+    161.19, rift floor lat −13.41 lon 123.79, floor 33.6 km wide), a vent-field fracture on Jeivon (S420.0.0/8, ice,
+    0.33 g, 6 kPa, dark fans; lat −42.45 lon 9.23), optionally the airless tiger-stripe moon PG 420.0.0-18 d I
+    (0.02 g, lat −74.02 lon 115.02). The script snaps to the landform's own probe from `/status` within 3°. pgtravel
+    parks vessels in S420.0.0/2 (version 2), /136 and S417.0.0/0 (version 1), so those are avoided.
 
 ### Rock fields (looks B5 step 7, 2026-12-05; in game since 2026-12-05)
 The owner drove a rover and found the ground flat and empty next to Parallax's Mun. Pebbles (step 6) cover 2–25 cm
