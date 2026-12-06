@@ -327,7 +327,7 @@ namespace ProceduralGalaxies.Dev
                     { "bodies", sc.MaterializedIn(g)?.Bodies.Count ?? 0 },
                     { "starLuminosityW", star?.Star != null ? (object)star.Star.LuminosityW : null },
                     { "starTemperatureK", star?.Star != null ? (object)star.Star.TemperatureK : null },
-                    { "vessels", injected ? new List<object>(VesselsInGroup(g).ToArray()) : new List<object>() },
+                    { "vessels", injected ? VesselsInGroup(g) : new List<object>() },
                     { "parkedOfSystem", system != null ? sc.Parked.Get(system).Count : 0 },
                 });
             }
@@ -712,15 +712,16 @@ namespace ProceduralGalaxies.Dev
 
         /// <summary>
         /// The vessels in <paramref name="group"/>'s system: in flight the live ones by main body, elsewhere the protos by REF
-        /// (what Tracking Station parking works on). Shown names.
+        /// (what Tracking Station parking works on). Each with its pid, shown name, body, situation and semi-major axis.
         /// </summary>
-        internal static List<string> VesselsInGroup(int group)
+        internal static List<object> VesselsInGroup(int group)
         {
-            var names = new List<string>();
+            var list = new List<object>();
             if (HighLogic.LoadedSceneIsFlight)
             {
-                foreach (Vessel v in VesselParking.GroupVessels(group)) names.Add(KSP.Localization.Localizer.Format(v.vesselName));
-                return names;
+                foreach (Vessel v in VesselParking.GroupVessels(group))
+                    list.Add(VesselEntry(v.id, v.vesselName, v.mainBody, v.situation.ToString(), v.orbit != null ? (double?)v.orbit.semiMajorAxis : null));
+                return list;
             }
             var indices = new HashSet<int>();
             foreach (PoolSlot s in PoolRegistry.SlotsOf(group)) if (s.Body != null) indices.Add(s.Body.flightGlobalsIndex);
@@ -728,9 +729,17 @@ namespace ProceduralGalaxies.Dev
             if (protos != null)
                 foreach (ProtoVessel pv in protos)
                     if (pv?.orbitSnapShot != null && indices.Contains(pv.orbitSnapShot.ReferenceBodyIndex))
-                        names.Add(KSP.Localization.Localizer.Format(pv.vesselName));
-            return names;
+                        list.Add(VesselEntry(pv.vesselID, pv.vesselName, Persistence.VbidStamping.BodyAt(pv.orbitSnapShot.ReferenceBodyIndex),
+                                             pv.situation.ToString(), pv.orbitSnapShot.semiMajorAxis));
+            return list;
         }
+
+        private static Dictionary<string, object> VesselEntry(Guid pid, string name, CelestialBody body, string situation, double? sma) =>
+            new Dictionary<string, object>
+            {
+                { "pid", pid.ToString("N") }, { "name", KSP.Localization.Localizer.Format(name) }, { "body", body != null ? body.bodyName : null },
+                { "situation", situation }, { "sma", sma },
+            };
 
         /// <summary>Body: <c>group</c> (default 0, or the group showing <c>star</c>), or <c>group</c> = "all" for every group.</summary>
         private static object Park(IDictionary<string, object> body)

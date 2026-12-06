@@ -216,16 +216,17 @@ namespace ProceduralGalaxies.Dev
             var rows = new List<object>();
             var p = new Core.Generation.GalaxyParameters(densityPerMille: sc.DensityPerMille);
 
-            // The materialized system, from the same generator and mapper the swap uses.
-            Vbid sys = sc.CurrentSystem;
-            if (sys != null && !Core.Sky.HomeSystem.IsHome(sys))
+            // Each slot group's materialized system, from the same generator and mapper the swap uses.
+            for (int group = 0; group < Pool.PoolRegistry.GroupCount; group++)
             {
+                Vbid sys = sc.SystemIn(group);
+                if (sys == null || Core.Sky.HomeSystem.IsHome(sys)) continue;
                 var gen = new Core.Generation.SectorGenerator(sc.Seed, p);
                 var spec = new Core.Ksp.KspMapper(Core.Ksp.ScaleProfile.Stock, Core.Ksp.PoolLimits.Default)
                     .Map(new Core.Systems.SystemGenerator(p).Generate(gen.GenerateStar(sys.Sector, sys.StarIndex)));
                 Core.Sky.SkyRotation frame = Core.Sky.SkyFrame.ForSystem(sys);
                 MapSystemGeometry geo = MapWorker.GeometryFor(spec, sys);
-                foreach (Pool.PoolSlot slot in Pool.PoolRegistry.Slots)
+                foreach (Pool.PoolSlot slot in Pool.PoolRegistry.SlotsOf(group))
                 {
                     if (slot.IsParked || slot.Body == null || slot.Body.orbit == null) continue;
                     Vbid id = sc.SlotVbid(slot.Definition.Slot);
