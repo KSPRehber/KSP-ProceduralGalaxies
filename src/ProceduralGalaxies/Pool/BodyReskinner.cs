@@ -386,6 +386,7 @@ namespace ProceduralGalaxies.Pool
             s.HasPending = false;
             s.PendingField = null;
             s.PendingScaledVertices = null;
+            s.PendingMedian = s.PendingMax = 0;
             phase.Mark("final");
 
             Log.Info("Pool: Apply " + Name(slot) + " <- " + spec.Id + " '" + spec.DisplayName + "' R=" + F(radius) + " GM=" + F(spec.GravParameter) +
@@ -409,6 +410,7 @@ namespace ProceduralGalaxies.Pool
             s.HasPending = false;
             s.PendingField = null;
             s.PendingScaledVertices = null;
+            s.PendingMedian = s.PendingMax = 0;
         }
 
         // ------------------------------------------------------------------------------------------------
@@ -792,7 +794,8 @@ namespace ProceduralGalaxies.Pool
                 return 0;
             }
 
-            Mesh mesh = BuildScaledMesh(slot, reference, s.HasPending ? s.PendingScaledVertices : null);
+            Vector3[] shaped = s.HasPending ? s.PendingScaledVertices : null;
+            Mesh mesh = BuildScaledMesh(slot, reference, shaped);
             float meshRadius = ReferenceMeshRadius;
             if (b.Radius < MinScaledRadiusM)
             {
@@ -812,6 +815,21 @@ namespace ProceduralGalaxies.Pool
                 if (old != null && old == s.GeneratedMesh) UnityEngine.Object.Destroy(old); // only ours, never the template's shared mesh
             }
             s.GeneratedMesh = mesh;
+            // The vertex radii a cloud shell is sized from (CloudLayerScaled): measured on the terrain worker for a shaped mesh,
+            // the reference sphere's otherwise; in this mesh's units.
+            bool isShaped = shaped != null && shaped.Length == mesh.vertexCount && s.PendingMedian > 0;
+            float unit = meshRadius / ReferenceMeshRadius;
+            if (isShaped)
+            {
+                s.ShellMedian = s.PendingMedian * unit;
+                s.ShellMax = s.PendingMax * unit;
+            }
+            else if (referenceMedian > 0 && reference == cachedReference)
+            {
+                s.ShellMedian = referenceMedian * unit;
+                s.ShellMax = referenceMax * unit;
+            }
+            else s.ShellMedian = s.ShellMax = 0;
 
             // Verified in stock prefabs (research 16 §2.1): mesh radius × localScale = R / 6000 (1000-unit mesh, scale R / 6e6);
             // the Sun is the one exception, drawn at 0.917 R.
@@ -837,6 +855,20 @@ namespace ProceduralGalaxies.Pool
         private static Vector2[] cachedUv;
         private static Vector3[] cachedNormals;
         private static Vector4[] cachedTangents;
+
+        /// <summary>
+        /// The reference geosphere's triangles and UVs when <paramref name="mesh"/> is a scaled mesh this class built from it
+        /// (same topology), so a cloud shell can reuse them instead of copying them out of the mesh (each getter copies);
+        /// false for any other mesh. Read only; main thread.
+        /// </summary>
+        internal static bool ReferenceTopology(Mesh mesh, out int[] triangles, out Vector2[] uv)
+        {
+            bool ours = mesh != null && cachedReference != null && cachedTriangles != null && cachedUv != null &&
+                        mesh.vertexCount == cachedReference.vertexCount && mesh.name != null && mesh.name.EndsWith("_scaled", StringComparison.Ordinal);
+            triangles = ours ? cachedTriangles : null;
+            uv = ours ? cachedUv : null;
+            return ours;
+        }
 
         private static Mesh BuildScaledMesh(PoolSlot slot, Mesh reference, Vector3[] vertices)
         {
@@ -878,12 +910,47 @@ namespace ProceduralGalaxies.Pool
         /// Hands the next <see cref="Apply"/> of <paramref name="slot"/> its terrain field and its scaled-mesh vertices
         /// (both may be null: a smooth sphere). Main thread.
         /// </summary>
-        internal void PrepareTerrain(PoolSlot slot, TerrainField field, Vector3[] scaledVertices)
+        internal void PrepareTerrain(PoolSlot slot, TerrainField field, Vector3[] scaledVertices) => PrepareTerrain(slot, field, scaledVertices, 0, 0);
+
+        /// <summary>
+        /// As above, with the median and largest length of <paramref name="scaledVertices"/> (measured on the worker that made
+        /// them), which size the body's cloud shells without sorting 16,000 lengths on the main thread (<see cref="ShellRadii"/>).
+        /// </summary>
+        internal void PrepareTerrain(PoolSlot slot, TerrainField field, Vector3[] scaledVertices, float median, float max)
         {
             SlotState s = State(slot);
             s.PendingField = field;
             s.PendingScaledVertices = scaledVertices;
+            s.PendingMedian = scaledVertices != null ? median : 0;
+            s.PendingMax = scaledVertices != null ? max : 0;
             s.HasPending = true;
+        }
+
+        /// <summary>The median and largest length of <paramref name="v"/>'s vectors (pure: worker threads).</summary>
+        internal static void LengthStats(Vector3[] v, out float median, out float max)
+        {
+            median = max = 0;
+            if (v == null || v.Length == 0) return;
+            var lengths = new float[v.Length];
+            for (int i = 0; i < v.Length; i++) lengths[i] = (float)Math.Sqrt(v[i].x * v[i].x + v[i].y * v[i].y + v[i].z * v[i].z);
+            Array.Sort(lengths);
+            median = lengths[lengths.Length / 2];
+            max = lengths[lengths.Length - 1];
+        }
+
+        /// <summary>
+        /// The median and largest vertex length of <paramref name="slot"/>'s scaled mesh when it is <paramref name="mesh"/> (ours,
+        /// applied by <see cref="ApplyScaled"/>), in the mesh's units; false otherwise (the caller measures the mesh itself).
+        /// </summary>
+        internal bool ShellRadii(PoolSlot slot, Mesh mesh, out float median, out float max)
+        {
+            median = max = 0;
+            if (slot == null || mesh == null) return false;
+            SlotState s = State(slot);
+            if (s.GeneratedMesh != mesh || !(s.ShellMedian > 0)) return false;
+            median = s.ShellMedian;
+            max = s.ShellMax;
+            return true;
         }
 
         /// <summary>Installs <paramref name="map"/> (null: the template's) and destroys the generated map it replaces.</summary>
@@ -900,6 +967,7 @@ namespace ProceduralGalaxies.Pool
             if (referenceDirections == null && ReferenceGeosphere != null)
             {
                 Vector3[] v = ReferenceGeosphere.vertices;
+                LengthStats(v, out referenceMedian, out referenceMax);
                 for (int i = 0; i < v.Length; i++) v[i] = v[i].normalized;
                 referenceDirections = v;
             }
@@ -907,6 +975,7 @@ namespace ProceduralGalaxies.Pool
         }
 
         private Vector3[] referenceDirections;
+        private static float referenceMedian, referenceMax;
 
         /// <summary>
         /// Subdivision levels to add to a slot sphere's preset (negative: remove): log2 of the slot's radius over its
@@ -984,6 +1053,7 @@ namespace ProceduralGalaxies.Pool
                 if (mf != null && mf.sharedMesh == s.GeneratedMesh && s.TemplateScaledMesh != null) mf.sharedMesh = s.TemplateScaledMesh;
                 UnityEngine.Object.Destroy(s.GeneratedMesh);
                 s.GeneratedMesh = null;
+                s.ShellMedian = s.ShellMax = 0;
             }
 
             // Colliders: hidden through GameObject state only (FarColliderGuard owns Collider.enabled).
@@ -1385,7 +1455,10 @@ namespace ProceduralGalaxies.Pool
             /// <summary>Set by <see cref="PrepareTerrain"/> for the next Apply; consumed (cleared) by it.</summary>
             public TerrainField PendingField;
             public Vector3[] PendingScaledVertices;
+            public float PendingMedian, PendingMax;
             public bool HasPending;
+            /// <summary>The applied scaled mesh's median and largest vertex length (its units); 0 when unknown.</summary>
+            public float ShellMedian, ShellMax;
             public CBAttributeMapSO TemplateBiomeMap;
             public readonly SlotTerrainMaterials.State TerrainMaterials = new SlotTerrainMaterials.State();
             public OrbitRendererBase.DrawMode DrawMode;

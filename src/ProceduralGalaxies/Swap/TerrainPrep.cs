@@ -29,6 +29,13 @@ namespace ProceduralGalaxies.Swap
             public KspBodySpec Spec;
             public TerrainField Field;
             public Vector3[] Vertices;
+            public float Median, Max; // of the vertices' lengths: the cloud shells' size (BodyReskinner.ShellRadii)
+        }
+
+        private static void Shape(Job j, Vector3[] dirs)
+        {
+            j.Vertices = ScaledVertices(j.Field, j.Spec.RadiusM, dirs);
+            BodyReskinner.LengthStats(j.Vertices, out j.Median, out j.Max);
         }
 
         /// <summary>
@@ -70,13 +77,13 @@ namespace ProceduralGalaxies.Swap
             var meshJobs = jobs.FindAll(j => j.Field != null && dirs != null);
             try
             {
-                Parallel.ForEach(meshJobs, j => j.Vertices = ScaledVertices(j.Field, j.Spec.RadiusM, dirs));
+                Parallel.ForEach(meshJobs, j => Shape(j, dirs));
             }
             catch (AggregateException e)
             {
                 Log.Error("Terrain: scaled mesh jobs failed (" + e.InnerException?.Message + "); those bodies get smooth scaled meshes.");
             }
-            foreach (Job j in jobs) reskinner.PrepareTerrain(j.Slot, j.Field, j.Vertices);
+            foreach (Job j in jobs) reskinner.PrepareTerrain(j.Slot, j.Field, j.Vertices, j.Median, j.Max);
             Log.Info("Terrain: prepared " + meshJobs.Count + " surfaces for " + system.SystemId + " in " +
                      sw.Elapsed.TotalMilliseconds.ToString("F0") + " ms (fields " + setupMs.ToString("F0") + " ms, scaled meshes on workers)");
         }
@@ -198,7 +205,7 @@ namespace ProceduralGalaxies.Swap
                 surfaces = meshJobs.Count;
                 try
                 {
-                    Parallel.ForEach(meshJobs, j => j.Vertices = ScaledVertices(j.Field, j.Spec.RadiusM, dirs));
+                    Parallel.ForEach(meshJobs, j => Shape(j, dirs));
                 }
                 catch (AggregateException e)
                 {
@@ -216,7 +223,7 @@ namespace ProceduralGalaxies.Swap
                 LogOnce();
                 if (Failure != null || slot == null || !bySlot.TryGetValue(slot.Definition.Slot, out Job job)) return;
                 if (job.Field != null) Diagnostics.LeakWatch.Track(job.Field, "terrain.field");
-                reskinner.PrepareTerrain(slot, job.Field, job.Vertices);
+                reskinner.PrepareTerrain(slot, job.Field, job.Vertices, job.Median, job.Max);
             }
 
             /// <summary>Logs the outcome once (main thread, once the worker is done).</summary>

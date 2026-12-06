@@ -203,10 +203,9 @@ namespace ProceduralGalaxies.Rendering
             Drop(v);
             v.Want = id;
             v.Pending = true;
-            // The far cubemap (16.8 MB) costs 4-6 ms to allocate. Doing it now puts that in the frame where the system was
-            // materialized or the scene loaded, which already stalls, instead of a lone hitch when the bake lands (step 4).
-            v.Far = new Cubemap(SkySettings.FaceResolution, TextureFormat.DXT1, true) { name = "PGSky far (" + v.Label + ")", wrapMode = TextureWrapMode.Clamp };
-            v.Owned.Add(v.Far);
+            // The far cubemap (16.8 MB) costs 4-6 ms to allocate. It used to be made here, in the frame where the system was
+            // materialized or the scene loaded, which already stalled (step 4). Since double pool step 7 a load no longer stalls,
+            // so the first upload step makes it, a frame of its own (UploadStep 0).
         }
 
         /// <summary>

@@ -51,6 +51,10 @@ namespace ProceduralGalaxies.Pool
             public byte[] CloudShade, CloudUpper;
             public Exception Error;
             public double WorkerMs;
+            /// <summary>Not built: its slot showed another body when its turn came (<see cref="MaxWorkers"/>).</summary>
+            public bool Skipped;
+            /// <summary>Its maps are applied; its cloud layer comes in a frame of its own (<see cref="AppliesPerFrame"/>).</summary>
+            public bool CloudsPending;
         }
 
         /// <summary>The template material values a slot had before we changed them, by property name.</summary>
@@ -183,8 +187,9 @@ namespace ProceduralGalaxies.Pool
         private static readonly List<Job> Held = new List<Job>();
 
         /// <summary>
-        /// Queues texture jobs until the returned scope is disposed, then starts them all: while a system is applied the
-        /// workers' large allocations would set off garbage collections that stall the main thread mid-apply. Main thread.
+        /// Queues texture jobs until the returned scope is disposed, then starts them (<see cref="MaxWorkers"/> at a time):
+        /// while a system is applied the workers' large allocations would set off garbage collections that stall the main thread
+        /// mid-apply. Main thread.
         /// </summary>
         internal static IDisposable Hold()
         {
@@ -207,6 +212,32 @@ namespace ProceduralGalaxies.Pool
             }
         }
 
+        /// <summary>
+        /// Texture jobs built at the same time; more wait their turn, in order (double pool step 7). Each job already spreads
+        /// its rows over every core, so running all of a system's 10-30 jobs at once only multiplied the memory they hold and
+        /// how fast they allocate it (30-50 MB each for a 2048-wide body): KSP's incremental collector (boot.config
+        /// <c>gc-max-time-slice=3</c>) cannot keep up with that and stops every thread for a full collection, 50-220 ms with
+        /// KSP's heap, which landed in the frame the jobs started (measured in game, 2026-12-06). Close-ups never wait.
+        /// 0: no limit (as before). Dev: POST /split-load {textureWorkers}.
+        /// </summary>
+        internal static int MaxWorkers = 2;
+
+        /// <summary>
+        /// Pieces of finished jobs applied per frame, in order: a job's maps, then its cloud layer in a later frame. 0: every
+        /// finished job at once, clouds with their maps (as before). One job's upload was 1-57 ms (the maps up to 11 ms, a deck's
+        /// two cloud shells the rest), several in one frame passed 100 ms (measured in game, 2026-12-06). Dev: POST /split-load
+        /// {texturesPerFrame}.
+        /// </summary>
+        internal static int AppliesPerFrame = 1;
+
+        private static int running;
+        private static readonly Queue<Job> Waiting = new Queue<Job>();
+
+        /// <summary>Dev readout: jobs building now, waiting to build, and built but not yet applied.</summary>
+        internal static int RunningJobs { get { lock (Gate) return running; } }
+        internal static int WaitingJobs { get { lock (Gate) return Waiting.Count; } }
+        internal static int FinishedJobs { get { lock (Gate) return Finished.Count; } }
+
         private static void Run(Job job)
         {
             if (holdDepth > 0)
@@ -214,12 +245,30 @@ namespace ProceduralGalaxies.Pool
                 Held.Add(job);
                 return;
             }
+            lock (Gate)
+            {
+                if (!job.CloseUp && MaxWorkers > 0 && running >= MaxWorkers)
+                {
+                    Waiting.Enqueue(job);
+                    return;
+                }
+                running++;
+            }
+            Start(job);
+        }
+
+        /// <summary>Builds <paramref name="job"/> on a worker, then starts the next waiting job (<see cref="MaxWorkers"/>).</summary>
+        private static void Start(Job job)
+        {
             Task.Run(() =>
             {
                 var sw = Stopwatch.StartNew();
                 try
                 {
-                    if (!job.Giant)
+                    // Re-skinned or parked while it waited: its result would be dropped at the apply, so do not build it. A plain
+                    // read of the slot's id from a worker: at worst a stale job is built, as before.
+                    if (!job.CloseUp && !job.Id.Equals(job.Slot.CurrentId)) job.Skipped = true;
+                    else if (!job.Giant)
                     {
                         TerrainField f = job.Field ?? new TerrainField(job.Surface);
                         job.Result = SurfaceTextures.Build(f, job.Width, normals: !job.CloseUp);
@@ -255,7 +304,18 @@ namespace ProceduralGalaxies.Pool
                 Diagnostics.LeakWatch.Track(job.CloudMap, "scaled.cloudMap");
                 Diagnostics.LeakWatch.Track(job.CloudTypes, "scaled.cloudTypes");
                 Diagnostics.LeakWatch.Track(job.BakedBands, "scaled.bakedBands");
-                lock (Gate) Finished.Add(job);
+                Job next = null;
+                lock (Gate)
+                {
+                    Finished.Add(job);
+                    running--;
+                    if (Waiting.Count > 0 && (MaxWorkers <= 0 || running < MaxWorkers))
+                    {
+                        next = Waiting.Dequeue();
+                        running++;
+                    }
+                }
+                if (next != null) Start(next);
             });
         }
 
@@ -392,23 +452,80 @@ namespace ProceduralGalaxies.Pool
             Free(key);
         }
 
+        /// <summary>Seconds without texture work after which the builders' reusable scratch is let go (Core <c>Buffers</c>).</summary>
+        private const float ScratchIdleSeconds = 15f;
+
+        private static float lastTextureWork;
+
+        /// <summary>
+        /// The texture builders keep their large scratch arrays for the next job (Core <c>Buffers</c>, double pool step 7: they
+        /// allocated several hundred MB per system, faster than KSP's collector works). Once no texture job has run for
+        /// <see cref="ScratchIdleSeconds"/>, the arrays are dropped, so the memory is not held between loads.
+        /// </summary>
+        private static void TrimScratchWhenIdle()
+        {
+            bool busy;
+            lock (Gate) busy = running > 0 || Waiting.Count > 0 || Finished.Count > 0;
+            if (busy || holdDepth > 0)
+            {
+                lastTextureWork = Time.unscaledTime;
+                return;
+            }
+            if (Time.unscaledTime - lastTextureWork < ScratchIdleSeconds) return;
+            lastTextureWork = Time.unscaledTime;
+            long held = Core.Imaging.Buffers.HeldBytes;
+            if (held <= 0) return;
+            Core.Imaging.Buffers.Trim();
+            Log.Info("Looks: texture scratch let go after " + ScratchIdleSeconds + " s idle (" + (held >> 20) + " MB; reused " +
+                     Core.Imaging.Buffers.Reused + ", made " + Core.Imaging.Buffers.Made + " since start)");
+        }
+
         private void Update()
         {
             PGBiomeMap.Pump();
             try { CheckCloseUp(); }
             catch (Exception e) { Log.Error("Looks: close-up check failed: " + e.Message); }
-            Job[] ready;
-            lock (Gate)
+            TrimScratchWhenIdle();
+            // One piece a frame (AppliesPerFrame): a job's maps, then in the next frame its cloud layer (a deck's two shells
+            // passed 50 ms). 0 applies everything that finished, clouds with their maps, as before.
+            for (int done = 0; AppliesPerFrame <= 0 || done < AppliesPerFrame; done++)
             {
-                if (Finished.Count == 0) return;
-                ready = Finished.ToArray();
-                Finished.Clear();
+                Job job;
+                lock (Gate)
+                {
+                    if (Finished.Count == 0) return;
+                    job = Finished[0];
+                }
+                bool clouds = job.CloudsPending;
+                try
+                {
+                    if (clouds) ApplyClouds(job);
+                    else ApplyJob(job);
+                }
+                catch (Exception e)
+                {
+                    Log.Error("Looks " + job.Slot.Definition.InternalName + ": applying textures failed: " + e);
+                    job.CloudsPending = false;
+                }
+                // Its clouds wait at the head of the queue for the next frame.
+                if (!clouds && job.CloudsPending && AppliesPerFrame > 0) continue;
+                if (!clouds && job.CloudsPending)
+                {
+                    try { ApplyClouds(job); }
+                    catch (Exception e) { Log.Error("Looks " + job.Slot.Definition.InternalName + ": applying clouds failed: " + e); }
+                }
+                lock (Gate) Finished.Remove(job);
             }
-            foreach (Job job in ready)
-            {
-                try { ApplyJob(job); }
-                catch (Exception e) { Log.Error("Looks " + job.Slot.Definition.InternalName + ": applying textures failed: " + e); }
-            }
+        }
+
+        /// <summary>A job's cloud layer (ours, or EVE's), a frame after its maps; nothing when the slot shows another body now.</summary>
+        private static void ApplyClouds(Job job)
+        {
+            job.CloudsPending = false;
+            if (!job.Id.Equals(job.Slot.CurrentId)) return; // re-skinned or parked meanwhile
+            // Null without air: removed. With EVE active the layer goes to EVE instead (CloudLayerScaled.Wanted is false).
+            CloudLayerScaled.Apply(job.Slot, job.Clouds, job.CloudMap, job.CloudShade, job.CloudUpper, job.CloudWidth);
+            Compat.EveClouds.Set(job.Slot, job.Id, job.Clouds, job.CloudMap, job.CloudTypes, job.CloudWidth, job.CloudShade, job.CloudUpper);
         }
 
         private static void ApplyJob(Job job)
@@ -417,6 +534,7 @@ namespace ProceduralGalaxies.Pool
             // A close-up that failed or went stale is no longer pending, so the body can ask again.
             if (job.CloseUp && job.Slot.Definition.Slot == closeUpPendingSlot && (job.Error != null || !job.Id.Equals(job.Slot.CurrentId)))
                 closeUpPendingSlot = -1;
+            if (job.Skipped) return; // stale when its turn came: never built
             if (job.Error != null)
             {
                 Log.Error("Looks " + name + " (" + job.Id + "): texture build failed: " + job.Error.Message);
@@ -424,9 +542,19 @@ namespace ProceduralGalaxies.Pool
             }
             if (!job.Id.Equals(job.Slot.CurrentId)) return; // re-skinned or parked meanwhile: stale result
             if (job.CloseUp) { ApplyCloseUp(job); return; }
+            var sw = Stopwatch.StartNew();
             Material m = MaterialOf(job.Slot);
             if (m == null) return;
-            var sw = Stopwatch.StartNew();
+            // Where an upload's time goes, in the log line when it is long (double pool step 7: some passed 100 ms).
+            double last = 0;
+            var phases = new System.Text.StringBuilder();
+            void Mark(string phase)
+            {
+                double now = sw.Elapsed.TotalMilliseconds;
+                phases.Append(' ').Append(phase).Append('=').Append((now - last).ToString("F1"));
+                last = now;
+            }
+            Mark("material");
             int key = job.Slot.Definition.Slot;
             if (key == closeUpSlot) DropCloseUp(false); // new everyday textures replace the same properties
             if (!Baselines.ContainsKey(key))
@@ -438,6 +566,7 @@ namespace ProceduralGalaxies.Pool
             }
             Baseline baseline = Baselines[key];
             Free(key);
+            Mark("free");
             var ours = new Ours();
             string size;
 
@@ -482,13 +611,10 @@ namespace ProceduralGalaxies.Pool
                     else if (baseline.Floats.TryGetValue("_rimBlend", out float rb)) m.SetFloat("_rimBlend", rb);
                 }
             }
+            Mark("maps");
             if (!job.Giant) LavaGlowScaled.Apply(job.Slot, job.GlowMap, job.GlowWidth); // null for other kinds: removed
-            if (!job.Giant)
-            {
-                // Null without air: removed. With EVE active the layer goes to EVE instead (CloudLayerScaled.Wanted is false).
-                CloudLayerScaled.Apply(job.Slot, job.Clouds, job.CloudMap, job.CloudShade, job.CloudUpper, job.CloudWidth);
-                Compat.EveClouds.Set(job.Slot, job.Id, job.Clouds, job.CloudMap, job.CloudTypes, job.CloudWidth, job.CloudShade, job.CloudUpper);
-            }
+            Mark("glow");
+            if (!job.Giant) job.CloudsPending = true; // ApplyClouds, next (Update)
             if (job.Sky != null && m.HasProperty("_rimColorRamp"))
             {
                 // Giants: a rim that matches their bands (dark classes stay dusky); others: the sky colour.
@@ -501,8 +627,9 @@ namespace ProceduralGalaxies.Pool
             UploadMs += ms;
             LastWorkerMs = job.WorkerMs;
             TexturesApplied++;
+            Mark("rim");
             Log.Info("Looks " + name + " <- " + job.Id + ": " + size + " built in " + job.WorkerMs.ToString("F0") + " ms (worker), uploaded in " +
-                     ms.ToString("F1") + " ms (main thread)");
+                     ms.ToString("F1") + " ms (main thread)" + (ms > 10 ? " (" + phases.ToString().Trim() + ")" : ""));
         }
 
         // ------------------------------------------------------------------ close-ups (step 7b)

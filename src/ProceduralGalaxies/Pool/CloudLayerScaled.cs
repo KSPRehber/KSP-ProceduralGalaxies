@@ -72,11 +72,14 @@ namespace ProceduralGalaxies.Pool
             if (parentFilter == null || parentFilter.sharedMesh == null || parent == null) return null;
 
             string name = slot.Definition.InternalName + suffix;
-            Mesh shell = Shell(parentFilter.sharedMesh, 1 + height, name, aboveTerrain);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Mesh shell = Shell(slot, parentFilter.sharedMesh, 1 + height, name, aboveTerrain);
             if (shell == null) return null;
+            double shellMs = sw.Elapsed.TotalMilliseconds;
             var tex = new Texture2D(width, width / 2, TextureFormat.R8, true, true) { name = name, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, anisoLevel = 4 };
             tex.LoadRawTextureData(map);
             tex.Apply(false, true);
+            double texMs = sw.Elapsed.TotalMilliseconds - shellMs;
             var mat = new Material(shader) { name = name, mainTexture = tex };
             mat.SetColor("_PGColor", new Color((float)look.Color.R, (float)look.Color.G, (float)look.Color.B, (float)look.Opacity));
             mat.SetFloat("_PGShade", (float)shadeDepth);
@@ -97,7 +100,8 @@ namespace ProceduralGalaxies.Pool
             Diagnostics.LeakWatch.Track(c, "overlay.cloud");
             c.Init(b, parent, r, mat, tex, shell, look, daysPerLap);
             Log.Info("Clouds: " + name + " " + look.Kind + (shadeDepth > 0 ? ", shaded deck " + shadeDepth.ToString("F2") : ", cover " + look.Coverage.ToString("F2")) +
-                     ", " + width + "x" + (width / 2) + " at " + look.AltitudeM.ToString("F0") + " m");
+                     ", " + width + "x" + (width / 2) + " at " + look.AltitudeM.ToString("F0") + " m; " + sw.Elapsed.TotalMilliseconds.ToString("F1") +
+                     " ms (shell " + shellMs.ToString("F1") + ", map " + texMs.ToString("F1") + ") in frame " + Time.frameCount);
             return c;
         }
 
@@ -121,9 +125,25 @@ namespace ProceduralGalaxies.Pool
         /// The parent mesh made smooth: each vertex moved along its direction to the median vertex radius times
         /// <paramref name="scale"/> (and, when <paramref name="aboveTerrain"/> &gt; 0, at least that share above the highest
         /// vertex), normals pointing out; UVs and triangles kept, so the cover map uses the scaled layout.
+        /// <para>For our own scaled meshes (double pool step 7) nothing is read back or sorted on the main thread: their
+        /// topology is the reference geosphere's (its triangles and UVs are cached), their vertex directions are its unit
+        /// directions, and the median and largest vertex lengths were measured on the terrain worker
+        /// (<see cref="BodyReskinner.ShellRadii"/>). Reading, sorting and normalising 16,000 vertices took 7-21 ms a shell on the
+        /// main thread, two shells for a deck.</para>
         /// </summary>
-        private static Mesh Shell(Mesh parent, double scale, string name, double aboveTerrain = 0)
+        private static Mesh Shell(PoolSlot slot, Mesh parent, double scale, string name, double aboveTerrain = 0)
         {
+            BodyReskinner reskinner = PoolInjector.Reskinner;
+            Vector3[] dirs = reskinner != null ? reskinner.ReferenceDirections() : null;
+            if (BodyReskinner.ReferenceTopology(parent, out int[] triangles, out Vector2[] uv) && dirs != null && dirs.Length == parent.vertexCount &&
+                reskinner.ShellRadii(slot, parent, out float median, out float max))
+            {
+                float r = median * (float)scale;
+                if (aboveTerrain > 0) r = System.Math.Max(r, max * (float)(1 + aboveTerrain));
+                var pos = new Vector3[dirs.Length];
+                for (int i = 0; i < dirs.Length; i++) pos[i] = new Vector3(dirs[i].x * r, dirs[i].y * r, dirs[i].z * r);
+                return Build(name, pos, dirs, uv, triangles);
+            }
             Vector3[] v = parent.vertices;
             if (v == null || v.Length == 0) return null;
             var lengths = new float[v.Length];
@@ -137,12 +157,17 @@ namespace ProceduralGalaxies.Pool
                 n[i] = v[i].sqrMagnitude > 0 ? v[i].normalized : Vector3.up;
                 v[i] = n[i] * radius;
             }
+            return Build(name, v, n, uv ?? parent.uv, triangles ?? parent.triangles);
+        }
+
+        private static Mesh Build(string name, Vector3[] vertices, Vector3[] normals, Vector2[] uv, int[] triangles)
+        {
             var m = new Mesh { name = name };
-            if (v.Length > 65535) m.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
-            m.vertices = v;
-            m.normals = n;
-            m.uv = parent.uv;
-            m.triangles = parent.triangles;
+            if (vertices.Length > 65535) m.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            m.vertices = vertices;
+            m.normals = normals;
+            m.uv = uv;
+            m.triangles = triangles;
             m.RecalculateBounds();
             return m;
         }
