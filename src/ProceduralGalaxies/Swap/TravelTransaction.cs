@@ -312,6 +312,9 @@ namespace ProceduralGalaxies.Swap
                 else
                 {
                     // A re-skin in scene plans again from the applied specs first (plan step 1 note 5), as the reload path does.
+                    // M1-VERIFY: the vessels Restore just built (unloaded, on rails, at the departure UT) propagate across the
+                    // skip like any vessel on rails, and the re-skinned group's spheres, reset this frame, need no flight
+                    // reload before the insert (a map load then an insert trip did the same over two frames in P4 step 2).
                     Do(TravelStep.Skip, () =>
                     {
                         if (route.Reskins) Replan();

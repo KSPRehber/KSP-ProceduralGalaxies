@@ -321,12 +321,16 @@ of the other group (`Swap/InFlightReskin.cs`), then revert is blocked. Distances
 travel destination check measure from where you are (`Pool/WhereYouAre.cs`), not from a loaded system.
 
 **Trips** (`Swap/TravelTransaction.cs`, gate in `Swap/TripCheck.cs`, rules in `Core/Travel`). Jumps only, started today
-only by the dev route `POST /travel/start`. The origin is the active vessel's star. `Core/Travel/TripKind.cs`:
+only by the dev route `POST /travel/start`. The origin is the system the active vessel's star's slot group shows (home for
+Kerbol). `Core/Travel/TripKind.cs` (`TripRoute.Classify`), with Y the vessel's system, X the one the other group shows and G
+a system no group shows (double pool step 5):
 
-| From \ To | Home | Loaded system L | Another system G |
-|---|---|---|---|
-| Home | refused | insert, no re-skin | park L's vessels, re-skin to G, restore G's, insert |
-| L | insert at Kerbol, L stays loaded | refused | park L's vessels, re-skin to G, restore G's, insert |
+| From \ To | Home | Y | X | G |
+|---|---|---|---|---|
+| Home | refused | insert | insert | load G into a group (the load rule: an empty one, else one with no vessels, else the one loaded longer ago), insert |
+| Y | insert at Kerbol; both systems stay loaded | refused | insert, 2e13 m across | G replaces X (its vessels parked), insert; Y and the traveller untouched |
+
+The arrival names the ProxyStar of the group showing the destination (`PGSlot00` or `PGSlot40`), or Kerbol.
 
 The gate (`Core/Travel/TravelGate.cs`): not landed or in air, above the rotating-frame altitude, warp 1×, no maneuver
 nodes, no loaded vessel nearby, and a state where stock would save. The plan (`TripPlanner.cs`): a jump advances time by
@@ -335,16 +339,23 @@ speed, periapsis among the planets, coming from the origin star's direction (`Ar
 steps until clear of planet SOIs (`ArrivalClearance.cs`). Values marked "TBD by owner" are in `TravelSettings.cs`.
 
 **How a trip runs**, all up to the commit in one frame:
-- **Insert trips** (home ↔ L), about 1 s, no loading screen: backup save `pg-before-trip`; pack every loaded vessel; skip
-  the clock (`Planetarium.SetUniversalTime`, `UpdateCBs`); `SetShipOrbit` onto the arrival; `FrameSafety.AfterSwap`;
+- **Insert trips** (to home, Y or X), about 1 s, no loading screen: backup save `pg-before-trip`; pack every loaded vessel;
+  skip the clock (`Planetarium.SetUniversalTime`, `UpdateCBs`); `SetShipOrbit` onto the arrival; `FrameSafety.AfterSwap`;
   record the trip, block revert, commit save `persistent`.
-- **Re-skin trips** (to G), 3.6–4.3 s: backup and pack; if in L, hop to a 5e11 m holding orbit around Kerbol; park L's
-  vessels, apply G, reset the terrain spheres, restore G's vessels, reset CommNet; write the traveller's ProtoVessel onto
-  the arrival with the clock at arrival; commit; reload flight on it (`FlightDriver.StartAndFocusVessel`).
+- **Re-skin trips** (to G), in scene since double pool step 5: backup and pack; park the vessels of the group being
+  re-skinned (never the traveller's), apply G to that group, reset its terrain spheres, restore G's vessels, reset CommNet;
+  plan again from the applied specs; skip, insert and commit as an insert trip. No hop and no reload: the traveller's own
+  system is never the one re-skinned.
+- **By reload** (the path before the double pool, kept as the fallback; dev switch `POST /travel/reskin-path`, and always
+  when the only group that can take G is the traveller's own, as with `PG_POOL_GROUPS=1`): as above up to the restore,
+  with a hop to a 5e11 m holding orbit around Kerbol first if the traveller is in that group; then the traveller's
+  ProtoVessel is written onto the arrival with the clock at arrival, committed, and flight reloaded on it
+  (`FlightDriver.StartAndFocusVessel`), 3.6–4.3 s.
 - **Failure:** nothing is written between backup and commit, so any exception reloads the backup. There is no mid-trip
-  state; the `TRAVELLER` node is only a log.
+  state; the `TRAVELLER` node (format 3: also the group the trip used and the other group's system) is only a log.
 
-`tools/ingame/p4step2.py` runs all four trip kinds, a failure at each step, the gate and map loads: 148 checks pass.
+`tools/ingame/p4step2.py` runs the trip kinds of one group (its trips pinned to group 0), a failure at each step, the gate
+and map loads: 148 checks passed before step 5. `tools/ingame/dpool.py trips` runs the two-group trips, failures and gate.
 
 **Vessels in other systems** stay parked. Their orbits carry their own epoch, so on restore KSP propagates them to the
 current time like any orbit on rails; generated body orbits have epoch 0, so where a planet is depends only on UT.
