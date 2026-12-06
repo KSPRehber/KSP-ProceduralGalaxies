@@ -421,6 +421,20 @@ max 29; `scan` over `KspMapper` with `PoolLimits.Default`).
 - **Result:** a second live system costs about 7–40 MB of RAM by size, far under the estimate below and the 250 MB
   budget. The estimate is kept for its reasoning.
 
+### Measured: group 1's hidden slots at startup (2026-12-06, `tools/ingame/dpoolstart.py`, three launches each)
+
+| | Full pool (80) | Group 0 only (`PG_POOL_GROUPS=1`) | Group 1 costs |
+|---|---|---|---|
+| Injection | 169 ms | 74 ms | +95 ms |
+| `OnPSystemReady` after PSystemSpawn's Awake | 1 479 ms | 1 028 ms | +450 ms (stock spawning the bodies) |
+| Our fix-up | 74 ms | 57 ms | +17 ms |
+| Log start to main menu | 94.6 s | 93.3 s | +1.3 s (spread ±1.5 s) |
+| Unity allocated at the main menu, after GC | 2 161 MB | 2 156 MB | +5 MB |
+
+Mono after GC at the main menu ranged 713–1 009 MB between launches, too wide to see the slots (means 884 and 789 MB).
+About +0.55 s of startup: over the proposed 0.3 s budget, about 0.5 % of a 94 s load. Accepted as is (no owner
+objection to the cost so far); the injection itself cannot be made optional without changing body indices.
+
 ### Estimate (UNVERIFIED, before step 0)
 - **40 more hidden slots, always, even if group 1 is never used:** +0.15–0.2 s of startup and +26 MB managed. Our
   131 ms scales with the slot count, and stock's spawn of the extra bodies comes on top: in P3, about 45 of the 95 ms
