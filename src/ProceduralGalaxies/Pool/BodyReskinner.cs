@@ -164,6 +164,7 @@ namespace ProceduralGalaxies.Pool
             if (spec == null) throw new ArgumentNullException(nameof(spec));
             CelestialBody b = slot.Body;
             if (b == null) throw new InvalidOperationException("Pool slot " + slot.Definition.InternalName + " has no live body (injection failed?).");
+            DormantGroups.WakeSlot(slot); // the re-skin sets every component as it wants; the manager puts them to sleep again
             SlotState s = State(slot);
             var total = Stopwatch.StartNew();
             var phase = new PhaseTimer(Name(slot) + " Apply " + spec.Id);
@@ -326,6 +327,7 @@ namespace ProceduralGalaxies.Pool
             if (slot == null) throw new ArgumentNullException(nameof(slot));
             CelestialBody b = slot.Body;
             if (b == null) throw new InvalidOperationException("Pool slot " + slot.Definition.InternalName + " has no live body.");
+            DormantGroups.WakeSlot(slot);
             SlotState s = State(slot);
             var phase = new PhaseTimer(Name(slot) + " Park");
 
@@ -908,7 +910,7 @@ namespace ProceduralGalaxies.Pool
         /// there). Same cause as <see cref="ProxyOrbitLine"/>. Call after <c>drawIcons</c> is NONE. When the body is shown
         /// again its renderer brings both back itself. Returns whether the line was on.
         /// </summary>
-        private static bool HideMapDrawing(OrbitRendererBase r)
+        internal static bool HideMapDrawing(OrbitRendererBase r)
         {
             bool was = r.OrbitLine != null && r.OrbitLine.active;
             if (was) r.OrbitLine.active = false;
@@ -1068,7 +1070,7 @@ namespace ProceduralGalaxies.Pool
         /// The body's orbit renderer in the current scene, or null. MapView adds a new one in every map scene, so it is
         /// looked up each time rather than kept.
         /// </summary>
-        private static OrbitRendererBase RendererOf(CelestialBody b)
+        internal static OrbitRendererBase RendererOf(CelestialBody b)
         {
             OrbitDriver d = b.orbitDriver;
             if (d == null) return null;

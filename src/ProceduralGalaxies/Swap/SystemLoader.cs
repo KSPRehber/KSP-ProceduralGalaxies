@@ -69,6 +69,9 @@ namespace ProceduralGalaxies.Swap
             public string Notice;
             /// <summary>Main-thread time of the load, in milliseconds.</summary>
             public double Ms;
+            /// <summary>Flight only: the time warp rate when the load started, and whether physics warp was stopped for it.</summary>
+            public float WarpRate = 1f;
+            public bool WarpStopped;
 
             internal static LoadOutcome Refused(Vbid star, string why) => new LoadOutcome { Star = star, Name = NameOf(star), Error = why };
         }
@@ -343,8 +346,8 @@ namespace ProceduralGalaxies.Swap
         }
 
         /// <summary>
-        /// The load in flight, into the there group (research 25 §1, P0.9, P0.10, P0.16; double pool §5 "Preloading"): warp 1×,
-        /// every loaded vessel packed, targets and map focus off the group being replaced, its vessels parked
+        /// The load in flight, into the there group (research 25 §1, P0.9, P0.10, P0.16; double pool §5 "Preloading"): physics
+        /// warp stopped (rails warp goes on), every loaded vessel packed, targets and map focus off the group being replaced, its vessels parked
         /// (<c>BackupVessel</c> first), the apply, <c>ResetAndWait</c> on that group's spheres, the restore, the CommNet reset.
         /// The vessel's own group, its vessels, targets and terrain are not touched. Revert is blocked afterwards, as after a
         /// trip (Q6: until a test shows revert restores both groups; 00-SUMMARY cheat sheet #34). Nothing is saved; the next
@@ -357,7 +360,17 @@ namespace ProceduralGalaxies.Swap
             int group = o.Group;
             MaterializedSystem sys = SkinApplier.Build(o.Star, spec.Bodies, spec.Profile.Name, group);
             if (sys == null) { o.Error = "The system could not be assigned to the body pool."; return; }
-            TimeWarp.SetRate(0, true); // the gate asks for 1× already; the apply is one long frame and must land on rails at 1×
+            // The apply is one long frame and must land on rails. Rails warp: every vessel is on rails already and the load
+            // touches only the other group, so warp goes on (owner, 2026-12-06: "Why do we have to get TW to 1x on load").
+            // Physics warp: vessels are under physics, so warp drops to 1× first, as the load at home always did (M1).
+            o.WarpRate = TimeWarp.fetch != null ? TimeWarp.CurrentRate : 1f;
+            if (TimeWarp.fetch != null && TimeWarp.WarpMode == TimeWarp.Modes.LOW && TimeWarp.CurrentRateIndex > 0)
+            {
+                TimeWarp.SetRate(0, true);
+                o.WarpStopped = true;
+            }
+            // M1-VERIFY: a load during rails warp: Pack skips the vessels already packed, and stock's unpack when warp ends
+            // later does not clash with FrameSafety's unpack hold (dpool.py load, "warp" variant).
             o.Packed = InFlightReskin.Pack();
             o.TargetsCleared = InFlightReskin.ClearPoolTargets(active, false, group);
             bool commNet = false;

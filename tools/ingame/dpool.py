@@ -2407,7 +2407,45 @@ def mods():
 
 # ------------------------------------------------------------------ main
 
-CASE_FUNCS = {"load-ts": load_ts, "light": light, "migrate": migrate, "where": where, "load": load, "map": map_case, "trips": trips}
+def load_warp():
+    """Loads in flight during time warp (owner, 2026-12-06: "Why do we have to get TW to 1x on load"). In orbit in group 0
+    (L's P4T-L-orbit): X replaces G in group 1 at 100x rails warp, which goes on through the load; then G comes back at 3x
+    physics warp, which the load stops by itself. Each time: the load worked, no exceptions, and once warp is stopped the
+    vessel is unpacked on the same orbit. Uses SystemLoader's own path (POST /gmap/load), the one the galaxy map calls."""
+    ensure_save()
+    to_ts()
+    arrange(L, G)
+    fly(L_ORBIT)
+    a0 = active()
+    for step, star, mode, index in (("rails", X, "rails", 4), ("physics", G, "physics", 2)):
+        k = "loadwarp." + step
+        ksp.warp(mode=mode, index=index); time.sleep(4)
+        w0 = ksp.state().get("warp") or {}
+        mark = ksp.mark("dpool-" + k)
+        r = call("/gmap/load", {"star": star})
+        time.sleep(3)
+        w1 = ksp.state().get("warp") or {}
+        errs = errors_since(mark)
+        log(k, {"reply": r, "warpBefore": w0, "warpAfter": w1, "errors": errs})
+        verdict(k + ".loaded", r.get("ok") and group_of(star) == 1 and group_of(L) == 0,
+                "%s -> group %s; %s; groups %s" % (r.get("name"), r.get("group"), r.get("reason") or r.get("notice"), systems()))
+        if step == "rails":
+            verdict(k + ".warpKept", (w0.get("rate") or 1) > 1 and abs((w1.get("rate") or 1) - (w0.get("rate") or 1)) < 1e-3
+                    and not r.get("warpStopped"), "rate %s -> %s, stopped %s" % (w0.get("rate"), w1.get("rate"), r.get("warpStopped")))
+        else:
+            verdict(k + ".warpStopped", (w0.get("rate") or 1) > 1 and r.get("warpStopped") and (w1.get("rate") or 1) <= 1.0001,
+                    "rate %s -> %s, stopped %s" % (w0.get("rate"), w1.get("rate"), r.get("warpStopped")))
+        verdict(k + ".noExceptions", not exceptions(errs), exceptions(errs)[:3])
+        ksp.warp(stop=True); time.sleep(4)
+        a = wait_unpacked(30)
+        verdict(k + ".vesselStill", a.get("name") == a0.get("name") and a.get("mainBody") == a0.get("mainBody")
+                and a.get("situation") == "ORBITING" and a.get("packed") is False and close(a.get("sma"), a0.get("sma"), 1e-5),
+                "%s %s %s packed %s sma %s (was %s)" % (a.get("name"), a.get("mainBody"), a.get("situation"), a.get("packed"),
+                                                        a.get("sma"), a0.get("sma")))
+    to_ts(save=True)
+
+
+CASE_FUNCS = {"load-ts": load_ts, "light": light, "migrate": migrate, "where": where, "load": load, "load-warp": load_warp, "map": map_case, "trips": trips}
 CASE_FUNCS.update({"mem": mem, "career": career, "mods": mods})   # step 6
 
 if __name__ == "__main__":

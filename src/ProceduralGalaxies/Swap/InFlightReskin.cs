@@ -46,14 +46,14 @@ namespace ProceduralGalaxies.Swap
         /// <summary>
         /// The preload gate (docs/double-pool-plan.md §5, "Gate"; R2): <see cref="Pack"/> puts every loaded vessel on rails for
         /// the unpack hold, the vessel's own included, so until the split apply exists (step 7) a load in flight needs the trip
-        /// gate's rows: time warp at 1×, no loaded vessel flying in an atmosphere, and a state where stock would save
+        /// gate's rows: no loaded vessel flying in an atmosphere, and a state where stock would save
         /// (<see cref="TripCheck.ClearToSaveProblem"/>). Landed and splashed vessels may stay where they are: stock packs them
-        /// on every scene load. Returns the first reason, as a sentence, or null.
+        /// on every scene load. Time warp is no reason: rails warp goes on, and physics warp is stopped by the load itself
+        /// (<see cref="SystemLoader"/>'s ApplyInFlight). Returns the first reason, as a sentence, or null.
         /// </summary>
         internal static string WhyNotNow(Vessel active)
         {
             if (active == null) return "No active vessel.";
-            if (TimeWarp.fetch != null && TimeWarp.CurrentRate > 1.0001f) return "Stop time warp first.";
             if (FlyingInAtmosphere(active)) return "Your vessel is flying in an atmosphere. Climb above it or land first.";
             if (FlightGlobals.VesselsLoaded != null)
                 foreach (Vessel v in FlightGlobals.VesselsLoaded)

@@ -166,7 +166,7 @@ namespace ProceduralGalaxies.Dev
             { "group", o.Group }, { "replaced", o.Replaced?.ToString() }, { "replacedName", o.ReplacedName }, { "parked", o.Parked },
             { "expectedToPark", o.ExpectedToPark }, { "restored", o.Restored }, { "expectedToRestore", o.ExpectedToRestore },
             { "packed", o.Packed }, { "spheresReset", o.SpheresReset }, { "targetsCleared", o.TargetsCleared }, { "notice", o.Notice },
-            { "ms", o.Ms }, { "scene", HighLogic.LoadedScene.ToString() },
+            { "ms", o.Ms }, { "warpRate", o.WarpRate }, { "warpStopped", o.WarpStopped }, { "scene", HighLogic.LoadedScene.ToString() },
         };
 
         /// <summary>POST /gmap/load-group: see the class summary.</summary>
