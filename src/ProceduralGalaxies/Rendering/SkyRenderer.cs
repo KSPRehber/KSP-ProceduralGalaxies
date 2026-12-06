@@ -165,11 +165,12 @@ namespace ProceduralGalaxies.Rendering
             CelestialBody star = ViewStar();
             bool away = star != null && PoolRegistry.Find(star) != null;
             View first = away ? foreign : home, second = away ? home : foreign;
-            if (first.Pending) Start(first, sc);
-            else if (second.Pending) Start(second, sc);
+            if (first.Pending) StartView(first, sc);
+            else if (second.Pending) StartView(second, sc);
         }
 
-        private void Start(View v, GalaxyScenario sc)
+        // Not named Start: Unity treats Start as its own message and logs "Start() can not take parameters".
+        private void StartView(View v, GalaxyScenario sc)
         {
             v.Pending = false;
             Vbid id = v.Want;

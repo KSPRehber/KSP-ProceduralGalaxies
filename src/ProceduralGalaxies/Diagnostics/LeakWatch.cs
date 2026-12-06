@@ -518,9 +518,10 @@ namespace ProceduralGalaxies.Diagnostics
         /// <summary>The vessels made before this driver existed (flight start loads them in FlightDriver.Start), and the network.</summary>
         private void OnGuiReady(GameScenes s)
         {
-            if (FlightGlobals.Vessels != null)
+            // FlightGlobals.Vessels reads FlightGlobals.fetch, which does not exist at the main menu.
+            if (FlightGlobals.fetch != null && FlightGlobals.Vessels != null)
                 foreach (Vessel v in FlightGlobals.Vessels) TrackVessel(v);
-            if (CommNet.CommNetNetwork.Instance != null) LeakWatch.TrackOnce(CommNet.CommNetNetwork.Instance.CommNet, "scene.commNetwork");
+            if (CommNet.CommNetNetwork.Instance != null && CommNet.CommNetNetwork.Instance.CommNet != null) LeakWatch.TrackOnce(CommNet.CommNetNetwork.Instance.CommNet, "scene.commNetwork");
         }
 
         private void TrackVessel(Vessel v)

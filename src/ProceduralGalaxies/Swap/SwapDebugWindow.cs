@@ -77,9 +77,9 @@ namespace ProceduralGalaxies.Swap
             {
                 string why = SwapTransaction.CheckTraveller(SwapMode.SwapABA);
                 GUI.enabled = why == null;
-                if (GUILayout.Button("Swap A→B→A")) Start(SwapMode.SwapABA);
+                if (GUILayout.Button("Swap A→B→A")) StartSwap(SwapMode.SwapABA);
                 GUI.enabled = SwapTransaction.CheckTraveller(SwapMode.ParkRestore) == null;
-                if (GUILayout.Button("Park/restore active vessel")) Start(SwapMode.ParkRestore);
+                if (GUILayout.Button("Park/restore active vessel")) StartSwap(SwapMode.ParkRestore);
                 GUI.enabled = true;
                 if (why != null) GUILayout.Label("Swap unavailable: " + why);
 
@@ -124,7 +124,8 @@ namespace ProceduralGalaxies.Swap
             GUI.DragWindow();
         }
 
-        private void Start(SwapMode mode)
+        // Not named Start: Unity treats Start as its own message and logs "Start() can not take parameters".
+        private void StartSwap(SwapMode mode)
         {
             if (SwapTransaction.Instance == null) status = "SwapTransaction addon missing";
             else if (!SwapTransaction.Instance.TryStart(mode, out string reason)) status = "Not started: " + reason;

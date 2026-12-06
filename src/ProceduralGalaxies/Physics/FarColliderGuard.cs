@@ -145,7 +145,7 @@ namespace ProceduralGalaxies.PhysicsFixes
             DontDestroyOnLoad(gameObject);
 
             GameEvents.onGameSceneLoadRequested.Add(OnSceneLoadRequested);
-            GameEvents.onLevelWasLoaded.Add(OnLevelWasLoaded);
+            GameEvents.onLevelWasLoaded.Add(OnSceneLoaded);
             GameEvents.onFloatingOriginShift.Add(OnFloatingOriginShift);
             GameEvents.onVesselChange.Add(OnVesselChange);
         }
@@ -154,7 +154,7 @@ namespace ProceduralGalaxies.PhysicsFixes
         {
             if (instance != this) return;
             GameEvents.onGameSceneLoadRequested.Remove(OnSceneLoadRequested);
-            GameEvents.onLevelWasLoaded.Remove(OnLevelWasLoaded);
+            GameEvents.onLevelWasLoaded.Remove(OnSceneLoaded);
             GameEvents.onFloatingOriginShift.Remove(OnFloatingOriginShift);
             GameEvents.onVesselChange.Remove(OnVesselChange);
             RestoreAllInternal();
@@ -184,7 +184,8 @@ namespace ProceduralGalaxies.PhysicsFixes
             RestoreAllInternal();
         }
 
-        private void OnLevelWasLoaded(GameScenes scene)
+        // Not named OnLevelWasLoaded: Unity reserves that name for OnLevelWasLoaded(int) and logs a script error otherwise.
+        private void OnSceneLoaded(GameScenes scene)
         {
             if (SceneSupported(scene)) RebuildInternal();
             else RestoreAllInternal();

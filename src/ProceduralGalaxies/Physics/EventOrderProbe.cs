@@ -49,7 +49,7 @@ namespace ProceduralGalaxies.PhysicsFixes
             GameEvents.onGameNewStart.Add(OnGameNewStart);
             GameEvents.onProtoVesselLoad.Add(OnProtoVesselLoad);
             GameEvents.onGameSceneLoadRequested.Add(OnGameSceneLoadRequested);
-            GameEvents.onLevelWasLoaded.Add(OnLevelWasLoaded);
+            GameEvents.onLevelWasLoaded.Add(OnSceneLoaded);
             GameEvents.onLevelWasLoadedGUIReady.Add(OnLevelWasLoadedGUIReady);
             GameEvents.onFlightReady.Add(OnFlightReady);
             Mark("probe subscribed (Startup.Instantly)");
@@ -65,7 +65,7 @@ namespace ProceduralGalaxies.PhysicsFixes
             GameEvents.onGameNewStart.Remove(OnGameNewStart);
             GameEvents.onProtoVesselLoad.Remove(OnProtoVesselLoad);
             GameEvents.onGameSceneLoadRequested.Remove(OnGameSceneLoadRequested);
-            GameEvents.onLevelWasLoaded.Remove(OnLevelWasLoaded);
+            GameEvents.onLevelWasLoaded.Remove(OnSceneLoaded);
             GameEvents.onLevelWasLoadedGUIReady.Remove(OnLevelWasLoadedGUIReady);
             GameEvents.onFlightReady.Remove(OnFlightReady);
         }
@@ -94,7 +94,8 @@ namespace ProceduralGalaxies.PhysicsFixes
 
         private void OnGameSceneLoadRequested(GameScenes scene) => Mark("onGameSceneLoadRequested: -> " + scene);
 
-        private void OnLevelWasLoaded(GameScenes scene) => Mark("onLevelWasLoaded: " + scene);
+        // Not named OnLevelWasLoaded: Unity reserves that name for OnLevelWasLoaded(int) and logs a script error otherwise.
+        private void OnSceneLoaded(GameScenes scene) => Mark("onLevelWasLoaded: " + scene);
 
         private void OnLevelWasLoadedGUIReady(GameScenes scene) => Mark("onLevelWasLoadedGUIReady: " + scene);
 
