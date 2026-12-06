@@ -414,6 +414,23 @@ namespace ProceduralGalaxies.UI
         internal static bool HandledEscapeThisFrame => escapeFrame == Time.frameCount;
         internal static bool AnythingOpen => Current != null && (Current.open || Current.AnyWindowOpen);
 
+        /// <summary>
+        /// The navigator's panel on screen in GUI pixels (origin top left), or null when it is closed or not drawn. The
+        /// Tracking Station's IMGUI list sits where the panel opens and IMGUI draws over every canvas, so the list steps
+        /// aside while the panel covers it, as stock's list did under the panel.
+        /// </summary>
+        internal static Rect? PanelGuiRect()
+        {
+            NavigatorController n = Current;
+            if (n == null || n.panelRect == null || n.canvas == null || !n.canvas.enabled) return null;
+            if (!n.open && n.openAmount <= 0.001f) return null;
+            var c = new Vector3[4];
+            n.panelRect.GetWorldCorners(c);
+            Vector2 bl = RectTransformUtility.WorldToScreenPoint(null, c[0]);
+            Vector2 tr = RectTransformUtility.WorldToScreenPoint(null, c[2]);
+            return Rect.MinMaxRect(bl.x, Screen.height - tr.y, tr.x, Screen.height - bl.y);
+        }
+
         private void RebuildTabStrip()
         {
             var shown = panels;

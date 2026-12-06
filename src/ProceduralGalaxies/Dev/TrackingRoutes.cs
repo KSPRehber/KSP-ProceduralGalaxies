@@ -53,6 +53,8 @@ namespace ProceduralGalaxies.Dev
             d["stockReady"] = StockTracking.Ready;
             d["active"] = list != null && list.Active;
             d["shown"] = list != null && list.Shown;
+            d["coveredByNavigator"] = list != null && list.Shown && list.CoveredByNavigator();
+            d["navigatorPanel"] = UI.NavigatorController.PanelGuiRect().HasValue;
             d["typeFilter"] = (int)MapViewFiltering.vesselTypeFilter;
             d["stockSelected"] = st != null && st.SelectedVessel != null ? st.SelectedVessel.id.ToString("N") : null;
             d["stockSelectedName"] = st != null && st.SelectedVessel != null ? st.SelectedVessel.vesselName : null;
@@ -119,6 +121,9 @@ namespace ProceduralGalaxies.Dev
 
         private static object Post(IDictionary<string, object> body)
         {
+            string nav = Str(body, "navigator");
+            if (!string.IsNullOrEmpty(nav) && UI.NavigatorController.Current != null)
+                UI.NavigatorController.Current.SetOpen(nav.Equals("open", StringComparison.OrdinalIgnoreCase));
             string stock = Str(body, "stockList");
             if (!string.IsNullOrEmpty(stock)) NavigatorSettings.StockVesselList = stock.Equals("true", StringComparison.OrdinalIgnoreCase);
 

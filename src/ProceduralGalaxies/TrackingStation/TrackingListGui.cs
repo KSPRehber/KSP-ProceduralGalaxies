@@ -178,7 +178,7 @@ namespace ProceduralGalaxies.TrackingStation
             try
             {
                 var list = new Rect(listPx.x / scale, listPx.y / scale, listPx.width / scale, listPx.height / scale);
-                DrawList(list, scale);
+                if (!CoveredByNavigator()) DrawList(list, scale);
                 DrawSystemsBox(scale);
             }
             catch (Exception e)
@@ -193,6 +193,17 @@ namespace ProceduralGalaxies.TrackingStation
                 GUI.skin = oldSkin;
                 GUI.color = oldColor;
             }
+        }
+
+        /// <summary>
+        /// True while the Galaxy Navigator's panel overlaps our list: IMGUI draws over every canvas, so the list would show
+        /// through the panel. Stock's list was covered by the panel; ours steps aside the same way (the Systems in KSP box,
+        /// on the other side, stays).
+        /// </summary>
+        internal bool CoveredByNavigator()
+        {
+            Rect? panel = NavigatorController.PanelGuiRect();
+            return panel.HasValue && panel.Value.Overlaps(listPx);
         }
 
         private void DrawList(Rect r, float scale)

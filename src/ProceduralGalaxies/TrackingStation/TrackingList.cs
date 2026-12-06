@@ -698,7 +698,7 @@ namespace ProceduralGalaxies.TrackingStation
             {
                 Vector3 m = Input.mousePosition;
                 var p = new Vector2(m.x, Screen.height - m.y);
-                if (listValid && (listPx.Contains(p) || (openPicker != Picker.None && overlayPx.Contains(p))))
+                if (listValid && !CoveredByNavigator() && (listPx.Contains(p) || (openPicker != Picker.None && overlayPx.Contains(p))))
                 {
                     want |= ControlTypes.CAMERACONTROLS;
                     if (EventSystem.current == null || !EventSystem.current.IsPointerOverGameObject()) want |= ControlTypes.MAP_UI;
