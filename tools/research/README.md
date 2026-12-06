@@ -64,6 +64,33 @@ panel is also written alone. `index.txt` gives how often the rules place each la
 row the body, the placed landforms, the biome's share of the map, the panel scales and the cost per
 `TerrainField.Sample` with and without the landform. `--per-kind 12` (720 candidates) takes about 90 seconds.
 
+## LodPreview (texture plan)
+
+How a surface looks when PQS meshes it at a coarse subdivision level, for `docs/texture-plan.md`. It samples a patch
+of one body on a grid of each level's mean vertex spacing (heights and colours at the vertices, linear across
+triangles, vertex normals from the vertex heights), with the vertex values point-sampled (as `PGTerrainMod` does) or
+band-limited (a Gaussian of half a spacing), next to a per-pixel reference. An oblique view picks the level by stock's
+rule (distance from the active vessel, terrain detail High) and adds a clipmap of colour and normal baked from the
+field around the vessel.
+
+```bash
+dotnet run -c Release --project tools/research/LodPreview -- <outDir> [--star 6] [--body "PG 420.0.0-6 b"] \
+    [--lat -24.79] [--lon 161.19] [--no-oblique | --oblique-only] [--kappa 0.5] \
+    [--cam-alt 11472 --cam-back 16383 --cam-pitch 35 --vessel-alt 0 --tag name] [--clip-texel 16 --clip-size 1024]
+```
+
+`-p:CoreProject=<path to ProceduralGalaxies.Core.csproj>` builds it against another Core (the plan's pictures used
+the `landforms-preview` branch, terrain version 4, which has the mesas). About 10 seconds per run on 32 threads.
+
+- `topdown-ref.png`, `topdown-L<level>-point.png`, `topdown-L<level>-band.png`: 18.5 km square, 18 m per pixel, sun
+  25° up from the upper left; `sheet-levels.png` puts them in rows (reference twice, then point | band per level).
+- `sheet-attribution-L<level>.png`: 1 point heights and colours, 2 band-limited heights with point colours, 3 point
+  heights with band-limited colours, 4 both band-limited.
+- `oblique-<mode>.png` and `sheet-oblique.png`: 1 point (today), 2 band-limited, 3 band-limited + clipmap,
+  4 point + clipmap, 5 band-limited + colour and normal per pixel, 6 reference.
+- `stats.txt`: levels and spacings, widths of the narrowest features, errors against the band-limited ideal, the share
+  the ground shader would call steep at each level, and which level stock shows at which distance.
+
 ## unity-assets (research 16)
 
 A minimal reader for Unity serialized files (format 21, no type tree), used to read stock prefab values out of
