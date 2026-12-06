@@ -132,6 +132,9 @@ namespace ProceduralGalaxies.Compat
         internal static void Tick()
         {
             if (!dirty || !Active || Time.unscaledTime - lastChange < SettleSeconds) return;
+            // A split load (double pool step 7) offers its slots one per frame or so, and may wait on a worker longer than the
+            // settle time: emit (EVE's Setup rebuilds every layer) once, after it.
+            if (Swap.SplitLoad.Busy) return;
             GameScenes s = HighLogic.LoadedScene;
             if (s != GameScenes.SPACECENTER && s != GameScenes.TRACKSTATION && s != GameScenes.FLIGHT) return;
             dirty = false;

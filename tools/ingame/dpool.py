@@ -2405,6 +2405,272 @@ def mods():
         mods_scatterer()
 
 
+# ------------------------------------------------------------------ split (step 7)
+
+SPLIT_MAX_WORK_MS = 20.0    # step 7's target: no frame with more than about 20 ms of the load's own work
+SPLIT_FRAME_SLACK_MS = 20.0 # the longest frame interval while a load runs may pass the quiet baseline's longest by this much
+BUSY_MESSAGE = "A system is loading into KSP. Wait a moment."
+
+def split_state():
+    return call("/split-load")
+
+def split_wait(timeout=120):
+    """GET /split-load until no split load runs; returns (the last job, seconds waited)."""
+    t0 = time.time()
+    s = split_state()
+    while time.time() - t0 < timeout and s.get("busy"):
+        time.sleep(0.5)
+        s = split_state()
+    return s.get("last") or {}, round(time.time() - t0, 1)
+
+def split_sample(seconds):
+    """A quiet /perf sample (the frame intervals and update times with nothing loading)."""
+    call("/perf/start", {})
+    time.sleep(seconds)
+    return call("/perf/stop", {})
+
+def split_load(star, group=None, perf=True, after_s=4):
+    """POST /gmap/load {star, split: true} (SystemLoader's split path, the one the galaxy map and the Tracking Station list
+    use), with /perf from the request to the frame after the job, and a second sample of `after_s` s after it (the texture
+    jobs start at the job's record frame). Only GET /split-load is polled while it runs: /status is heavy."""
+    body = {"star": star, "split": "true"}
+    if group is not None:
+        body["group"] = group
+    if perf:
+        call("/perf/start", {})
+    r = call("/gmap/load", body)
+    job, took = split_wait() if r.get("ok") else ({}, 0)
+    time.sleep(0.3)
+    p = call("/perf/stop", {}) if perf else {}
+    post = split_sample(after_s) if perf and after_s else {}
+    return r, job, p, post, took
+
+def split_job_row(job):
+    return {k: job.get(k) for k in ("state", "failedAt", "group", "slotsDone", "slotsTotal", "hidden", "frames", "units", "workMs", "maxWorkMs",
+                                    "maxWorkAt", "longestFrameMs", "longestFrameAt", "wallMs", "terrainWallMs", "parked", "expectedToPark",
+                                    "restored", "expectedToRestore", "spheresReset", "activePackedFrames", "savesRefused", "savesDuringJob",
+                                    "unitMaxMs", "error")}
+
+def split_frames(p):
+    f = (p or {}).get("frames") or {}
+    return {k: f.get(k) for k in ("count", "p50Ms", "p95Ms", "p99Ms", "maxMs", "over33", "over50")}
+
+def split_check_job(k, r, job, p, base, star, want_group):
+    """The verdicts every split load shares: it ran as a split load and finished; its own work never passed the target in
+    one frame; no frame much longer than the quiet baseline; nothing written to disk during it."""
+    verdict(k + ".started", r.get("ok") and r.get("pending") and r.get("split"),
+            "reply ok %s, pending %s, split %s, reason %s" % (r.get("ok"), r.get("pending"), r.get("split"), r.get("reason")))
+    verdict(k + ".done", job.get("state") == "Done" and job.get("group") == want_group and group_of(star) == want_group
+            and job.get("slotsDone") == job.get("slotsTotal") and (job.get("slotsTotal") or 0) > 0,
+            "state %s (failed at %s: %s); group %s, %s of %s slots" % (job.get("state"), job.get("failedAt"), job.get("error"), job.get("group"),
+                                                                     job.get("slotsDone"), job.get("slotsTotal")))
+    verdict(k + ".longestWork", (job.get("maxWorkMs") or 1e9) <= SPLIT_MAX_WORK_MS,
+            "longest frame of work %.1f ms at %s (target %.0f); %s frames, %.0f ms of work, wall %.0f ms" %
+            (job.get("maxWorkMs") or -1, job.get("maxWorkAt"), SPLIT_MAX_WORK_MS, job.get("frames"), job.get("workMs") or -1, job.get("wallMs") or -1))
+    pm, bm = split_frames(p).get("maxMs"), split_frames(base).get("maxMs")
+    verdict(k + ".longestFrame", pm is not None and bm is not None and pm <= bm + SPLIT_FRAME_SLACK_MS,
+            "longest frame %s ms while loading, %s ms quiet (slack %.0f); the job saw %.1f ms at %s" %
+            (pm, bm, SPLIT_FRAME_SLACK_MS, job.get("longestFrameMs") or -1, job.get("longestFrameAt")))
+    verdict(k + ".noSaves", job.get("savesDuringJob") == 0, "%s saves written during the job" % job.get("savesDuringJob"))
+
+def split():
+    """Step 7, the split load (docs/double-pool-plan.md, "Step 7 as built"). In flight in group 0 (P4T-L-orbit, in orbit at
+    1x), through POST /gmap/load {split: true} with /perf around each load: X replaces G in group 1 (G's vessels parked),
+    then G comes back (its vessels restored). Each: it ran as a split load and finished; no frame of its own work over 20 ms
+    and no frame interval more than 20 ms over a quiet sample's longest; the active vessel never packed and still on its
+    orbit; nothing packed; group 0 untouched as in `load` (its vessels, its slots, the target, no sphere of group 0 reset,
+    no PQS restart); parked and restored counts; revert blocked; no save written; no exceptions. Then the one-frame path for
+    comparison (RECORD: its longest frame). Then a save while a split load runs (stretched with idle frames): stock's
+    quicksave refused with the message, quicksave.sfs unchanged, clear-to-save not CLEAR (the autosave waits). Then the
+    Tracking Station: X into group 1 by a split load, and Fly on G's parked orbiter in our list loads G (a split load) and
+    flies it. Ends in the Tracking Station with L in group 0 and G in group 1, every vessel back."""
+    ensure_save()
+    to_ts()
+    arrange(L, G)
+    make_group1_vessels()
+    to_ts()
+    arrange(L, G)
+    g1 = set(group_vessels(1))
+    g0 = set(group_vessels(0))
+    st0 = call("/split-load", {"mode": "split", "budgetMs": 10, "delayFrames": 0})
+    log("split.setup", {"systems": list(systems()), "group0Vessels": len(g0), "group1Vessels": len(g1), "splitLoad": st0})
+    verdict("split.setup", systems() == (L, G) and g0 and g1 and st0.get("mode") == "split" and st0.get("whyNot") is None,
+            "groups %s; vessels %d / %d; split load %s (%s)" % (systems(), len(g0), len(g1), st0.get("mode"), st0.get("whyNot")))
+
+    fly(L_ORBIT)
+    a0 = active()
+    t = call("/target", {"vessel": L_ROVER}); time.sleep(1)
+    g_name = (groups().get(1) or {}).get("name") or ""
+    log("split.start", {"active": {k: a0.get(k) for k in ("name", "mainBody", "situation", "sma", "packed")}, "target": t.get("target")})
+
+    for step, star in (("x", X), ("g", G)):
+        k = "split." + step
+        st = status()
+        before0 = group_vessels(0, st)
+        slots0 = slot_rows(st, 0)
+        parked0 = parked_by_system(st)
+        pre = active()
+        base = split_sample(3)
+        mark = ksp.mark("dpool-" + k)
+        r, job, p, post, took = split_load(star)
+        st = status()
+        errs = errors_since(mark)
+        try:
+            text = ksp.log_since(mark)
+        except Exception:
+            text = ""
+        m = LOAD_LINE.search(text)
+        line = m.groups() if m else None
+        sp = SPHERES_LINE.search(text)
+        reset = [n.strip() for n in sp.group(2).split(",")] if sp and sp.group(2).strip() != "none" else []
+        a = st.get("activeVessel") or {}
+        by = parked_by_system(st)
+        log(k, {"reply": {q: r.get(q) for q in ("ok", "pending", "split", "group", "reason")}, "job": split_job_row(job), "seconds": took,
+                "frames": split_frames(p), "quiet": split_frames(base), "afterTextures": split_frames(post), "update": (p or {}).get("update"),
+                "outcome": {q: (job.get("outcome") or {}).get(q) for q in ("packed", "parked", "restored", "notice", "ms", "frames", "longestWorkMs", "wallMs")},
+                "loadLine": line, "groups": list(systems()), "parked": by,
+                "active": {q: a.get(q) for q in ("name", "mainBody", "situation", "sma", "packed")}, "errors": errs})
+        split_check_job(k, r, job, p, base, star, 1)
+        record(k + ".afterTextures", "longest frame %s ms in the %s s after the job (texture jobs and their uploads, as after a one-frame load)"
+               % (split_frames(post).get("maxMs"), 4))
+        outcome = job.get("outcome") or {}
+        verdict(k + ".noPack", outcome.get("packed") == 0 and line is not None and line[3] == "0" and line[0] == "1" and line[1] == "0",
+                "packed %s; log: %s" % (outcome.get("packed"), line))
+        verdict(k + ".unpacked", job.get("activePackedFrames") == 0 and a.get("packed") is False,
+                "active vessel packed on %s frames of the job; packed now %s" % (job.get("activePackedFrames"), a.get("packed")))
+        if step == "x":
+            verdict(k + ".parked", job.get("parked") == len(g1) == job.get("expectedToPark") and by.get(G, 0) == parked0.get(G, 0) + len(g1)
+                    and not (set(group_vessels(1, st)) & g1),
+                    "parked %s of %s (want %d); G parked %s (was %s)" % (job.get("parked"), job.get("expectedToPark"), len(g1), by.get(G, 0), parked0.get(G, 0)))
+            notice = outcome.get("notice") or ""
+            verdict(k + ".notice", "left KSP" in notice and g_name.split("^")[0] in notice, notice)
+        else:
+            verdict(k + ".restored", job.get("restored") == len(g1) == job.get("expectedToRestore") and by.get(G, 0) == 0
+                    and set(group_vessels(1, st)) == g1,
+                    "restored %s of %s (want %d); G parked %s; group 1 vessels %d of %d" %
+                    (job.get("restored"), job.get("expectedToRestore"), len(g1), by.get(G, 0), len(set(group_vessels(1, st)) & g1), len(g1)))
+        now0 = group_vessels(0, st)
+        verdict(k + ".group0Vessels", now0 == before0, "%d before, %d after; changed %s" %
+                (len(before0), len(now0), [q for q in set(before0) | set(now0) if before0.get(q) != now0.get(q)][:4]))
+        after_slots = slot_rows(st, 0)
+        verdict(k + ".group0Slots", after_slots == slots0, "changed group 0 slots: %s" % [s for s in slots0 if after_slots.get(s) != slots0[s]][:6])
+        tt = target()
+        verdict(k + ".targetKept", tt.get("target") == t.get("target") and tt.get("targetGroup") == 0, "%s -> %s" % (t.get("target"), tt.get("target")))
+        verdict(k + ".vesselStill", a.get("name") == a0.get("name") and a.get("mainBody") == a0.get("mainBody") and close(a.get("sma"), pre.get("sma"), 1e-6),
+                "%s %s %s sma %s (before %s)" % (a.get("name"), a.get("mainBody"), a.get("situation"), a.get("sma"), pre.get("sma")))
+        group0_reset = [n for n in reset if n.startswith("PGSlot") and n[6:].isdigit() and int(n[6:]) < GROUP_SIZE]
+        verdict(k + ".spheres", sp is not None and sp.group(1) == "1" and not group0_reset and not pqs_restarts(errs),
+                "reset: group %s %s; group 0 spheres reset: %s; PQS restarts: %s" % (sp.group(1) if sp else "?", reset, group0_reset, pqs_restarts(errs)[:3]))
+        verdict(k + ".revertBlocked", galaxy(st).get("canRevertToLaunch") is False, galaxy(st).get("canRevertToLaunch"))
+        verdict(k + ".noExceptions", not exceptions(errs), exceptions(errs)[:3])
+        shot("split-%s" % step)
+
+    # The one-frame path, for comparison (it packs, so the vessel must be clear to save: in orbit at 1x it is).
+    cmp = {}
+    for step, star in (("x", X), ("g", G)):
+        base = split_sample(3)
+        call("/perf/start", {})
+        r = call("/gmap/load", {"star": star})
+        time.sleep(1)
+        p = call("/perf/stop", {})
+        cmp[step] = {"ok": r.get("ok"), "reason": r.get("reason"), "ms": r.get("ms"), "packed": r.get("packed"), "frames": split_frames(p), "quiet": split_frames(base)}
+        wait_unpacked(30)
+    log("split.compare.oneframe", cmp)
+    record("split.compare.oneframe", "longest frame of the one-frame load: X %s ms (apply %s ms), G %s ms (apply %s ms)" %
+           (cmp["x"]["frames"].get("maxMs"), cmp["x"].get("ms"), cmp["g"]["frames"].get("maxMs"), cmp["g"].get("ms")))
+    verdict("split.compare.back", systems() == (L, G), "groups %s" % (systems(),))
+
+    # A save while a split load runs: stretched with idle frames so the attempt lands inside the job.
+    call("/split-load", {"delayFrames": 8})
+    mark = ksp.mark("dpool-split.save")
+    r = call("/gmap/load", {"star": X, "split": "true"})
+    tried, s = {}, {}
+    t0 = time.time()
+    while time.time() - t0 < 60:
+        s = split_state()
+        j = s.get("job") or {}
+        if not s.get("busy"):
+            break
+        if j.get("state") in ("Slots", "Hide", "Spheres", "Restore"):
+            tried = call("/split-load/try-save", {})
+            break
+        time.sleep(0.2)
+    job, _ = split_wait()
+    call("/split-load", {"delayFrames": 0})
+    errs = errors_since(mark)
+    log("split.save", {"reply": {q: r.get(q) for q in ("ok", "pending", "reason")}, "tried": tried, "job": split_job_row(job), "errors": errs})
+    verdict("split.save.refused", tried.get("ok") and tried.get("quicksaveRefused") and not tried.get("quicksaveWritten"),
+            "tried in step %s: refused %s, written %s (%s)" % (tried.get("step"), tried.get("quicksaveRefused"), tried.get("quicksaveWritten"), tried.get("reason")))
+    verdict("split.save.clearToSave", tried.get("clearToSave") not in (None, "CLEAR") and tried.get("message") == BUSY_MESSAGE,
+            "clear to save: %s, '%s'" % (tried.get("clearToSave"), tried.get("message")))
+    verdict("split.save.job", job.get("state") == "Done" and (job.get("savesRefused") or 0) >= 1 and job.get("savesDuringJob") == 0 and group_of(X) == 1,
+            "state %s, saves refused %s, written %s" % (job.get("state"), job.get("savesRefused"), job.get("savesDuringJob")))
+    verdict("split.save.noExceptions", not exceptions(errs), exceptions(errs)[:3])
+    # G back for the Tracking Station part (its vessels restored).
+    r, job, p, post, took = split_load(G, perf=False)
+    verdict("split.save.back", job.get("state") == "Done" and systems() == (L, G) and set(group_vessels(1)) == g1,
+            "state %s; groups %s; group 1 vessels %d of %d" % (job.get("state"), systems(), len(set(group_vessels(1)) & g1), len(g1)))
+    call("/target", {"clear": "true"})
+    to_ts(save=True)
+
+    # The Tracking Station: X into group 1 by a split load (the focus on Kerbin, so either group may go; group 1 is pinned).
+    call("/probe-focus", {"body": "Kerbin"}); time.sleep(2)
+    k = "split.ts"
+    base = split_sample(3)
+    mark = ksp.mark("dpool-" + k)
+    r, job, p, post, took = split_load(X, group=1)
+    errs = errors_since(mark)
+    by = parked_by_system()
+    log(k, {"reply": {q: r.get(q) for q in ("ok", "pending", "split", "group", "reason")}, "job": split_job_row(job), "frames": split_frames(p),
+            "quiet": split_frames(base), "afterTextures": split_frames(post), "parked": by, "errors": errs})
+    split_check_job(k, r, job, p, base, X, 1)
+    verdict(k + ".parked", job.get("parked") == len(g1) and by.get(G, 0) >= len(g1), "parked %s (want %d); G parked %s" % (job.get("parked"), len(g1), by.get(G, 0)))
+    verdict(k + ".noExceptions", not exceptions(errs), exceptions(errs)[:3])
+
+    # Fly on G's parked orbiter in our list: G loads by a split load, then stock's fly.
+    rows = [row for row in (call("/ts-list", {"scope": "parked", "star": "all", "body": "all"}).get("rows") or [])
+            if row.get("kind") == "Vessel" and row.get("parked")]
+    pick = next((row for row in rows if row.get("name") == G1_ORBIT), None)
+    k = "split.tsFly"
+    if pick is None:
+        verdict(k, False, "%s is not among the parked rows: %s" % (G1_ORBIT, [row.get("name") for row in rows][:8]))
+        to_ts(save=True)
+        return
+    mark = ksp.mark("dpool-" + k)
+    call("/ts-list", {"scope": "all", "star": pick.get("starKey"), "select": pick.get("key")}); time.sleep(1)
+    f = call("/ts-list", {"fly": True})
+    t0, flew = time.time(), None
+    while time.time() - t0 < 120:
+        time.sleep(3)
+        try:
+            s = ksp.state()
+            av = s.get("activeVessel") or {}
+            if s.get("scene") == "FLIGHT" and (av.get("pid") or av.get("id")):
+                flew = av
+                break
+        except Exception:
+            pass
+    last = split_state().get("last") or {}
+    errs = errors_since(mark)
+    want = str(pick.get("key")).replace("-", "")
+    got = str((flew or {}).get("pid") or (flew or {}).get("id") or "").replace("-", "")
+    log(k, {"pick": pick, "fly": {q: f.get(q) for q in ("ok", "reason", "flyBusy")}, "flew": flew, "job": split_job_row(last), "errors": errs})
+    verdict(k + ".flew", flew is not None and got == want, "flying %s (%s), wanted %s (%s); took %.0f s" %
+            ((flew or {}).get("name"), got, pick.get("name"), want, time.time() - t0))
+    verdict(k + ".splitLoad", last.get("state") == "Done" and last.get("group") == 1 and last.get("restored") == len(g1)
+            and (last.get("outcome") or {}).get("star") == G and (last.get("maxWorkMs") or 1e9) <= SPLIT_MAX_WORK_MS,
+            "last job: %s, group %s, restored %s of %d, longest frame of work %s ms" %
+            (last.get("state"), last.get("group"), last.get("restored"), len(g1), last.get("maxWorkMs")))
+    verdict(k + ".noExceptions", not exceptions(errs), exceptions(errs)[:3])
+    if flew:
+        wait_unpacked(30)
+        shot("split-ts-fly")
+    to_ts(save=True)
+    verdict("split.end", systems() == (L, G) and set(group_vessels(0)) == g0 and set(group_vessels(1)) == g1,
+            "groups %s; group 0 vessels %d of %d, group 1 %d of %d" % (systems(), len(set(group_vessels(0)) & g0), len(g0),
+                                                                      len(set(group_vessels(1)) & g1), len(g1)))
+
+
 # ------------------------------------------------------------------ main
 
 def load_warp():
@@ -2447,6 +2713,7 @@ def load_warp():
 
 CASE_FUNCS = {"load-ts": load_ts, "light": light, "migrate": migrate, "where": where, "load": load, "load-warp": load_warp, "map": map_case, "trips": trips}
 CASE_FUNCS.update({"mem": mem, "career": career, "mods": mods})   # step 6
+CASE_FUNCS.update({"split": split})   # step 7
 
 if __name__ == "__main__":
     if not CASES or any(c not in CASE_FUNCS for c in CASES):

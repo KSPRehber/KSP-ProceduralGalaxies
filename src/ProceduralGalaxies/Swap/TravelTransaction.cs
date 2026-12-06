@@ -207,6 +207,8 @@ namespace ProceduralGalaxies.Swap
         {
             if (!HighLogic.LoadedSceneIsFlight) return "Trips start in flight.";
             if (Busy) return "A trip is already in progress (" + Step + ").";
+            // Double pool step 7: re-skin trips keep their one-frame path in scene; none starts while a split load runs.
+            if (SplitLoad.Busy) return SplitLoad.BusyMessage;
             if (SwapTransaction.Instance != null && SwapTransaction.Instance.Busy) return "A system swap is running.";
             GalaxyScenario scenario = GalaxyScenario.Instance;
             if (scenario == null || !scenario.IsInitialized) return "No galaxy in this save.";

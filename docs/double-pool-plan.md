@@ -3,7 +3,7 @@
 > **Status (2026-12-06): owner said "We may begin now" and accepted the recommended answers to §8 ("All good"). Steps
 > 0–5 and 4b are built and checked in game (`dpool.py migrate load-ts light where load map trips`, `tslist.py`,
 > `p4step2.py` 148/148). Step 6 (measurements, mods, career, docs): scripts written, not yet run (§7, "Step 6 as
-> built"); step 7 (split preload) later.**
+> built"). Step 7 (split preload): built and compile-checked, not yet run in game (§7, "Step 7 as built").**
 > Earlier (2026-12-05): design note for owner review. Owner idea (2026-12-05): "what if we double
 > loaded planets from 40 to 80, load one in one place, load second in the other group?" Written from the code on
 > `p5-plan` (2774c6e), `docs/how-it-works.md`, `docs/p4-plan.md`, research 17 and 25, the P3 and P5 results, and the
@@ -43,7 +43,7 @@ or travelled to. On arrival the roles swap.
 **Not in scope:**
 - a third system (another 40 slots, another ~150 MB);
 - moving a loaded system from one group to the other (never needed, DP4);
-- background re-skins without a freeze (step 7, later);
+- background re-skins without a freeze (step 7, built after the rest; see §7);
 - any change to generation, mapping or slot archetypes;
 - career rules for foreign systems (P4 step 7), beyond what doubling changes (R5).
 
@@ -354,11 +354,13 @@ The same system is refused. An origin in a generated system that is not loaded c
 - **Gate:** the vessel's own group is untouched, but `Pack` puts every loaded vessel on rails for the unpack hold
   (`InFlightReskin.cs:46-59`). Until the split apply exists, a preload in flight needs the trip gate's rows: not in an
   atmosphere, warp 1×, and a state where stock would save.
-- **Split apply (step 7, later):**
+- **Split apply (step 7; built, see §7 "Step 7 as built"):**
   - Park the there group's vessels in one frame, then apply one slot per frame with saving locked until the last slot.
     `Dev/TravelProbe.cs:2098-2203` already does this for P0.9.
   - Research 25 §3.1: this is safe once every vessel of the group is parked and quicksave is locked.
   - The preload then becomes a background job, with no pack and no long frame.
+  - As built, every load into the other group (the map, the Tracking Station list's Fly) is a split load; the gate above
+    belongs to the one-frame path only, which stays as the fallback.
 
 ### Failure, revert and backups
 - **Insert trips:** unchanged. The backup `pg-before-trip` is written before anything and the commit `persistent`
@@ -482,7 +484,7 @@ Proposed budgets: at most 0.3 s of startup and 40 MB idle; at most 250 MB with g
   big. The Tracking Station is not affected: both systems sit 1e13 m from Kerbol, as L does today. Fallback: put the
   second star at 90°.
 - **R2 Flying in A while loading B.** The pack and the unpack hold apply to every loaded vessel (§5). Gate it, or build
-  the split apply.
+  the split apply. Both done: the gate (step 4) for the one-frame path, the split load (step 7), which packs nothing.
 - **R3 EVE.** Emitting B's clouds runs `Setup()`, which rebuilds A's layers in view (`EveClouds.cs:335-349`). Check on
   the Looks-EVE install.
 - **R4 Scatterer.** Each planet's sun needs its group's star. Scatterer reading a new `Atmo` node later in the same
@@ -556,7 +558,7 @@ Sizes: S up to about 300 changed lines, M about 300–1,000, L more.
 | 4b | Tracking Station remake (owner, 2026-12-06: "show vessels on tracking and load their star system when switched to them ... filtering them by star/planet", then "keep tracking station UI close to stock with IMGUI"): stock's vessel list is replaced by an IMGUI list in KSP's own skin with stock's Tracking Station sprites (a UI style exception, docs/ui/ui-design.md): every vessel, live and parked, as star → planet or moon → vessel, parked ones greyed with "parked" and how long ago; star and body filters as a compact header; stock's vessel-type toggles drive the type filter; stock's info and Fly / Recover / Terminate stay, and Fly on a parked vessel loads its system first (the Q3 rule, no confirm) through a patch on stock's Fly. Click-through lock over the list, KSP's UI scale applied, only visible rows drawn. A vessel count on stars with vessels on the galaxy map. Settings switch back to stock's list. Mockup of the content (in our navigator's look, before the IMGUI decision): https://claude.ai/artifact/2DekhFD2eDHu6YspaysJ3n. **Built 2026-12-06, compile-checked, not yet tested in game** ("Step 4b as built" below): our list in stock's list rect (stock's frame, toggles, tab and buttons stay; its rows hidden by a CanvasGroup), Fly on a parked vessel loads its system then flies it with stock's fly, Terminate removes it from the parked store, a "Systems in KSP" box, vessel counts on the galaxy map, the "Stock vessel list" setting, dev routes `GET/POST /ts-list`; Core model with 34 tests. **Done 2026-12-06, checked in game:** `tslist.py` 15/15 (a load into group 1 parking 3 vessels, parked rows and tags, Fly on a parked vessel in 8 s, the navigator's panel covering the list, the stock list switch); the layout points of "To check in game" seen in screenshots, the rest still open | M | a parked vessel found by star and body filter and flown from the Tracking Station in one click; counts right on the galaxy map |
 | 5 | Travel: Core `TripRoute` with tests, `TripCheck`, `TravelTransaction` (insert between groups, re-skin of the there group without a hop, `RefIndexFor`), `Traveller` format 3. **Done 2026-12-06, checked in game:** `dpool.py trips` 270/270 on the first run (see "Step 5 as built"): re-skin trips in scene (Q5), the reload path kept as the fallback | M | `trips` |
 | 6 | Measurements, mod and career checks; docs (how-it-works §4, §5, §7, §8; HANDOFF §5). **Scripts written, not yet run (2026-12-06):** `dpool.py mem`, `career`, `mods` and the dev routes they need (`Dev/DpoolProbe.cs`); docs brought up to steps 1–5 (see "Step 6 as built") | S–M | `mem`, `career`, `mods`; budgets met or accepted by the owner |
-| 7 | Later: split preload in the background | M | a preload with no frame over about 20 ms and no pack |
+| 7 | Split preload in the background. **Built 2026-12-06, compile-checked, not yet run in game** (see "Step 7 as built"): loads into the other group run as a job a little each frame (a 10 ms budget; each body in three stages; terrain on a worker), nothing packed, saving, scene changes, revert, trips and other loads locked until it ends; the one-frame path is the fallback and a dev switch; `dpool.py split` written | M | a preload with no frame over about 20 ms and no pack (`dpool.py split`) |
 
 **Step 1 as built (2026-12-06).**
 - **Table in Core:** `SlotRole`, `SlotDefinition` (now with `Group` and `GroupSlot`) and the slot table moved to
@@ -940,6 +942,142 @@ one no group shows.
   progress there (`career.progress.flight`, a RECORD).
 - **Not done here:** DP9's "Keep two systems loaded" setting (Q8 kept it, default on) is in no step; build it or drop it
   once `mem` has run.
+
+**Step 7 as built (2026-12-06): built and compile-checked (both bridge builds, Core 708/708, golden OK), not yet run in
+game.** A load into the other slot group no longer freezes the game: it runs as a job a little each frame, with nothing
+packed.
+- **Why a slot is split too.** KSP.log of 2026-12-06 (S717, 30 slots into group 1): a solid body costs 27-31 ms in one
+  frame (PQS rebuild 8-11 ms, scaled mesh about 13.5 ms, map caches 3.5-5 ms), and the terrain preparation blocked the
+  main thread 75-90 ms. One slot per frame alone would still give 30 ms frames.
+  - `Pool/BodyReskinner.cs`: `Apply` is now `BeginApply` (steps 1-10: physics, parent, unpark, PQS), `ApplyScaledStage`
+    (11, the scaled mesh) and `FinishApply` (12-14: names, map caches, final). `Apply` calls the three in a row, in the
+    same order as before, so the one-frame path, trips, `EnsureApplied` and the debug swap are unchanged. After
+    `BeginApply` the body's physics is complete; what is left is drawing (scaled mesh and scale, name, orbit line colours,
+    map zoom limit), a star's child orbits, warp limits and `CurrentId`. `DropPrepared` forgets terrain handed to a slot
+    whose apply did not finish.
+  - `Swap/TerrainPrep.cs`: `PrepareAsync` builds surfaces, fields and scaled-mesh vertices on a worker and hands each
+    slot's results over just before that slot's apply. The surface-repair cache is per caller (the worker has its own).
+- **The job** (`Swap/SplitLoad.cs`, a `KSPAddon` that lives across scenes; one job at a time):
+  1. terrain on the worker (the dev route's own load also generates the system on a worker first); nothing in KSP changes
+     up to here, so a refusal leaves everything as it was;
+  2. **the park frame**: in flight `ClearPoolTargets` and `InFlightReskin.Park` (its own failure restores what it parked,
+     as before), in the Tracking Station `ParkPoolVessels`; stale `inverseRotation` cleared; **the group recorded empty**
+     (`SetMaterialized(g, null)`); revert blocked (flight, Q6); `ScaledLooks.Hold` and `SkinApplier.BeginSplit` (so
+     `StarSpecOf`, Scatterer's sun colour, answers with the system being applied);
+  3. each body in three stages, parents first; the group's unused slots hidden one by one, children first;
+  4. flight: `ResetAndWait` on each shown sphere of the group, one per step (logged in `InFlightReskin.ResetTerrain`'s
+     format); this system's parked vessels restored one at a time;
+  5. **the record frame**: `SetMaterialized(g, system)`; the texture jobs start; flight: the CommNet reset; the notice;
+     the locks lifted. The log line has the one-frame path's format plus "split over N frames (longest frame of work ...)".
+  - Each frame runs steps until a budget would be passed (`BudgetMs`, 10 ms; at least one step a frame; the next step's
+    cost is guessed from the most that kind of step took so far in the job), inside one `FarColliderGuard.Batch`, so the
+    collider guard rebuilds once at the end of every frame that showed a body, before the next physics step. Expected
+    (UNVERIFIED): frames of 8-16 ms of work; a 30-slot system in about 100 frames (under 2 s at 60 fps).
+  - **Why recording the group empty at the park frame:** from then until the record frame the save agrees with KSP at
+    every frame: the group shows nothing, the replaced system's vessels and this system's are parked (a vessel restored
+    in step 4 is parked again by the next vessel check, `Reconcile`, because the slot map is empty). A save that slips past
+    the locks, or a scene change in the middle, therefore leaves a consistent game: the next scene's
+    `SkinApplier.EnsureApplied` hides the half-applied group. Nothing then reads the group as loaded mid-job: `IsLoaded`,
+    the galaxy map's view of the replaced system (dropped at once), the "Loaded in KSP" rings, the sky view, `SpecOf`.
+  - **Failure** after the park frame (a step throws): vessels restored so far are parked again, the group hidden and
+    recorded empty (`SkinApplier.ParkGroup`), every vessel of both systems stays parked in the save; the other group and
+    the player's vessel are never touched. A scene change mid-job stops it without a rollback (above). The outcome says
+    "Loading X failed; see the log." or "Loading X stopped: ...".
+- **Callers.** `SystemLoader.Load(spec)` starts a split load whenever `SplitLoad.WhyNot()` is null (switched on, the runner
+  exists, the re-skinner is a `BodyReskinner`, flight or Tracking Station) and returns a `LoadOutcome` with `Pending`
+  true, which fills in as the job runs (`Split`, `Frames`, `LongestWorkMs`, `WallMs` are new). Otherwise, and with the dev
+  switch off, the one-frame path runs as before (with its gate). The galaxy map keeps "Loading into KSP…" and its button
+  hidden until the outcome is final, then shows its line; the Tracking Station list's Fly on a parked vessel waits for
+  the job (`flyStage` 4) and then flies as before. `LoadNow` (the dev route and `LoadInTrackingStation`) stays one-frame
+  unless asked to split.
+- **The gate (§5, `InFlightReskin.WhyNotNow`) is asked by the one-frame path only.** Every row guards the pack and the
+  unpack hold that path puts every loaded vessel through: a plane put on rails in the air, a vessel packed under thrust or
+  moving over the ground, a kerbal on a ladder (stock's clear-to-save rows are exactly the states where packing is
+  unsafe). A split load packs nothing, holds no unpack, never touches the vessel's own group and leaves physics warp
+  running, so none of the rows guards anything; it keeps `InFlightReskin.WhyNot` (the target group holds neither the active
+  vessel nor a loaded one). Time warp: rails and physics warp both go on.
+- **Locks while a job runs** (from its start to its end; message "A system is loading into KSP. Wait a moment.",
+  `SplitLoad.BusyMessage`):
+  - quicksave (F5, Alt+F5) and quickload (F9 and its hold, Alt+F9's list): prefixes on `QuickSaveLoad.quickSave`,
+    `quickLoad` and `SpawnQuickLoadDialog` refuse them with the message (an input lock would swallow the key silently);
+  - autosave and the ways out of flight that ask stock's clear-to-save (the pause menu's save-and-exit, the vessel
+    switcher, `GoToAndFocusVessel`): `FlightGlobals.ClearToSave` returns `ORBIT_EVENT_IMMINENT` and
+    `GetNotClearToSaveStatusReason` gives the message; the autosave then tries again after its short interval;
+  - the altimeter's Space Center and Recover buttons and switching to an unloaded vessel (`FlightGlobals.setActiveVessel`,
+    map view's Switch To): refused with the message; switching to a loaded vessel stays allowed;
+  - the pause menu (Save, Load, Revert, the exits): an input lock on `PAUSE` (Escape shows the message); revert is also
+    blocked from the park frame on;
+  - the Tracking Station: an input lock on `TRACKINGSTATION_UI` greys Fly, Recover, Terminate and the exit; stock's
+    `FlyVessel` (its Fly, a double-click on a map icon or a row) is held and flies once the job ends
+    (`TrackingList.FlyWhenLoaded`; a vessel the load parked is reported instead);
+  - trips (`TravelTransaction.WhyNotNow`, `TripCheck`), the debug swap and another load: refused with the message; a
+    running trip or swap refuses a load as before. Re-skin trips keep their one-frame path in scene.
+  - Any save that still gets written is counted and logged (`GamePersistence.SaveGame` prefix), not refused: it is
+    consistent (above).
+- **What reads the half-applied group, and what was done** (from the park frame to the record frame):
+  - map view and the Tracking Station: its bodies are shown as they are applied (each consistent after its first
+    stage), 1e13 m or more from the player; the map focus and (flight) the vessel's target are put back if they move onto
+    the group (`KeepOff`);
+  - the Tracking Station list and "Systems in KSP": `LoadedSystems` leaves the group out (`SplitLoad.LoadingGroup`);
+  - the galaxy map's system view, its rings, the sky, `ActiveStar.SpecOf`, the panels: read the scenario, which records
+    the group empty;
+  - `VesselCensus`: counts every vessel once, parked or live, at every frame;
+  - CommNet: the group's occluders keep their old radii until the reset at the end, as during the one-frame path's frame;
+    no vessel is in the group;
+  - `DormantGroups`: everything stays awake while a job runs (as for trips and swaps);
+  - EVE: the clouds are emitted once, after the job (each emit runs EVE's `Setup()`);
+  - contracts: the home guards keep them off pool bodies (unchanged).
+- **Dev** (`Dev/SplitLoadRoutes.cs`, one entry in `AgentBridgeHost`'s chain): `GET /split-load` (the switch, the budget,
+  the running and the last job: state, slots done of total, frames, work per frame, the longest frame of work and where,
+  the longest frame interval, wall time, the terrain worker's time, parked, restored, spheres, hidden slots, frames on
+  which the active vessel was packed, saves refused and written, the outcome); `POST /split-load {mode: split|oneframe,
+  budgetMs, delayFrames}`; `POST /split-load/try-save` (stock's quicksave while a job runs, refused otherwise so it never
+  saves; and what clear-to-save says); `POST /gmap/load {split: true}` starts a split load and replies pending. Without
+  `split` the route keeps the one-frame path: `dpool.py load`'s Tracking Station part, `load-warp`, `mem`, `tslist.py`
+  and `p4step2.py` read the final outcome from its reply. `GET /gmap` gains `splitLoad`, and `workerBusy` is true while
+  the map's own load is pending, so the scripts' settle waits for it.
+- **Test:** `python3 tools/ingame/dpool.py split` on `pgdouble` (after `p4step2.py setup` on `pgtravel`, as `load`), about
+  10 min. Its docstring lists the checks: in flight in group 0, X replaces G and G comes back by split loads (job done,
+  `split.*.longestWork` at most 20 ms of work in a frame, `split.*.longestFrame` within 20 ms of a quiet sample's longest,
+  the vessel never packed, nothing packed, group 0 untouched as in `load`, parked and restored counts, revert blocked, no
+  save written, no exceptions); the one-frame path's longest frame RECORDed for comparison; a quicksave during a stretched
+  split load refused (`split.save.*`); in the Tracking Station a split load of X into group 1, then Fly on G's parked
+  orbiter in our list (`split.tsFly.*`). Regression: `dpool.py load` (its flight part now runs through split loads: the
+  same log lines, "packed 0", the landed vessel not packed at all), `tslist.py`, `p4step2.py mapload`.
+- **To check in game:**
+  - every `split.*` verdict; by eye, nothing visible changes in the player's system during a load, and the map's line and
+    the toast come at the end;
+  - M1-VERIFY: a physics step and a rendered frame between a body's first and last stage are harmless (it is shown with
+    its new physics and PQS but its old scaled mesh and scale, name and line colours for a frame or two; a star's children
+    keep their old mean motion until its last stage), and so is a frame between the park frame and the first body (the
+    group's bodies unchanged, its vessels gone);
+  - M1-VERIFY: the collider guard's rebuild at the end of each frame's work keeps far colliders off before the next
+    physics step (the `Batch` scope closes inside the job's `Update`);
+  - M1-VERIFY: `ScaledLooks.Hold` across many frames (texture jobs start at the record frame); `ResetAndWait` on a group's
+    spheres spread over frames brings terrain up when a vessel arrives later (P0.10, per sphere now);
+  - M1-VERIFY: vessels restored one per frame while the group is recorded empty are fine on rails (they are 1e13 m away)
+    and are confirmed by the next vessel check once recorded;
+  - M1-VERIFY: the locks: F5 and F9 reach the patched `quickSave`/`quickLoad`; the autosave tries again shortly when
+    clear-to-save says `ORBIT_EVENT_IMMINENT` (no stock caller treats it specially; only `TimeWarp` sets it); the `PAUSE`
+    lock keeps the pause menu shut in flight and in the Tracking Station; `TRACKINGSTATION_UI` greys stock's buttons
+    including the exit; map view's Switch To and the vessel switcher reach `setActiveVessel`; the Fly button and a map icon's
+    double-click reach `SpaceTracking.FlyVessel`;
+  - M1-VERIFY: a scene change in the middle (not reachable through the locks; forced from the bridge) leaves the next
+    scene's `EnsureApplied` hiding the group and `Reconcile` parking the vessels restored before it ("Pool vessel check");
+  - the Mono collections the terrain worker's allocations may set off during the job, and after it the texture jobs and
+    their uploads (`ScaledLooks` applies every finished job in one frame): `split.*.afterTextures` RECORDs the longest
+    frame in the 4 s after each job; these exist after a one-frame load too.
+- **For the owner:**
+  - the park frame still parks every vessel of the replaced system in one frame (research 25 §1.4: all of them before the
+    first body changes), about 1-3 ms a vessel: a system with dozens of vessels makes that one frame long;
+  - texture uploads after a load (every finished texture job applied in one frame) are outside this step; pacing them, one
+    job a frame, is a small follow-up if `split.*.afterTextures` shows long frames;
+  - re-skin trips still apply in one frame inside their pack (they need it for the skip and insert); a trip could later
+    preload by a split load and then insert;
+  - Q4 (automatic preload) can be revisited now that a preload no longer freezes the game;
+  - a save that slips past the locks is logged, not refused (refusing inside stock's save-then-leave paths would leave
+    them half done); say if it should be refused anyway;
+  - revert is blocked from the park frame on, also when the load then fails (the group and its vessels have changed).
 
 **Where it fits:** after P4 step 3 (cruise), before step 5 (the Travel tab). Step 5 builds the confirm window and the D3
 origin fix, both of which change here; doing them after the double pool means building them once.

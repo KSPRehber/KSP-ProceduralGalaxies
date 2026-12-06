@@ -15,7 +15,10 @@ namespace ProceduralGalaxies.Swap
     /// time so a failure can be injected between them) and by <see cref="SystemLoader.Load"/> (the galaxy map in flight).
     /// Order: <see cref="Pack"/>, <see cref="ClearPoolTargets"/>, <see cref="Park"/>, <see cref="Apply"/>,
     /// <see cref="ResetTerrain"/>, <see cref="Restore"/>, <see cref="ResetCommNet"/>, all in one frame (no physics tick may
-    /// run between parking and the apply, research 25 §1.4). Main thread, flight only.
+    /// run between parking and the apply, research 25 §1.4). Main thread, flight only. The split load (double pool step 7,
+    /// <see cref="SplitLoad"/>) uses <see cref="WhyNot"/>, <see cref="ClearPoolTargets"/>, <see cref="Park"/> and
+    /// <see cref="ResetCommNet"/> as they are, and spreads the apply, the sphere resets and the restore over frames once every
+    /// vessel of the group is parked; it never packs.
     /// <para>Each step acts on the target slot group only (docs/double-pool-plan.md §3): the other group's system, its
     /// vessels, targets and terrain are left alone. The galaxy map's loads pass the group <see cref="SystemLoader.GroupFor"/>
     /// chose (double pool step 4); trips pass their route's group (<see cref="SystemLoader.GroupForTrip"/>, step 5).</para>
@@ -44,12 +47,15 @@ namespace ProceduralGalaxies.Swap
         }
 
         /// <summary>
-        /// The preload gate (docs/double-pool-plan.md §5, "Gate"; R2): <see cref="Pack"/> puts every loaded vessel on rails for
-        /// the unpack hold, the vessel's own included, so until the split apply exists (step 7) a load in flight needs the trip
+        /// The preload gate of the one-frame load (docs/double-pool-plan.md §5, "Gate"; R2): <see cref="Pack"/> puts every
+        /// loaded vessel on rails for the unpack hold, the vessel's own included, so a one-frame load in flight needs the trip
         /// gate's rows: no loaded vessel flying in an atmosphere, and a state where stock would save
-        /// (<see cref="TripCheck.ClearToSaveProblem"/>). Landed and splashed vessels may stay where they are: stock packs them
-        /// on every scene load. Time warp is no reason: rails warp goes on, and physics warp is stopped by the load itself
-        /// (<see cref="SystemLoader"/>'s ApplyInFlight). Returns the first reason, as a sentence, or null.
+        /// (<see cref="TripCheck.ClearToSaveProblem"/>: not under acceleration, not moving over the ground, not about to crash, not
+        /// on a ladder; every row is a state in which packing a vessel is unsafe). Landed and splashed vessels may stay where
+        /// they are: stock packs them on every scene load. Time warp is no reason: rails warp goes on, and physics warp is
+        /// stopped by the load itself (<see cref="SystemLoader"/>'s ApplyInFlight). Returns the first reason, as a sentence, or
+        /// null. Not asked for a split load (double pool step 7, <see cref="SplitLoad"/>): it packs nothing, holds no unpack and
+        /// never touches the vessel's own group, so none of these rows guards anything there.
         /// </summary>
         internal static string WhyNotNow(Vessel active)
         {

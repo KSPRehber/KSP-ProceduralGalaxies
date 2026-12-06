@@ -162,6 +162,30 @@ namespace ProceduralGalaxies.Swap
         private static int applyingGroup = -1;
 
         /// <summary>
+        /// The split load (double pool step 7, <see cref="SplitLoad"/>) applies <paramref name="system"/> to
+        /// <paramref name="group"/> over many frames: from its park frame to its record frame, <see cref="StarSpecOf"/> answers
+        /// with this system, as during <see cref="Apply"/>. Also starts the leak watch's swap, as <see cref="Apply"/> does.
+        /// </summary>
+        internal static void BeginSplit(int group, MaterializedSystem system)
+        {
+            Diagnostics.LeakWatch.NextSwap();
+            Diagnostics.LeakWatch.Track(system, "swap.system");
+            foreach (SlotAssignment a in system.Bodies) Diagnostics.LeakWatch.Track(a.Spec, "swap.bodySpec");
+            applying = system;
+            applyingGroup = group;
+        }
+
+        /// <summary>Ends <see cref="BeginSplit"/> (the split load recorded the system, failed or stopped).</summary>
+        internal static void EndSplit()
+        {
+            applying = null;
+            applyingGroup = -1;
+        }
+
+        /// <summary>Hides one slot (the split load's unused slots, children first), as <see cref="Apply"/> does; false when it threw.</summary>
+        internal static bool ParkOne(PoolSlot slot, string why) => ParkSlot(SwapTransaction.RequireReskinner(), slot, why);
+
+        /// <summary>
         /// The spec of the star <paramref name="group"/> shows: the system being applied to it right now (slots are re-skinned
         /// before the scenario records the system), else the one the scenario records. Null when the group shows none.
         /// </summary>

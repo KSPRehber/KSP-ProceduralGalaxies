@@ -15,9 +15,11 @@ namespace ProceduralGalaxies.Dev
     /// <item>GET /gmap: state, tiers, timings, locks.</item>
     /// <item>POST /gmap {action: open | close | toggle | loadShown | cancelLoad}: the HUD's Load into KSP button, and dropping a
     /// load not applied yet (nothing is asked before a load since double pool step 4).</item>
-    /// <item>POST /gmap/load {star, group}: loads a star's system into KSP now through <see cref="Swap.SystemLoader"/> (the
-    /// galaxy map's and the Tracking Station's path: the group rule, the gate in flight, parking, the notice), generating it
-    /// on the main thread; <c>group</c> (a number) overrides the rule for this load. Returns what the load did.</item>
+    /// <item>POST /gmap/load {star, group, split}: loads a star's system into KSP now through <see cref="Swap.SystemLoader"/> (the
+    /// group rule, parking, the notice); <c>group</c> (a number) overrides the rule for this load. Without <c>split</c>: the
+    /// one-frame path (the gate in flight), generated on the main thread; returns what the load did. With <c>split: true</c>:
+    /// the split load the galaxy map and the Tracking Station list use since double pool step 7, generated on a worker; the
+    /// reply is <c>pending</c>, GET /split-load follows the job and gives the outcome.</item>
     /// <item>POST /gmap/load-group {group: 0 | 1 | auto}: every later load (the map's too) goes into that group instead of
     /// the rule's choice, until "auto" (regression scripts written for one group, such as p4step2.py's map load).</item>
     /// <item>POST /gmap/unload {group}: Tracking Station only; parks the group's vessels and hides the group, so a test can
@@ -148,7 +150,9 @@ namespace ProceduralGalaxies.Dev
             Swap.SystemLoader.LoadOutcome o;
             try
             {
-                o = Swap.SystemLoader.LoadNow(star);
+                // split: true is double pool step 7's split load (the reply is pending; GET /split-load follows it). Without it the
+                // one-frame path, whose outcome the step 4-6 scripts read from this reply.
+                o = Swap.SystemLoader.LoadNow(star, Str(body, "split") == "true");
             }
             finally
             {
@@ -167,6 +171,7 @@ namespace ProceduralGalaxies.Dev
             { "expectedToPark", o.ExpectedToPark }, { "restored", o.Restored }, { "expectedToRestore", o.ExpectedToRestore },
             { "packed", o.Packed }, { "spheresReset", o.SpheresReset }, { "targetsCleared", o.TargetsCleared }, { "notice", o.Notice },
             { "ms", o.Ms }, { "warpRate", o.WarpRate }, { "warpStopped", o.WarpStopped }, { "scene", HighLogic.LoadedScene.ToString() },
+            { "pending", o.Pending }, { "split", o.Split }, { "frames", o.Frames }, { "longestWorkMs", o.LongestWorkMs }, { "wallMs", o.WallMs },
         };
 
         /// <summary>POST /gmap/load-group: see the class summary.</summary>

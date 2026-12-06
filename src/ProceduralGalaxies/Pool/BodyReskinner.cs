@@ -160,14 +160,59 @@ namespace ProceduralGalaxies.Pool
 
         public void Apply(PoolSlot slot, KspBodySpec spec)
         {
+            SlotApply a = BeginApply(slot, spec);
+            ApplyScaledStage(a);
+            FinishApply(a);
+        }
+
+        /// <summary>
+        /// One slot's apply in three stages (double pool step 7, <c>Swap.SplitLoad</c>): <see cref="BeginApply"/> (steps 1-10:
+        /// the body, its physics, its parent, unpark and the PQS rebuild), <see cref="ApplyScaledStage"/> (11, the scaled mesh)
+        /// and <see cref="FinishApply"/> (12-14: names, map caches, final). <see cref="Apply"/> runs the three in one call, in the
+        /// same order as before. The split load runs them in separate frames: a solid body costs 27-31 ms in one (PQS 8-11 ms,
+        /// scaled mesh about 13.5 ms, map caches 3.5-5 ms; KSP.log of 2026-12-06, S717 into group 1).
+        /// <para>After <see cref="BeginApply"/> the body's physics is complete (radius, GM, orbit, SOI, shown, PQS). What is left
+        /// is drawing and bookkeeping: the scaled mesh and its scale, the display name, the orbit line's colours, the map's zoom
+        /// limit, a star's child orbits re-initialised from its new GM (its children are other slots of the group, which hold
+        /// no vessels while a split load runs), warp limits, the collider guard's rebuild (the split load asks for one at the end
+        /// of every frame that showed a slot) and <c>slot.CurrentId</c>. The stages run in order, one slot at a time: a moon's
+        /// parent must be finished (its <c>CurrentId</c> set) before the moon begins.</para>
+        /// </summary>
+        internal sealed class SlotApply
+        {
+            internal SlotApply(PoolSlot slot, KspBodySpec spec, string what)
+            {
+                Slot = slot;
+                Spec = spec;
+                Phase = new PhaseTimer(what);
+            }
+
+            internal readonly PoolSlot Slot;
+            internal readonly KspBodySpec Spec;
+            internal readonly PhaseTimer Phase;
+            internal SlotState S;
+            internal double Ratio, Radius, RebuildMs, MeshMs;
+            internal CelestialBody Parent;
+            internal bool IsProxy;
+
+            /// <summary>1 after <see cref="BeginApply"/>, 2 after <see cref="ApplyScaledStage"/>, 3 after <see cref="FinishApply"/>.</summary>
+            internal int Stage;
+
+            /// <summary>Main-thread time spent in the stages so far (the time between them is not counted).</summary>
+            internal double WorkMs => Phase.ElapsedMs;
+        }
+
+        /// <summary>Steps 1-10 of <see cref="Apply"/> (see <see cref="SlotApply"/>). Throws as Apply does.</summary>
+        internal SlotApply BeginApply(PoolSlot slot, KspBodySpec spec)
+        {
             if (slot == null) throw new ArgumentNullException(nameof(slot));
             if (spec == null) throw new ArgumentNullException(nameof(spec));
             CelestialBody b = slot.Body;
             if (b == null) throw new InvalidOperationException("Pool slot " + slot.Definition.InternalName + " has no live body (injection failed?).");
             DormantGroups.WakeSlot(slot); // the re-skin sets every component as it wants; the manager puts them to sleep again
             SlotState s = State(slot);
-            var total = Stopwatch.StartNew();
-            var phase = new PhaseTimer(Name(slot) + " Apply " + spec.Id);
+            var a = new SlotApply(slot, spec, Name(slot) + " Apply " + spec.Id) { S = s };
+            PhaseTimer phase = a.Phase;
 
             // 1. Guard ------------------------------------------------------------------------------------
             CheckQuiet(slot, "Apply");
@@ -273,12 +318,44 @@ namespace ProceduralGalaxies.Pool
             phase.Mark("unpark");
 
             // 10. PQS ---------------------------------------------------------------------------------------
-            double rebuildMs = ApplyPqs(slot, s, spec, ratio);
+            a.RebuildMs = ApplyPqs(slot, s, spec, ratio);
             phase.Mark("PQS");
 
+            a.Ratio = ratio;
+            a.Radius = radius;
+            a.Parent = parent;
+            a.IsProxy = isProxy;
+            a.Stage = 1;
+            phase.Pause();
+            return a;
+        }
+
+        /// <summary>Step 11 of <see cref="Apply"/>: the scaled mesh at the new radius (see <see cref="SlotApply"/>).</summary>
+        internal void ApplyScaledStage(SlotApply a)
+        {
+            if (a == null || a.Stage != 1) throw new InvalidOperationException("Pool: the scaled-mesh stage needs a begun apply.");
+            a.Phase.Resume();
+            DormantGroups.WakeSlot(a.Slot);
             // 11. Scaled mesh ---------------------------------------------------------------------------------
-            double meshMs = ApplyScaled(slot, s, ratio);
-            phase.Mark("scaled mesh");
+            a.MeshMs = ApplyScaled(a.Slot, a.S, a.Ratio);
+            a.Phase.Mark("scaled mesh");
+            a.Stage = 2;
+            a.Phase.Pause();
+        }
+
+        /// <summary>Steps 12-14 of <see cref="Apply"/>: names, map caches, final (see <see cref="SlotApply"/>).</summary>
+        internal void FinishApply(SlotApply a)
+        {
+            if (a == null || a.Stage != 2) throw new InvalidOperationException("Pool: the final stage needs the scaled-mesh stage first.");
+            a.Phase.Resume();
+            PoolSlot slot = a.Slot;
+            KspBodySpec spec = a.Spec;
+            SlotState s = a.S;
+            CelestialBody b = slot.Body;
+            PhaseTimer phase = a.Phase;
+            double radius = a.Radius, rebuildMs = a.RebuildMs, meshMs = a.MeshMs;
+            bool isProxy = a.IsProxy;
+            DormantGroups.WakeSlot(slot);
 
             // 12. Display name only (C3: bodyName / name / transform.name stay PGSlotNN) ----------------------
             string display = string.IsNullOrEmpty(spec.DisplayName) ? slot.Definition.InternalName : spec.DisplayName;
@@ -314,8 +391,24 @@ namespace ProceduralGalaxies.Pool
             Log.Info("Pool: Apply " + Name(slot) + " <- " + spec.Id + " '" + spec.DisplayName + "' R=" + F(radius) + " GM=" + F(spec.GravParameter) +
                      " SOI=" + F(b.sphereOfInfluence) + " ref=" + (b.referenceBody != null ? b.referenceBody.bodyName : "null") +
                      " RebuildSphere=" + rebuildMs.ToString("F1", CultureInfo.InvariantCulture) + " ms scaledMesh=" +
-                     meshMs.ToString("F1", CultureInfo.InvariantCulture) + " ms total=" + total.Elapsed.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture) + " ms");
+                     meshMs.ToString("F1", CultureInfo.InvariantCulture) + " ms total=" + phase.ElapsedMs.ToString("F1", CultureInfo.InvariantCulture) + " ms");
             Log.Info("Pool: " + phase);
+            a.Stage = 3;
+            phase.Pause();
+        }
+
+        /// <summary>
+        /// Forgets terrain handed to <paramref name="slot"/> by <see cref="PrepareTerrain"/> and not used yet. A split load that
+        /// stops before a slot's apply finishes calls it, so a later apply of that slot (another system) never takes this
+        /// system's ground.
+        /// </summary>
+        internal void DropPrepared(PoolSlot slot)
+        {
+            if (slot == null) return;
+            SlotState s = State(slot);
+            s.HasPending = false;
+            s.PendingField = null;
+            s.PendingScaledVertices = null;
         }
 
         // ------------------------------------------------------------------------------------------------
@@ -1263,8 +1356,8 @@ namespace ProceduralGalaxies.Pool
 
         private static string F(double v) => v.ToString("G6", CultureInfo.InvariantCulture);
 
-        /// <summary>Template values and runtime state of one slot.</summary>
-        private sealed class SlotState
+        /// <summary>Template values and runtime state of one slot (internal only for <see cref="SlotApply"/>).</summary>
+        internal sealed class SlotState
         {
             public bool Hidden;
             public double TemplateRadius;
@@ -1301,14 +1394,23 @@ namespace ProceduralGalaxies.Pool
             public float LowerRatio, UpperRatio;
         }
 
-        /// <summary>Accumulates per-phase timings for one log line.</summary>
-        private sealed class PhaseTimer
+        /// <summary>
+        /// Accumulates per-phase timings for one log line. <see cref="Pause"/> and <see cref="Resume"/> leave the time between a
+        /// split apply's stages out (<see cref="SlotApply"/>).
+        /// </summary>
+        internal sealed class PhaseTimer
         {
             private readonly Stopwatch sw = Stopwatch.StartNew();
             private readonly StringBuilder sb;
             private double last;
 
             public PhaseTimer(string what) => sb = new StringBuilder("timings " + what + ":");
+
+            public void Pause() => sw.Stop();
+
+            public void Resume() => sw.Start();
+
+            public double ElapsedMs => sw.Elapsed.TotalMilliseconds;
 
             public void Mark(string phase)
             {
