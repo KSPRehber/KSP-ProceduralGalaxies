@@ -56,7 +56,7 @@ SEED = "92678FBC1719A9CB"
 S = lambda s: "G" + SEED + "/S" + s
 L = S("420.0.-2/300")       # p4step2's loaded system (3 planets, 1 moon) with the P4T-L- vessels
 G = S("420.0.0/2")          # p4step2's other system with solid planets
-X = S("420.0.0/136")        # fillers, to move systems between groups (p5step4's systems)
+X = S("420.0.0/1062")       # fillers, to move systems between groups; both hold no vessels in pgdouble (136 has two)
 Y = S("420.0.0/0")
 GROUP_SIZE = 40             # PoolTable.GroupSize; the script assumes no PG_POOL_SLOTS override
 PROXY = {0: "PGSlot00", 1: "PGSlot40"}
@@ -718,8 +718,12 @@ def gmap_load(star, timeout=90):
     """The galaxy map's own path: open, look at the star, click and double-click it; wait until a group shows it. Returns the
     map's state right after the double-click (its note, its pending load, no question) and the seconds waited."""
     call("/gmap", {"action": "open"}); gmap_settle()
-    call("/gmap/view", {"star": star, "width": 20, "pitchDeg": 70}); time.sleep(3)
-    call("/gmap/click", {}); time.sleep(0.3)
+    # A dim star is drawn, and so can be picked, only close up: zoom in until a click selects it.
+    for width in (20, 2, 0.2):
+        call("/gmap/view", {"star": star, "width": width, "pitchDeg": 70}); time.sleep(3)
+        call("/gmap/click", {}); time.sleep(0.3)
+        if gmap().get("selected") == star:
+            break
     call("/gmap/click", {"double": "true"}); time.sleep(1)
     s = gmap()
     t0 = time.time()
@@ -879,6 +883,7 @@ def load():
 
         for step, star, leaves in (("x", X, G), ("g", G, X)):
             k = key + "." + step
+            pre = active()   # the vessel just before this load (a landed one creeps on its own between loads)
             mark = ksp.mark("dpool-" + k)
             asked, after_map, took = gmap_load(star)
             st = status()
@@ -920,11 +925,12 @@ def load():
             verdict(k + ".targetKept", tt.get("target") == t.get("target") and tt.get("targetGroup") == 0, "%s -> %s" % (t.get("target"), tt.get("target")))
             same_body = a.get("name") == a0.get("name") and a.get("mainBody") == a0.get("mainBody")
             if variant == "landed":
-                # Packed for the apply and put down again after the unpack hold: within centimetres.
-                still = a.get("situation") == "LANDED" and abs((a.get("latitude") or 0) - (a0.get("latitude") or 0)) < 2e-5 \
-                    and abs((a.get("longitude") or 0) - (a0.get("longitude") or 0)) < 2e-5 and abs((a.get("altitude") or 0) - (a0.get("altitude") or 0)) < 1.0
+                # Packed for the apply and put down again after the unpack hold. The lander also creeps (a few mm/s on its
+                # slope), so allow about 0.2 m on this ~240 km planet (5e-5 degrees), not centimetres.
+                still = a.get("situation") == "LANDED" and abs((a.get("latitude") or 0) - (pre.get("latitude") or 0)) < 5e-5 \
+                    and abs((a.get("longitude") or 0) - (pre.get("longitude") or 0)) < 5e-5 and abs((a.get("altitude") or 0) - (pre.get("altitude") or 0)) < 1.0
             else:
-                still = close(a.get("sma"), a0.get("sma"), 1e-6)
+                still = close(a.get("sma"), pre.get("sma"), 1e-6)
             verdict(k + ".vesselStill", same_body and still, "%s %s lat %s lon %s alt %s sma %s" %
                     (a.get("mainBody"), a.get("situation"), a.get("latitude"), a.get("longitude"), a.get("altitude"), a.get("sma")))
             group0_reset = [n for n in reset if n.startswith("PGSlot") and n[6:].isdigit() and int(n[6:]) < GROUP_SIZE]

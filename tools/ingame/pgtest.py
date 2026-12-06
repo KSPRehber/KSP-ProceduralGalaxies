@@ -5,6 +5,18 @@ sys.path.insert(0, os.environ.get("KAB_DIR", os.path.join(os.path.dirname(os.pat
 from kab import Instance  # noqa: E402
 ksp = Instance()
 
+# The owner plays in these saves: a test that loads one and then launches, flies or changes the pool writes over their game.
+# Tests use their own copies (pgtravel, pgdouble, pgrocks). Set PG_ALLOW_OWNER_SAVES=1 only when the owner asks.
+OWNER_SAVES = ("pgtest", "pgrings")
+_load_save = ksp.load_save
+
+def _guarded_load_save(name, *args, **kwargs):
+    if name in OWNER_SAVES and os.environ.get("PG_ALLOW_OWNER_SAVES") != "1":
+        raise SystemExit("refusing to load the owner's save '%s' from a test (use a copy; PG_ALLOW_OWNER_SAVES=1 overrides)" % name)
+    return _load_save(name, *args, **kwargs)
+
+ksp.load_save = _guarded_load_save
+
 def pg(path, body=None, method=None):
     return ksp.ext("pg", path, body, method=method)
 

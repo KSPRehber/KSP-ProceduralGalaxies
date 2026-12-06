@@ -2,6 +2,8 @@
 vessels (after p5step7c.py). Zoomed into another system, a double-click on that system's own star asks to load it (the
 star field has faded there, so the star is picked from the system view); the HUD's Load into KSP button asks too; moving
 on to a third star drops the question."""
+import sys
+sys.exit("p5step7c2.py is retired: since double pool step 4 a load asks no question and picks a slot group, and it ran on pgrings, which test scripts must not touch. Use dpool.py load map (save pgdouble) and tslist.py.")
 import json, os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.environ.get("PG_TEST_OUT", os.path.join(HERE, "out"))

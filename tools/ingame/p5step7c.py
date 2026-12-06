@@ -6,6 +6,8 @@ p5step7c.json and screenshots to PG_TEST_OUT:
 2. A vessel in the loaded system: the map asks first, naming it; confirmed, the vessel is parked and the other system
    loads; loading the first again brings the vessel back.
 3. Flight, the active vessel in the loaded system: the map only browses and says why."""
+import sys
+sys.exit("p5step7c.py is retired: since double pool step 4 a load asks no question and picks a slot group, and it ran on pgrings, which test scripts must not touch. Use dpool.py load map (save pgdouble) and tslist.py.")
 import json, os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.environ.get("PG_TEST_OUT", os.path.join(HERE, "out"))
