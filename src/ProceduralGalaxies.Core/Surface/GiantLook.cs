@@ -103,13 +103,14 @@ namespace ProceduralGalaxies.Core.Surface
                     pattern[j * Width + i] = (byte)q;
                 }
             });
-            var rgba = new byte[Width * Height * 4];
+            byte[] rgba = Buffers.Bytes(Width * Height * 4); // scratch (Buffers): every byte written below
             for (int k = 0; k < pattern.Length; k++)
             {
                 rgba[k * 4] = rgba[k * 4 + 1] = rgba[k * 4 + 2] = pattern[k];
                 rgba[k * 4 + 3] = 255;
             }
             byte[] dxt = Dxt.EncodeWithMips(rgba, Width, Height, false);
+            Buffers.Return(rgba);
 
             SurfaceColor[] stops = Palette(cls, family, tone, hue);
             var ramps = new byte[3][];

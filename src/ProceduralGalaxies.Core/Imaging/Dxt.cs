@@ -48,8 +48,18 @@ namespace ProceduralGalaxies.Core.Imaging
             for (int l = 0; l < levels; l++)
             {
                 offset = EncodeLevel(level, w, h, bc3, dst, offset);
-                if (l < levels - 1) level = HalfSize(level, w, h, out w, out h);
+                if (l < levels - 1)
+                {
+                    // The smaller levels are scratch (Buffers): every texel of each is written by HalfSizeInto.
+                    int nw = Math.Max(1, w / 2), nh = Math.Max(1, h / 2);
+                    byte[] next = HalfSizeInto(level, w, h, Buffers.Bytes(nw * nh * 4), nw, nh);
+                    if (level != rgba) Buffers.Return(level);
+                    level = next;
+                    w = nw;
+                    h = nh;
+                }
             }
+            if (level != rgba) Buffers.Return(level);
             return dst;
         }
 
@@ -87,7 +97,12 @@ namespace ProceduralGalaxies.Core.Imaging
         {
             nw = Math.Max(1, w / 2);
             nh = Math.Max(1, h / 2);
-            var dst = new byte[nw * nh * 4];
+            return HalfSizeInto(img, w, h, new byte[nw * nh * 4], nw, nh);
+        }
+
+        /// <summary><see cref="HalfSize"/> into <paramref name="dst"/> (nw × nh × 4 bytes, every one written).</summary>
+        private static byte[] HalfSizeInto(byte[] img, int w, int h, byte[] dst, int nw, int nh)
+        {
             for (int y = 0; y < nh; y++)
                 for (int x = 0; x < nw; x++)
                 {

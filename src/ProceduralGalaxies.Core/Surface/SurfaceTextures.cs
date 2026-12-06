@@ -75,8 +75,9 @@ namespace ProceduralGalaxies.Core.Surface
                 cosU[i] = DetMath.Cos(theta);
             }
 
-            var rgba = new byte[w * h * 4];
-            var heights = new float[w * h];
+            // Scratch from Buffers (double pool step 7): every texel of rgba, heights and nrm is written below.
+            byte[] rgba = Buffers.Bytes(w * h * 4);
+            float[] heights = Buffers.Floats(w * h);
             Parallel.For(0, h, j =>
             {
                 for (int i = 0; i < w; i++)
@@ -103,9 +104,15 @@ namespace ProceduralGalaxies.Core.Surface
                 }
             });
 
-            if (!normals) return new SurfaceTextureData(w, h, Dxt.EncodeWithMips(rgba, w, h, true), null);
+            if (!normals)
+            {
+                var colorOnly = new SurfaceTextureData(w, h, Dxt.EncodeWithMips(rgba, w, h, true), null);
+                Buffers.Return(rgba);
+                Buffers.Return(heights);
+                return colorOnly;
+            }
 
-            var nrm = new byte[w * h * 4];
+            byte[] nrm = Buffers.Bytes(w * h * 4);
             double dv = DetMath.Pi * radius / h; // metres per row
             Parallel.For(0, h, j =>
             {
@@ -129,6 +136,9 @@ namespace ProceduralGalaxies.Core.Surface
 
             byte[] color = null!, normal = null!;
             Parallel.Invoke(() => color = Dxt.EncodeWithMips(rgba, w, h, true), () => normal = Dxt.EncodeWithMips(nrm, w, h, true));
+            Buffers.Return(rgba);
+            Buffers.Return(nrm);
+            Buffers.Return(heights);
             return new SurfaceTextureData(w, h, color, normal);
         }
 
@@ -143,7 +153,7 @@ namespace ProceduralGalaxies.Core.Surface
             if (width < 8 || width % 8 != 0) throw new ArgumentOutOfRangeException(nameof(width), "Width must be a multiple of 8.");
             if (!field.Spec.Glows) return null;
             int w = width, h = width / 2;
-            var level0 = new byte[w * h];
+            byte[] level0 = Buffers.Bytes(w * h); // every texel written below
             int lit = 0;
             Parallel.For(0, h, j =>
             {
@@ -159,8 +169,9 @@ namespace ProceduralGalaxies.Core.Surface
                 }
                 if (any != 0) System.Threading.Interlocked.Exchange(ref lit, 1);
             });
-            if (lit == 0) return null;
-            return WithMips(level0, w, h);
+            byte[]? glow = lit == 0 ? null : WithMips(level0, w, h);
+            Buffers.Return(level0);
+            return glow;
         }
 
         /// <summary>
@@ -174,7 +185,7 @@ namespace ProceduralGalaxies.Core.Surface
             while (lw > 1 || lh > 1)
             {
                 int nw = Math.Max(1, lw / 2), nh = Math.Max(1, lh / 2);
-                byte[] prev = levels[levels.Count - 1], next = new byte[nw * nh];
+                byte[] prev = levels[levels.Count - 1], next = Buffers.Bytes(nw * nh); // every texel written below
                 for (int y = 0; y < nh; y++)
                     for (int x = 0; x < nw; x++)
                     {
@@ -190,6 +201,7 @@ namespace ProceduralGalaxies.Core.Surface
             var all = new byte[total];
             int at = 0;
             foreach (byte[] l in levels) { Buffer.BlockCopy(l, 0, all, at, l.Length); at += l.Length; }
+            for (int i = 1; i < levels.Count; i++) Buffers.Return(levels[i]); // level 0 is the caller's
             return all;
         }
 

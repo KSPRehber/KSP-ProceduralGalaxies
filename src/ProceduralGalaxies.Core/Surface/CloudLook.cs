@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using ProceduralGalaxies.Core.Determinism;
+using ProceduralGalaxies.Core.Imaging;
 using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.Noise;
 using ProceduralGalaxies.Core.Systems;
@@ -144,7 +145,7 @@ namespace ProceduralGalaxies.Core.Surface
             int w = width, h = width / 2;
             var shape = new GradientNoise3(AddressHash.Combine(look.Seed, 1));
             var warp = new GradientNoise3(AddressHash.Combine(look.Seed, 2));
-            var raw = new double[w * h];
+            double[] raw = Buffers.Doubles(w * h); // scratch (Buffers): every texel written below
             Parallel.For(0, h, j =>
             {
                 double lat = ((j + 0.5) / h - 0.5) * DetMath.Pi;
@@ -158,7 +159,7 @@ namespace ProceduralGalaxies.Core.Surface
             // The threshold that leaves Coverage of the area clouded (rows weighted by cos latitude).
             double threshold = AreaQuantile(raw, w, h, 1 - look.Coverage);
             double softness = look.Softness;
-            var level0 = new byte[w * h];
+            byte[] level0 = Buffers.Bytes(w * h);
             for (int k = 0; k < raw.Length; k++)
             {
                 double a = (raw[k] - threshold) / softness + 0.5;
@@ -167,7 +168,10 @@ namespace ProceduralGalaxies.Core.Surface
                 a = a * a * (3 - 2 * a);
                 level0[k] = (byte)(a * 255 + 0.5);
             }
-            return SurfaceTextures.WithMips(level0, w, h);
+            byte[] map = SurfaceTextures.WithMips(level0, w, h);
+            Buffers.Return(level0);
+            Buffers.Return(raw);
+            return map;
         }
 
         /// <summary>
@@ -182,7 +186,7 @@ namespace ProceduralGalaxies.Core.Surface
             int w = width, h = width / 2;
             var shape = new GradientNoise3(AddressHash.Combine(look.Seed, 4));
             var warp = new GradientNoise3(AddressHash.Combine(look.Seed, 5));
-            var raw = new double[w * h];
+            double[] raw = Buffers.Doubles(w * h); // scratch (Buffers): every texel written below
             Parallel.For(0, h, j =>
             {
                 double lat = ((j + 0.5) / h - 0.5) * DetMath.Pi;
@@ -201,7 +205,7 @@ namespace ProceduralGalaxies.Core.Surface
             // Spread to the full byte range between the 2nd and 98th area percentiles.
             double lo = AreaQuantile(raw, w, h, 0.02), hi = AreaQuantile(raw, w, h, 0.98);
             double span = hi > lo ? hi - lo : 1;
-            var level0 = new byte[w * h];
+            byte[] level0 = Buffers.Bytes(w * h);
             for (int k = 0; k < raw.Length; k++)
             {
                 double a = (raw[k] - lo) / span;
@@ -209,7 +213,10 @@ namespace ProceduralGalaxies.Core.Surface
                 else if (a > 1) a = 1;
                 level0[k] = (byte)(a * 255 + 0.5);
             }
-            return SurfaceTextures.WithMips(level0, w, h);
+            byte[] map = SurfaceTextures.WithMips(level0, w, h);
+            Buffers.Return(level0);
+            Buffers.Return(raw);
+            return map;
         }
 
         /// <summary>
@@ -223,7 +230,7 @@ namespace ProceduralGalaxies.Core.Surface
             if (width < 8 || width % 8 != 0) throw new ArgumentOutOfRangeException(nameof(width), "Width must be a multiple of 8.");
             int w = width, h = width / 2;
             var noise = new GradientNoise3(AddressHash.Combine(look.Seed, 3));
-            var level0 = new byte[w * h];
+            byte[] level0 = Buffers.Bytes(w * h); // scratch (Buffers): every texel written below
             Parallel.For(0, h, j =>
             {
                 double lat = ((j + 0.5) / h - 0.5) * DetMath.Pi;
@@ -237,7 +244,9 @@ namespace ProceduralGalaxies.Core.Surface
                     level0[j * w + i] = (byte)(v * 255 + 0.5);
                 }
             });
-            return SurfaceTextures.WithMips(level0, w, h);
+            byte[] types = SurfaceTextures.WithMips(level0, w, h);
+            Buffers.Return(level0);
+            return types;
         }
 
         /// <summary>Cloud "density" before the threshold: swirled noise stretched east–west, plus latitude belts and polar cover.</summary>
@@ -263,8 +272,9 @@ namespace ProceduralGalaxies.Core.Surface
             // Sample every 4th texel; weight by row area.
             int n = 0;
             for (int j = 0; j < h; j += 2) n += (w + 3) / 4;
-            var v = new double[n];
-            var wt = new double[n];
+            // Scratch (Buffers): exactly n long, every element written below, so the sort sees only this call's values.
+            double[] v = Buffers.Doubles(n);
+            double[] wt = Buffers.Doubles(n);
             int k = 0;
             for (int j = 0; j < h; j += 2)
             {
@@ -279,13 +289,19 @@ namespace ProceduralGalaxies.Core.Surface
             Array.Sort(v, wt);
             double total = 0;
             foreach (double x in wt) total += x;
-            double acc = 0, target = q * total;
+            double acc = 0, target = q * total, found = v[n - 1];
             for (int i = 0; i < n; i++)
             {
                 acc += wt[i];
-                if (acc >= target) return v[i];
+                if (acc >= target)
+                {
+                    found = v[i];
+                    break;
+                }
             }
-            return v[n - 1];
+            Buffers.Return(v);
+            Buffers.Return(wt);
+            return found;
         }
     }
 }
