@@ -50,6 +50,7 @@ namespace ProceduralGalaxies
             if (star == null) return "Nothing selected.";
             if (star.Seed != sc.Seed) return "That star belongs to another galaxy.";
             if (star.Depth != 0) return "Only a star can be a travel destination.";
+            // Double pool step 3: the system the vessel is in (PoolGroups.Here), not group 0's.
             Vbid current = sc.CurrentSystem ?? HomeSystem.Id(sc.Seed);
             if (star.Equals(current) || (current != null && HomeSystem.IsHome(current) && HomeSystem.IsHome(star))) return "You are already in that system.";
             return null;

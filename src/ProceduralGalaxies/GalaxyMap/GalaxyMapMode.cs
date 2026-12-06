@@ -566,6 +566,7 @@ namespace ProceduralGalaxies.GalaxyMap
         {
             Vbid to = Navigation.Destination;
             GalaxyScenario sc = GalaxyScenario.Instance;
+            // Double pool step 3: the route starts where you are (PoolGroups.Here), as do FlyCurrent and CurrentSystemPosition.
             Vbid from = sc?.CurrentSystem ?? (sc != null ? HomeSystem.Id(sc.Seed) : null);
             if (Equals(to, routeTo) && Equals(from, routeFrom)) return;
             routeTo = to;
@@ -629,7 +630,10 @@ namespace ProceduralGalaxies.GalaxyMap
             }
             Vbid nearest = NearestStar(view.Focus, SystemSearchLy);
             if (nearest == null || nearest.Equals(systemTarget) || nearest.Equals(pendingSystem)) return;
-            // The system you are in: KSP's own orbits of the pool bodies, so the map matches the game exactly.
+            // The system you are in: KSP's own orbits of the pool bodies, so the map matches the game exactly. Double pool
+            // step 4: hand off either loaded system (IsLoaded; ShowCurrentSystem already finds the slot showing the star),
+            // and every "is it loaded" test below (Prefetch, the frame width, the load note and button, the confirm text)
+            // moves from group 0's system to IsLoaded or the replaced group's system.
             if (nearest.Equals(GalaxyScenario.Instance?.CurrentSystem) && ShowCurrentSystem(nearest)) return;
             if (knownSystems.TryGetValue(nearest, out SystemMessage known)) { ShowGenerated(known); return; }
             pendingSystem = nearest;
@@ -1221,8 +1225,8 @@ namespace ProceduralGalaxies.GalaxyMap
 
         /// <summary>
         /// The system KSP's map is looking at: the star above its target (a body, or a vessel's main body). A pool star means
-        /// the materialized system; anything else is home. (A vessel on Kerbin's pad is at home even while another system is
-        /// materialized.) Returns null for home.
+        /// the system its slot group shows; anything else is home. (A vessel on Kerbin's pad is at home even while another
+        /// system is materialized.) Returns null for home.
         /// </summary>
         private static Vbid StockMapSystem()
         {
@@ -1231,8 +1235,9 @@ namespace ProceduralGalaxies.GalaxyMap
             CelestialBody b = t != null ? (t.celestialBody != null ? t.celestialBody : t.vessel != null ? t.vessel.mainBody : null) : null;
             if (b == null && FlightGlobals.ActiveVessel != null) b = FlightGlobals.ActiveVessel.mainBody;
             for (int i = 0; b != null && !b.isStar && i < 8; i++) b = b.referenceBody;
-            if (b == null || Pool.PoolRegistry.Find(b) == null) return null;
-            Vbid current = GalaxyScenario.Instance?.CurrentSystem;
+            int group = Pool.PoolRegistry.GroupOf(b);
+            if (group < 0) return null;
+            Vbid current = GalaxyScenario.Instance?.SystemIn(group);
             return current != null && !HomeSystem.IsHome(current) ? current : null;
         }
 
@@ -1430,14 +1435,11 @@ namespace ProceduralGalaxies.GalaxyMap
         private readonly HashSet<Vbid> requestedTextures = new HashSet<Vbid>();
         private float nextTextureCheck;
 
-        /// <summary>A pool body's materialized spec (its generated looks), or null for stock bodies.</summary>
+        /// <summary>A pool body's materialized spec (its generated looks, from its own group's system), or null for stock bodies.</summary>
         private static KspBodySpec PoolSpec(CelestialBody b)
         {
             Pool.PoolSlot slot = Pool.PoolRegistry.Find(b);
-            var bodies = GalaxyScenario.Instance?.Materialized?.Bodies;
-            if (slot == null || bodies == null) return null;
-            foreach (Persistence.SlotAssignment a in bodies) if (a.Slot == slot.Definition.Slot) return a.Spec;
-            return null;
+            return slot != null ? GalaxyScenario.Instance?.SpecAt(slot.Definition.Slot) : null;
         }
 
         /// <summary>
