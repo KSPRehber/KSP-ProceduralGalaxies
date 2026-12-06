@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using KSPAchievements;
+using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.PhysicsFixes;
 using UnityEngine;
 

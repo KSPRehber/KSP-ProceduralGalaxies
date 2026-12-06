@@ -1,3 +1,4 @@
+using ProceduralGalaxies.Core.Ksp;
 using UnityEngine;
 
 namespace ProceduralGalaxies.Pool

@@ -77,7 +77,7 @@ namespace ProceduralGalaxies.Core.Ksp
         /// <summary>Explicit SOI of the ProxyStar slot (≤ 0.4 × its distance from Kerbol; default for D = 1e13 m).</summary>
         public double ProxySphereOfInfluenceM { get; }
 
-        /// <summary>Pool layout v2: 8 giant, 8 solid and 2 ocean planet slots, 20 moon slots, 1 companion.</summary>
+        /// <summary>One group of the pool (layout v2, and each group of v3): 8 giant, 8 solid and 2 ocean planet slots, 20 moon slots, 1 companion.</summary>
         public static PoolLimits Default { get; } = new PoolLimits();
     }
 }
