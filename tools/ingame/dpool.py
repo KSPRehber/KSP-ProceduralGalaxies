@@ -201,6 +201,10 @@ def exceptions(errs):
 def close(a, b, rel=1e-9):
     return a is not None and b is not None and abs(a - b) <= rel * max(abs(b), 1e-300)
 
+def same_sma(a, b):
+    """Equal orbit sizes; none on both sides (a landed vessel whose orbit snapshot has no size) is equal too."""
+    return (a is None and b is None) or close(a, b, 1e-9)
+
 
 # ------------------------------------------------------------------ the save file
 
@@ -432,7 +436,7 @@ def load_ts():
             [s for s in g0_slots if after0.get(s, {}).get("mapTarget") != g0_slots[s].get("mapTarget")])
     now0 = {p: v for p, v in vessels_by_group().items() if v["group"] == 0}
     vdiff = [p for p in set(g0_vessels) | set(now0) if (g0_vessels.get(p) or {}).get("mainBody") != (now0.get(p) or {}).get("mainBody")
-             or not close((now0.get(p) or {}).get("sma"), (g0_vessels.get(p) or {}).get("sma"), 1e-9)]
+             or not same_sma((now0.get(p) or {}).get("sma"), (g0_vessels.get(p) or {}).get("sma"))]
     verdict("loadts.group0Vessels", not vdiff and len(now0) == len(g0_vessels), "%d before, %d after; differ: %s" % (len(g0_vessels), len(now0), vdiff[:4]))
     parked1 = parked_by_system(st)
     verdict("loadts.group0Parked", parked1.get(L, 0) == parked0.get(L, 0), "L parked %s -> %s" % (parked0.get(L, 0), parked1.get(L, 0)))

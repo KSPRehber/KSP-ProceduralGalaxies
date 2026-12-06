@@ -286,6 +286,11 @@ namespace ProceduralGalaxies.Persistence
         {
             var checks = new List<PendingCheck>(pending);
             pending.Clear();
+            // A vessel is resolved more than once while a game loads (its ProtoVessel, then again), so it was queued and
+            // counted twice ("20 confirmed" for 10 vessels). Keep its last check only.
+            var seen = new HashSet<Guid>();
+            for (int i = checks.Count - 1; i >= 0; i--)
+                if (!seen.Add(checks[i].Pid)) checks.RemoveAt(i);
             FlightState state = HighLogic.CurrentGame?.flightState;
             if (state == null) return;
             int parked = 0, lost = 0;
@@ -323,6 +328,11 @@ namespace ProceduralGalaxies.Persistence
             if (pending.Count == 0) return;
             var checks = new List<PendingCheck>(pending);
             pending.Clear();
+            // A vessel is resolved more than once while a game loads (its ProtoVessel, then again), so it was queued and
+            // counted twice ("20 confirmed" for 10 vessels). Keep its last check only.
+            var seen = new HashSet<Guid>();
+            for (int i = checks.Count - 1; i >= 0; i--)
+                if (!seen.Add(checks[i].Pid)) checks.RemoveAt(i);
 
             FlightState state = HighLogic.CurrentGame?.flightState;
             if (state == null) return;
