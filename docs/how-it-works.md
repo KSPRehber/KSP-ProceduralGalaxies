@@ -311,10 +311,14 @@ plus offset, relative to the camera in double. Close in, it shows a star's syste
 (`MapSystemView.cs`); zooming into a system KSP has loaded hands back to KSP's map view, facing the same way.
 
 **Loading a system without travelling** (`Swap/SystemLoader.cs`). Double-click a star or press "Load into KSP". The
-system is generated on a worker; if vessels would be parked, the HUD asks first. In the Tracking Station: park the
-loaded system's vessels, re-skin, restore the new system's (about 300 ms). In flight, only while the active vessel is in
-Kerbol's system: the in-flight re-skin (`Swap/InFlightReskin.cs`), then revert is blocked. With the vessel inside the
-loaded system the map only browses: KSP cannot swap bodies under it.
+system is generated on a worker and goes into one of the two slot groups (`docs/double-pool-plan.md`, steps 3-4): never the
+group of where you are (the vessel's in flight, the focus's in the Tracking Station), the group it last used when that is
+empty, else an empty one, else one with no vessels, else the one loaded longer ago. Nothing is asked; the map's note says
+beforehand what a load would replace, and a notice afterwards which system left KSP with how many vessels parked. In the
+Tracking Station: park that group's vessels, re-skin, restore the new system's (about 300 ms). In flight, wherever the
+vessel is, behind a gate (warp 1×, nothing flying in an atmosphere, a state where stock would save): the in-flight re-skin
+of the other group (`Swap/InFlightReskin.cs`), then revert is blocked. Distances, the map's "you are here" ring and the
+travel destination check measure from where you are (`Pool/WhereYouAre.cs`), not from a loaded system.
 
 **Trips** (`Swap/TravelTransaction.cs`, gate in `Swap/TripCheck.cs`, rules in `Core/Travel`). Jumps only, started today
 only by the dev route `POST /travel/start`. The origin is the active vessel's star. `Core/Travel/TripKind.cs`:
