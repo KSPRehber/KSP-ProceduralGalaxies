@@ -301,6 +301,12 @@ rock for lava).
 - `Core/Surface/GroundMacro.cs` adds a mottle at about 256 m and 2 km, so every layer keeps a fixed size in the world
   and zooming out only loses detail; each large-scale layer fades by its size on screen, and two far layers at about 5
   and 14 km on KSP's planet-relative coordinate vary the tone over tens of kilometres (`docs/texture-plan.md` step 1);
+- the ground map (`Core/Surface/GroundMap.cs`, `Pool/GroundMapDriver.cs`, texture plan steps 2-4) bakes colour, normal
+  and material weights (rock, fines, crust, frost, strata height; `Core/Surface/GroundMaterial.cs`) from the terrain
+  field on workers. They go into nested windows around the active vessel (512² texels, 8 m to 1 km, 8 levels, three
+  `Texture2DArray`s, 6 MB) on the vessel's cube face. The shader takes colour and normal per pixel from them, instead of
+  from the PQS vertices. Rock goes to the steep family, fines, crust and frost to the band slots `GroundLook` names, and
+  mesa walls take crisp bed colours from the body's strata table. Rock fields follow the same materials;
 - aerial fog runs under stock's `AERIAL_ON`, calibrated to stock.
 
 **Rocks and pebbles** follow KSP's Planet Scatter setting and are seeded by quad and surface, so a spot always gets

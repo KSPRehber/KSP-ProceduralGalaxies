@@ -608,6 +608,47 @@ with `landforms-preview` merged (terrain version 4). Dev routes `/tex/*` (`Dev/T
 - **Risks:** worker contention during system loads; GL Core on macOS without `CopyTexture` (re-upload whole slices
   there); the cube-face switch.
 
+**Step 3 done (2026-12-06).** Plugin and shader; Core gained buffer reuse; no version.
+- **`Pool/GroundMapDriver.cs`** (flight scene), for the active vessel's pool body when our ground shader is on it:
+  - textures: three `Texture2DArray`s of DXT5, 512² × 8 levels, 6 MB in all;
+  - baking: windows follow the vessel; gained blocks are baked in strips of 32 rows or columns on up to three workers
+    (one once the needed levels are whole), BC3-encoded on the worker into pooled arrays and copied with
+    `CopyTexture` into their toroidal places, two strips a frame, clipped to the window;
+  - showing: each level shows only the texels it holds (after a move, what its old and new windows share) and fades in
+    over half a second;
+  - order: the needed level (texel about a pixel looking down from the camera's height) first, then coarser, then
+    finer, nearest the vessel first;
+  - workers wait while `ScaledLooks.Hold` is open; a change of body, field, face or settings drops stale jobs (a
+    generation number);
+  - the dev route `GET/POST /tex/groundmap` gives the state, a switch, the settings and the timings.
+- **Shader:**
+  - `GroundMapAt` projects the pixel's planet position onto the face and takes the finest level whose texel is at
+    least half a pixel. A level gives way to the next coarser over 24 texels at its window's edge.
+  - The map's colour and normal replace the vertex ones in proportion to its share; the steep input uses the map's
+    normal.
+  - The three arrays share one inline `linear_repeat` sampler. The colour array's own sampler failed in passes that
+    drop the colour ("Unrecognized sampler"), and the bundle build shipped that silently.
+- **`BuildBundles` now fails on any "Shader error in" line** logged while the bundles compile, not only on import
+  errors. The step 0 claim "the bundle build fails on any error" was not true for variant errors until now.
+- **Garbage:** the first in-game try allocated about 0.5 MB per strip (tile arrays, a ring of heights, encoded
+  blocks). It is now zero per strip: `GroundMap.Bake(..., reuse)`, a ring per thread, `Dxt.EncodeLevel0(..., dst)`,
+  pooled block arrays.
+- **In game** (`texbaseline.py step3`; save pgland; four bodies; `-old` = map off, same second):
+  - Cold start: the needed level whole and faded in 2.3-2.6 s after landing on every body. All 8 levels (128 strips,
+    7.3 M samples) were done before the rover had settled (25 s).
+  - Strip bake 180-240 ms on a worker (Mono). Copying a strip into the arrays takes 0.04-0.08 ms on average, 3.8 ms at
+    most.
+  - Frame and GPU time with the map on and off at the 400 m landed view: frame 4.8-6.8 ms against 4.7-7.1 ms, GPU
+    1.6-2.3 against 1.5-2.4 ms. No difference within noise.
+  - A fast low pass (the vessel put 2 km up every 0.25 s along a line, 1 km/s for 20 s):
+    - with the map off: frame mean 19 ms, p95 107 ms, longest 496 ms, 15 collections (the teleports' own cost);
+    - with it on: mean 17 ms, p95 86 ms, longest 188 ms, 6 collections, 308 strips, the queue empty at the end.
+  - The mesa from 10 km: the terraces and caprock borders are smooth, with thin bed lines on the walls
+    (`/tmp/claude-1000/s/710894806420/scratchpad/textureplan/ingame/pairs-step3/mesa-fly-10km-35deg-crop.png`, left off,
+    right on); sheets `pairs-step3/<body>-off-on.png`.
+- **Not done:** Vulkan and Metal are compiled but not run. A face change, a fast vertical arrival and the cold start
+  after a scene load were not tested apart; the cold start above is a landing.
+
 ### Step 4: materials per pixel, cliffs and strata (no version)
 - **Changes:** `GroundLook` maps materials to families (version bump of `GroundLook`, cache folder moves); shader picks
   families by material weights with height blending and breakup noise; cliff family on the rock weight; bed table per
@@ -616,6 +657,43 @@ with `landforms-preview` merged (terrain version 4). Dev routes `/tex/*` (`Dev/T
   20 km; rocks only where the shader shows rock.
 - **Test:** full shot set; the owner judges mesas, crater rims, vent troughs, lava lake edges.
 - **Risk:** sampler and fetch budget; taste.
+
+**Step 4 done (2026-12-06).** Core, plugin and shader; `GroundLook.Version` 2 (cosmetic; the texture cache keys on
+`GroundTextures.Version`, unchanged); no `SurfaceGenerator.Version`.
+- **Materials to families:**
+  - `GroundLook.FinesSlot`, `CrustSlot` and `FrostSlot` name the band slot (low, mid or high) whose family draws each
+    material:
+    - fines: the first slot with sand, dust, soot or soil;
+    - crust: the highest slot with basalt, sulfur crust, regolith or water ice;
+    - frost: the first slot with snow or nitrogen frost;
+    - none when the look has no such family.
+  - The shader moves the map's fines, crust and frost share of a pixel to those slots (`_FinesSlot` and so on, set by
+    `GroundMaterials`), and rock to the steep family (`max` with the slope).
+  - `_MaterialStrength` 0 gives step 3 back.
+- **Strata:** `GroundMapDriver` builds the body's strata table (256 entries from the plain to the highest mesa top,
+  mips) as a global texture. On mesa walls (rock weight, strata height over 5 m) the shader takes the bed colour from it
+  by the map's strata height, mip by pixel size, at `_StrataStrength` 0.85. So beds are crisp at every distance (owner's
+  answer 7).
+- **Rocks:** `PGRockMod` samples each quad corner once with materials (as it did for the biome) and weighs rocks with
+  `Rocks.GroundWeight(look, band, slope, material)`, the shader's own blend, so rocks follow the same families.
+- **Tests:** a new test checks that the slots name families of their kind on every body of the first 60 systems, and
+  that the weight with no material equals the old one. All 737 Core tests pass.
+- **In game** (`texbaseline.py step4`; `-old` = materials and strata off, same second; the map on in both):
+  - Cold start 2.1-2.7 s as before. Frame and GPU time unchanged within noise (GPU 1.4-3.0 ms).
+  - The fast pass: mean 16.9 ms, p95 86 ms, longest 173 ms with the map; off: 17.5, 89, 576 ms.
+  - The change is subtle where the material families equal the band families, as on the desert (sand below, basalt
+    above, cliffs on the walls): mean change 1.4-1.9 of 255 on the mesa, under 0.6 elsewhere. The mesa walls get darker,
+    crisper bed lines (`pairs-step4/mesa-fly-10km-35deg-crop.png`, and `ingame/wall/sheet-wall.png`: columns map off,
+    materials off, on; rows 300 m and 1.2 km above a wall).
+- **Bug found and fixed on the way:** the strata table first went up with `LoadRawTextureData` without its mips. That
+  threw in `Begin`, which switched the map off for the session on every body with mesas (`GroundMapDriver` turns itself
+  off on an exception). It now uses `SetPixels32` and `Apply` with mips.
+- **Seen, not fixed (step 6):** at grazing views near the vessel the max-level geometry still shows stepped cliff edges
+  in silhouette and in cast shadows (`step4/check-mesa-2km7.png`); the map cannot touch geometry.
+- **For the owner to judge:**
+  - the material strength (1) and strata strength (0.85);
+  - whether crust should mean "dark caprock" on every style (it picks basalt where the look has it);
+  - the far layers' strength (0.3) and fade window (48-192 pixels per tile) from step 1.
 
 ### Step 5: far field and hand-over (no version)
 - **Changes:** `SurfaceTextures` box-filters (four samples a texel; cosmetic, no golden change); the ground shader uses
