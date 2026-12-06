@@ -12,7 +12,8 @@ namespace ProceduralGalaxies.UI
     /// <summary>
     /// The Settings tab (ui-design §6.6). Galaxy card: seed and density, read-only, because both are locked at
     /// save creation (§12). Ground card: "Rock collisions" (which rock-field rocks vessels can hit). Lists card: live
-    /// update rate and "Favorites first". Ground and Lists are kept per install in <see cref="NavigatorSettings"/>.
+    /// update rate and "Favorites first". Tracking Station card: "Stock vessel list". Ground, Lists and Tracking Station are
+    /// kept per install in <see cref="NavigatorSettings"/>.
     /// About card: versions.
     ///
     /// Omitted on purpose: the "Map detail" steppers and "Open the galaxy map with this window" have no backing
@@ -49,6 +50,7 @@ namespace ProceduralGalaxies.UI
             BuildGalaxyCard(col, ctx);
             BuildGroundCard(col);
             BuildListsCard(col);
+            BuildTrackingCard(col);
             BuildAboutCard(col);
         }
 
@@ -160,6 +162,20 @@ namespace ProceduralGalaxies.UI
                        });
         }
 
+        /// <summary>The Tracking Station's vessel list: ours (every vessel, live and parked) or stock's (docs/double-pool-plan.md step 4b).</summary>
+        private void BuildTrackingCard(El parent)
+        {
+            var card = UIF.Card(parent, "TrackingStation").Column(Theme.Space2).Pad(Theme.Space3);
+            UIF.Label(card, "Tracking Station", Theme.FontSm).Bold();
+            UIF.Switch(card, "Stock vessel list", "Shows KSP's own vessel list in the Tracking Station. It lists only the vessels KSP has " +
+                                                  "loaded: vessels parked in other systems are not in it, and Fly cannot load their system.",
+                       NavigatorSettings.StockVesselList, on =>
+                       {
+                           NavigatorSettings.StockVesselList = on;
+                           MarkDirty();
+                       });
+        }
+
         private static void BuildAboutCard(El parent)
         {
             var card = UIF.Card(parent, "About").Column(Theme.Space1).Pad(Theme.Space3);
@@ -184,20 +200,22 @@ namespace ProceduralGalaxies.UI
     /// <summary>
     /// The Settings tab's settings, per install rather than per save (ui-design §6.6): ConfigNodes in
     /// GameData/ProceduralGalaxies/PluginData/Settings.cfg, read on first use and written on every change.
-    /// <c>PG_NAVIGATOR</c> holds the list settings, <c>PG_GROUND</c> the rock collisions. Main thread only (ConfigNode and
-    /// KSPUtil are KSP API). <see cref="Revision"/> lets panels and the rock fields notice a change without subscribing
-    /// to anything.
+    /// <c>PG_NAVIGATOR</c> holds the list settings, <c>PG_GROUND</c> the rock collisions, <c>PG_TRACKING</c> the Tracking
+    /// Station's list. Main thread only (ConfigNode and KSPUtil are KSP API). <see cref="Revision"/> lets panels, the rock
+    /// fields and the Tracking Station list notice a change without subscribing to anything.
     /// </summary>
     internal static class NavigatorSettings
     {
         private const string NodeName = "PG_NAVIGATOR";
         private const string GroundNodeName = "PG_GROUND";
+        private const string TrackingNodeName = "PG_TRACKING";
         private const int DefaultHz = 5;
 
         private static bool loaded;
         private static int liveHz = DefaultHz;
         private static bool favoritesFirst;
         private static RockColliderLevel rockCollisions = RockColliders.DefaultLevel;
+        private static bool stockVesselList;
 
         /// <summary>Bumped on every change.</summary>
         public static int Revision { get; private set; }
@@ -257,6 +275,26 @@ namespace ProceduralGalaxies.UI
             }
         }
 
+        /// <summary>
+        /// The Tracking Station shows stock's vessel list instead of ours (TrackingStation/TrackingList.cs). Off by default;
+        /// takes effect at once.
+        /// </summary>
+        public static bool StockVesselList
+        {
+            get
+            {
+                Load();
+                return stockVesselList;
+            }
+            set
+            {
+                Load();
+                if (value == stockVesselList) return;
+                stockVesselList = value;
+                Changed();
+            }
+        }
+
         /// <summary>Dev (agent bridge): sets <see cref="RockCollisions"/> for this session without writing the file.</summary>
         public static void SetRockCollisionsForSession(RockColliderLevel level)
         {
@@ -292,6 +330,9 @@ namespace ProceduralGalaxies.UI
                 string rocks = null;
                 if (ground != null && ground.TryGetValue("rockCollisions", ref rocks) && RockColliders.TryParse(rocks, out RockColliderLevel level))
                     rockCollisions = level;
+                ConfigNode tracking = root?.GetNode(TrackingNodeName);
+                bool stock = false;
+                if (tracking != null && tracking.TryGetValue("stockVesselList", ref stock)) stockVesselList = stock;
             }
             catch (Exception e)
             {
@@ -312,6 +353,8 @@ namespace ProceduralGalaxies.UI
                 node.AddValue("favoritesFirst", favoritesFirst);
                 ConfigNode ground = root.AddNode(GroundNodeName);
                 ground.AddValue("rockCollisions", RockColliders.Key(rockCollisions));
+                ConfigNode tracking = root.AddNode(TrackingNodeName);
+                tracking.AddValue("stockVesselList", stockVesselList);
                 root.Save(path);
             }
             catch (Exception e)
