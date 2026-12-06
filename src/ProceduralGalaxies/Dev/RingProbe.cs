@@ -244,6 +244,7 @@ namespace ProceduralGalaxies.Dev
             {
                 { "cobbles", r.Drawn[0] }, { "rocks", r.Drawn[1] }, { "boulders", r.Drawn[2] },
                 { "drawn", r.Drawn[0] + r.Drawn[1] + r.Drawn[2] }, { "capped", r.Capped }, { "max", PGRockMod.MaxInstances },
+                { "pastFade", r.Culled },
                 { "batches", r.Batches }, { "cellsLive", r.CellsLive }, { "cellsBuilt", r.CellsBuilt }, { "rocksBuilt", r.RocksBuilt },
                 { "quads", r.TrackedQuads }, { "biomeSamples", r.BiomeSamples }, { "buildMs", r.BuildMs }, { "frameMs", r.FrameMs },
                 { "plainColour", r.UsingFallback }, { "rockFamily", r.RockFamily }, { "dustFamily", r.DustFamily },

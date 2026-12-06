@@ -288,6 +288,14 @@ and the stock-boulder scatter (P5 step 8) is 20 copies of one mesh per quad; not
   whose drawn cells changed, so a still camera costs about 27 draw calls; driving remakes some batches most frames
   (an array copy of a few thousand matrices). Rocks and boulders cast shadows with the body-shadows setting, cobbles do
   not. Colliders: below.
+  *Frame cost (2026-12-06):* landed, `PGRockMod.LateUpdate` took 0.41–0.49 ms and `PGPebbleMod.LateUpdate` 1.35–1.6 ms
+  (Harmony method timer, `dpoolprof.py`): the pebbles walked every near quad's cells and multiplied every clump's
+  matrix every frame. Now a quad's cells (pebbles) and its cells' half-class bits (rocks) are worked out again only
+  once the camera has moved as far as the nearest of those decisions from its limit (the same result as every frame);
+  pebble world matrices and pages are kept like the rocks'; rocks wholly 4 m past their own fade end (about half of a
+  drawn half-class; the shader discards all of them, shadows too) are left out of the pages, refilled every 4 m of
+  camera travel; rocks and boulders share pages (18 draws); per-instance arrays are trimmed to the page. Nothing drawn
+  changes. `GET /scatter` `rockFields.pastFade` counts the rocks left out.
 - **Look:** the terrain palette under each rock, brightness 0.62–1.12 per rock; detail from the slot's steep-ground
   textures (cliff, scree or basalt) triplanar in object space at 1.2 m × √size, the flat ground's texture as dust on
   upward faces and in the last 5 cm, so rocks sit in the ground. Without the rock shader (an older bundle) they draw in

@@ -22,6 +22,10 @@ namespace ProceduralGalaxies.Pool
     /// many there are (<see cref="Pebbles.Density"/>); its colour is the terrain palette under it.</item>
     /// <item>Follows Planet Scatter and its factor like the rocks (<see cref="PGScatterMod"/>); needs our ground shader's
     /// look (<see cref="GroundLook"/>), so slots without it get no pebbles. No colliders, no shadows cast.</item>
+    /// <item>Cost: a quad's cells are walked again only once the camera has moved as far as the nearest range decision
+    /// on it could change (every sub-cell's distance to its range, kept from the last walk), so a still camera walks
+    /// nothing. World matrices are kept per cell and remade only when the quad's transform changes; the draw pages are
+    /// remade only when the drawn cells or a transform change. A still camera costs the draw calls alone.</item>
     /// </list>
     /// </summary>
     public sealed class PGPebbleMod : PQSMod
@@ -47,18 +51,106 @@ namespace ProceduralGalaxies.Pool
         /// <summary>Mesh variants per clump kind.</summary>
         private const int Variants = 3;
 
+        /// <summary>Clump meshes: kind × variant, gravel first.</summary>
+        private const int Slots = 2 * Variants;
+
+        /// <summary>
+        /// Taken off the camera's distance to the nearest range decision before a walk is skipped (metres): far more than
+        /// a float's rounding at a hundred metres, far less than anything visible.
+        /// </summary>
+        private const double SlackEpsM = 0.001;
+
         private sealed class Cell
         {
-            public readonly List<Matrix4x4>[] Local = new List<Matrix4x4>[2 * Variants];
-            public readonly List<Vector4>[] Tint = new List<Vector4>[2 * Variants];
-            public Vector3 Centre; // in the quad's space
+            public Matrix4x4[] Local, World;
+            public Vector4[] Tint;
+            public int[] Start;     // per slot, offsets into the arrays; Slots + 1 entries
+            public Vector3 Centre;  // in the quad's space
             public int Clumps;
+            public Matrix4x4 WorldFor;
+            public float WorldScale; // DebugScale the world matrices were made with
+            public bool HasWorld;
+        }
+
+        /// <summary>A cell drawn this frame, and whether its gravel is.</summary>
+        private struct Shown
+        {
+            public Cell Cell;
+            public bool Gravel;
         }
 
         private sealed class QuadCells
         {
             public readonly Dictionary<int, Cell> Cells = new Dictionary<int, Cell>();
             public Color32[] Colors; // the quad mesh's vertex colours (palette, alpha = height band), read once
+            // The quad's grid, read once: each grid cell's centre and half diagonal and its sub-cell count; its sub-cells'
+            // centres when it is first near the camera. Index j × res + i.
+            public Vector3[] GridCentre;
+            public float[] GridHalf;
+            public int[] GridN;
+            public Vector3[][] SubCentre;
+            // The last walk: what it drew, how many built sub-cells were in range, where the camera was, and how far the
+            // camera may move from there before any of its decisions could change.
+            public List<Shown> Shown = new List<Shown>();
+            public int Live;
+            public Vector3 ScanAt;
+            public double Slack;
+            public bool Scanned;
+            public Matrix4x4 L2W;
+            public bool HasL2W;
+        }
+
+        private sealed class Page
+        {
+            public readonly Matrix4x4[] M = new Matrix4x4[InstancedDraw.PageSize];
+            public readonly Vector4[] Tint = new Vector4[InstancedDraw.PageSize];
+            public MaterialPropertyBlock Block;
+            public int Count;
+            public bool Stale = true;
+        }
+
+        private sealed class Batch
+        {
+            public readonly List<Page> Pages = new List<Page>();
+            public int Count;
+
+            public void Clear()
+            {
+                foreach (Page p in Pages) { p.Count = 0; p.Stale = true; }
+                Count = 0;
+            }
+
+            public void Append(Cell c, int start, int n, Vector4? tint)
+            {
+                while (n > 0)
+                {
+                    int at = Count / InstancedDraw.PageSize;
+                    if (at == Pages.Count) Pages.Add(new Page());
+                    Page p = Pages[at];
+                    int k = Math.Min(n, InstancedDraw.PageSize - p.Count);
+                    if (k <= 16)
+                    {
+                        // A cell holds a few clumps per mesh: element by element is cheaper than Array.Copy's checks.
+                        for (int i = 0; i < k; i++)
+                        {
+                            p.M[p.Count + i] = c.World[start + i];
+                            p.Tint[p.Count + i] = tint ?? c.Tint[start + i];
+                        }
+                    }
+                    else
+                    {
+                        Array.Copy(c.World, start, p.M, p.Count, k);
+                        if (tint.HasValue)
+                            for (int i = 0; i < k; i++) p.Tint[p.Count + i] = tint.Value;
+                        else Array.Copy(c.Tint, start, p.Tint, p.Count, k);
+                    }
+                    p.Count += k;
+                    p.Stale = true;
+                    Count += k;
+                    start += k;
+                    n -= k;
+                }
+            }
         }
 
         [NonSerialized] private TerrainField field;
@@ -67,16 +159,26 @@ namespace ProceduralGalaxies.Pool
 
         private static Mesh[] meshes;          // [kind * Variants + variant], shared by every slot
         private static Material material, gravelMaterial;
+        private static readonly int TintId = Shader.PropertyToID("_Tint");
 
         private readonly Dictionary<PQ, QuadCells> quads = new Dictionary<PQ, QuadCells>();
         private bool allowed;
         private float factor;
         private EventVoid.OnEvent settingsHandler;
 
-        // Draw batches, reused.
-        private readonly Matrix4x4[] batch = new Matrix4x4[1023];
-        private readonly Vector4[] tints = new Vector4[1023];
-        private MaterialPropertyBlock block;
+        // Drawing: the quads drawn last frame (in the dictionary's order), the pages made from them, and what they were made with.
+        private readonly Batch[] batches = NewBatches();
+        private List<QuadCells> drawn = new List<QuadCells>(), drawnNow = new List<QuadCells>();
+        private bool pagesValid;
+        private float pagesScale = 1;
+        private Vector4? pagesTint;
+        private readonly Stopwatch frame = new Stopwatch();
+
+        // Scratch, reused.
+        private List<Shown> shownScratch = new List<Shown>();
+        private readonly List<int> gone = new List<int>();
+        private readonly List<Matrix4x4>[] groupM = NewLists<Matrix4x4>();
+        private readonly List<Vector4>[] groupTint = NewLists<Vector4>();
 
         // Dev: scale every clump and override its colour, to find them (agent bridge).
         internal static float DebugScale = 1;
@@ -144,23 +246,40 @@ namespace ProceduralGalaxies.Pool
 
         public override void OnSphereInactive() => ClearAll();
 
-        private void ClearAll() => quads.Clear();
+        private void ClearAll()
+        {
+            quads.Clear();
+            drawn.Clear();
+            foreach (Batch b in batches) b.Clear();
+            pagesValid = false;
+        }
 
         private void LateUpdate()
         {
             ClumpsDrawn = 0;
             CellsLive = 0;
-            if (!allowed || field == null || look == null || quads.Count == 0 || !HighLogic.LoadedSceneIsFlight || MapView.MapIsEnabled) return;
+            if (!allowed || field == null || look == null || quads.Count == 0 || !HighLogic.LoadedSceneIsFlight || MapView.MapIsEnabled)
+            {
+                pagesValid = false;
+                return;
+            }
             Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
-            if (cam == null || !EnsureAssets()) return;
+            if (cam == null || !EnsureAssets())
+            {
+                pagesValid = false;
+                return;
+            }
             Vector3 camWorld = cam.transform.position;
             CameraWorld = camWorld;
-            var sw = Stopwatch.StartNew();
+            frame.Reset();
+            frame.Start();
             int res = PQS.cacheRes;
-            foreach (var kv in quads)
+            bool changed = !pagesValid || DebugScale != pagesScale || !SameTint(DebugTint, pagesTint);
+            drawnNow.Clear();
+            foreach (KeyValuePair<PQ, QuadCells> kv in quads)
             {
                 PQ q = kv.Key;
-                
+                QuadCells qc = kv.Value;
                 if (q == null || !q.isBuilt || q.isSubdivided || !q.isVisible || !q.gameObject.activeInHierarchy) continue;
                 Vector3[] verts = q.verts;
                 if (verts == null || verts.Length < PQS.cacheVertCount) continue;
@@ -169,44 +288,166 @@ namespace ProceduralGalaxies.Pool
                 // Cheap reject: the quad's corners all far away.
                 float span = (verts[PQS.vi(0, 0)] - verts[PQS.vi(res, res)]).magnitude;
                 Vector3 mid = verts[PQS.vi(res / 2, res / 2)];
-                if ((mid - camLocal).magnitude > span + DropM) { kv.Value.Cells.Clear(); continue; }
-                QuadCells qc = kv.Value;
+                if ((mid - camLocal).magnitude > span + DropM)
+                {
+                    Forget(qc);
+                    continue;
+                }
                 if (qc.Colors == null)
                 {
                     Color32[] cols = q.mesh != null ? q.mesh.colors32 : null;
                     if (cols == null || cols.Length < PQS.cacheVertCount) continue;
                     qc.Colors = cols;
                 }
-                for (int j = 0; j < res; j++)
-                    for (int i = 0; i < res; i++)
-                    {
-                        Vector3 a = verts[PQS.vi(i, j)], b = verts[PQS.vi(i + 1, j)], c = verts[PQS.vi(i, j + 1)], e = verts[PQS.vi(i + 1, j + 1)];
-                        Vector3 centre = (a + e) * 0.5f;
-                        float half = 0.5f * (a - e).magnitude;
-                        if ((centre - camLocal).magnitude - half > RangeM) continue;
-                        int n = Mathf.Clamp(Mathf.CeilToInt((float)((b - a).magnitude / SubM)), 1, 16);
-                        for (int sj = 0; sj < n; sj++)
-                            for (int si = 0; si < n; si++)
-                            {
-                                float u0 = (si + 0.5f) / n, v0 = (sj + 0.5f) / n;
-                                Vector3 sub = Bilinear(a, b, c, e, u0, v0);
-                                if ((sub - camLocal).magnitude - half / n > RangeM) continue;
-                                int key = ((j * res + i) << 8) | (sj << 4) | si;
-                                if (!qc.Cells.TryGetValue(key, out Cell cell))
-                                {
-                                    if (sw.Elapsed.TotalMilliseconds > BudgetMs) continue;
-                                    cell = Build(q, qc.Colors, a, b, c, e, i, j, si, sj, n);
-                                    qc.Cells[key] = cell;
-                                }
-                                CellsLive++;
-                                if (cell.Clumps > 0) Queue(qt.localToWorldMatrix, cell, (cell.Centre - camLocal).magnitude - half / n <= GravelRangeM);
-                            }
-                    }
+                Matrix4x4 l2w = qt.localToWorldMatrix;
+                if (!qc.HasL2W || !InstancedDraw.Same(ref l2w, ref qc.L2W))
+                {
+                    qc.L2W = l2w;
+                    qc.HasL2W = true;
+                    changed = true;
+                }
+                // Walk the quad's cells again only if the camera has moved far enough in it to change what the last walk drew.
+                if (!qc.Scanned || (camLocal - qc.ScanAt).magnitude >= qc.Slack)
+                    if (Scan(q, qc, verts, camLocal)) changed = true;
+                CellsLive += qc.Live;
                 // Now and then, forget sub-cells left far behind.
-                if ((Time.frameCount + kv.Key.GetInstanceID()) % 60 == 0 && qc.Cells.Count > 0) Drop(qc, camLocal);
+                if ((Time.frameCount + q.GetInstanceID()) % 60 == 0 && qc.Cells.Count > 0) Drop(qc, camLocal);
+                if (qc.Shown.Count > 0) drawnNow.Add(qc);
             }
-            BuildMs += sw.Elapsed.TotalMilliseconds;
+            if (!changed && !SameQuads(drawnNow, drawn)) changed = true;
+            List<QuadCells> t = drawn;
+            drawn = drawnNow;
+            drawnNow = t;
+            if (changed) Rebuild();
+            BuildMs += frame.Elapsed.TotalMilliseconds;
+            frame.Stop();
             Flush();
+        }
+
+        private static bool SameTint(Vector4? a, Vector4? b) => a.HasValue == b.HasValue && (!a.HasValue || a.Value == b.Value);
+
+        private static bool SameQuads(List<QuadCells> a, List<QuadCells> b)
+        {
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++) if (!ReferenceEquals(a[i], b[i])) return false;
+            return true;
+        }
+
+        private static void Forget(QuadCells qc)
+        {
+            if (qc.Cells.Count > 0) qc.Cells.Clear();
+            qc.Shown.Clear();
+            qc.Live = 0;
+            qc.Scanned = false;
+        }
+
+        // ---- walking a quad's cells ----
+
+        /// <summary>
+        /// Finds the quad's sub-cells within <see cref="RangeM"/> of the camera (building missing ones within the frame's
+        /// budget) and which of them draw their gravel, and how far the camera may move before any of these decisions could
+        /// change: the least distance between a decision's value and its limit. True if what it draws changed.
+        /// </summary>
+        private bool Scan(PQ q, QuadCells qc, Vector3[] verts, Vector3 camLocal)
+        {
+            int res = PQS.cacheRes;
+            if (qc.GridCentre == null) ReadGrid(qc, verts, res);
+            double slack = double.MaxValue;
+            bool complete = true;
+            int live = 0;
+            List<Shown> now = shownScratch;
+            now.Clear();
+            for (int j = 0; j < res; j++)
+                for (int i = 0; i < res; i++)
+                {
+                    int g = j * res + i;
+                    float half = qc.GridHalf[g];
+                    float dGrid = (qc.GridCentre[g] - camLocal).magnitude - half;
+                    slack = Math.Min(slack, Math.Abs(dGrid - RangeM));
+                    if (dGrid > RangeM) continue;
+                    int n = qc.GridN[g];
+                    Vector3[] subs = qc.SubCentre[g] ?? (qc.SubCentre[g] = SubCentres(verts, i, j, n));
+                    float subHalf = half / n;
+                    for (int sj = 0; sj < n; sj++)
+                        for (int si = 0; si < n; si++)
+                        {
+                            float dSub = (subs[sj * n + si] - camLocal).magnitude - subHalf;
+                            slack = Math.Min(slack, Math.Abs(dSub - RangeM));
+                            if (dSub > RangeM) continue;
+                            int key = (g << 8) | (sj << 4) | si;
+                            if (!qc.Cells.TryGetValue(key, out Cell cell))
+                            {
+                                if (frame.Elapsed.TotalMilliseconds > BudgetMs)
+                                {
+                                    complete = false;
+                                    continue;
+                                }
+                                Vector3 a = verts[PQS.vi(i, j)], b = verts[PQS.vi(i + 1, j)], c = verts[PQS.vi(i, j + 1)], e = verts[PQS.vi(i + 1, j + 1)];
+                                cell = Build(q, qc.Colors, a, b, c, e, i, j, si, sj, n);
+                                qc.Cells[key] = cell;
+                            }
+                            live++;
+                            if (cell.Clumps == 0) continue;
+                            float dGravel = (cell.Centre - camLocal).magnitude - subHalf;
+                            slack = Math.Min(slack, Math.Abs(dGravel - GravelRangeM));
+                            now.Add(new Shown { Cell = cell, Gravel = dGravel <= GravelRangeM });
+                        }
+                }
+            qc.Live = live;
+            qc.ScanAt = camLocal;
+            qc.Scanned = true;
+            qc.Slack = complete ? slack - SlackEpsM : 0; // cut short by the budget: walk again next frame
+            if (SameShown(now, qc.Shown)) return false;
+            shownScratch = qc.Shown;
+            qc.Shown = now;
+            return true;
+        }
+
+        private static bool SameShown(List<Shown> a, List<Shown> b)
+        {
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++)
+                if (!ReferenceEquals(a[i].Cell, b[i].Cell) || a[i].Gravel != b[i].Gravel) return false;
+            return true;
+        }
+
+        /// <summary>Each grid cell's centre, half diagonal and sub-cell count (the quad's vertices do not change until it is rebuilt).</summary>
+        private static void ReadGrid(QuadCells qc, Vector3[] verts, int res)
+        {
+            qc.GridCentre = new Vector3[res * res];
+            qc.GridHalf = new float[res * res];
+            qc.GridN = new int[res * res];
+            qc.SubCentre = new Vector3[res * res][];
+            for (int j = 0; j < res; j++)
+                for (int i = 0; i < res; i++)
+                {
+                    Vector3 a = verts[PQS.vi(i, j)], b = verts[PQS.vi(i + 1, j)], e = verts[PQS.vi(i + 1, j + 1)];
+                    int g = j * res + i;
+                    qc.GridCentre[g] = (a + e) * 0.5f;
+                    qc.GridHalf[g] = 0.5f * (a - e).magnitude;
+                    qc.GridN[g] = Mathf.Clamp(Mathf.CeilToInt((float)((b - a).magnitude / SubM)), 1, 16);
+                }
+        }
+
+        private static Vector3[] SubCentres(Vector3[] verts, int i, int j, int n)
+        {
+            Vector3 a = verts[PQS.vi(i, j)], b = verts[PQS.vi(i + 1, j)], c = verts[PQS.vi(i, j + 1)], e = verts[PQS.vi(i + 1, j + 1)];
+            var subs = new Vector3[n * n];
+            for (int sj = 0; sj < n; sj++)
+                for (int si = 0; si < n; si++)
+                {
+                    float u0 = (si + 0.5f) / n, v0 = (sj + 0.5f) / n;
+                    subs[sj * n + si] = Bilinear(a, b, c, e, u0, v0);
+                }
+            return subs;
+        }
+
+        private void Drop(QuadCells qc, Vector3 camLocal)
+        {
+            gone.Clear();
+            foreach (KeyValuePair<int, Cell> kv in qc.Cells)
+                if ((kv.Value.Centre - camLocal).magnitude > DropM) gone.Add(kv.Key);
+            foreach (int k in gone) qc.Cells.Remove(k);
         }
 
         // ---- building a cell ----
@@ -217,14 +458,6 @@ namespace ProceduralGalaxies.Pool
         private static Color32 Bilinear(Color32 a, Color32 b, Color32 c, Color32 e, float fx, float fz) =>
             Color32.Lerp(Color32.Lerp(a, b, fx), Color32.Lerp(c, e, fx), fz);
 
-        private void Drop(QuadCells qc, Vector3 camLocal)
-        {
-            var gone = new List<int>();
-            foreach (var kv in qc.Cells)
-                if ((kv.Value.Centre - camLocal).magnitude > DropM) gone.Add(kv.Key);
-            foreach (int k in gone) qc.Cells.Remove(k);
-        }
-
         /// <summary>
         /// The clumps of sub-cell (si, sj) of n × n in grid cell (i, j): positions on the quad's own surface, colour and height
         /// band from its vertex colours (what the ground shader draws there), density from the family that band and the
@@ -233,7 +466,7 @@ namespace ProceduralGalaxies.Pool
         private Cell Build(PQ q, Color32[] cols, Vector3 a, Vector3 b, Vector3 c, Vector3 e, int i, int j, int si, int sj, int n)
         {
             var cell = new Cell();
-            for (int k = 0; k < cell.Local.Length; k++) { cell.Local[k] = new List<Matrix4x4>(); cell.Tint[k] = new List<Vector4>(); }
+            for (int k = 0; k < Slots; k++) { groupM[k].Clear(); groupTint[k].Clear(); }
             Color32 ca = cols[PQS.vi(i, j)], cb = cols[PQS.vi(i + 1, j)], cc = cols[PQS.vi(i, j + 1)], ce = cols[PQS.vi(i + 1, j + 1)];
             float u0 = (float)si / n, v0 = (float)sj / n, du = 1f / n;
             cell.Centre = Bilinear(a, b, c, e, u0 + 0.5f * du, v0 + 0.5f * du);
@@ -264,13 +497,26 @@ namespace ProceduralGalaxies.Pool
                 Vector3 up = Vector3.Slerp((Vector3)at.normalized, normal, 0.7f).normalized;
                 Quaternion rot = Quaternion.FromToRotation(Vector3.up, up) * Quaternion.AngleAxis((float)yaw, Vector3.up);
                 int slot = kind * Variants + variant;
-                cell.Local[slot].Add(Matrix4x4.TRS(p, rot, Vector3.one * (float)size));
+                groupM[slot].Add(Matrix4x4.TRS(p, rot, Vector3.one * (float)size));
                 // Stones a little darker than the dust around them, each clump a little different.
                 Color32 g = Bilinear(ca, cb, cc, ce, px, pz);
                 float shade = (float)(0.55 + 0.5 * var) / 255f;
-                cell.Tint[slot].Add(new Vector4(g.r * shade, g.g * shade, g.b * shade, 1));
+                groupTint[slot].Add(new Vector4(g.r * shade, g.g * shade, g.b * shade, 1));
                 cell.Clumps++;
             }
+            // Packed by slot, each slot's clumps in the order they were made.
+            cell.Start = new int[Slots + 1];
+            cell.Local = new Matrix4x4[cell.Clumps];
+            cell.Tint = new Vector4[cell.Clumps];
+            int at0 = 0;
+            for (int k = 0; k < Slots; k++)
+            {
+                cell.Start[k] = at0;
+                groupM[k].CopyTo(cell.Local, at0);
+                groupTint[k].CopyTo(cell.Tint, at0);
+                at0 += groupM[k].Count;
+            }
+            cell.Start[Slots] = at0;
             CellsBuilt++;
             ClumpsBuilt += cell.Clumps;
             return cell;
@@ -279,6 +525,7 @@ namespace ProceduralGalaxies.Pool
         /// <summary>A whole number of clumps with the expected value <paramref name="mean"/>.</summary>
         private static int Count(Draw d, double mean)
         {
+            // The draw is taken by value (a copy), as it always was: the clumps depend on it.
             int n = (int)Math.Floor(mean);
             return n + (d.Uniform() < mean - n ? 1 : 0);
         }
@@ -294,50 +541,96 @@ namespace ProceduralGalaxies.Pool
 
         // ---- drawing ----
 
-        private readonly List<Matrix4x4>[] queued = NewLists<Matrix4x4>();
-        private readonly List<Vector4>[] queuedTint = NewLists<Vector4>();
+        private static Batch[] NewBatches()
+        {
+            var b = new Batch[Slots];
+            for (int i = 0; i < b.Length; i++) b[i] = new Batch();
+            return b;
+        }
 
         private static List<T>[] NewLists<T>()
         {
-            var l = new List<T>[2 * Variants];
-            for (int i = 0; i < l.Length; i++) l[i] = new List<T>(1024);
+            var l = new List<T>[Slots];
+            for (int i = 0; i < l.Length; i++) l[i] = new List<T>(64);
             return l;
         }
 
-        private void Queue(Matrix4x4 quadToWorld, Cell c, bool gravel)
+        /// <summary>
+        /// Remakes the draw pages from the drawn quads' cells, in the order the frame walked them: per slot, every cell's
+        /// clumps (gravel only where the cell draws its gravel).
+        /// </summary>
+        private void Rebuild()
         {
-            for (int k = gravel ? 0 : Variants; k < c.Local.Length; k++)
+            foreach (Batch b in batches) b.Clear();
+            float scale = DebugScale;
+            Vector4? tint = DebugTint;
+            foreach (QuadCells qc in drawn)
             {
-                List<Matrix4x4> local = c.Local[k];
-                for (int m = 0; m < local.Count; m++)
+                List<Shown> shown = qc.Shown;
+                for (int s = 0; s < shown.Count; s++)
                 {
-                    Matrix4x4 w = quadToWorld * local[m];
-                    if (DebugScale != 1) w = w * Matrix4x4.Scale(Vector3.one * DebugScale);
-                    if (queued[k].Count == 0 && k == 0) FirstClumpWorld = w.GetColumn(3);
-                    queued[k].Add(w);
-                    queuedTint[k].Add(DebugTint ?? c.Tint[k][m]);
+                    Cell c = shown[s].Cell;
+                    EnsureWorld(c, ref qc.L2W, scale);
+                    for (int k = shown[s].Gravel ? 0 : Variants; k < Slots; k++)
+                    {
+                        int start = c.Start[k], n = c.Start[k + 1] - start;
+                        if (n > 0) batches[k].Append(c, start, n, tint);
+                    }
                 }
             }
+            if (batches[0].Count > 0) FirstClumpWorld = batches[0].Pages[0].M[0].GetColumn(3);
+            pagesValid = true;
+            pagesScale = scale;
+            pagesTint = tint;
+        }
+
+        /// <summary>The cell's world matrices for the quad's transform: just the translations when only that moved.</summary>
+        private static void EnsureWorld(Cell cell, ref Matrix4x4 l2w, float scale)
+        {
+            if (cell.HasWorld && cell.WorldScale == scale && InstancedDraw.Same(ref cell.WorldFor, ref l2w)) return;
+            bool turned = !cell.HasWorld || cell.WorldScale != scale || !InstancedDraw.SameTurn(ref cell.WorldFor, ref l2w);
+            if (cell.World == null) cell.World = new Matrix4x4[cell.Local.Length];
+            for (int m = 0; m < cell.Local.Length; m++)
+            {
+                if (turned)
+                {
+                    Matrix4x4 w = l2w * cell.Local[m];
+                    if (scale != 1) w = w * Matrix4x4.Scale(Vector3.one * scale);
+                    cell.World[m] = w;
+                    continue;
+                }
+                // The same as the full product's translation (a scale adds none).
+                Matrix4x4 local = cell.Local[m];
+                Vector3 t = l2w.MultiplyPoint3x4(new Vector3(local.m03, local.m13, local.m23));
+                cell.World[m].m03 = t.x;
+                cell.World[m].m13 = t.y;
+                cell.World[m].m23 = t.z;
+            }
+            cell.WorldFor = l2w;
+            cell.WorldScale = scale;
+            cell.HasWorld = true;
         }
 
         private void Flush()
         {
-            if (block == null) block = new MaterialPropertyBlock();
-            for (int k = 0; k < queued.Length; k++)
+            for (int k = 0; k < Slots; k++)
             {
-                List<Matrix4x4> list = queued[k];
-                for (int start = 0; start < list.Count; start += batch.Length)
+                Batch b = batches[k];
+                Material mat = k < Variants ? gravelMaterial : material;
+                for (int pi = 0; pi < b.Pages.Count; pi++)
                 {
-                    int count = Math.Min(batch.Length, list.Count - start);
-                    list.CopyTo(start, batch, 0, count);
-                    queuedTint[k].CopyTo(start, tints, 0, count);
-                    block.Clear();
-                    block.SetVectorArray("_Tint", tints);
-                    Graphics.DrawMeshInstanced(meshes[k], 0, k < Variants ? gravelMaterial : material, batch, count, block, ShadowCastingMode.Off, true, 15);
-                    ClumpsDrawn += count;
+                    Page p = b.Pages[pi];
+                    if (p.Count == 0) break;
+                    if (p.Block == null) p.Block = new MaterialPropertyBlock();
+                    if (p.Stale)
+                    {
+                        p.Block.Clear();
+                        InstancedDraw.SetVectorArray(p.Block, TintId, p.Tint, p.Count);
+                        p.Stale = false;
+                    }
+                    Graphics.DrawMeshInstanced(meshes[k], 0, mat, p.M, p.Count, p.Block, ShadowCastingMode.Off, true, 15);
+                    ClumpsDrawn += p.Count;
                 }
-                list.Clear();
-                queuedTint[k].Clear();
             }
         }
 
