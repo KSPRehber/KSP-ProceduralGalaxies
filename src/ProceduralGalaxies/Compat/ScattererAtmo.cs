@@ -14,8 +14,8 @@ namespace ProceduralGalaxies.Compat
     /// by reflection only, and without it nothing here runs.
     /// <list type="bullet">
     /// <item>At the main menu, every non-star pool slot gets an entry in Scatterer's planets list (switched off: load
-    /// distance 0), so Scatterer binds the slots at each scene start. Sun: the ProxyStar slot; the flags research 22 §4
-    /// requires for a sun without its own scaled light.</item>
+    /// distance 0), so Scatterer binds the slots at each scene start. Sun: the ProxyStar slot of the slot's group
+    /// (<c>PGSlot00</c> or <c>PGSlot40</c>); the flags research 22 §4 requires for a sun without its own scaled light.</item>
     /// <item>Whenever a slot is re-skinned, its <c>Atmo</c> node in our stub (<c>ProceduralGalaxies/Compat/Scatterer.cfg</c>)
     /// is written from <see cref="ScatterSky"/> at once (Scatterer drops a body for the scene if the node is missing
     /// when it loads), and its entry gets stock-like load distances.</item>
@@ -32,7 +32,8 @@ namespace ProceduralGalaxies.Compat
     internal static class ScattererAtmo
     {
         private const string StubUrl = "ProceduralGalaxies/Compat/Scatterer";
-        private const string SunSlot = "PGSlot00";
+        /// <summary>The star a slot's sky is lit by: its own group's ProxyStar (layout v3 has one per group).</summary>
+        private static string SunSlot(PoolSlot s) => PoolRegistry.ProxyOf(s.Definition.Group)?.Definition.InternalName ?? "PGSlot00";
 
         private static bool detected, present, failed, entriesAdded;
         private static Type scattererType;
@@ -97,7 +98,7 @@ namespace ProceduralGalaxies.Compat
                     item.AddValue("flatScaledSpaceModel", "False");
                     item.AddValue("usesCloudIntegration", "False");
                     item.AddValue("cloudIntegrationUsesScattererSunColors", "True");
-                    item.AddValue("mainSunCelestialBody", SunSlot);
+                    item.AddValue("mainSunCelestialBody", SunSlot(s));
                     item.AddValue("sunColor", "1,1,1");
                     item.AddValue("sunsUseIntensityCurves", "False");
                     item.AddNode("eclipseCasters");

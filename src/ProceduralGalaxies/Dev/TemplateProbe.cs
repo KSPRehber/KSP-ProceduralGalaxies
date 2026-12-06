@@ -496,7 +496,7 @@ namespace ProceduralGalaxies.Dev
                 else if (spec.Atmosphere != null && !Near(b.atmosphereDepth, spec.Atmosphere.DepthM, 1e-9)) Bad("atmosphere depth " + b.atmosphereDepth);
                 if (spec.Atmosphere == null && b.afg != null) Bad("AFG set without air");
                 Core.Surface.SurfaceSpec surface = spec.Appearance?.Surface;
-                if (b.ocean != (surface != null && surface.HasOcean && slot.Definition.Role == Pool.SlotRole.OceanPlanet)) Bad("ocean flag " + b.ocean);
+                if (b.ocean != (surface != null && surface.HasOcean && slot.Definition.Role == Core.Ksp.SlotRole.OceanPlanet)) Bad("ocean flag " + b.ocean);
                 if (spec.Orbit != null && b.orbit != null)
                 {
                     if (!Near(b.orbit.semiMajorAxis, spec.Orbit.SemiMajorAxisM, 1e-9)) Bad("sma " + b.orbit.semiMajorAxis + " vs " + spec.Orbit.SemiMajorAxisM);

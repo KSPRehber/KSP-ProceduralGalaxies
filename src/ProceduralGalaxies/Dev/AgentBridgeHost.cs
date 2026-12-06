@@ -79,6 +79,7 @@ namespace ProceduralGalaxies.Dev
                 { "swapABA", HighLogic.LoadedSceneIsFlight ? (object)(SwapTransaction.CheckTraveller(SwapMode.SwapABA) ?? "ready") : null },
                 { "parkRestore", HighLogic.LoadedSceneIsFlight ? (object)(SwapTransaction.CheckTraveller(SwapMode.ParkRestore) ?? "ready") : null },
             };
+            d["pool"] = PoolStatus();
             var slots = new List<object>();
             foreach (PoolSlot s in PoolRegistry.Slots) slots.Add(Slot(s, sc));
             d["slots"] = slots;
@@ -286,12 +287,58 @@ namespace ProceduralGalaxies.Dev
             };
         }
 
+        /// <summary>
+        /// The layout this build injected (docs/double-pool-plan.md §2), for the <c>layout</c> test: groups, each group's
+        /// star and where it is. <c>starSeparationM</c> is group 1's star's distance from group 0's (2 × the distance when
+        /// opposite), from their orbits, which are set whether the stars are shown or parked.
+        /// </summary>
+        private static Dictionary<string, object> PoolStatus()
+        {
+            var groups = new List<object>();
+            Orbit first = PoolRegistry.ProxyOf(0)?.Body?.orbit;
+            double ut = Planetarium.fetch != null ? Planetarium.GetUniversalTime() : 0;
+            for (int g = 0; g < PoolRegistry.GroupCount; g++)
+            {
+                PoolSlot proxy = PoolRegistry.ProxyOf(g);
+                Orbit o = proxy?.Body?.orbit;
+                int shown = 0;
+                foreach (PoolSlot s in PoolRegistry.SlotsOf(g)) if (!s.IsParked) shown++;
+                groups.Add(new Dictionary<string, object>
+                {
+                    { "group", g },
+                    { "slots", PoolRegistry.SlotsOf(g).Count },
+                    { "shown", shown },
+                    { "proxy", proxy?.Definition.InternalName },
+                    { "proxyIndex", proxy?.Body != null ? (object)proxy.Body.flightGlobalsIndex : null },
+                    { "proxyParked", proxy?.IsParked },
+                    { "proxyPhaseRad", PoolLayout.ProxyPhaseRad(g) },
+                    { "starSeparationM", o != null && first != null && g > 0
+                        ? (object)(o.getRelativePositionAtUT(ut) - first.getRelativePositionAtUT(ut)).magnitude : null },
+                });
+            }
+            PlanetariumCamera cam = PlanetariumCamera.fetch;
+            return new Dictionary<string, object>
+            {
+                { "version", PoolLayout.Version },
+                { "groupCount", PoolRegistry.GroupCount },
+                { "slotsPerGroup", PoolLayout.SlotsPerGroup },
+                { "slotCount", PoolRegistry.Slots.Count },
+                { "proxyDistanceM", PoolLayout.ProxyDistanceM },
+                { "proxySoiM", PoolLayout.ProxySphereOfInfluenceM },
+                { "secondProxyPhaseRad", PoolLayout.SecondProxyPhaseRad },
+                { "mapMaxDistance", cam != null ? (object)cam.maxDistance : null },
+                { "groups", groups },
+            };
+        }
+
         private static Dictionary<string, object> Slot(PoolSlot s, GalaxyScenario sc)
         {
             CelestialBody b = s.Body;
             var d = new Dictionary<string, object>
             {
                 { "slot", s.Definition.Slot },
+                { "group", s.Definition.Group },
+                { "groupSlot", s.Definition.GroupSlot },
                 { "internalName", s.Definition.InternalName },
                 { "role", s.Definition.Role.ToString() },
                 { "parked", s.IsParked },
@@ -326,6 +373,9 @@ namespace ProceduralGalaxies.Dev
                 d["scaledMainTex"] = sr.sharedMaterial.GetTexture("_MainTex")?.name;
             d["referenceBody"] = b.referenceBody != null ? b.referenceBody.bodyName : null;
             d["sma"] = b.orbit != null ? (object)b.orbit.semiMajorAxis : null;
+            d["meanAnomalyAtEpoch"] = b.orbit != null ? (object)b.orbit.meanAnomalyAtEpoch : null;
+            d["inPlanetariumOrbits"] = b.orbitDriver != null && Planetarium.Orbits != null && Planetarium.Orbits.Contains(b.orbitDriver);
+            d["active"] = b.gameObject.activeSelf;
             // Scaled-space position magnitude (scaled units, 1/6000 of metres): large values mean float steps of
             // magnitude/2^23 in where the planet and its orbit line are drawn.
             d["scaledPosMag"] = b.scaledBody != null ? (object)(double)b.scaledBody.transform.position.magnitude : null;

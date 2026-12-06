@@ -17,11 +17,18 @@ namespace ProceduralGalaxies.Swap
     public static class SkinApplier
     {
         /// <summary>
+        /// The slot group systems are applied to. Double pool step 2: the group becomes a parameter (the there group, or
+        /// an empty one); until then everything loads into group 0 and group 1 stays parked (docs/double-pool-plan.md §7).
+        /// </summary>
+        internal const int Group = 0;
+
+        /// <summary>
         /// Assigns bodies to slots by archetype (layout v2): star → ProxyStar slot, companion → companion slot, giants →
         /// giant slots, ocean worlds (a surface with an ocean) → ocean slots, other planets → solid planet slots, moons →
         /// any moon slot (re-parented to their planet's slot when applied). Bodies are taken in mapping order, so parents
         /// come before their moons; anything without a free slot or a placed parent is dropped (logged). The mapper
         /// already fits the system to <see cref="PoolLayout.Limits"/>, so drops here mean a layout/limits mismatch.
+        /// Slots come from one group only (<see cref="Group"/>): the limits count one group, and a system is shown by one.
         /// </summary>
         public static MaterializedSystem Build(Vbid systemId, IReadOnlyList<KspBodySpec> bodies, string profile)
         {
@@ -37,8 +44,9 @@ namespace ProceduralGalaxies.Swap
                     continue;
                 }
                 SlotDefinition free = null;
+                // Double pool step 2: the caller names the group.
                 foreach (SlotDefinition d in PoolLayout.Slots)
-                    if (d.Role == role && !used.Contains(d.Slot))
+                    if (d.Group == Group && d.Role == role && !used.Contains(d.Slot))
                     {
                         free = d;
                         break;
@@ -115,6 +123,15 @@ namespace ProceduralGalaxies.Swap
             {
                 PoolSlot slot = PoolRegistry.Get(a.Slot);
                 assigned.Add(a.Slot);
+                if (slot == null || slot.Definition.Group != Group)
+                {
+                    // A stored system from another layout (or a PG_POOL_* override): never put it on a slot of another group,
+                    // which nothing else here would park or check. Double pool step 2: the group comes from the save.
+                    ok = false;
+                    Log.Error("Skin [" + why + "] slot " + a.Slot + " <- " + a.Spec.Id + " refused: " +
+                              (slot == null ? "no such slot" : slot.Definition.InternalName + " is in group " + slot.Definition.Group) + ".");
+                    continue;
+                }
                 var sw = Stopwatch.StartNew();
                 try
                 {
@@ -130,7 +147,9 @@ namespace ProceduralGalaxies.Swap
                               sw.ElapsedMilliseconds + " ms: " + e);
                 }
             }
-            // Children first when hiding, so no visible body orbits a hidden parent.
+            // Children first when hiding, so no visible body orbits a hidden parent. Every slot outside the system is hidden,
+            // in any group: group 1 is always parked in this step, so this only ever parks group 0's. Double pool step 2:
+            // park only the applied group's slots, or this hides the other loaded system.
             for (int i = PoolRegistry.Slots.Count - 1; i >= 0; i--)
             {
                 PoolSlot slot = PoolRegistry.Slots[i];
@@ -150,7 +169,10 @@ namespace ProceduralGalaxies.Swap
             return true;
         }
 
-        /// <summary>Hides every slot and clears the scenario's current system.</summary>
+        /// <summary>
+        /// Hides every slot and clears the scenario's current system. Double pool step 2: per group (a failed apply must not
+        /// hide the other loaded system); today group 1 is parked anyway.
+        /// </summary>
         public static bool ParkAll(GalaxyScenario scenario, string why)
         {
             IBodyReskinner reskinner = SwapTransaction.RequireReskinner();
@@ -186,6 +208,8 @@ namespace ProceduralGalaxies.Swap
         {
             MaterializedSystem want = scenario.Materialized;
             bool mismatch = false;
+            // Every slot of every group: the save maps group 0 only, so group 1's slots are expected parked, and one found
+            // shown is parked by the re-apply. Double pool step 2: one stored system per group, applied per group.
             foreach (PoolSlot slot in PoolRegistry.Slots)
             {
                 Vbid expected = scenario.SlotVbid(slot.Definition.Slot);
