@@ -198,9 +198,10 @@ EVE is not installed. **Owner: build it** (2026-12-03). EVE's layers replace it 
     1.5× EVE's lap time, the streak layer as an alpha map at 0.6×. Seen on Looks-EVE: 7 layers for PG 420.0.0-2 (one
     scattered, three decks with streaks), decks shaded and clean.
 
-### B6. Landform candidates (opt-in, 2026-12-05; for the owner to pick two or three)
-Six landforms built in Core and previewed, **not part of normal generation**: no stored or golden surface has any, the
-golden file is unchanged, and `SurfaceGenerator.Version` stays 2.
+### B6. Landforms (candidates 2026-12-05; three on in terrain version 3, all six in version 4)
+Six landforms built in Core and previewed. As first built (this paragraph and the bullets down to "Switching picks on")
+they were **not part of normal generation**: no stored or golden surface had any and `SurfaceGenerator.Version` stayed
+2. Version 3 and version 4 (the last two bullets) switched them on.
 - **Opt-in:** `SurfaceGenerator.Generate(..., landforms: LandformKinds.X)` asks for kinds; `PickLandforms` applies the
   body rules and one new draw per landform (six draws appended after the B3 ones, drawn always, used only when asked);
   `forceLandforms: true` skips the draw (previews). The spec stores `SurfaceLandforms` (counts and base sizes, like
@@ -240,7 +241,9 @@ golden file is unchanged, and `SurfaceGenerator.Version` stays 2.
   get some); .NET and Mono print the same digest. Bodies without landforms: golden unchanged under both, and
   `--bench-terrain` shows no change in cost.
 - **Previews:** `TerrainPreview <out> --landforms --per-kind 12` writes `landform-<name>.png` (globe from two sides,
-  map with the biome outlined, low-orbit and local close-ups, an oblique view) and `index.txt`.
+  map with the biome outlined, low-orbit and local close-ups, an oblique view) and `index.txt`. Since version 4 the rows
+  show each body as the current version makes it (all its landforms), `index.txt` counts the bodies per landform for
+  the current version, version 3 and every suitable body, and `--landform-only mesas,rifts` draws only those sheets.
 - **Weak spots:** lava lakes are only a few kilometres across (a dot from orbit by day; the night glow shows them);
   rifts read as thin dark lines from orbit, their segment offsets only close up; rays do not show on clean bright ice
   (excluded there); barchans keep a trace of their grid; mesa strata are evenly spaced.
@@ -264,6 +267,55 @@ golden file is unchanged, and `SurfaceGenerator.Version` stays 2.
   the rayed crater on PG 420.0.0-2 e I, the lava lake on PG 420.0.0-2 c: all LANDED, ground ray steady (≤ 7 mm), altitude
   within 6 cm after the reload. PG 420.0.0-136 g V's crater did not appear: pgrings parks vessels in that system, so
   its ground is pinned to version 1, as designed.
+
+- **Switched on (owner, 2026-12-06): `SurfaceGenerator.Version` 4** adds mesas, rift valleys and vent fields, so all
+  six landforms are placed by default (`EnabledLandforms` = all).
+  - **Version gate:** `SurfaceGenerator.LandformsAt(version)`: none before 3, `Version3Landforms` (dune seas, rayed
+    craters, lava lakes) at 3, all six from 4. `Generate` masks every request with it, so version 3 never gets the new
+    kinds even when asked for them and forced. `SurfaceSpec.IsValid` rejects a kind its version never made. Stored
+    surfaces and PARKED `surfaceVersion` pins keep their own version, so ground under vessels parked at 3 stays as it
+    was. Rendered at surface version 3, the new code reproduces the old golden file exactly (.NET and Mono).
+  - **Rift valleys cut to about one body in twelve:** `SurfaceGenerator.RiftChance` keeps the candidate rules' share
+    by style and kind but times `RiftShare` 0.33, so the bodies that keep a rift are a subset of the candidates' (half
+    of them get two). Icy bodies whose B3 canyons are already called "Rifts" get none. Mean chance over the test sample
+    1 in 12.8.
+  - **Rift looks:** floors 9–24 km wide (was 3.6–10; at most 0.1 rad on small bodies), so a rift reads as a valley
+    from orbit rather than a dark line; segments step 0.4–0.8 floor widths sideways (en echelon, visible from low
+    orbit) and taper over longer overlaps. Same draws, same placement.
+  - **Mesa looks:** terrace steps of uneven height (each 0.45–1.35 of the mean, from a per-field draw; risers as
+    steep as before, steepest 20 m step 1.85); wall beds of uneven thickness (0.2–1.8 of a mean bed, a sixth of the
+    plateau height) and rock: pale cliff-formers, darker slope-formers, a few dark marker beds, one sequence per body
+    that runs level through every mesa and butte. At KSP's vertex spacing (about 70 m) a wall shows a few beds.
+  - **Vent fields:** unchanged.
+  - **Bodies with each landform** (720 candidates around sector 420.0.0, `TerrainPreview --landforms`):
+
+    | Landform | version 3 default | version 4 default | every body that suits it |
+    |---|---|---|---|
+    | Dune seas | 65 | 65 | 166 |
+    | Mesas | 0 | 24 (iron-red 11, rocky 7, desert 6) | 52 |
+    | Rift valleys | 0 | 60 (lava 12, ice 11, rocky 8, icy moon 7, iron-red 6, moon 5, others 11) | 638 |
+    | Rayed craters | 115 | 115 | 235 |
+    | Vent fields | 0 | 94 (tiger stripes 46, nitrogen 18, ice 15, icy moon 15) | 240 |
+    | Lava lakes | 67 | 67 | 128 |
+    | No landform | 477 | 359 | |
+
+    The candidate rules before the cut gave rifts to 189. Version 4: 305 bodies with one kind, 49 with two, 7 with
+    three or four.
+  - **Checks:** golden regenerated (212 surface lines, 75 mapper digests moved; generation unchanged), OK under .NET
+    and Mono; `GoldenCheck --validate`: 100 000 systems, 544 715 bodies, OK. `--landform-digest` (all six forced; its
+    contract is the same digest on every runtime) is now 22492CD0D1577176 under .NET and Mono (was 1200C38395CEC6C8:
+    the version number, the new rift and mesa shapes and the icy-canyon rule). `--bench-terrain`: no measurable change
+    (mean `Sample` 1.0–1.6 µs both, run-to-run noise larger than any difference). Core tests 717 pass, among them the
+    version gate, version 4 bodies without the new kinds equal to version 3, the rift frequency, and walks through
+    combined landforms (steepest 20 m step 2.23, a rift scarp across a mesa wall).
+  - **Weak spots left:** rifts are still narrow on the largest worlds (a 20 km floor on a 700 km planet) and their
+    shoulders barely show; the segment ends are squarish close up; mesa beds show only a few colour bands at KSP's
+    vertex spacing (the ground shader adds no strata); lava lakes, rays on clean ice and barchan grids as before.
+  - **In game:** `tools/ingame/b6landforms4.py` on save `pgland` (a copy of pgtravel; never pgtest or pgrings), not run
+    yet. Targets: a mesa top and a rift floor on PG 420.0.0-6 b (desert, 1.06 g, 13.7 kPa; mesa probe lat −27.20 lon
+    159.12, rift floor lat −13.38 lon 123.48), a vent-field fracture on Jeivon (S420.0.0/8, ice, 0.33 g, 6 kPa, dark
+    fans; lat −42.46 lon 9.22), optionally the airless tiger-stripe moon PG 420.0.0-18 d I (0.02 g, lat −74.00 lon
+    114.54). pgtravel parks vessels in S420.0.0/2 (version 2), /136 and S417.0.0/0 (version 1), so those are avoided.
 
 ### Rock fields (looks B5 step 7, 2026-12-05; in game since 2026-12-05)
 The owner drove a rover and found the ground flat and empty next to Parallax's Mun. Pebbles (step 6) cover 2–25 cm
