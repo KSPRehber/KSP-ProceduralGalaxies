@@ -1,8 +1,9 @@
-"""Double pool in game (docs/double-pool-plan.md §7, "In-game tests"), steps 2 to 4, through the dev routes of
+"""Double pool in game (docs/double-pool-plan.md §7, "In-game tests"), steps 2 to 5, through the dev routes of
 src/ProceduralGalaxies/Dev/AgentBridgeHost.cs (/materialize, /park and /restore with a group, /status with galaxy.groups,
 galaxy.here, galaxy.lastGroups, galaxy.lastVesselCheck, pool.groups and the star block), TemplateProbe.cs (/verify-applied,
-/probe-focus), TravelProbe.cs (/travel/probe/state, rename) and MapProbe.cs (/gmap, /gmap/view, /gmap/click,
-/gmap/handoff, /gmap/load, /gmap/unload, /nav with its where-you-are fields and check, /target, /focus-vessel).
+/probe-focus), TravelProbe.cs (/travel/probe/state, roster, hire, teleport, rename), MapProbe.cs (/gmap, /gmap/view,
+/gmap/click, /gmap/handoff, /gmap/load, /gmap/load-group, /gmap/unload, /nav with its where-you-are fields and check,
+/target, /focus-vessel) and TravelRoutes.cs (/travel, /travel/plan, /travel/start, /travel/fail, /travel/reskin-path).
 
 Save: pgdouble only (copied from pgtravel when missing; step 0's dpoolmem.py uses it too). The script never loads pgtest or
 pgrings and refuses to run while either is loaded. It writes two more files in saves/pgdouble: dpool-a.sfs and dpool-b.sfs.
@@ -39,8 +40,21 @@ Usage: python3 dpool.py <case> [<case> ...] [--switch-save]
             that group's star, zooming out comes back to it) from the Tracking Station and from flight in group 0; R1
             screenshots from flight in group 0, KSP's map close on group 1's smallest moon and orbiter, and on group 0's as a
             baseline (RECORD: judge jitter and missing lines by eye)
-Order: load-ts, light, migrate, where, load, map (each sets up what it needs; where, load and map need p4step2.py's setup
-vessels in L, P4T2-home at Kerbin, and make the group 1 vessels when missing).
+  trips     step 5, with L in group 0 (the plan's Y), G in group 1 (X) and the filler X (S420.0.0/136) loaded nowhere (the
+            plan's G, here NEW), flying the crewed traveller DP5-trav (made at Kerbin when missing). Eight trips in a row:
+            home -> L, L -> G (an Insert between the groups: 2e13 m), G -> home, home -> L, L -> NEW (a re-skin in scene: NEW
+            replaces G in group 1, G's vessels parked, no hop, no reload), NEW -> home, home -> G (a re-skin at home into
+            group 1, NEW holding no vessels: G's vessels restored), G -> home. Each: the kind, the groups and what is replaced
+            as planned; same pid and persistentId; REF the ProxyStar of the destination's group (or Kerbol) and PG_BODY right,
+            live and in the commit save; the orbit equal to the plan to 1e-9; the clock exact; parked and restored counts;
+            each group's system after; the group not re-skinned untouched (its vessels, no sphere reset); home vessels
+            untouched; the TRAVELLER record (format 3: group, loadedAtDeparture, otherAtDeparture); revert blocked; no
+            exceptions or PQS restarts. Then a failure injected at each step reloads pg-before-trip with the world as before:
+            backup, pack, skip, insert, commit on L -> G, and backup, pack, park, apply, terrain, restore, skip, insert,
+            commit on L -> NEW. Then the gate in group 1: a trip from group 1 is planned; refused with a kerbal on EVA beside
+            the vessel, and during time warp. Ends at Kerbin with L in group 0 and G in group 1
+Order: load-ts, light, migrate, where, load, map, trips (each sets up what it needs; where, load, map and trips need
+p4step2.py's setup vessels in L, P4T2-home at Kerbin, and make the group 1 vessels when missing).
 """
 import json, os, re, shutil, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1059,9 +1073,384 @@ def map_case():
     to_ts(save=True)
 
 
+# ------------------------------------------------------------------ trips (step 5)
+
+TRAV = "DP5-trav"           # the crewed traveller of the trips case (a Kerbal X made at Kerbin when missing)
+NEW = X                     # the plan's "G": a system no group shows (the filler X, never L or G)
+KERBIN_ALT = 150_000        # above Kerbin's rotating-frame altitude (100 km)
+JUMP_S = 21_600             # TravelSettings.JumpDurationS; read back from /travel
+STOCK_SUN = "stock/Sun"     # the PG_BODY stamp of an orbit around Kerbol (VbidStamping.StockPrefix + bodyName)
+
+def travel():
+    return call("/travel")
+
+def roster():
+    return tp("roster").get("crew", [])
+
+def ensure_crew(n=1):
+    def free():
+        return [c["name"] for c in roster() if c.get("status") == "Available" and c.get("type") == "Crew"][:n]
+    have = free()
+    if len(have) < n:
+        tp("hire", {"count": n - len(have), "trait": "Pilot"})
+        have = free()
+    return have
+
+def kerbin_orbit(alt=KERBIN_ALT, mna=0.0):
+    """The active vessel on a circular Kerbin orbit (stock SetShipOrbit through the probe's teleport), off rails."""
+    t = tp("teleport", {"shape": "circular", "body": "Kerbin", "altitudeM": alt, "meanAnomalyDeg": mna, "watchS": 5})
+    wait_unpacked(30)
+    time.sleep(1)
+    return t
+
+def proxy_index(group):
+    """The body index of a group's ProxyStar slot (the REF of an arrival there)."""
+    g = next((x for x in (status().get("pool") or {}).get("groups") or [] if x.get("group") == group), {})
+    return g.get("proxyIndex")
+
+def flight_file(name="persistent"):
+    """(UT, {pid: VESSEL node}) of saves/pgdouble/<name>.sfs."""
+    path = os.path.join(ksp.root, "saves", SAVE, name + ".sfs")
+    try:
+        root = parse_cfg(open(path, encoding="utf-8", errors="replace").read())
+    except OSError as e:
+        return None, {"error": str(e)}
+    game = (children(root, "GAME") or [root])[0]
+    fs = (children(game, "FLIGHTSTATE") or [None])[0]
+    if fs is None:
+        return None, {}
+    ut = value(fs, "UT")
+    return (float(ut) if ut else None), {value(v, "pid"): v for v in children(fs, "VESSEL")}
+
+def saved_traveller(pid, name="persistent"):
+    ut, vessels = flight_file(name)
+    v = vessels.get(pid)
+    orbit = (children(v, "ORBIT") or [None])[0] if v else None
+    return {"ut": ut, "found": v is not None, "ref": value(orbit, "REF") if orbit else None,
+            "pgBody": value(orbit, "PG_BODY") if orbit else None, "pgSlot": value(orbit, "PG_SLOT") if orbit else None,
+            "sit": value(v, "sit") if v else None, "persistentId": value(v, "persistentId") if v else None}
+
+def world():
+    """Every vessel (body, star, situation, orbit), each group's system, what is parked by system, the crew."""
+    vessels = {v["pid"]: {k: v.get(k) for k in ("name", "mainBody", "star", "situation", "sma", "ecc", "persistentId", "type")}
+               for v in probe_vessels() if v.get("type") != "SpaceObject"}
+    gal = galaxy()
+    by = {}
+    for p in gal.get("parked") or []:
+        by[p.get("system")] = by.get(p.get("system"), 0) + 1
+    return {"systems": list(systems()), "vessels": vessels, "parked": sorted(p.get("pid") for p in gal.get("parked") or []),
+            "bySystem": by, "crew": {c["name"]: c.get("status") for c in roster()}}
+
+def in_group(snap, group, but=None):
+    """pid -> vessel row for the vessels around a group's star (its ProxyStar slot), except `but`."""
+    return {p: v for p, v in snap["vessels"].items() if v.get("star") == PROXY.get(group) and p != but}
+
+def vessel_diffs(a, b, but=None):
+    """Vessels of `a` missing from `b`, or on another body, or (in orbit) on another orbit; vessels new in `b`."""
+    diffs = []
+    for pid, v in a.items():
+        if pid == but:
+            continue
+        w = b.get(pid)
+        if w is None:
+            diffs.append("%s (%s) gone" % (pid[:8], v.get("name")))
+            continue
+        if w.get("mainBody") != v.get("mainBody") or w.get("situation") != v.get("situation"):
+            diffs.append("%s (%s): %s %s -> %s %s" % (pid[:8], v.get("name"), v.get("mainBody"), v.get("situation"), w.get("mainBody"), w.get("situation")))
+        elif v.get("situation") in ("ORBITING", "ESCAPING") and v.get("sma") and w.get("sma") and not close(w["sma"], v["sma"], 1e-6):
+            diffs.append("%s (%s) sma %s -> %s" % (pid[:8], v.get("name"), v["sma"], w["sma"]))
+    for pid in set(b) - set(a):
+        if pid != but:
+            diffs.append("%s (%s) appeared" % (pid[:8], b[pid].get("name")))
+    return diffs
+
+def plan_trip(star, timeout=180):
+    """POST /travel/plan, then GET /travel until the destination is generated (re-skin trips)."""
+    t0 = time.time()
+    r = call("/travel/plan", {"star": star})
+    while (r.get("pending") or (r.get("check") or {}).get("pending")) and time.time() - t0 < timeout:
+        time.sleep(1)
+        r = travel()
+    return r
+
+def wait_trip(timeout=240):
+    """GET /travel until the last trip has arrived, recovered or failed (across a reload)."""
+    t0, last = time.time(), {}
+    while time.time() - t0 < timeout:
+        try:
+            if scene_now() == "FLIGHT":
+                t = pg("/travel") or {}
+                last = t.get("last") or {}
+                if not t.get("busy") and last.get("state") in ("arrived", "recovered", "failed"):
+                    return t
+        except Exception:
+            pass
+        time.sleep(2)
+    return {"last": last, "timeout": True}
+
+def trav_start():
+    """DP5-trav flying on a 150 km Kerbin orbit, L in group 0, G in group 1 with its vessels, NEW loaded nowhere."""
+    ensure_save()
+    to_ts()
+    v = find_vessel(TRAV)
+    if v is None:
+        parked = next((p for p in galaxy().get("parked") or [] if p.get("name") == TRAV), None)
+        if parked is not None:
+            # Left in a system that has since left KSP (an earlier run that stopped half-way): load that system to fly it.
+            call("/gmap/load", {"star": parked.get("system")}); time.sleep(4)
+        else:
+            crew = ensure_crew(1)
+            to_sc()
+            ksp.launch_craft("Kerbal X", facility="VAB", crew=crew); time.sleep(8)
+            kerbin_orbit()
+            log("trips.made", {"traveller": tp("rename", {"name": TRAV}).get("pid"), "crew": crew})
+            to_ts(save=True)
+    a = fly(TRAV)
+    if a.get("mainBody") != "Kerbin" or abs((a.get("altitude") or 0) - KERBIN_ALT) > 5_000:
+        kerbin_orbit()
+    to_ts(save=True)
+    arrange(L, G)
+    make_group1_vessels()
+    to_ts()
+    arrange(L, G)
+    call("/gmap/load-group", {"group": "auto"})        # the group rule, not p4step2.py's pin
+    call("/travel/reskin-path", {"path": "scene"})     # Q5: re-skin trips in scene
+    call("/travel/fail", {"step": "none"})
+    fly(TRAV)
+    return (travel().get("active") or {}).get("pid")
+
+def trip(key, star, kind, dest_group, systems_after, replaced=None):
+    """One trip of the traveller to `star` (a VBID or "kerbol") with step 5's checks. dest_group: the group showing the
+    destination after the trip (-1 home); systems_after: [group 0's, group 1's] after; replaced: what a re-skin replaces."""
+    home = star == "kerbol"
+    reskin = kind == "ReskinInsert"
+    t = plan_trip(star)
+    chk = t.get("check") or {}
+    before = world()
+    a0 = travel().get("active") or {}
+    pid, here = a0.get("pid"), a0.get("group")
+    log(key + ".plan", {k: chk.get(k) for k in ("kind", "canStart", "reasons", "route", "hereGroup", "destinationGroup", "tripGroup",
+                                                 "replaces", "replacedName", "replacesOrigin", "path", "toPark", "plan")})
+    verdict(key + ".kind", chk.get("kind") == kind and chk.get("hereGroup") == here and chk.get("destinationGroup") == dest_group
+            and (not reskin or (chk.get("replaces") == replaced and chk.get("replacesOrigin") is False and chk.get("path") == "scene")),
+            "%s, from group %s to group %s, replaces %s, %s (want %s to group %s, replacing %s, in scene)" %
+            (chk.get("kind"), chk.get("hereGroup"), chk.get("destinationGroup"), chk.get("replaces"), chk.get("path"), kind, dest_group, replaced))
+    verdict(key + ".gate", chk.get("canStart"), "; ".join(chk.get("reasons") or []))
+    if not chk.get("canStart"):
+        return None
+    want_ref = 0 if home else proxy_index(dest_group)        # Kerbol is body 0
+    mark = ksp.mark("dpool-" + key)
+    r = call("/travel/start", {})
+    if not r.get("ok"):
+        log(key, {"start": r})
+        verdict(key + ".arrived", False, r.get("reason"))
+        return None
+    t = travel() if r.get("state") == "arrived" else wait_trip()
+    last = t.get("last") or {}
+    time.sleep(2)
+    a = wait_unpacked(40)
+    ta = travel().get("active") or {}
+    after = world()
+    errs = errors_since(mark)
+    saved = saved_traveller(pid)
+    try:
+        text = ksp.log_since(mark)
+    except Exception:
+        text = ""
+    spheres = SPHERES_LINE.findall(text)
+    log(key, {"start": {k: r.get(k) for k in ("ok", "reason", "state")}, "last": last, "active": ta, "saved": saved, "errors": errs,
+              "systemsBefore": before["systems"], "systemsAfter": after["systems"], "parkedBefore": before["bySystem"],
+              "parkedAfter": after["bySystem"], "spheres": spheres})
+    jump = t.get("jumpDurationS") or JUMP_S
+    vals, orb = last.get("values") or {}, last.get("arrivalOrbit") or {}
+    verdict(key + ".arrived", last.get("state") == "arrived", last.get("failure") or last.get("state"))
+    verdict(key + ".inScene", last.get("mode") == "scene" and not last.get("hopBody") and last.get("loadMs") is None and last.get("reloadIndex", -1) < 0,
+            "mode %s, hop %s, reload %s ms" % (last.get("mode"), last.get("hopBody"), last.get("loadMs")))
+    verdict(key + ".sameVessel", last.get("pidMatches") and last.get("persistentIdMatches") and a.get("pid") == pid and
+            str(ta.get("persistentId")) == str(a0.get("persistentId")),
+            "pid %s, persistentId %s -> %s" % (last.get("pidMatches"), a0.get("persistentId"), ta.get("persistentId")))
+    verdict(key + ".ref", want_ref is not None and last.get("refIndex") == want_ref and orb.get("ref") == want_ref and ta.get("ref") == want_ref
+            and str(saved.get("ref")) == str(want_ref) and last.get("arrivalGroup") == dest_group,
+            "want %s (group %s); planned %s, insert %s, live %s, saved %s, arrival group %s" %
+            (want_ref, dest_group, last.get("refIndex"), orb.get("ref"), ta.get("ref"), saved.get("ref"), last.get("arrivalGroup")))
+    want_stamp = STOCK_SUN if home else star
+    verdict(key + ".pgBody", last.get("expectedStamp") == want_stamp and saved.get("pgBody") == want_stamp and ta.get("stampNow") == want_stamp,
+            "want %s; planned %s, saved %s, live %s" % (want_stamp, last.get("expectedStamp"), saved.get("pgBody"), ta.get("stampNow")))
+    verdict(key + ".orbit", close(orb.get("sma"), vals.get("sma")) and close(orb.get("ecc"), vals.get("ecc")) and close(orb.get("peR"), vals.get("periapsisM")),
+            "sma %s / %s, ecc %s / %s, peR %s / %s" % (orb.get("sma"), vals.get("sma"), orb.get("ecc"), vals.get("ecc"), orb.get("peR"), vals.get("periapsisM")))
+    live = ta.get("orbit") or {}
+    verdict(key + ".settled", close(live.get("sma"), vals.get("sma"), 1e-6) and close(live.get("ecc"), vals.get("ecc"), 1e-6),
+            "unpacked: sma %s ecc %s (plan %s, %s)" % (live.get("sma"), live.get("ecc"), vals.get("sma"), vals.get("ecc")))
+    dep, arr = last.get("departureUt"), last.get("plannedArrivalUt")
+    skip_ok = dep is not None and arr is not None and abs((arr - dep) - jump) <= 1e-6 + 4e-16 * abs(arr)
+    clock_ok = last.get("skippedTo") == arr and last.get("skippedFrom") == dep
+    saved_ut_ok = saved.get("ut") is not None and arr is not None and abs(saved["ut"] - arr) <= 1e-3
+    verdict(key + ".clock", skip_ok and clock_ok and saved_ut_ok,
+            "arrival - departure = %s (jump %s); skipped %s -> %s; commit save UT %s" %
+            (None if dep is None or arr is None else arr - dep, jump, last.get("skippedFrom"), last.get("skippedTo"), saved.get("ut")))
+    verdict(key + ".groups", after["systems"] == systems_after, "%s -> %s (want %s)" % (before["systems"], after["systems"], systems_after))
+    if reskin:
+        g = dest_group
+        moved = in_group(before, g, pid)
+        parked_ok = last.get("parked") == last.get("expectedToPark") == len(moved) and last.get("reskinGroup") == g and \
+            after["bySystem"].get(replaced, 0) == before["bySystem"].get(replaced, 0) + (last.get("parked") or 0)
+        verdict(key + ".parked", parked_ok, "parked %s of %s in group %s (%d there before); %s now parked in %s" %
+                (last.get("parked"), last.get("expectedToPark"), last.get("reskinGroup"), len(moved), after["bySystem"].get(replaced, 0), replaced))
+        dest_parked = before["bySystem"].get(star, 0)
+        verdict(key + ".restored", last.get("restored") == last.get("expectedToRestore") == dest_parked and after["bySystem"].get(star, 0) == 0
+                and len(in_group(after, g, pid)) == dest_parked,
+                "restored %s of %s (parked there before: %d; left: %s; now in group %d: %d)" %
+                (last.get("restored"), last.get("expectedToRestore"), dest_parked, after["bySystem"].get(star, 0), g, len(in_group(after, g, pid))))
+        verdict(key + ".spheres", len(spheres) == 1 and spheres[0][0] == str(g) and not pqs_restarts(errs),
+                "ResetAndWait lines %s (want one, group %d)" % (spheres, g))
+        other = 1 - g
+        od = vessel_diffs(in_group(before, other, pid), in_group(after, other, pid))
+        verdict(key + ".otherGroupUntouched", not od and after["systems"][other] == before["systems"][other], od[:4] or after["systems"][other])
+    else:
+        verdict(key + ".nothingParked", after["bySystem"] == before["bySystem"] and after["parked"] == before["parked"] and not spheres,
+                "%s -> %s; spheres reset %s" % (before["bySystem"], after["bySystem"], spheres))
+        od = vessel_diffs(before["vessels"], after["vessels"], pid)
+        verdict(key + ".othersUntouched", not od, od[:4])
+    hd = vessel_diffs({p: v for p, v in before["vessels"].items() if v.get("star") == "Sun"},
+                      {p: v for p, v in after["vessels"].items() if v.get("star") == "Sun"}, pid)
+    verdict(key + ".homeUntouched", not hd, hd[:4])
+    rec = t.get("record") or {}
+    trip_group = dest_group if dest_group >= 0 else here
+    want_loaded = before["systems"][trip_group] if trip_group is not None and trip_group >= 0 else None
+    want_other = before["systems"][1 - trip_group] if trip_group is not None and trip_group >= 0 else None
+    want_dest = HOME if home else star
+    verdict(key + ".record", rec.get("version") == "3" and rec.get("phase") == "Arrived" and rec.get("kind") == kind and rec.get("vesselPid") == pid
+            and rec.get("destination") == want_dest and rec.get("group") == str(trip_group) and rec.get("loadedAtDeparture") == want_loaded
+            and rec.get("otherAtDeparture") == want_other,
+            {k: rec.get(k) for k in ("version", "phase", "kind", "group", "loadedAtDeparture", "otherAtDeparture", "destination", "origin")})
+    verdict(key + ".revertBlocked", t.get("revertBlocked") is True and t.get("canRevertToLaunch") is False,
+            "revertBlocked %s, canRevertToLaunch %s" % (t.get("revertBlocked"), t.get("canRevertToLaunch")))
+    verdict(key + ".noExceptions", not exceptions(errs), exceptions(errs)[:3])
+    verdict(key + ".noPqsRestarts", not pqs_restarts(errs), pqs_restarts(errs)[:3])
+    verdict(key + ".unpacked", a.get("packed") is False and a.get("pid") == pid, "packed %s" % a.get("packed"))
+    record(key, "trip %s ms; steps %s" % (last.get("totalMs"), last.get("stepMs")))
+    shot("trips-" + key.split(".", 1)[-1])
+    return t
+
+def trip_fail(key, star, step):
+    """A trip to `star` that throws at `step` and must reload pg-before-trip: the world as before, the traveller where it was."""
+    a0 = travel().get("active") or {}
+    pid, body = a0.get("pid"), a0.get("mainBody")
+    t = plan_trip(star)
+    if not (t.get("check") or {}).get("canStart"):
+        verdict(key + ".gate", False, "; ".join((t.get("check") or {}).get("reasons") or []))
+        return
+    before = world()
+    mark = ksp.mark("dpool-" + key)
+    f = call("/travel/fail", {"step": step})
+    r = call("/travel/start", {})
+    if not r.get("ok"):
+        call("/travel/fail", {"step": "none"})
+        log(key, {"fail": f, "start": r})
+        verdict(key + ".injected", False, r.get("reason"))
+        return
+    t = wait_trip()
+    last = t.get("last") or {}
+    time.sleep(3)
+    a = wait_unpacked(40)
+    after = world()
+    errs = errors_since(mark)
+    diffs = vessel_diffs(before["vessels"], after["vessels"], pid)
+    if after["systems"] != before["systems"]:
+        diffs.append("groups %s -> %s" % (before["systems"], after["systems"]))
+    if after["parked"] != before["parked"]:
+        diffs.append("parked %d -> %d" % (len(before["parked"]), len(after["parked"])))
+    dup = set(after["vessels"]) & set(after["parked"])
+    if dup:
+        diffs.append("duplicated: %s" % sorted(dup)[:4])
+    if after["crew"] != before["crew"]:
+        diffs.append("crew %s" % {k: (before["crew"].get(k), after["crew"].get(k)) for k in set(before["crew"]) | set(after["crew"])
+                                  if before["crew"].get(k) != after["crew"].get(k)})
+    log(key, {"fail": f, "start": {k: r.get(k) for k in ("ok", "reason", "state")},
+              "last": {k: last.get(k) for k in ("state", "mode", "kind", "reskinGroup", "failAt", "failedStep", "failure", "injected", "recovering",
+                                                "recovered", "backupFile", "departureUt", "arrivedUt", "arrivedBody", "pidMatches",
+                                                "persistentIdMatches", "stepMs")},
+              "diffs": diffs, "active": {k: a.get(k) for k in ("pid", "mainBody", "situation", "packed")}, "errors": errs})
+    verdict(key + ".injected", last.get("injected") and (last.get("failedStep") or "").lower() == step, "%s at %s" % (last.get("failure"), last.get("failedStep")))
+    verdict(key + ".recovered", last.get("state") == "recovered" and last.get("pidMatches") and last.get("persistentIdMatches"),
+            "%s, flight on %s" % (last.get("state"), last.get("arrivedBody")))
+    verdict(key + ".preTripState", not diffs and a.get("pid") == pid and a.get("mainBody") == body, diffs[:4] or a.get("mainBody"))
+    d = (last.get("arrivedUt") or 0) - (last.get("departureUt") or 0)
+    verdict(key + ".clockBack", 0 <= d < 60, "UT after the reload - departure = %s s" % d)
+    verdict(key + ".noExceptions", not exceptions(errs), exceptions(errs)[:3])
+
+def gate_row(chk, row_id):
+    return next((r for r in chk.get("rows") or [] if r.get("id") == row_id), {})
+
+def trips():
+    """Step 5: the trips between home and the two groups, the re-skin of the there group in scene, failures, the gate."""
+    pid = trav_start()
+    log("trips.start", {"traveller": pid, "systems": list(systems()), "lastGroups": galaxy().get("lastGroups")})
+    verdict("trips.start", pid is not None and systems() == (L, G) and NEW not in systems(), "groups %s, traveller %s" % (systems(), pid))
+
+    # The plan's Y -> X, X -> home, home -> Y and Y -> G, from home, then back to where it started.
+    trip("trips.homeToY", L, "Insert", 0, [L, G])
+    trip("trips.YToX", G, "Insert", 1, [L, G])                       # 2e13 m, from PGSlot00's system to PGSlot40's
+    trip("trips.XToHome", "kerbol", "Insert", -1, [L, G])
+    trip("trips.homeToY2", L, "Insert", 0, [L, G])
+    trip("trips.YToNew", NEW, "ReskinInsert", 1, [L, NEW], replaced=G)   # NEW replaces G in the there group; no hop
+    trip("trips.newToHome", "kerbol", "Insert", -1, [L, NEW])
+    # At home: no empty group, and NEW's group holds no vessels (the traveller left), so G goes back into group 1.
+    trip("trips.homeToX", G, "ReskinInsert", 1, [L, G], replaced=NEW)
+    trip("trips.XToHome2", "kerbol", "Insert", -1, [L, G])
+
+    # Failures: each step on an Insert between the groups and on a re-skin of the there group, from L.
+    trip("trips.fails.toY", L, "Insert", 0, [L, G])
+    for step in ("backup", "pack", "skip", "insert", "commit"):
+        trip_fail("trips.fails.YToX." + step, G, step)
+    for step in ("backup", "pack", "park", "apply", "terrain", "restore", "skip", "insert", "commit"):
+        trip_fail("trips.fails.YToNew." + step, NEW, step)
+    call("/travel/fail", {"step": "none"})
+    v = world()
+    verdict("trips.fails.end", v["systems"] == [L, G] and not v["bySystem"].get(NEW), "groups %s, parked %s" % (v["systems"], v["bySystem"]))
+
+    # The gate, in group 1 (on the arrival orbit at G's star, far from any body): a trip from there is planned; refused in
+    # time warp and with a kerbal on EVA beside the vessel. Nothing starts.
+    kerbin_orbit()
+    trip("trips.gate.toX", G, "Insert", 1, [L, G])
+    chk = plan_trip("kerbol").get("check") or {}
+    log("trips.gate.fromGroup1", {k: chk.get(k) for k in ("kind", "canStart", "reasons", "hereGroup", "origin")})
+    verdict("trips.gate.fromGroup1", chk.get("canStart") and chk.get("hereGroup") == 1 and chk.get("origin") == G,
+            "%s from group %s (%s): %s" % (chk.get("kind"), chk.get("hereGroup"), chk.get("origin"), "; ".join(chk.get("reasons") or [])))
+    try:
+        ksp.warp(index=2); time.sleep(3)
+        chk = plan_trip(NEW).get("check") or {}
+        row = gate_row(chk, "WarpAtOne")
+        r = call("/travel/start", {})
+        log("trips.gate.warp", {"canStart": chk.get("canStart"), "row": row, "start": r.get("reason"), "replaces": chk.get("replaces")})
+        verdict("trips.gate.warp", chk.get("canStart") is False and row.get("passed") is False and r.get("ok") is False, row.get("detail"))
+    finally:
+        ksp.warp(index=0); time.sleep(3)
+    wait_unpacked(30)
+    try:
+        ksp.eva("out"); time.sleep(6)
+        chk = plan_trip("kerbol").get("check") or {}
+        row = gate_row(chk, "NoNearbyVessels")
+        r = call("/travel/start", {})
+        log("trips.gate.neighbour", {"canStart": chk.get("canStart"), "row": row, "start": r.get("reason")})
+        verdict("trips.gate.neighbour", chk.get("canStart") is False and row.get("passed") is False and r.get("ok") is False, row.get("detail"))
+    finally:
+        try:
+            ksp.eva("board"); time.sleep(4)
+        except Exception as e:
+            print("board failed:", e, flush=True)
+    wait_unpacked(30)
+    v = world()
+    last_dest = (travel().get("last") or {}).get("destination")
+    verdict("trips.gate.nothingChanged", v["systems"] == [L, G] and not v["bySystem"].get(NEW) and last_dest == G,
+            "groups %s; last trip to %s (want the gate's trip to G)" % (v["systems"], last_dest))
+    kerbin_orbit()
+    to_ts(save=True)
+
+
 # ------------------------------------------------------------------ main
 
-CASE_FUNCS = {"load-ts": load_ts, "light": light, "migrate": migrate, "where": where, "load": load, "map": map_case}
+CASE_FUNCS = {"load-ts": load_ts, "light": light, "migrate": migrate, "where": where, "load": load, "map": map_case, "trips": trips}
 
 if __name__ == "__main__":
     if not CASES or any(c not in CASE_FUNCS for c in CASES):
