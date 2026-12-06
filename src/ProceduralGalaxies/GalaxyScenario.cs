@@ -47,7 +47,10 @@ namespace ProceduralGalaxies
         private const string TravellerNode = "TRAVELLER";
         private readonly Dictionary<int, Vbid> slotMap = new Dictionary<int, Vbid>();
 
-        /// <summary>Which virtual body each pool slot shows in this save (absent = parked).</summary>
+        /// <summary>
+        /// Which virtual body each pool slot shows in this save (absent = parked). Group 0's slots only: nothing loads into
+        /// group 1 yet (docs/double-pool-plan.md step 1).
+        /// </summary>
         public IReadOnlyDictionary<int, Vbid> SlotMap => slotMap;
         /// <summary>Star VBID of the materialized system, or null when the pool is parked.</summary>
         public Vbid CurrentSystem => Materialized?.SystemId;
@@ -250,7 +253,8 @@ namespace ProceduralGalaxies
             }
             Swap.SkinApplier.EnsureApplied(this);
             VbidStamping.Reconcile(this);
-            // (a) A prefix layout (a v1 save under v2): from now on it is written as this build's layout.
+            // (a) A prefix layout (a v1 or v2 save under v3): its slots are this build's group 0, group 1 holds nothing, and
+            // from now on it is written as this build's layout. Double pool step 2: group 1's state (a GROUP node) loads here.
             SavePoolVersion = Pool.PoolLayout.Version;
         }
 

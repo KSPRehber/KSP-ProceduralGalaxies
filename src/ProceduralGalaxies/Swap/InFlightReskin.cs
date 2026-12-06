@@ -166,27 +166,22 @@ namespace ProceduralGalaxies.Swap
             return true;
         }
 
-        /// <summary>The ProxyStar slot's body (it shows the loaded system's star), or null when it is hidden.</summary>
+        /// <summary>
+        /// The ProxyStar slot's body (it shows the loaded system's star), or null when it is hidden. Group 0's: systems load
+        /// only there (<see cref="SkinApplier.Group"/>), and group 1's star (<c>PGSlot40</c>) is always parked. Double pool
+        /// step 2: the proxy of the group showing the destination (<see cref="PoolRegistry.ProxyOf"/>).
+        /// </summary>
         internal static CelestialBody ProxyStar
         {
             get
             {
-                foreach (PoolSlot s in PoolRegistry.Slots)
-                    if (s.Definition.Role == SlotRole.ProxyStar) return s.IsParked ? null : s.Body;
-                return null;
+                PoolSlot s = PoolRegistry.ProxyOf(SkinApplier.Group);
+                return s == null || s.IsParked ? null : s.Body;
             }
         }
 
-        /// <summary>What the ProxyStar slot shows now (the loaded system's star), or null.</summary>
-        internal static Vbid ProxyStarShows
-        {
-            get
-            {
-                foreach (PoolSlot s in PoolRegistry.Slots)
-                    if (s.Definition.Role == SlotRole.ProxyStar) return s.CurrentId;
-                return null;
-            }
-        }
+        /// <summary>What group 0's ProxyStar slot shows now (the loaded system's star), or null. Double pool step 2: per group.</summary>
+        internal static Vbid ProxyStarShows => PoolRegistry.ProxyOf(SkinApplier.Group)?.CurrentId;
 
         /// <summary>True when the active vessel's star is Kerbol (it is outside the loaded system).</summary>
         internal static bool AtHome(Vessel v) => v != null && ActiveStar.IsKerbol(ActiveStar.ForVessel(v));
