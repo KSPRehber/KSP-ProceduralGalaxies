@@ -26,6 +26,9 @@ namespace ProceduralGalaxies.GalaxyMap
         private readonly El labelRoot;
         private readonly System.Collections.Generic.List<Lbl> labels = new System.Collections.Generic.List<Lbl>();
         private const int MaxLabels = 48;
+        /// <summary>Vessel counts under stars with vessels (docs/double-pool-plan.md step 4b).</summary>
+        private readonly System.Collections.Generic.List<Lbl> countLabels = new System.Collections.Generic.List<Lbl>();
+        private const int MaxCounts = 16;
         private const int MaxIcons = 64;
         private const float IconSize = 18;
         private readonly System.Collections.Generic.List<Image> icons = new System.Collections.Generic.List<Image>();
@@ -90,14 +93,22 @@ namespace ProceduralGalaxies.GalaxyMap
         }
 
         /// <summary>Labels at projected positions (system bodies, constellations, regions); the rest of the pool hides.</summary>
-        private void PlaceLabels(MapCameraSnapshot cam, System.Collections.Generic.List<(string text, GalaxyPosition at, Color color)> list, float k)
+        private void PlaceLabels(MapCameraSnapshot cam, System.Collections.Generic.List<(string text, GalaxyPosition at, Color color)> list, float k) =>
+            PlacePool(cam, list, k, labels, MaxLabels, 0);
+
+        /// <summary>
+        /// Labels from <paramref name="pool"/> at projected positions, <paramref name="dy"/> canvas units above (below when
+        /// negative) the point; the rest of the pool hides.
+        /// </summary>
+        private void PlacePool(MapCameraSnapshot cam, System.Collections.Generic.List<(string text, GalaxyPosition at, Color color)> list, float k,
+            System.Collections.Generic.List<Lbl> pool, int max, float dy)
         {
             int used = 0;
             foreach (var (text, at, color) in list)
             {
-                if (used >= MaxLabels) break;
+                if (used >= max) break;
                 if (!cam.Project(at, out double x, out double y, out _) || x < 0 || y < 0 || x > cam.ScreenWidthPx || y > cam.ScreenHeightPx) continue;
-                if (used == labels.Count)
+                if (used == pool.Count)
                 {
                     Lbl l = UIF.Label(labelRoot, "", Theme.FontXs);
                     l.E.IgnoreLayout();
@@ -111,15 +122,15 @@ namespace ProceduralGalaxies.GalaxyMap
                         tmp.outlineWidth = 0.25f;
                         tmp.outlineColor = new Color32(0, 0, 0, 220);
                     }
-                    labels.Add(l);
+                    pool.Add(l);
                 }
-                Lbl lbl = labels[used++];
+                Lbl lbl = pool[used++];
                 if (lbl.Text != text) lbl.Text = text;
                 lbl.Color(color);
-                lbl.E.Rt.anchoredPosition = new Vector2((float)(x / k) + 6, (float)(y / k));
+                lbl.E.Rt.anchoredPosition = new Vector2((float)(x / k) + 6, (float)(y / k) + dy);
                 if (!lbl.E.Go.activeSelf) lbl.E.Go.SetActive(true);
             }
-            for (int i = used; i < labels.Count; i++) if (labels[i].E.Go.activeSelf) labels[i].E.Go.SetActive(false);
+            for (int i = used; i < pool.Count; i++) if (pool[i].E.Go.activeSelf) pool[i].E.Go.SetActive(false);
         }
         private Vbid describedSelection;
         private Vbid describedHover;
@@ -272,11 +283,14 @@ namespace ProceduralGalaxies.GalaxyMap
 
         /// <summary>Moves the markers and the hover label to their screen positions (after the camera moved).</summary>
         public void Place(MapCameraSnapshot cam, System.Collections.Generic.List<(string text, GalaxyPosition at, Color color)> labelList,
-            System.Collections.Generic.List<(GalaxyPosition at, Color color)> iconList)
+            System.Collections.Generic.List<(GalaxyPosition at, Color color)> iconList,
+            System.Collections.Generic.List<(string text, GalaxyPosition at, Color color)> countList = null)
         {
             float k = canvas.scaleFactor > 0 ? canvas.scaleFactor : 1;
             PlaceIcons(cam, iconList, k);
             PlaceLabels(cam, labelList, k);
+            // UI-VERIFY: a vessel count sits just under its star, clear of the ring labels beside it.
+            if (countList != null) PlacePool(cam, countList, k, countLabels, MaxCounts, -16);
             if (hoverBox.Go.activeSelf)
             {
                 Vector2 m = Input.mousePosition;

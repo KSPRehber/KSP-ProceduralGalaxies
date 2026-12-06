@@ -349,7 +349,7 @@ namespace ProceduralGalaxies.GalaxyMap
             cam.farClipPlane = cam.nearClipPlane * 1e6f;
             scene.System?.Advance(Planetarium.GetUniversalTime());
             scene.Record(commands, s, GalaxyMapScene.Fades.For(view.ViewWidthLy), Exposure);
-            hud.Place(s, Labels(), Icons(s));
+            hud.Place(s, Labels(), Icons(s), VesselCountLabels());
         }
 
         private bool HotkeyPressed() =>
@@ -807,6 +807,36 @@ namespace ProceduralGalaxies.GalaxyMap
             if (regionLabels != null && w > 25000)
                 foreach (MapLabel l in regionLabels) list.Add((l.Text, l.Position, new Color(0.85f, 0.85f, 0.9f, 0.9f)));
             return list;
+        }
+
+        private int countsRevision = -1;
+        private readonly List<(string text, GalaxyPosition at, Color color)> countLabels = new List<(string, GalaxyPosition, Color)>();
+        private static readonly List<(string text, GalaxyPosition at, Color color)> NoCounts = new List<(string, GalaxyPosition, Color)>();
+        private static readonly Color CountColor = new Color(0.75f, 0.85f, 0.75f, 0.95f);
+
+        /// <summary>
+        /// "3 vessels" under each star whose system holds vessels, live or parked (docs/double-pool-plan.md step 4b;
+        /// <see cref="TrackingStation.VesselCensus"/>). Hidden once a system's own view is up (its bodies are labelled then).
+        /// </summary>
+        internal List<(string text, GalaxyPosition at, Color color)> VesselCountLabels()
+        {
+            IReadOnlyDictionary<string, int> counts = TrackingStation.VesselCensus.Counts();
+            if (TrackingStation.VesselCensus.Revision != countsRevision && worker != null)
+            {
+                countsRevision = TrackingStation.VesselCensus.Revision;
+                countLabels.Clear();
+                foreach (var kv in counts)
+                {
+                    if (kv.Value <= 0 || !Vbid.TryParse(kv.Key, out Vbid id)) continue;
+                    GalaxyPosition at;
+                    if (HomeSystem.IsHome(id)) at = HomeSystem.Position(view.Parameters);
+                    else if (id.StarIndex < worker.Generator.StarCount(id.Sector)) at = GalaxyPosition.Of(worker.Generator.GenerateStar(id.Sector, id.StarIndex));
+                    else continue;
+                    countLabels.Add((Core.Tracking.TrackingText.VesselCount(kv.Value), at, CountColor));
+                }
+            }
+            MapSystemView sys = scene?.System;
+            return sys != null && sys.FadeFor(view.ViewWidthLy) > 0.3f ? NoCounts : countLabels;
         }
 
         /// <summary>The system body under the cursor (index into the system view), or −1.</summary>
