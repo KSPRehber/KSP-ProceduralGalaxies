@@ -713,8 +713,12 @@ Changes (version 4 is not released, so its colours can still change; version 3 u
 
 Result: mean ground luminance 85-88 of 255 in the three near views (was 47-76); mesas read by their edges, terraces
 and walls. Golden regenerated (.NET and Mono OK), `--validate` 100 000 systems OK, `--landform-digest`
-E1C602E2C5FB1617 on both. Shots: `/tmp/claude-1000/s/710894806420/scratchpad/texlook3/before-after.png` (left before,
-right after; parachute view, 400 m landed, 10 km, low orbit).
+E1C602E2C5FB1617 on both. Shots: `/home/ayd/Desktop/Procedural Galaxies/test-output/texture/look-2026-12-07/`
+(`3-after-fix/before-after.png`: left before, right after; parachute view, 400 m landed, 10 km, low orbit).
+
+Test pictures now go to `/home/ayd/Desktop/Procedural Galaxies/test-output/` (outside the repo, kept across reboots).
+The scratchpad paths named in the sections above were wiped by a reboot on 2026-12-07; rerun the step's script to see
+them again.
 
 ### Step 5: far field and hand-over (no version)
 - **Changes:** `SurfaceTextures` box-filters (four samples a texel; cosmetic, no golden change); the ground shader uses
