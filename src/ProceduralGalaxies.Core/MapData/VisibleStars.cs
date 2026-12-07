@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ProceduralGalaxies.Core.Generation;
@@ -96,42 +97,139 @@ namespace ProceduralGalaxies.Core.MapData
         public int SectorsSkipped { get; }
     }
 
+    /// <summary>Settings of a <see cref="VisibleStarQuery"/>, read once by its constructor.</summary>
+    public sealed class VisibleStarQueryOptions
+    {
+        /// <summary>64 MiB: a 256 ly sky at home (729 sectors, about 23 MB) with room to spare. A 512 ly sky is about 150 MB.</summary>
+        public const long DefaultMaxCacheBytes = 64L << 20;
+
+        public StarEstimateMode Mode { get; set; } = StarEstimateMode.Evolved;
+
+        /// <summary>
+        /// Photometry kept between runs, in bytes (<see cref="SectorPhotometry.SizeBytes"/>); least recently used sectors go
+        /// first. 0 keeps nothing, for a sky that is built once. A run never depends on the cache: it holds the sectors it is
+        /// scanning, so any budget gives the same result.
+        /// </summary>
+        public long MaxCacheBytes { get; set; } = DefaultMaxCacheBytes;
+
+        /// <summary>Optional cap on cached sectors, on top of <see cref="MaxCacheBytes"/>. At least 1.</summary>
+        public int MaxCachedSectors { get; set; } = int.MaxValue;
+
+        /// <summary>
+        /// Threads that build sectors at once, the calling thread included: 0 means <see cref="DefaultDegreeOfParallelism"/>,
+        /// 1 builds on the calling thread only. Extra threads come from the thread pool.
+        /// </summary>
+        public int MaxDegreeOfParallelism { get; set; }
+
+        /// <summary>Two threads less than the machine has (at least 1), so the game's main and render threads keep a core each.</summary>
+        public static int DefaultDegreeOfParallelism => Math.Max(1, Environment.ProcessorCount - 2);
+    }
+
     /// <summary>
-    /// Builds the visible-star list for a camera: generates resolved sectors (cached per sector as positions,
-    /// absolute magnitudes and colours), then keeps the brightest N by apparent magnitude. Sectors are visited
-    /// nearest first and skipped when their brightest star at their nearest point cannot qualify, so a move
-    /// costs roughly one log per star in nearby sectors. Thread-safe: run it on a worker thread with
-    /// <see cref="RunAsync"/>, re-running when the origin moves noticeably or <see cref="LodFrame.Changed"/>.
+    /// Builds the visible-star list for a camera: generates resolved sectors (<see cref="SectorPhotometry"/>: positions,
+    /// absolute magnitudes and colours, cached in a byte-bounded LRU), then keeps the brightest N by apparent magnitude.
+    /// Missing sectors are built in parallel on pool threads with reused buffers, a batch at a time; each batch is then
+    /// scanned in order on the calling thread, so the result does not depend on the thread count or the cache. Sectors are
+    /// visited nearest first and skipped when their brightest star at their nearest point cannot qualify, so a move costs
+    /// roughly one log per star in nearby sectors. Thread-safe: run it on a worker thread with <see cref="RunAsync"/>,
+    /// re-running when the origin moves noticeably or <see cref="LodFrame.Changed"/>.
     /// </summary>
     public sealed class VisibleStarQuery
     {
         private readonly SectorGenerator _generator;
         private readonly StarEstimateMode _mode;
-        private readonly int _maxCached;
+        private readonly long _maxBytes;
+        private readonly int _maxSectors;
+        private readonly int _parallelism;
         private readonly object _lock = new object();
         private readonly Dictionary<SectorCoord, LinkedListNode<SectorPhotometry>> _cache = new Dictionary<SectorCoord, LinkedListNode<SectorPhotometry>>();
         private readonly LinkedList<SectorPhotometry> _lru = new LinkedList<SectorPhotometry>();
+        private readonly Stack<SectorPhotometry.Scratch> _scratch = new Stack<SectorPhotometry.Scratch>();
+        private long _cachedBytes;
 
-        public VisibleStarQuery(SectorGenerator generator, StarEstimateMode mode = StarEstimateMode.Evolved, int maxCachedSectors = 512)
+        /// <summary>
+        /// A query with the default byte budget (<see cref="VisibleStarQueryOptions.DefaultMaxCacheBytes"/>) and thread count.
+        /// <paramref name="maxCachedSectors"/> optionally caps the cache by sector count as well.
+        /// </summary>
+        public VisibleStarQuery(SectorGenerator generator, StarEstimateMode mode = StarEstimateMode.Evolved, int maxCachedSectors = int.MaxValue)
+            : this(generator, OptionsFor(mode, maxCachedSectors))
+        {
+        }
+
+        public VisibleStarQuery(SectorGenerator generator, VisibleStarQueryOptions options)
         {
             _generator = generator ?? throw new ArgumentNullException(nameof(generator));
-            if (maxCachedSectors < 1) throw new ArgumentOutOfRangeException(nameof(maxCachedSectors));
-            _mode = mode;
-            _maxCached = maxCachedSectors;
+            if (options == null) throw new ArgumentNullException(nameof(options));
+            if (options.MaxCacheBytes < 0) throw new ArgumentOutOfRangeException(nameof(options), "MaxCacheBytes must not be negative.");
+            if (options.MaxCachedSectors < 1) throw new ArgumentOutOfRangeException(nameof(options), "MaxCachedSectors must be at least 1.");
+            if (options.MaxDegreeOfParallelism < 0) throw new ArgumentOutOfRangeException(nameof(options), "MaxDegreeOfParallelism must not be negative.");
+            _mode = options.Mode;
+            _maxBytes = options.MaxCacheBytes;
+            _maxSectors = options.MaxCachedSectors;
+            _parallelism = options.MaxDegreeOfParallelism > 0 ? options.MaxDegreeOfParallelism : VisibleStarQueryOptions.DefaultDegreeOfParallelism;
         }
+
+        private static VisibleStarQueryOptions OptionsFor(StarEstimateMode mode, int maxCachedSectors)
+        {
+            if (maxCachedSectors < 1) throw new ArgumentOutOfRangeException(nameof(maxCachedSectors));
+            return new VisibleStarQueryOptions { Mode = mode, MaxCachedSectors = maxCachedSectors };
+        }
+
+        public SectorGenerator Generator => _generator;
+        public StarEstimateMode Mode => _mode;
+        public long MaxCacheBytes => _maxBytes;
+        public int MaxDegreeOfParallelism => _parallelism;
 
         public int CachedSectors
         {
             get { lock (_lock) return _cache.Count; }
         }
 
+        /// <summary>Bytes held by the cache (sum of <see cref="SectorPhotometry.SizeBytes"/>).</summary>
+        public long CachedBytes
+        {
+            get { lock (_lock) return _cachedBytes; }
+        }
+
+        /// <summary>Drops the cached sectors and the build buffers.</summary>
         public void ClearCache()
         {
             lock (_lock)
             {
                 _cache.Clear();
                 _lru.Clear();
+                _cachedBytes = 0;
+                _scratch.Clear();
             }
+        }
+
+        /// <summary>One sector's photometry, from the cache or built on the calling thread. Thread-safe.</summary>
+        public SectorPhotometry GetSector(SectorCoord sector)
+        {
+            lock (_lock)
+                if (TryGetCached(sector, out SectorPhotometry? cached)) return cached!;
+            SectorPhotometry.Scratch scratch = RentScratch();
+            try
+            {
+                return Insert(SectorPhotometry.Build(_generator, sector, _mode, scratch));
+            }
+            finally
+            {
+                ReturnScratch(scratch);
+            }
+        }
+
+        /// <summary>
+        /// Photometry of several sectors, in the order given, building the missing ones in parallel (up to
+        /// <see cref="MaxDegreeOfParallelism"/> threads, the calling thread included). Thread-safe; call it from a worker.
+        /// Throws <see cref="OperationCanceledException"/> when cancelled.
+        /// </summary>
+        public SectorPhotometry[] GetSectors(IReadOnlyList<SectorCoord> sectors, CancellationToken cancellation = default)
+        {
+            if (sectors == null) throw new ArgumentNullException(nameof(sectors));
+            var result = new SectorPhotometry[sectors.Count];
+            Fill(sectors, 0, sectors.Count, result, cancellation);
+            return result;
         }
 
         /// <summary>Runs <see cref="Run"/> on a thread-pool thread.</summary>
@@ -142,10 +240,12 @@ namespace ProceduralGalaxies.Core.MapData
         public VisibleStarList Run(VisibleStarRequest request, CancellationToken cancellation = default)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
+            cancellation.ThrowIfCancellationRequested();
             GalaxyParameters p = _generator.Parameters;
             double size = p.SectorSizeLy;
             GalaxyPosition o = request.Origin;
             int n = request.MaxCount;
+            double limit = request.LimitingMagnitude;
             double minD2 = request.MinDistanceLy * request.MinDistanceLy;
 
             // Visit sectors nearest first, so the list fills with bright stars early and later sectors prune.
@@ -159,40 +259,62 @@ namespace ProceduralGalaxies.Core.MapData
             order.Sort((a, b) => a.dmin.CompareTo(b.dmin));
 
             var heap = new BrightestHeap(n);
-            var used = new List<SectorPhotometry>();
+            var found = new List<Found>();
             long tested = 0;
             int skipped = 0;
             if (n > 0)
             {
+                var sectors = new List<SectorCoord>(order.Count);
+                var nearest = new List<double>(order.Count);
                 foreach (var (dmin, s) in order)
                 {
-                    cancellation.ThrowIfCancellationRequested();
                     if (_generator.ExpectedStarCountQ16(s) <= 0) continue;
-                    SectorPhotometry sp = GetSector(s);
-                    if (sp.Count == 0) continue;
-                    double best = Photometry.ApparentMagnitude(sp.MinAbsMag, dmin);
-                    if (best > request.LimitingMagnitude || (heap.Full && best >= heap.WorstMagnitude))
-                    {
-                        skipped++;
-                        continue;
-                    }
+                    sectors.Add(s);
+                    nearest.Add(dmin);
+                }
 
-                    int slot = used.Count;
-                    used.Add(sp);
-                    var (bx, by, bz) = o.DeltaTo(new GalaxyPosition(s, 0, 0, 0), p);
-                    // Stars are sorted brightest first: stop once even the nearest point of the sector cannot make the cut.
-                    double modulusMin = Photometry.DistanceModulus(dmin);
-                    for (int i = 0; i < sp.Count; i++)
+                // Build a batch in parallel, then scan it in visiting order here: the same scan as on one thread, so the
+                // same pruning, the same heap and the same ties. Only the batch is held, not every sector of the run.
+                int batch = Math.Max(64, 16 * _parallelism);
+                var built = new SectorPhotometry[Math.Min(batch, sectors.Count)];
+                int slots = 0;
+                for (int start = 0; start < sectors.Count; start += batch)
+                {
+                    int len = Math.Min(batch, sectors.Count - start);
+                    Fill(sectors, start, len, built, cancellation);
+                    for (int j = 0; j < len; j++)
                     {
-                        double bound = sp.AbsMag[i] + modulusMin;
-                        if (bound > request.LimitingMagnitude || (heap.Full && bound >= heap.WorstMagnitude)) break;
-                        double dx = bx + sp.X[i] * 0.001, dy = by + sp.Y[i] * 0.001, dz = bz + sp.Z[i] * 0.001;
-                        double d2 = dx * dx + dy * dy + dz * dz;
-                        if (d2 < minD2) continue;
-                        tested++;
-                        double m = Photometry.ApparentMagnitudeFromDistanceSquared(sp.AbsMag[i], d2);
-                        if (m > request.LimitingMagnitude) continue;
-                        heap.Offer(m, slot, i);
+                        cancellation.ThrowIfCancellationRequested();
+                        SectorPhotometry sp = built[j];
+                        built[j] = null!;
+                        if (sp.Count == 0) continue;
+                        double dmin = nearest[start + j];
+                        double best = Photometry.ApparentMagnitude(sp.MinAbsoluteMagnitude, dmin);
+                        if (best > limit || (heap.Full && best >= heap.WorstMagnitude))
+                        {
+                            skipped++;
+                            continue;
+                        }
+
+                        int slot = slots++;
+                        var (bx, by, bz) = o.DeltaTo(new GalaxyPosition(sp.Sector, 0, 0, 0), p);
+                        // Stars are sorted brightest first: stop once even the nearest point of the sector cannot make the cut.
+                        double modulusMin = Photometry.DistanceModulus(dmin);
+                        float[] absMag = sp.AbsMag;
+                        int[] xs = sp.X, ys = sp.Y, zs = sp.Z;
+                        for (int i = 0; i < absMag.Length; i++)
+                        {
+                            double bound = absMag[i] + modulusMin;
+                            if (bound > limit || (heap.Full && bound >= heap.WorstMagnitude)) break;
+                            double dx = bx + xs[i] * 0.001, dy = by + ys[i] * 0.001, dz = bz + zs[i] * 0.001;
+                            double d2 = dx * dx + dy * dy + dz * dz;
+                            if (d2 < minD2) continue;
+                            tested++;
+                            double m = Photometry.ApparentMagnitudeFromDistanceSquared(absMag[i], d2);
+                            if (m > limit) continue;
+                            if (heap.Offer(m, slot, i, found.Count))
+                                found.Add(new Found(dx, dy, dz, sp.Sector, sp.Index[i], sp.Rgb[i]));
+                        }
                     }
                 }
             }
@@ -201,75 +323,167 @@ namespace ProceduralGalaxies.Core.MapData
             var stars = new VisibleStar[entries.Length];
             for (int k = 0; k < entries.Length; k++)
             {
-                var (m, slot, i) = entries[k];
-                SectorPhotometry sp = used[slot];
-                var (bx, by, bz) = o.DeltaTo(new GalaxyPosition(sp.Sector, 0, 0, 0), p);
-                var v = new Double3(bx + sp.X[i] * 0.001, by + sp.Y[i] * 0.001, bz + sp.Z[i] * 0.001);
+                var (m, _, _, f) = entries[k];
+                Found star = found[f];
+                var v = new Double3(star.X, star.Y, star.Z);
                 double d = v.Length;
-                stars[k] = new VisibleStar(v / d, (float)m, sp.ColorOf(i), new Vbid(_generator.Seed, sp.Sector, sp.Index[i]), d);
+                stars[k] = new VisibleStar(v / d, (float)m, SectorPhotometry.Unpack(star.Rgb), new Vbid(_generator.Seed, star.Sector, star.Index), d);
             }
             return new VisibleStarList(o, stars, tested, skipped);
         }
 
-        private SectorPhotometry GetSector(SectorCoord s)
+        /// <summary>Fills <paramref name="into"/>[0, count) with sectors[start, start + count), building misses in parallel.</summary>
+        private void Fill(IReadOnlyList<SectorCoord> sectors, int start, int count, SectorPhotometry[] into, CancellationToken cancellation)
+        {
+            var missing = new List<int>();
+            lock (_lock)
+            {
+                for (int j = 0; j < count; j++)
+                {
+                    if (TryGetCached(sectors[start + j], out SectorPhotometry? cached)) into[j] = cached!;
+                    else missing.Add(j);
+                }
+            }
+            if (missing.Count == 0) return;
+            cancellation.ThrowIfCancellationRequested();
+
+            int threads = Math.Min(_parallelism, missing.Count);
+            if (threads <= 1)
+            {
+                SectorPhotometry.Scratch scratch = RentScratch();
+                try
+                {
+                    foreach (int j in missing)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        into[j] = Insert(SectorPhotometry.Build(_generator, sectors[start + j], _mode, scratch));
+                    }
+                }
+                finally
+                {
+                    ReturnScratch(scratch);
+                }
+                return;
+            }
+
+            var options = new ParallelOptions { MaxDegreeOfParallelism = threads, CancellationToken = cancellation };
+            try
+            {
+                Parallel.For(0, missing.Count, options, RentScratch, (m, _, scratch) =>
+                {
+                    int j = missing[m];
+                    into[j] = Insert(SectorPhotometry.Build(_generator, sectors[start + j], _mode, scratch));
+                    return scratch;
+                }, ReturnScratch);
+            }
+            catch (AggregateException e) when (e.InnerExceptions.Count == 1)
+            {
+                ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
+                throw;
+            }
+        }
+
+        /// <summary>Caller holds <see cref="_lock"/>.</summary>
+        private bool TryGetCached(SectorCoord s, out SectorPhotometry? photometry)
+        {
+            if (_cache.TryGetValue(s, out var node))
+            {
+                _lru.Remove(node);
+                _lru.AddFirst(node);
+                photometry = node.Value;
+                return true;
+            }
+            photometry = null;
+            return false;
+        }
+
+        private SectorPhotometry Insert(SectorPhotometry built)
         {
             lock (_lock)
             {
-                if (_cache.TryGetValue(s, out var node))
+                if (TryGetCached(built.Sector, out SectorPhotometry? other)) return other!; // another thread won
+                _cache[built.Sector] = _lru.AddFirst(built);
+                _cachedBytes += built.SizeBytes;
+                while (_lru.Count > 0 && (_cachedBytes > _maxBytes || _cache.Count > _maxSectors))
                 {
-                    _lru.Remove(node);
-                    _lru.AddFirst(node);
-                    return node.Value;
-                }
-            }
-            SectorPhotometry built = SectorPhotometry.Build(_generator, s, _mode);
-            lock (_lock)
-            {
-                if (_cache.TryGetValue(s, out var node)) return node.Value; // another thread won
-                _cache[s] = _lru.AddFirst(built);
-                while (_cache.Count > _maxCached)
-                {
-                    var last = _lru.Last!;
+                    SectorPhotometry last = _lru.Last!.Value;
                     _lru.RemoveLast();
-                    _cache.Remove(last.Value.Sector);
+                    _cache.Remove(last.Sector);
+                    _cachedBytes -= last.SizeBytes;
                 }
             }
             return built;
         }
 
+        private SectorPhotometry.Scratch RentScratch()
+        {
+            lock (_lock)
+                if (_scratch.Count > 0) return _scratch.Pop();
+            return new SectorPhotometry.Scratch();
+        }
+
+        private void ReturnScratch(SectorPhotometry.Scratch scratch)
+        {
+            lock (_lock) _scratch.Push(scratch);
+        }
+
         private static double Outside(double v, double size) => v < 0 ? -v : v > size ? v - size : 0;
+
+        /// <summary>A star that entered the heap: what the result needs once its sector is gone.</summary>
+        private readonly struct Found
+        {
+            public Found(double x, double y, double z, SectorCoord sector, int index, uint rgb)
+            {
+                X = x;
+                Y = y;
+                Z = z;
+                Sector = sector;
+                Index = index;
+                Rgb = rgb;
+            }
+
+            public readonly double X, Y, Z;
+            public readonly SectorCoord Sector;
+            public readonly int Index;
+            public readonly uint Rgb;
+        }
 
         /// <summary>Max-heap on magnitude holding the brightest <c>capacity</c> candidates.</summary>
         private sealed class BrightestHeap
         {
             private readonly int _capacity;
-            private readonly List<(double m, int slot, int i)> _h;
+            private readonly List<(double m, int slot, int i, int found)> _h;
 
             public BrightestHeap(int capacity)
             {
                 _capacity = capacity;
-                _h = new List<(double, int, int)>(Math.Min(capacity, 1 << 16));
+                _h = new List<(double, int, int, int)>(Math.Min(capacity, 1 << 16));
             }
 
             public bool Full => _h.Count >= _capacity;
             public double WorstMagnitude => _h.Count > 0 ? _h[0].m : double.PositiveInfinity;
 
-            public void Offer(double m, int slot, int i)
+            /// <summary>True when the candidate entered the heap.</summary>
+            public bool Offer(double m, int slot, int i, int found)
             {
-                if (_capacity == 0) return;
+                if (_capacity == 0) return false;
                 if (_h.Count < _capacity)
                 {
-                    _h.Add((m, slot, i));
+                    _h.Add((m, slot, i, found));
                     SiftUp(_h.Count - 1);
+                    return true;
                 }
-                else if (m < _h[0].m)
+                if (m < _h[0].m)
                 {
-                    _h[0] = (m, slot, i);
+                    _h[0] = (m, slot, i, found);
                     SiftDown(0);
+                    return true;
                 }
+                return false;
             }
 
-            public (double m, int slot, int i)[] SortedAscending()
+            /// <summary>Brightest first; ties by the sector's visiting order, then by place in the sector.</summary>
+            public (double m, int slot, int i, int found)[] SortedAscending()
             {
                 var a = _h.ToArray();
                 Array.Sort(a, (x, y) =>
@@ -307,88 +521,5 @@ namespace ProceduralGalaxies.Core.MapData
                 }
             }
         }
-    }
-
-    /// <summary>
-    /// Compact per-sector photometry: emitting stars only, sorted brightest (lowest absolute V magnitude) first,
-    /// positions in milli-ly, packed 8-bit colours.
-    /// </summary>
-    internal sealed class SectorPhotometry
-    {
-        private SectorPhotometry(SectorCoord sector, int[] index, int[] x, int[] y, int[] z, float[] absMag, uint[] rgb)
-        {
-            Sector = sector;
-            Index = index;
-            X = x;
-            Y = y;
-            Z = z;
-            AbsMag = absMag;
-            Rgb = rgb;
-            Count = index.Length;
-            MinAbsMag = Count > 0 ? absMag[0] : double.PositiveInfinity;
-        }
-
-        public SectorCoord Sector { get; }
-        public int Count { get; }
-        public int[] Index { get; }
-        public int[] X { get; }
-        public int[] Y { get; }
-        public int[] Z { get; }
-        public float[] AbsMag { get; }
-        public uint[] Rgb { get; }
-
-        /// <summary>Brightest absolute magnitude in the sector (the float value, so it never exceeds a star's).</summary>
-        public double MinAbsMag { get; }
-
-        public SrgbColor ColorOf(int i)
-        {
-            uint c = Rgb[i];
-            return new SrgbColor(((c >> 16) & 0xFF) / 255f, ((c >> 8) & 0xFF) / 255f, (c & 0xFF) / 255f);
-        }
-
-        public static SectorPhotometry Build(SectorGenerator generator, SectorCoord sector, StarEstimateMode mode)
-        {
-            int count = generator.StarCount(sector);
-            GalaxyParameters p = generator.Parameters;
-            var stars = new StarRecord[count];
-            var mags = new float[count];
-            var colours = new uint[count];
-            var perm = new int[count];
-            int k = 0;
-            for (int i = 0; i < count; i++)
-            {
-                StarRecord star = generator.GenerateStar(sector, i);
-                StarEstimate e = mode == StarEstimateMode.Evolved ? StarEstimate.Evolved(star, p) : StarEstimate.MainSequence(star);
-                if (double.IsPositiveInfinity(e.AbsoluteMagnitudeV)) continue; // black holes: no sprite
-                SrgbColor c = e.Color;
-                stars[k] = star;
-                mags[k] = (float)e.AbsoluteMagnitudeV;
-                colours[k] = (uint)(Byte(c.R) << 16 | Byte(c.G) << 8 | Byte(c.B));
-                perm[k] = k;
-                k++;
-            }
-            var keys = new float[k];
-            Array.Copy(mags, keys, k);
-            Array.Resize(ref perm, k);
-            Array.Sort(keys, perm);
-
-            var index = new int[k];
-            var x = new int[k];
-            var y = new int[k];
-            var z = new int[k];
-            var rgb = new uint[k];
-            for (int j = 0; j < k; j++)
-            {
-                StarRecord star = stars[perm[j]];
-                index[j] = star.Id.StarIndex;
-                x[j] = star.LocalMilliLyX;
-                y[j] = star.LocalMilliLyY;
-                z[j] = star.LocalMilliLyZ;
-                rgb[j] = colours[perm[j]];
-            }
-            return new SectorPhotometry(sector, index, x, y, z, keys, rgb);
-        }
-
-        private static int Byte(float c) => (int)Math.Round(Math.Max(0, Math.Min(1, c)) * 255);
     }
 }

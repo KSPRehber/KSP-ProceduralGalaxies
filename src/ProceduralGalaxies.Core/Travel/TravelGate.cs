@@ -34,6 +34,17 @@ namespace ProceduralGalaxies.Core.Travel
         public bool Splashed { get; set; }
         public bool InAtmosphere { get; set; }
 
+        /// <summary>The vessel's altitude above its reference body's surface (m); NaN when unknown.</summary>
+        public double AltitudeM { get; set; } = double.NaN;
+
+        /// <summary>
+        /// The altitude below which KSP moves the vessel with its reference body's rotation (KSP's
+        /// <c>CelestialBody.inverseRotThresholdAltitude</c>; 0 when the body does not rotate). A trip starts only above it
+        /// (owner, 2026-12-04, research 25 §4.6). NaN, the default, leaves the row out: callers that do not know KSP's
+        /// value get the five rows they had before.
+        /// </summary>
+        public double RotatingFrameAltitudeM { get; set; } = double.NaN;
+
         /// <summary><c>TimeWarp.CurrentRate</c>: 1 means no warp.</summary>
         public double WarpRate { get; set; } = 1;
 
@@ -51,11 +62,38 @@ namespace ProceduralGalaxies.Core.Travel
         /// <summary>Distance from the current star's centre (m).</summary>
         public double DistanceFromStarM { get; set; }
 
+        /// <summary>
+        /// True when the vessel's orbit about the current star is open (<see cref="ExitStatus.IsEscaping"/>). Used by the
+        /// cruise row under <see cref="TravelSettings.CruiseFromEscapeOrbit"/> (O9).
+        /// </summary>
+        public bool IsEscaping { get; set; }
+
+        /// <summary>Time until the outbound crossing of the exit radius (s, <see cref="ExitStatus.TimeToExitS"/>); NaN when unknown.</summary>
+        public double TimeToExitS { get; set; } = double.NaN;
+
         /// <summary>Other vessels in the current system that will be parked in the save (warning only).</summary>
         public int VesselsToParkCount { get; set; }
 
+        /// <summary>
+        /// Name of the star whose vessels are parked (the loaded system, <see cref="TripRoute.ParkedSystem"/>), for the
+        /// parking warning; null means the current star. They differ on a trip from home to a system that is not loaded.
+        /// </summary>
+        public string? ParkedSystemName { get; set; }
+
         /// <summary>Distance to the destination (ly), for the jump range check; NaN when unknown.</summary>
         public double DestinationDistanceLy { get; set; } = double.NaN;
+
+        /// <summary>
+        /// Copies the <see cref="ExitDetector"/> result
+        /// (the vessel's state about the current star) into <see cref="DistanceFromStarM"/>, <see cref="IsEscaping"/> and
+        /// <see cref="TimeToExitS"/>.
+        /// </summary>
+        public void ApplyExitStatus(ExitStatus status)
+        {
+            DistanceFromStarM = status.DistanceM;
+            IsEscaping = status.IsEscaping;
+            TimeToExitS = status.TimeToExitS;
+        }
     }
 
     /// <summary>Identifies a checklist row (stable, for the UI's pass/fail signature).</summary>
@@ -66,7 +104,13 @@ namespace ProceduralGalaxies.Core.Travel
         WarpAtOne = 2,
         NoManeuverNodes = 3,
         NoNearbyVessels = 4,
+        /// <summary>The cruise row: beyond the exit radius, or (O9) on an escape orbit. Its label says which rule is on.</summary>
         BeyondExitRadius = 5,
+        /// <summary>
+        /// Above the reference body's rotating-frame altitude (<see cref="TravelGateInput.RotatingFrameAltitudeM"/>); only
+        /// present when that value is known.
+        /// </summary>
+        AboveRotatingFrame = 6,
     }
 
     /// <summary>One "Before you go" row: label, pass/fail, muted detail line and an optional fix button.</summary>
@@ -93,7 +137,7 @@ namespace ProceduralGalaxies.Core.Travel
     public sealed class TravelGateResult
     {
         internal TravelGateResult(IReadOnlyList<TravelCheck> checks, IReadOnlyList<string> blocking, IReadOnlyList<string> warnings,
-            string actionCaption, string confirmLabel, int signature)
+            string actionCaption, string confirmLabel, int signature, double exitCoastS)
         {
             Checks = checks;
             BlockingReasons = blocking;
@@ -101,9 +145,19 @@ namespace ProceduralGalaxies.Core.Travel
             ActionCaption = actionCaption;
             ConfirmLabel = confirmLabel;
             Signature = signature;
+            ExitCoastS = exitCoastS;
         }
 
-        /// <summary>The checklist rows in display order (the exit-radius row only for a cruise).</summary>
+        /// <summary>
+        /// For a cruise, the coast to the exit radius the trip adds (s, O9): 0 beyond the exit radius, the time to reach it on
+        /// an escape orbit, NaN when the cruise row fails. Pass it to <see cref="TripPlanner.Plan"/>. 0 for a jump.
+        /// </summary>
+        public double ExitCoastS { get; }
+
+        /// <summary>
+        /// The checklist rows in display order (the altitude row only when its threshold is known, the exit-radius row only
+        /// for a cruise).
+        /// </summary>
         public IReadOnlyList<TravelCheck> Checks { get; }
 
         /// <summary>Everything that stops the trip, as user-facing sentences. Empty when the trip may start.</summary>
@@ -142,7 +196,7 @@ namespace ProceduralGalaxies.Core.Travel
             if (input == null) throw new ArgumentNullException(nameof(input));
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             var inv = CultureInfo.InvariantCulture;
-            var checks = new List<TravelCheck>(6);
+            var checks = new List<TravelCheck>(7);
             var blocking = new List<string>();
             var warnings = new List<string>();
             string star = string.IsNullOrEmpty(input.CurrentStarName) ? "the star" : input.CurrentStarName!;
@@ -180,6 +234,19 @@ namespace ProceduralGalaxies.Core.Travel
             Add(checks, blocking, new TravelCheck(TravelCheckId.NotInAtmosphere, "Not in an atmosphere", !input.InAtmosphere,
                 input.InAtmosphere ? "Climb above the atmosphere first." : "Outside any atmosphere.", null));
 
+            double minAlt = input.RotatingFrameAltitudeM;
+            if (!double.IsNaN(minAlt))
+            {
+                double alt = input.AltitudeM;
+                bool known = !double.IsNaN(alt);
+                bool above = minAlt <= 0 || (known && alt > minAlt);
+                string detail = minAlt <= 0 ? "No minimum altitude here."
+                    : !known ? "The vessel's altitude is not known."
+                    : above ? "Altitude " + TravelFormat.Distance(alt) + "; the minimum here is " + TravelFormat.Distance(minAlt) + "."
+                    : "Altitude " + TravelFormat.Distance(alt) + ". Climb above " + TravelFormat.Distance(minAlt) + " first.";
+                Add(checks, blocking, new TravelCheck(TravelCheckId.AboveRotatingFrame, "Above the minimum altitude", above, detail, null));
+            }
+
             bool warpOk = input.WarpRate <= 1.0 + 1e-9;
             Add(checks, blocking, new TravelCheck(TravelCheckId.WarpAtOne, "Time warp at 1×", warpOk,
                 warpOk ? "No time warp." : "Time warp is at " + input.WarpRate.ToString("#,0.##", inv) + "×.", warpOk ? null : "Set 1×"));
@@ -195,25 +262,37 @@ namespace ProceduralGalaxies.Core.Travel
                 near == 0 ? "No vessels nearby." : Plural(near, "other vessel is", "other vessels are") + " loaded within " + range + ". Move away or dock first.",
                 null));
 
+            double exitCoast = 0;
             if (input.Mode == TravelMode.Cruise)
             {
                 double d = input.DistanceFromStarM;
                 bool far = d >= settings.ExitRadiusM;
-                bool ok = input.OrbitsCurrentStar && far;
+                bool rule = settings.CruiseFromEscapeOrbit;
+                exitCoast = input.OrbitsCurrentStar
+                    ? ExitDetector.CruiseCoastS(d, input.IsEscaping, input.TimeToExitS, settings)
+                    : double.NaN;
+                bool ok = !double.IsNaN(exitCoast);
                 string detail;
                 if (!input.OrbitsCurrentStar)
                     detail = "Leave " + (string.IsNullOrEmpty(input.ReferenceBodyName) ? "the planet" : input.ReferenceBodyName) +
                              "'s sphere of influence first; the exit radius is " + TravelFormat.Distance(settings.ExitRadiusM) + " from " + star + ".";
-                else if (!far)
-                    detail = TravelFormat.Distance(d) + " from " + star + "; the exit radius is " + TravelFormat.Distance(settings.ExitRadiusM) + ".";
-                else
+                else if (far)
                     detail = TravelFormat.Distance(d) + " from " + star + ", beyond the exit radius.";
-                Add(checks, blocking, new TravelCheck(TravelCheckId.BeyondExitRadius, "Beyond the exit radius", ok, detail, null));
+                else if (ok)
+                    detail = "On an escape orbit, " + TravelFormat.Distance(d) + " from " + star + ". Reaching the exit radius takes " +
+                             TravelFormat.Duration(exitCoast) + ", added to the travel time.";
+                else if (rule && input.IsEscaping)
+                    detail = "On an escape orbit, but the time to reach the exit radius is not known.";
+                else
+                    detail = TravelFormat.Distance(d) + " from " + star + "; the exit radius is " + TravelFormat.Distance(settings.ExitRadiusM) + ".";
+                string label = rule ? "On an escape orbit or beyond the exit radius" : "Beyond the exit radius";
+                Add(checks, blocking, new TravelCheck(TravelCheckId.BeyondExitRadius, label, ok, detail, null));
             }
 
             // --- Warnings -----------------------------------------------------------------------------------------
             if (input.VesselsToParkCount > 0)
-                warnings.Add(Plural(input.VesselsToParkCount, "other vessel", "other vessels") + " around " + star + " will be parked in the save.");
+                warnings.Add(Plural(input.VesselsToParkCount, "other vessel", "other vessels") + " around " +
+                             (string.IsNullOrEmpty(input.ParkedSystemName) ? star : input.ParkedSystemName) + " will be parked in the save.");
             warnings.Add("Revert to launch is not available after this.");
 
             int signature = destinationOk ? 1 << 30 : 0;
@@ -224,7 +303,7 @@ namespace ProceduralGalaxies.Core.Travel
             }
 
             string caption = !input.HasDestination ? ChooseDestinationCaption : blocking.Count > 0 ? ResolveChecksCaption : ReviewCaption;
-            return new TravelGateResult(checks, blocking, warnings, caption, ConfirmLabel(input.Mode), signature);
+            return new TravelGateResult(checks, blocking, warnings, caption, ConfirmLabel(input.Mode), signature, exitCoast);
         }
 
         /// <summary>"Engage cruise" / "Engage jump".</summary>

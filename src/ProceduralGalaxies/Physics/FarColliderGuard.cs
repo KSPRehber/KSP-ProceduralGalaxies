@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using ProceduralGalaxies.Pool;
 using UnityEngine;
@@ -74,12 +75,45 @@ namespace ProceduralGalaxies.PhysicsFixes
         /// </summary>
         public static void Rebuild()
         {
+            if (batchDepth > 0)
+            {
+                batchDirty = true;
+                return;
+            }
             if (instance == null)
             {
                 Log.Warn("FarColliderGuard.Rebuild called before the guard exists; ignored.");
                 return;
             }
             instance.RebuildInternal();
+        }
+
+        private static int batchDepth;
+        private static bool batchDirty;
+
+        /// <summary>
+        /// Defers <see cref="Rebuild"/> until the returned scope is disposed, then rebuilds once: a whole system re-skins
+        /// 40 slots and each slot asked for its own rebuild. The scope must close in the same synchronous main-thread call,
+        /// so no physics step sees the bodies before the rebuild.
+        /// </summary>
+        public static IDisposable Batch()
+        {
+            batchDepth++;
+            return new BatchScope();
+        }
+
+        private sealed class BatchScope : IDisposable
+        {
+            private bool disposed;
+
+            public void Dispose()
+            {
+                if (disposed) return;
+                disposed = true;
+                if (--batchDepth > 0 || !batchDirty) return;
+                batchDirty = false;
+                Rebuild();
+            }
         }
 
         /// <summary>
@@ -111,7 +145,7 @@ namespace ProceduralGalaxies.PhysicsFixes
             DontDestroyOnLoad(gameObject);
 
             GameEvents.onGameSceneLoadRequested.Add(OnSceneLoadRequested);
-            GameEvents.onLevelWasLoaded.Add(OnLevelWasLoaded);
+            GameEvents.onLevelWasLoaded.Add(OnSceneLoaded);
             GameEvents.onFloatingOriginShift.Add(OnFloatingOriginShift);
             GameEvents.onVesselChange.Add(OnVesselChange);
         }
@@ -120,7 +154,7 @@ namespace ProceduralGalaxies.PhysicsFixes
         {
             if (instance != this) return;
             GameEvents.onGameSceneLoadRequested.Remove(OnSceneLoadRequested);
-            GameEvents.onLevelWasLoaded.Remove(OnLevelWasLoaded);
+            GameEvents.onLevelWasLoaded.Remove(OnSceneLoaded);
             GameEvents.onFloatingOriginShift.Remove(OnFloatingOriginShift);
             GameEvents.onVesselChange.Remove(OnVesselChange);
             RestoreAllInternal();
@@ -150,7 +184,8 @@ namespace ProceduralGalaxies.PhysicsFixes
             RestoreAllInternal();
         }
 
-        private void OnLevelWasLoaded(GameScenes scene)
+        // Not named OnLevelWasLoaded: Unity reserves that name for OnLevelWasLoaded(int) and logs a script error otherwise.
+        private void OnSceneLoaded(GameScenes scene)
         {
             if (SceneSupported(scene)) RebuildInternal();
             else RestoreAllInternal();

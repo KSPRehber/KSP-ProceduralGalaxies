@@ -315,4 +315,14 @@ Likelihood and impact are rated H/M/L.
 | 08 | `08-toolchain-prior-art.md` | KSPBuildTools and CI, BCL limits, prior-art post-mortems, licences |
 | 09 | `09-interstellar-handoff.md` | Travel options A/B/C, the ProxyStar layout, the swap sequence, UT precision |
 | 10 | `10-astro-generation.md` | Galaxy and stellar models, planet and moon generation, KSP constraints, naming |
+| 11 | `11-m2-lights-and-active-star.md` | M2: the `Sun` singleton, lights, flare, ambient, active-star switching |
+| 12 | `12-m2-flux-and-heat.md` | M2: `sunBody`, solar flux, luminosity, thermal stats |
+| 13 | `13-m2-solar-panels.md` | M2: panel tracking, output formula, Breaking Ground panels |
+| 14 | `14-m2-home-side-effects.md` | M2: where pool bodies leak into home-system code (progress, contracts, Sentinel) |
+| 15 | `15-p3-terrain.md` | P3: how PQS runs mods, our own deterministic PQSMod, materials, oceans, biomes, colliders, cost |
+| 16 | `16-p3-templates.md` | P3: clone templates per kind, scaled shaders and textures, gas giants, AFG values, star clones |
+| 17 | `17-p3-pool-size.md` | P3: generated-system statistics, the 40-slot layout, cost, save compatibility |
+| 18 | `18-p5-sky-cameras.md` | P5: camera stack per scene, the stock sky cube, getting our sky in, orientation, Core's sky data, mod interactions |
+| 19 | `19-p5-galaxy-map.md` | P5: hosting a galaxy-map mode, map-scale rendering and coordinates, picking, the P4 hand-off |
+| 20 | `20-p5-planet-visuals.md` | P5: terrain donor materials, lava glow, rings, scatter, the Unity 2019.4 shader toolchain |
 | 99 | `99-SOURCES.md` | Deduplicated sources by topic |

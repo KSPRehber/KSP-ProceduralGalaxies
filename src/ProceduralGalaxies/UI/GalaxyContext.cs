@@ -29,11 +29,10 @@ namespace ProceduralGalaxies.UI
         public const string NoGalaxyText = "This save has no galaxy yet. Visit the Space Center to create it.";
 
         /// <summary>
-        /// Where distances are measured from when no system is materialized. There is no mapping from the stock
-        /// home system to a generated star yet, so the centre of this sector (about 27 000 ly out in the disc,
-        /// the same area TestSystems scans) stands in for "home" and is labelled as such in the UI.
+        /// Where distances are measured from at home (Kerbol's system): Kerbol's place in the galaxy, the centre of this
+        /// sector (about 27 000 ly out in the disc; <see cref="Core.Sky.HomeSystem"/>).
         /// </summary>
-        public static readonly SectorCoord FallbackSector = new SectorCoord(420, 0, 0);
+        public static readonly SectorCoord FallbackSector = Core.Sky.HomeSystem.Sector;
 
         private const int SectorCacheSize = 6;
 
@@ -42,6 +41,8 @@ namespace ProceduralGalaxies.UI
         private DeltaLayer layer;
         private bool editsDirty = true;
         private Vbid originStar;
+        /// <summary>The star <see cref="BuildOrigin"/> last ran for (null = home), so an unusable one is not rebuilt every frame.</summary>
+        private Vbid originFor;
         private string originCatalogName = "";
         private bool originBuilt;
 
@@ -81,13 +82,16 @@ namespace ProceduralGalaxies.UI
 
         public BrowseOrigin Origin { get; private set; }
 
-        /// <summary>Bumped whenever <see cref="Origin"/> changes (a swap materialized another system).</summary>
+        /// <summary>Bumped whenever <see cref="Origin"/> changes (where you are changed: a trip, a vessel switch, the map's focus).</summary>
         public int OriginRevision { get; private set; }
 
         /// <summary>"Distances from Hjalmar's Star" or "Distances from the centre of sector 420.0.0".</summary>
         public string OriginLabel { get; private set; } = "";
 
-        /// <summary>The current system's star, or null between systems / before the first swap.</summary>
+        /// <summary>
+        /// The star of the generated system you are in (<see cref="Pool.WhereYouAre"/>: the vessel's in flight, the map target's
+        /// in map view and the Tracking Station), or null at home.
+        /// </summary>
         public Vbid CurrentSystem => originStar;
 
         /// <summary>The sector the origin is in: the current system's, otherwise <see cref="FallbackSector"/>.</summary>
@@ -176,8 +180,12 @@ namespace ProceduralGalaxies.UI
                 if (originStar != null) OriginLabel = "Distances from " + Edits.DisplayName(originStar, originCatalogName);
             }
 
-            Vbid cs = sc.CurrentSystem;
-            if (!originBuilt || !Equals(cs, originStar)) BuildOrigin(cs);
+            // Where you are (double pool step 3, P4's D3), not "the loaded system": with two systems loaded there is none, and
+            // at home a loaded system is somewhere else. Every panel reads it through CurrentSystem (DetailPane, TravelPanel,
+            // SystemPanel, GalaxyPanel). Home is null, as before any system was loaded.
+            Vbid cs = Pool.WhereYouAre.System();
+            if (cs != null && Core.Sky.HomeSystem.IsHome(cs)) cs = null;
+            if (!originBuilt || !Equals(cs, originFor)) BuildOrigin(cs);
         }
 
         private void Unbind()
@@ -192,6 +200,7 @@ namespace ProceduralGalaxies.UI
         private void BuildOrigin(Vbid cs)
         {
             originBuilt = true;
+            originFor = cs;
             OriginRevision++;
 
             if (cs != null && cs.Seed == Seed && cs.Depth == 0 && cs.StarIndex < Stars.StarCount(cs.Sector))
@@ -205,9 +214,9 @@ namespace ProceduralGalaxies.UI
                 return;
             }
 
-            // No home-star mapping exists yet: until a system is materialized there is no generated star the
-            // player is "at", so distances are measured from the centre of FallbackSector, co-moving with
-            // galactic rotation the way a home star would. The label says so rather than pretending.
+            // At home there is no generated star the player is "at" (Kerbol is not one), so distances are measured from the
+            // centre of FallbackSector, co-moving with galactic rotation the way a home star would. The label says so
+            // rather than pretending.
             originStar = null;
             Origin = BrowseOrigin.CoMoving(GalaxyPosition.CentreOf(FallbackSector, Parameters), Parameters);
             HomeSector = FallbackSector;

@@ -37,13 +37,25 @@ namespace ProceduralGalaxies.Core.Astro
         /// </summary>
         public static StarPhysics Evolve(double initialMassSolar, double ageGyr, double giantRadiusFactor, double giantLuminosityFactor)
         {
+            StarKind kind = EvolveValues(initialMassSolar, ageGyr, giantRadiusFactor, giantLuminosityFactor,
+                out double massSolar, out double radiusSolar, out double luminositySolar, out double temperatureK);
+            return new StarPhysics(kind, massSolar, radiusSolar, luminositySolar, temperatureK);
+        }
+
+        /// <summary>
+        /// <see cref="Evolve(double, double, double, double)"/> without allocating a <see cref="StarPhysics"/>, for code
+        /// that evolves every star of a sector (the map's photometry). Same arithmetic, so the same values.
+        /// </summary>
+        internal static StarKind EvolveValues(double initialMassSolar, double ageGyr, double giantRadiusFactor, double giantLuminosityFactor,
+            out double massSolar, out double radiusSolar, out double luminositySolar, out double temperatureK)
+        {
             double m = initialMassSolar;
             if (m < 0.08)
             {
                 // Brown dwarf: no hydrogen fusion; dim, Jupiter-sized, cooling with age.
                 double r = 0.1;
                 double l = 1e-5 * DetMath.Pow(m / 0.05, 2.6) / DetMath.Sqrt(1 + ageGyr);
-                return new StarPhysics(StarKind.BrownDwarf, m, r, l, Temperature(l, r));
+                return Result(StarKind.BrownDwarf, m, r, l, Temperature(l, r), out massSolar, out radiusSolar, out luminositySolar, out temperatureK);
             }
 
             double tMs = MainSequenceLifetimeGyr(m);
@@ -51,7 +63,7 @@ namespace ProceduralGalaxies.Core.Astro
             {
                 double l = MainSequenceLuminosity(m) * (1 + 0.4 * ageGyr / tMs);
                 double r = MainSequenceRadius(m);
-                return new StarPhysics(StarKind.MainSequence, m, r, l, Temperature(l, r));
+                return Result(StarKind.MainSequence, m, r, l, Temperature(l, r), out massSolar, out radiusSolar, out luminositySolar, out temperatureK);
             }
 
             if (ageGyr <= tMs)
@@ -59,7 +71,7 @@ namespace ProceduralGalaxies.Core.Astro
                 // Short giant phase: rare by number but bright.
                 double r = MainSequenceRadius(m) * giantRadiusFactor;
                 double l = MainSequenceLuminosity(m) * giantLuminosityFactor;
-                return new StarPhysics(StarKind.Giant, m, r, l, Temperature(l, r));
+                return Result(StarKind.Giant, m, r, l, Temperature(l, r), out massSolar, out radiusSolar, out luminositySolar, out temperatureK);
             }
 
             double cooling = ageGyr - tMs;
@@ -68,17 +80,27 @@ namespace ProceduralGalaxies.Core.Astro
                 double wdMass = 0.55 + 0.08 * m;               // initial-final mass relation, rough
                 double r = 0.0125;                             // ~ Earth-sized
                 double l = 0.01 / (1 + 10 * cooling);          // cools over Gyr
-                return new StarPhysics(StarKind.WhiteDwarf, wdMass, r, l, Temperature(l, r));
+                return Result(StarKind.WhiteDwarf, wdMass, r, l, Temperature(l, r), out massSolar, out radiusSolar, out luminositySolar, out temperatureK);
             }
             if (m < 20)
             {
                 const double rNs = 1.6e-5;                     // ~11 km
                 const double lNs = 1e-6;
-                return new StarPhysics(StarKind.NeutronStar, 1.4, rNs, lNs, Temperature(lNs, rNs));
+                return Result(StarKind.NeutronStar, 1.4, rNs, lNs, Temperature(lNs, rNs), out massSolar, out radiusSolar, out luminositySolar, out temperatureK);
             }
             double bhMass = 0.3 * m;
             double schwarzschild = 2 * Units.G * bhMass * Units.SolarMass / (2.99792458e8 * 2.99792458e8) / Units.SolarRadius;
-            return new StarPhysics(StarKind.BlackHole, bhMass, schwarzschild, 0, 0);
+            return Result(StarKind.BlackHole, bhMass, schwarzschild, 0, 0, out massSolar, out radiusSolar, out luminositySolar, out temperatureK);
+        }
+
+        private static StarKind Result(StarKind kind, double m, double r, double l, double t,
+            out double massSolar, out double radiusSolar, out double luminositySolar, out double temperatureK)
+        {
+            massSolar = m;
+            radiusSolar = r;
+            luminositySolar = l;
+            temperatureK = t;
+            return kind;
         }
 
         /// <summary>Frost line, a_snow ≈ 2.7 AU · sqrt(L/L☉) (Hayashi 1981).</summary>

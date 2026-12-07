@@ -190,6 +190,29 @@ namespace ProceduralGalaxies.Core.Browse
         /// <summary>Class badge caption: "Brown dwarf" or "K class".</summary>
         public static string ClassBadge(SpectralClass c) => c == SpectralClass.BrownDwarf ? "Brown dwarf" : c + " class";
 
+        /// <summary>
+        /// A star's badge as it is now: its class while it shines, or what it became ("White dwarf", "Neutron star",
+        /// "Black hole"). The spectral class of a record is the star it formed as; an old massive star may be a remnant.
+        /// </summary>
+        public static string StarBadge(SpectralClass c, Systems.StarKind? kind)
+        {
+            switch (kind)
+            {
+                case Systems.StarKind.WhiteDwarf: return "White dwarf";
+                case Systems.StarKind.NeutronStar: return "Neutron star";
+                case Systems.StarKind.BlackHole: return "Black hole";
+                default: return ClassBadge(c);
+            }
+        }
+
+        /// <summary>Whether a star is a remnant (white dwarf, neutron star or black hole).</summary>
+        public static bool IsRemnant(Systems.StarKind? kind) =>
+            kind == Systems.StarKind.WhiteDwarf || kind == Systems.StarKind.NeutronStar || kind == Systems.StarKind.BlackHole;
+
+        /// <summary>What a remnant formed as: "an O star of 27.25 Msun".</summary>
+        public static string FormedAs(SpectralClass c, double initialMassSolar) =>
+            (c == SpectralClass.O || c == SpectralClass.A || c == SpectralClass.F ? "an " : "a ") + c + " star of " + SolarMass(initialMassSolar);
+
         /// <summary>Plain body-type label: "Rocky", "Gas giant", "Icy moon"...</summary>
         public static string BodyKindLabel(BodyKind kind) => kind switch
         {

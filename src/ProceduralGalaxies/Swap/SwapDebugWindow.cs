@@ -1,6 +1,7 @@
 using System;
 using System.Text;
 using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Persistence;
 using ProceduralGalaxies.PhysicsFixes;
 using ProceduralGalaxies.Pool;
@@ -76,9 +77,9 @@ namespace ProceduralGalaxies.Swap
             {
                 string why = SwapTransaction.CheckTraveller(SwapMode.SwapABA);
                 GUI.enabled = why == null;
-                if (GUILayout.Button("Swap A→B→A")) Start(SwapMode.SwapABA);
+                if (GUILayout.Button("Swap A→B→A")) StartSwap(SwapMode.SwapABA);
                 GUI.enabled = SwapTransaction.CheckTraveller(SwapMode.ParkRestore) == null;
-                if (GUILayout.Button("Park/restore active vessel")) Start(SwapMode.ParkRestore);
+                if (GUILayout.Button("Park/restore active vessel")) StartSwap(SwapMode.ParkRestore);
                 GUI.enabled = true;
                 if (why != null) GUILayout.Label("Swap unavailable: " + why);
 
@@ -96,7 +97,7 @@ namespace ProceduralGalaxies.Swap
                 if (GUILayout.Button(sc.CurrentSystem == null ? "Materialize test system A" : "Materialize another test system"))
                     Guard(() => status = MaterializeTest(sc));
                 if (GUILayout.Button("Park vessels at pool slots"))
-                    Guard(() => status = "Parked " + VesselParking.ParkPoolVessels(sc));
+                    Guard(() => status = "Parked " + VesselParking.ParkPoolVessels(sc, SkinApplier.LoadGroup)); // the M1 window stays on group 0
                 GUI.enabled = sc.CurrentSystem != null && (tx == null || !tx.Busy);
                 if (GUILayout.Button("Restore parked vessels of current system"))
                     Guard(() => status = "Restored " + VesselParking.RestoreSystem(sc.CurrentSystem, sc));
@@ -123,7 +124,8 @@ namespace ProceduralGalaxies.Swap
             GUI.DragWindow();
         }
 
-        private void Start(SwapMode mode)
+        // Not named Start: Unity treats Start as its own message and logs "Start() can not take parameters".
+        private void StartSwap(SwapMode mode)
         {
             if (SwapTransaction.Instance == null) status = "SwapTransaction addon missing";
             else if (!SwapTransaction.Instance.TryStart(mode, out string reason)) status = "Not started: " + reason;
@@ -142,17 +144,32 @@ namespace ProceduralGalaxies.Swap
             }
         }
 
-        /// <summary>Shared with the dev agent-bridge routes (Dev/AgentBridgeHost.cs). Returns the status line.</summary>
-        internal static string MaterializeTest(GalaxyScenario sc)
+        /// <summary>
+        /// Shared with the dev agent-bridge routes (Dev/AgentBridgeHost.cs): loads <paramref name="star"/>'s system (or the first
+        /// test system with <paramref name="want"/>) into slot group <paramref name="group"/>, parking that group's vessels
+        /// first and restoring the new system's. The other group is not touched; a system it shows is refused (DP4), and a
+        /// test system is never one it shows. Returns the status line; throws for a refusal.
+        /// </summary>
+        internal static string MaterializeTest(GalaxyScenario sc, TestSystems.Want want = TestSystems.Want.AnyPlanet, Vbid star = null, int group = 0)
         {
-            // Only safe with no vessel around the pool; park them first so they are not dragged onto the new bodies.
-            int parked = VesselParking.ParkPoolVessels(sc);
-            MaterializeSpec spec = TestSystems.Find(sc.Seed, sc.DensityPerMille, sc.CurrentSystem);
+            if (PoolRegistry.SlotsOf(group).Count == 0) throw new InvalidOperationException("This build has no slot group " + group + ".");
+            if (star != null && SkinApplier.WhyNotLoad(sc, group, star) is string refused) throw new InvalidOperationException(refused);
+            Vbid other = null;
+            for (int g = 0; g < sc.GroupCount; g++) if (g != group && sc.SystemIn(g) != null) other = sc.SystemIn(g);
+            MaterializeSpec spec = star != null ? TestSystems.Regenerate(star, sc.DensityPerMille, SurfacePins.For(sc, star))
+                : TestSystems.Find(sc.Seed, sc.DensityPerMille, sc.SystemIn(group), want, other);
             if (spec == null) return "No test system found";
-            MaterializedSystem sys = SkinApplier.Build(spec.Source.Star.Id, spec.Bodies, spec.Profile.Name);
-            bool ok = sys != null && SkinApplier.Apply(sc, sys, "debug");
-            int restored = sc.CurrentSystem != null ? VesselParking.RestoreSystem(sc.CurrentSystem, sc) : 0;
-            return (ok ? "Materialized " : "Errors materializing ") + spec.Source.DisplayName + "; parked " + parked + ", restored " + restored;
+            foreach (MaterializeIssue i in spec.Issues)
+                if (i.Severity == IssueSeverity.Invalid) return "Refused: " + spec.Source.Star.Id + " maps with an invalid value: " + i;
+            if (SkinApplier.WhyNotLoad(sc, group, spec.Source.Star.Id) is string refusedFound) throw new InvalidOperationException(refusedFound);
+            // Only safe with no vessel around the group's slots; park them first so they are not dragged onto the new bodies.
+            int parked = VesselParking.ParkPoolVessels(sc, group);
+            MaterializedSystem sys = SkinApplier.Build(spec.Source.Star.Id, spec.Bodies, spec.Profile.Name, group);
+            bool ok = sys != null && SkinApplier.Apply(sc, group, sys, "debug");
+            Vbid now = sc.SystemIn(group);
+            int restored = now != null ? VesselParking.RestoreSystem(now, sc) : 0;
+            return (ok ? "Materialized " : "Errors materializing ") + spec.Source.DisplayName + (group != 0 ? " in group " + group : "") +
+                   "; parked " + parked + ", restored " + restored;
         }
 
         /// <summary>
@@ -160,13 +177,15 @@ namespace ProceduralGalaxies.Swap
         /// atmosphere), using the same stock call as the Alt+F12 cheat menu's Set Orbit.
         /// Verified in M1: works for a pool body (orbit tests and 25+ swaps, no Kraken).
         /// </summary>
-        internal static string PutInSlotOrbit(Pool.PoolSlot slot)
+        internal static string PutInSlotOrbit(Pool.PoolSlot slot, double altitude = -1, double inclinationDeg = 0, double meanAnomalyDeg = 0)
         {
             CelestialBody body = slot.Body;
-            double sma = Math.Max(body.Radius * 2, body.Radius + body.atmosphereDepth + 20_000);
+            // Default: 2 radii from the centre, clear of any atmosphere. With an altitude, a circular orbit there (inside
+            // the air if asked: drag then slows the vessel, which is the point of an atmosphere check).
+            double sma = altitude >= 0 ? body.Radius + altitude : Math.Max(body.Radius * 2, body.Radius + body.atmosphereDepth + 20_000);
             if (sma >= body.sphereOfInfluence) return "Planet slot SOI is too small for a test orbit.";
-            FlightGlobals.fetch.SetShipOrbit(body.flightGlobalsIndex, 0, sma, 0, 0, 0, 0, 0);
-            return "Set orbit: " + (sma - body.Radius) / 1000 + " km above " + body.bodyName;
+            FlightGlobals.fetch.SetShipOrbit(body.flightGlobalsIndex, 0, sma, inclinationDeg, 0, meanAnomalyDeg * Math.PI / 180, 0, 0);
+            return "Set orbit: " + (sma - body.Radius) / 1000 + " km above " + body.bodyName + (inclinationDeg != 0 ? ", inclination " + inclinationDeg + " deg" : "");
         }
 
         /// <summary>

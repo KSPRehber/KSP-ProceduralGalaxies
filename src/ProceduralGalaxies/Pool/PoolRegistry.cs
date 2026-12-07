@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.Model;
 
 namespace ProceduralGalaxies.Pool
@@ -22,18 +23,33 @@ namespace ProceduralGalaxies.Pool
     /// <summary>
     /// Runtime registry of pool slots. Populated by the injector (Agent A's PoolInjector) at PSystemSpawn and
     /// OnPSystemReady; read by the reskinner, the swap transaction and the persistence hooks.
+    /// <para><see cref="Slots"/> holds every group's slots (layout v3: two groups). Code that shows or loads a system works
+    /// on one group (<see cref="SlotsOf"/>, <see cref="ProxyOf"/>); code that hides, checks or looks bodies up works on
+    /// all of them. <see cref="FindShowing"/> stays global: a system is shown by at most one group (DP4).</para>
     /// Main thread only.
     /// </summary>
     public static class PoolRegistry
     {
         private static readonly List<PoolSlot> slots = new List<PoolSlot>();
+        private static readonly List<PoolSlot>[] groups;
 
         static PoolRegistry()
         {
-            foreach (var d in PoolLayout.Slots) slots.Add(new PoolSlot(d));
+            groups = new List<PoolSlot>[PoolLayout.GroupCount];
+            for (int g = 0; g < groups.Length; g++) groups[g] = new List<PoolSlot>();
+            foreach (var d in PoolLayout.Slots)
+            {
+                var s = new PoolSlot(d);
+                slots.Add(s);
+                groups[d.Group].Add(s);
+            }
         }
 
+        /// <summary>Every slot of every group, in index order (slot number = position in this list).</summary>
         public static IReadOnlyList<PoolSlot> Slots => slots;
+
+        /// <summary>Number of slot groups this build injected (2, or 1 under <c>PG_POOL_GROUPS=1</c>).</summary>
+        public static int GroupCount => groups.Length;
 
         /// <summary>True once every slot has a live body.</summary>
         public static bool IsReady
@@ -67,6 +83,32 @@ namespace ProceduralGalaxies.Pool
             return null;
         }
 
+        /// <summary>The slot of <paramref name="group"/> showing <paramref name="id"/>, or null.</summary>
+        public static PoolSlot FindShowing(Vbid id, int group)
+        {
+            if (id == null) return null;
+            foreach (var s in SlotsOf(group)) if (id.Equals(s.CurrentId)) return s;
+            return null;
+        }
+
         public static bool IsPoolBody(CelestialBody body) => Find(body) != null;
+
+        /// <summary>The group of slot number <paramref name="slot"/>, or -1 when there is no such slot.</summary>
+        public static int GroupOf(int slot) => Get(slot)?.Definition.Group ?? -1;
+
+        /// <summary>The group of a pool body, or -1 for any other body (stock, or null).</summary>
+        public static int GroupOf(CelestialBody body) => Find(body)?.Definition.Group ?? -1;
+
+        /// <summary>The slots of one group in index order; empty for a group this build does not have.</summary>
+        public static IReadOnlyList<PoolSlot> SlotsOf(int group) =>
+            group >= 0 && group < groups.Length ? groups[group] : (IReadOnlyList<PoolSlot>)System.Array.Empty<PoolSlot>();
+
+        /// <summary>The ProxyStar slot of one group (its first slot), or null for a group this build does not have.</summary>
+        public static PoolSlot ProxyOf(int group)
+        {
+            foreach (PoolSlot s in SlotsOf(group))
+                if (s.Definition.Role == SlotRole.ProxyStar) return s;
+            return null;
+        }
     }
 }

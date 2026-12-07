@@ -123,13 +123,13 @@ namespace ProceduralGalaxies.Core.Systems
             {
                 double inner = planets[firstGiant - 1].Orbit.ApoapsisM * 1.3;
                 double outer = planets[firstGiant].Orbit.PeriapsisM * 0.7;
-                if (outer > inner) belts.Add(new BeltData("Inner belt", inner, outer));
+                if (outer > inner) belts.Add(new BeltData(BeltData.InnerName, inner, outer));
             }
             if (lastGiant >= 0)
             {
                 double inner = planets[lastGiant].Orbit.ApoapsisM * 1.5;
                 double outer = planets[lastGiant].Orbit.ApoapsisM * 2.2;
-                belts.Add(new BeltData("Outer belt", inner, outer));
+                belts.Add(new BeltData(BeltData.OuterName, inner, outer));
             }
 
             return new StarSystemData(star, properName, ageGyr, feh, primary, companion, planets, belts,
@@ -409,6 +409,13 @@ namespace ProceduralGalaxies.Core.Systems
         }
 
         private double GalactocentricHeightLy(StarRecord s) => s.Id.Sector.Z * (double)_galaxy.SectorSizeLy + s.LocalMilliLyZ / 1000.0;
+
+        /// <summary>
+        /// Hash of a body's address, the root of its per-body streams: 4 = rings and 2000 = moons (here), 5 and 6 =
+        /// surface (<see cref="Surface.SurfaceGenerator"/>), 7 = sky (<see cref="Surface.AtmosphereLook"/>), 8 and 9 = giant
+        /// bands (<see cref="Surface.GiantLook"/>). Append new streams; never reuse a number.
+        /// </summary>
+        public static ulong BodyHash(Vbid id) => Hash(id);
 
         private static ulong Hash(Vbid id)
         {

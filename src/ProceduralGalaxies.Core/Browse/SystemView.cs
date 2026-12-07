@@ -151,8 +151,15 @@ namespace ProceduralGalaxies.Core.Browse
         public bool IsStarFavorite { get; }
         public SpectralClass Class => System.Star.SpectralClass;
 
-        /// <summary>Header sub-line: "PG 12.-3.0-17 · 0.71 Msun".</summary>
-        public string HeaderLine => CatalogName + BrowseFormat.Dot + BrowseFormat.SolarMass(System.Star.MassSolar);
+        /// <summary>What the star is now (a remnant for old massive stars).</summary>
+        public StarKind Kind => System.Primary.Kind;
+
+        /// <summary>
+        /// Header sub-line: "PG 12.-3.0-17 · 0.71 Msun", with the star's mass now; a remnant adds what it formed as
+        /// ("PG 421.-1.1-378 · 8.18 Msun · formed as an O star of 27.25 Msun").
+        /// </summary>
+        public string HeaderLine => CatalogName + BrowseFormat.Dot + BrowseFormat.SolarMass(System.Primary.MassSolar) +
+            (BrowseFormat.IsRemnant(Kind) ? BrowseFormat.Dot + "formed as " + BrowseFormat.FormedAs(Class, System.Star.MassSolar) : "");
 
         public int PlanetCount { get; }
         public int MoonCount { get; }

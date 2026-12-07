@@ -90,17 +90,29 @@ namespace ProceduralGalaxies.Core.Generation
         public StarRecord GenerateStar(SectorCoord sector, int index)
         {
             if (index < 0) throw new ArgumentOutOfRangeException(nameof(index));
-            ulong starHash = AddressHash.Combine(SectorBase(sector), (ulong)index);
+            StarFields(SectorBase(sector), index, out int x, out int y, out int z, out long mass, out ulong systemSeed);
+            return new StarRecord(new Vbid(_seed, sector, index), x, y, z, mass, Imf.Classify(mass), systemSeed);
+        }
+
+        /// <summary>The hash every star of a sector starts from; pass it to <see cref="StarFields"/>.</summary>
+        internal ulong StarHashBase(SectorCoord sector) => SectorBase(sector);
+
+        /// <summary>
+        /// The fields of <see cref="GenerateStar"/> without allocating a <see cref="StarRecord"/> (or its VBID text), for
+        /// code that reads whole sectors (<c>SectorPhotometry</c>). <paramref name="sectorBase"/> is
+        /// <see cref="StarHashBase"/> of the star's sector; <paramref name="index"/> must be non-negative.
+        /// </summary>
+        internal void StarFields(ulong sectorBase, int index, out int x, out int y, out int z, out long massMicroSolar, out ulong systemSeed)
+        {
+            ulong starHash = AddressHash.Combine(sectorBase, (ulong)index);
             uint extentMilliLy = (uint)_p.SectorSizeLy * 1000u;
 
-            int x = (int)BoundedFrom(AddressHash.Combine(starHash, (ulong)HashStream.StarPositionX), extentMilliLy);
-            int y = (int)BoundedFrom(AddressHash.Combine(starHash, (ulong)HashStream.StarPositionY), extentMilliLy);
-            int z = (int)BoundedFrom(AddressHash.Combine(starHash, (ulong)HashStream.StarPositionZ), extentMilliLy);
+            x = (int)BoundedFrom(AddressHash.Combine(starHash, (ulong)HashStream.StarPositionX), extentMilliLy);
+            y = (int)BoundedFrom(AddressHash.Combine(starHash, (ulong)HashStream.StarPositionY), extentMilliLy);
+            z = (int)BoundedFrom(AddressHash.Combine(starHash, (ulong)HashStream.StarPositionZ), extentMilliLy);
 
-            long mass = Imf.SampleMicroSolar(AddressHash.High32(AddressHash.Combine(starHash, (ulong)HashStream.StarMass)));
-            ulong systemSeed = AddressHash.Combine(starHash, (ulong)HashStream.StarSystemSeed);
-
-            return new StarRecord(new Vbid(_seed, sector, index), x, y, z, mass, Imf.Classify(mass), systemSeed);
+            massMicroSolar = Imf.SampleMicroSolar(AddressHash.High32(AddressHash.Combine(starHash, (ulong)HashStream.StarMass)));
+            systemSeed = AddressHash.Combine(starHash, (ulong)HashStream.StarSystemSeed);
         }
 
         private static bool OutOfRange(long v, long limit) => v > limit || v < -limit;

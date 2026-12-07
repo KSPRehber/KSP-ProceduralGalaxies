@@ -218,6 +218,7 @@ namespace ProceduralGalaxies.UI
 
             EnsureEventSystem();
 
+            Current = this;
             rootGo = new GameObject("PG_Navigator", typeof(RectTransform));
             rootGo.layer = 5; // UI
             rootGo.transform.SetParent(parent, false);
@@ -407,6 +408,29 @@ namespace ProceduralGalaxies.UI
 
         private bool AnyWindowOpen => TopWindow() != null;
 
+        /// <summary>The live navigator, for the galaxy map's Escape order (window, then panel, then map).</summary>
+        internal static NavigatorController Current { get; private set; }
+        private static int escapeFrame = -1;
+        internal static bool HandledEscapeThisFrame => escapeFrame == Time.frameCount;
+        internal static bool AnythingOpen => Current != null && (Current.open || Current.AnyWindowOpen);
+
+        /// <summary>
+        /// The navigator's panel on screen in GUI pixels (origin top left), or null when it is closed or not drawn. The
+        /// Tracking Station's IMGUI list sits where the panel opens and IMGUI draws over every canvas, so the list steps
+        /// aside while the panel covers it, as stock's list did under the panel.
+        /// </summary>
+        internal static Rect? PanelGuiRect()
+        {
+            NavigatorController n = Current;
+            if (n == null || n.panelRect == null || n.canvas == null || !n.canvas.enabled) return null;
+            if (!n.open && n.openAmount <= 0.001f) return null;
+            var c = new Vector3[4];
+            n.panelRect.GetWorldCorners(c);
+            Vector2 bl = RectTransformUtility.WorldToScreenPoint(null, c[0]);
+            Vector2 tr = RectTransformUtility.WorldToScreenPoint(null, c[2]);
+            return Rect.MinMaxRect(bl.x, Screen.height - tr.y, tr.x, Screen.height - bl.y);
+        }
+
         private void RebuildTabStrip()
         {
             var shown = panels;
@@ -481,6 +505,13 @@ namespace ProceduralGalaxies.UI
         // ── Open / close ────────────────────────────────────────────────────
 
         public void Toggle() => SetOpen(!open);
+
+        /// <summary>Opens the navigator on the Galaxy tab with this star or body's detail (navigation service).</summary>
+        internal void ShowStar(Core.Model.Vbid id)
+        {
+            SetOpen(true);
+            ShowPanel<GalaxyPanel>()?.Reveal(id);
+        }
 
         public void SetOpen(bool value)
         {
@@ -588,7 +619,9 @@ namespace ProceduralGalaxies.UI
             bool ours = open || AnyWindowOpen;
             if (ours != pauseLockHeld)
             {
-                if (ours) InputLockManager.SetControlLock(ControlTypes.PAUSE, PauseLockId);
+                // At the Space Center, UISpaceCenter reads Escape itself and only KSC_UI stops it opening the pause menu
+                // too (research 19 §2.5).
+                if (ours) InputLockManager.SetControlLock(HighLogic.LoadedScene == GameScenes.SPACECENTER ? ControlTypes.PAUSE | ControlTypes.KSC_UI : ControlTypes.PAUSE, PauseLockId);
                 else InputLockManager.RemoveControlLock(PauseLockId);
                 pauseLockHeld = ours;
             }
@@ -597,6 +630,7 @@ namespace ProceduralGalaxies.UI
 
             // Topmost first: the frontmost window, and the panel last — which is the
             // order they are stacked in.
+            escapeFrame = Time.frameCount;
             var top = TopWindow();
             if (top != null) top.Hide();
             else SetOpen(false);
@@ -1047,6 +1081,7 @@ namespace ProceduralGalaxies.UI
             // Before anything else: a control lock outlives the GameObject that
             // took it, and a leaked one leaves the player unable to fly.
             ReleaseLock();
+            if (Current == this) Current = null;
             toasts.Clear();
 
             // SetVisible(false) first, so a panel holding textures gets its OnHidden

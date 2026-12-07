@@ -7,7 +7,7 @@ namespace ProceduralGalaxies.Core.Browse
 {
     /// <summary>
     /// Circular galactic orbits for the navigator's live values. Every star keeps its generated radius and height and
-    /// moves on a circle about the galactic z axis, counter-clockwise seen from galactic north (+Z), at the rotation
+    /// moves on a circle about the galactic z axis, clockwise seen from galactic north (+Z), at the rotation
     /// curve speed v(R) = V·(1 − exp(−R / Rc)): flat at <see cref="FlatSpeedKms"/> (default 220 km/s) beyond the core,
     /// rising linearly inside it so the centre has no singularity. Generated positions are the positions at UT 0.
     /// Display only: nothing here feeds generation. Immutable and thread-safe.
@@ -64,7 +64,9 @@ namespace ProceduralGalaxies.Core.Browse
         public GalacticState StateAt(double x, double y, double z, double ut)
         {
             double r = Math.Sqrt(x * x + y * y);
-            double angle = AngularRate(r) * ut;
+            // Clockwise seen from +Z: SpiralArms' arms open counter-clockwise, so they trail the rotation, as in real spiral
+            // galaxies (owner decision, P5 step 5; before it the disc turned the other way and the arms led).
+            double angle = -AngularRate(r) * ut;
             double s = Math.Sin(angle);
             double h = Math.Sin(0.5 * angle);
             double cm1 = -2 * h * h; // cos(angle) − 1
@@ -75,8 +77,8 @@ namespace ProceduralGalaxies.Core.Browse
             double vx = 0, vy = 0;
             if (r > 1e-9)
             {
-                vx = -py / r * v;
-                vy = px / r * v;
+                vx = py / r * v;
+                vy = -px / r * v;
             }
             return new GalacticState(x, y, z, dx, dy, vx, vy, 0, r);
         }

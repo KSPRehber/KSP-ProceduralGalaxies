@@ -78,22 +78,26 @@ namespace ProceduralGalaxies.Stars
             HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null ? ForVessel(FlightGlobals.ActiveVessel) : Kerbol;
 
         /// <summary>
-        /// KSP-scale luminosity (W) of a pool star from the materialized system's stored spec; NaN when unknown (not a
-        /// pool slot, or no system materialized).
+        /// KSP-scale luminosity (W) of a pool star from its group's stored system; NaN when unknown (not a pool slot, or its
+        /// group shows no system).
         /// </summary>
         internal static double LuminosityOf(CelestialBody star) => SpecOf(star)?.LuminosityW ?? double.NaN;
 
-        /// <summary>The stored star spec of a pool star (null for Kerbol, a non-star, or no materialized system).</summary>
-        internal static Core.Ksp.KspStarSpec SpecOf(CelestialBody star)
+        /// <summary>
+        /// The stored star spec of a pool star (null for Kerbol, a non-star, or a group showing no system). Each group's star
+        /// is found in its own group's stored system (docs/double-pool-plan.md §4), so both loaded stars light, heat and
+        /// power vessels from their own values.
+        /// </summary>
+        internal static Core.Ksp.KspStarSpec SpecOf(CelestialBody star) => BodySpecOf(star)?.Star;
+
+        /// <summary>The stored body spec of a pool star (with its VBID), or null; see <see cref="SpecOf"/>.</summary>
+        internal static Core.Ksp.KspBodySpec BodySpecOf(CelestialBody star)
         {
             if (IsKerbol(star)) return null;
             PoolSlot slot = PoolRegistry.Find(star);
-            MaterializedSystem sys = GalaxyScenario.Instance?.Materialized;
-            if (slot == null || sys == null) return null;
-            foreach (SlotAssignment a in sys.Bodies)
-                if (a.Slot == slot.Definition.Slot && a.Spec.Star != null)
-                    return a.Spec.Star;
-            return null;
+            if (slot == null) return null;
+            Core.Ksp.KspBodySpec spec = GalaxyScenario.Instance?.SpecAt(slot.Definition.Slot);
+            return spec?.Star != null ? spec : null;
         }
 
         /// <summary>Called from the CalculateValues postfix: remembers stock's Kerbol value, then writes the scene star's.</summary>
@@ -266,6 +270,31 @@ namespace ProceduralGalaxies.Stars
             {
                 Log.Error("Star: re-pointing " + __instance?.part?.partInfo?.name + " failed: " + e.Message);
             }
+        }
+    }
+}
+
+namespace ProceduralGalaxies.Stars
+{
+    /// <summary>
+    /// Stock measures a body's solar day against the orbit of its ancestor that circles Kerbol: for a pool body that is
+    /// the ProxyStar's 1e13 m orbit, so the "solar day" collapses to the sidereal rotation and tidally locked worlds lose
+    /// their endless day. Recompute it against the body's own star (research 12, H7). It feeds the day-night swing of
+    /// vacuum-body temperatures. Pool bodies only; stars keep stock's value.
+    /// </summary>
+    [HarmonyLib.HarmonyPatch(typeof(CelestialBody), nameof(CelestialBody.CBUpdate))]
+    internal static class ActiveStar_SolarDayLength
+    {
+        private static void Postfix(CelestialBody __instance)
+        {
+            CelestialBody b = __instance;
+            if (b.isStar || !b.rotates || b.rotationPeriod == 0 || !Pool.PoolRegistry.IsPoolBody(b)) return;
+            CelestialBody star = ActiveStar.StarOf(b);
+            CelestialBody around = b;
+            for (int i = 0; around != null && around.referenceBody != star && i < 16; i++) around = around.referenceBody;
+            if (around == null || around.referenceBody != star || around.orbit == null || around.orbit.period == 0) return;
+            double diff = around.orbit.period - b.rotationPeriod;
+            b.solarDayLength = diff == 0 ? double.MaxValue : around.orbit.period * b.rotationPeriod / diff;
         }
     }
 }

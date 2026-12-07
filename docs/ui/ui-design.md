@@ -350,10 +350,11 @@ While travelling, the tab shows Selection "En route to …", a progress bar, Rem
 |---|---|
 | Galaxy | SEED: read-only TextField (`Interactable(false)`) + [Copy]; Badge "Locked" + muted "This save already has a galaxy. Start a new save to use another seed." STAR DENSITY: read-only TextField, muted "Set when this save was created, together with the seed." plus the current sector's star count |
 | Map detail | Steppers: "Draw as clouds beyond" 512–3 072 ly; "Resolve stars within" 64–512 ly; "Show names within" 8–64 ly |
+| Ground | "Rock collisions" chips Off / Boulders (default) / Rocks and boulders, muted "Which rocks vessels and kerbals can hit. Boulders are 1.2 m and up. Rocks are 0.4 m and up and stand at least 25 cm out of the ground; with them on, rock fields are rough ground, so drive slowly. Smaller stones never collide." and "A rock that appears inside a vessel stays passable until that vessel leaves." Takes effect at once, in flight too. Switch "Show collision shapes" (draws each rock's collision shape in green within 80 m; not saved) |
 | Lists | "Live update rate" chips 4 / 5 / 8 / 10 Hz; Switch "Favorites first"; Switch "Open the galaxy map with this window" |
 | About | `MOD VERSION`, `GENERATOR VERSION`, `POOL LAYOUT` rows (muted xs label left, FontSm value right), like BM's About card |
 
-Settings that are part of the galaxy (seed, density, generator version) are stored in `PGGalaxyScenario`. Presentation settings (LOD distances, rate, switches) go in a per-install settings file, not the save.
+Settings that are part of the galaxy (seed, density, generator version) are stored in `PGGalaxyScenario`. Presentation settings (LOD distances, rate, switches) and rock collisions go in a per-install settings file (`PluginData/Settings.cfg`), not the save: rocks are not part of the galaxy, and like stock Planet Scatter they are a choice about this install.
 
 ### 6.7 Narrow layout (under about 760 px of canvas width)
 
@@ -453,3 +454,10 @@ Still open:
 1. **Z navigation.** Sectors are 3D. The map is top-down with a layer stepper. Do players need a side view or a 3D orbit camera for the galaxy map?
 2. **Science per virtual body.** Renames are display-only (C3). If the opt-in VBID science keying ships, should the detail page show per-body science progress?
 3. **Monospace digits.** Confirm on KSP's TMP build that `NotoSans-Regular SDF` figures are equal-width, or set `monospace` on numeric labels.
+
+## Exception: the Tracking Station vessel list (owner, 2026-12-06)
+
+The Tracking Station's vessel list is the one place that does not use this design system. It replaces stock's list
+inside stock's own screen, so it is drawn with IMGUI in KSP's own skin and stock's Tracking Station sprites, to read as
+stock: same row backgrounds, highlight and fonts as stock's list, stock's vessel-type toggles, info panel and Fly /
+Recover / Terminate buttons around it. Copy rules (§11) still apply. See docs/double-pool-plan.md, step 4b.

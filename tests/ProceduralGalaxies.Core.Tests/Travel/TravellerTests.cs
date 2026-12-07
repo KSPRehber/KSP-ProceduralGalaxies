@@ -112,15 +112,15 @@ namespace ProceduralGalaxies.Core.Tests.Travel
         }
 
         [Theory]
-        [InlineData("version = 1", "version = 2")]
+        [InlineData("version = 3", "version = 4")]
         [InlineData("phase = Departing", "phase = 0")]
         [InlineData("phase = Departing", "phase = Jumping")]
         [InlineData("mode = Cruise", "mode = cruise")]
         [InlineData("vesselPid = 0f8fad5bd9cb469fa165708167b0d7b0\n", "")]
         [InlineData("origin = G", "origin = g")]
         [InlineData("arrivalUT = 0x", "arrivalUT = zz")]
-        [InlineData("version = 1", "version = 1\nversion = 1")]
-        [InlineData("version = 1", "version 1")]
+        [InlineData("version = 3", "version = 3\nversion = 3")]
+        [InlineData("version = 3", "version 3")]
         public void ConfigText_RejectsBadInput(string find, string replace)
         {
             string text = Sample().ToConfigText();

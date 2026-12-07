@@ -21,7 +21,10 @@ src/ProceduralGalaxies.Core/          Pure C# (net48 + net8.0), no Unity/KSP. Th
   Orbits/                              Kepler propagation and live orbit readouts for the UI.
   Browse/                              UI data layer: star lists, search/sort/filter, live values, system,
                                        favorites and detail view models.
-  MapData/                             Galaxy map data: star colours, photometry, cloud LOD, angular picking.
+  MapData/                             Galaxy map data: star colours, photometry, cloud LOD, angular picking,
+                                       constellations.
+  SmallBodies/                         Named asteroids, dwarf planets and comets; spawnable space objects.
+  DeepSky/                             Nebulae, supernova remnants, open and globular clusters.
   Travel/                              Interstellar trips: departure checks, planning, arrival aiming, state.
   Model/, Delta/                       VBIDs, star records, player renames and favorites.
 src/ProceduralGalaxies/               KSP plugin (net48, KSPBuildTools 1.1.1, Harmony 2): bootstrap,

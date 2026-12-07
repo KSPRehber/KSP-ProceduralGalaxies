@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    P3 research tool: renders generated planet surfaces (SurfaceGenerator + TerrainField) to PNG maps, globes and
+    contact sheets, so terrain and colours can be judged without starting KSP. Not part of the solution or the mod.
+    Usage is in tools/research/README.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/ProceduralGalaxies.Core/ProceduralGalaxies.Core.csproj" />
+  </ItemGroup>
+</Project>

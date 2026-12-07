@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using KSPAchievements;
+using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.PhysicsFixes;
 using UnityEngine;
 
@@ -25,7 +26,11 @@ namespace ProceduralGalaxies.Pool
     /// Both facts are checked in OnPSystemReady.</item>
     /// <item><b>Planet = clone of Duna</b>: solid surface, an atmosphere with its AFG shell (so atmosphere can be
     /// toggled without building an AFG), no ocean PQS, not the home world, no KSC.</item>
-    /// <item><b>Moon = clone of Ike</b> (no atmosphere, no ocean); unused by layout version 1.</item>
+    /// <item><b>Moon = clone of Duna</b> too (9–21 % of moons have air, Ike has no AFG); ocean planets are Laythe clones,
+    /// giants Jool clones, the companion star a second Sun clone (layout v2, docs/p3-plan.md decision 1).</item>
+    /// <item><b>Two groups</b> (layout v3, docs/double-pool-plan.md §2): group 1 repeats group 0's slots under its own
+    /// ProxyStar, on group 0's star orbit around Kerbol but half a turn on (<see cref="PoolLayout.SecondProxyPhaseRad"/>).
+    /// Every slot of both groups is parked at OnPSystemReady.</item>
     /// </list>
     /// </summary>
     [KSPAddon(KSPAddon.Startup.PSystemSpawn, true)]
@@ -85,7 +90,8 @@ namespace ProceduralGalaxies.Pool
                 mgr.OnPSystemReady.Add(OnPSystemReady);
                 GameEvents.onLevelWasLoadedGUIReady.Add(OnLevelReady);
                 Injected = true;
-                Log.Info("Pool: injected " + PoolLayout.Slots.Count + " slot(s) into the prefab in " + Ms(sw) + " (poolVersion " + PoolLayout.Version + ")");
+                Log.Info("Pool: injected " + PoolLayout.Slots.Count + " slot(s) in " + PoolLayout.GroupCount + " group(s) of " + PoolLayout.SlotsPerGroup +
+                         " into the prefab in " + Ms(sw) + " (poolVersion " + PoolLayout.Version + ")");
             }
             catch (Exception e)
             {
@@ -108,7 +114,7 @@ namespace ProceduralGalaxies.Pool
             // Verified in M1 (decompile): PSystemManager.PostSetup sorts localBodies by flightGlobalsIndex, then fills FlightGlobals.Bodies.
             Log.Info("Pool: stock prefab has " + all.Count + " bodies; root '" + Name(root) + "'.");
 
-            PSystemBody home = null, jool = null, duna = null, ike = null;
+            PSystemBody home = null, jool = null, duna = null, laythe = null;
             foreach (PSystemBody p in all)
             {
                 if (p.celestialBody == null) continue;
@@ -117,12 +123,13 @@ namespace ProceduralGalaxies.Pool
                 {
                     case "Jool": jool = p; break;
                     case "Duna": duna = p; break;
-                    case "Ike": ike = p; break;
+                    case "Laythe": laythe = p; break;
                 }
             }
             if (duna == null) duna = FallbackPlanet(all, root, home);
-            if (ike == null) ike = duna;
             if (duna == null) throw new InvalidOperationException("no planet template found in the stock prefab");
+            if (laythe == null) { Log.Warn("Pool: Laythe not found; ocean slots are Duna clones without an ocean."); laythe = duna; }
+            if (jool == null) { Log.Warn("Pool: Jool not found; giant slots are Duna clones."); jool = duna; }
 
             // Reference geosphere for scaled-mesh generation (01 §3.2: Jool's mesh, sea level 1000 units).
             MeshFilter joolMesh = jool != null && jool.scaledVersion != null ? jool.scaledVersion.GetComponent<MeshFilter>() : null;
@@ -154,7 +161,7 @@ namespace ProceduralGalaxies.Pool
             {
                 var one = Stopwatch.StartNew();
                 PSystemBody parent = def.ParentSlot < 0 ? root : created[def.ParentSlot];
-                PSystemBody template = def.Role == SlotRole.ProxyStar ? root : def.Role == SlotRole.Planet ? duna : ike;
+                PSystemBody template = def.IsStar ? root : def.Role == SlotRole.OceanPlanet ? laythe : def.Role == SlotRole.GiantPlanet ? jool : duna;
                 PSystemBody clone = CloneTemplate(template, def);
                 ConfigureClone(clone, def, parent, ground);
                 parent.children.Add(clone); // appended last: apoapsis order is kept (01 §1.2), indices stay after stock
@@ -250,11 +257,14 @@ namespace ProceduralGalaxies.Pool
             cb.scienceValues = CopyScience(cb.scienceValues);
             cb.progressTree = new CelestialBodySubtree(cb);
 
-            if (def.Role == SlotRole.ProxyStar)
+            if (def.IsStar)
             {
                 cb.isStar = true;
-                cb.sphereOfInfluence = PoolLayout.ProxySphereOfInfluenceM;
-                cb.hillSphere = PoolLayout.ProxySphereOfInfluenceM;
+                if (def.Role == SlotRole.ProxyStar)
+                {
+                    cb.sphereOfInfluence = PoolLayout.ProxySphereOfInfluenceM;
+                    cb.hillSphere = PoolLayout.ProxySphereOfInfluenceM;
+                }
                 if (pb.scaledVersion != null)
                 {
                     // Verified in M1: Planetarium.fetch.Sun stays Kerbol whether the ProxyStar slot is shown or hidden.
@@ -280,9 +290,14 @@ namespace ProceduralGalaxies.Pool
             pb.orbitDriver.celestialBody = cb;
             cb.orbitDriver = pb.orbitDriver;
 
-            double sma = def.Role == SlotRole.ProxyStar ? PoolLayout.ProxyDistanceM : PlaceholderPlanetSmaM;
+            // Placeholder orbits, one per slot of a group so no two parked slots under one star share a position (they are
+            // hidden right after spawn). By position in the group: group 0's are v2's, and group 1's mirror them under its
+            // own star. The ProxyStars share one circular orbit around Kerbol, each group at its own mean anomaly.
+            bool proxyStar = def.Role == SlotRole.ProxyStar;
+            double sma = proxyStar ? PoolLayout.ProxyDistanceM : PlaceholderPlanetSmaM * (1 + 0.1 * (def.GroupSlot - 1));
+            double meanAnomaly = proxyStar ? PoolLayout.ProxyPhaseRad(def.Group) : 0;
             CelestialBody parentCb = parent.celestialBody;
-            var orbit = new Orbit(0, 0, sma, 0, 0, 0, 0, parentCb);
+            var orbit = new Orbit(0, 0, sma, 0, 0, meanAnomaly, 0, parentCb);
             pb.orbitDriver.orbit = orbit;
             // Verified in M1: the live PGSlot01 orbits the live PGSlot00 (stock SpawnBody re-points the prefab orbit's referenceBody).
             pb.orbitDriver.referenceBody = parentCb;
@@ -294,7 +309,119 @@ namespace ProceduralGalaxies.Pool
 
             StripStrays(pb.gameObject, name);
             if (pb.scaledVersion != null) StripStrays(pb.scaledVersion, name);
-            if (pb.pqsVersion != null) StripStrays(pb.pqsVersion.gameObject, name);
+            if (pb.pqsVersion != null)
+            {
+                StripStrays(pb.pqsVersion.gameObject, name);
+                StripAnomalies(pb.pqsVersion.gameObject, name);
+                InstallTerrain(pb.pqsVersion, name);
+            }
+        }
+
+        /// <summary>
+        /// Mod types of the template's root sphere that stay on: activation and fades, colliders, shader UVs and globals,
+        /// ocean coast detail and Breaking Ground surface features (research 15 §3.4, §10). Every other height or colour
+        /// mod is switched off (never destroyed) and <see cref="PGTerrainMod"/> draws the terrain.
+        /// </summary>
+        private static readonly HashSet<string> KeptModTypes = new HashSet<string>
+        {
+            nameof(PQSMod_CelestialBodyTransform), nameof(PQSMod_QuadMeshColliders), nameof(PQSMod_UVPlanetRelativePosition),
+            nameof(PQSMod_MaterialSetDirection), nameof(PQSMod_AerialPerspectiveMaterial), nameof(PQSMod_AltitudeUV),
+            nameof(PQSMod_QuadEnhanceCoast), nameof(PQSROCControl), nameof(PQSMod_RemoveQuadMap), nameof(PGTerrainMod),
+            nameof(PGScatterMod), nameof(PGPebbleMod), nameof(PGRockMod), nameof(PGGlowMod),
+        };
+
+        private static void InstallTerrain(PQS pqs, string name)
+        {
+            var off = new List<string>();
+            foreach (PQSMod mod in pqs.GetComponentsInChildren<PQSMod>(true))
+            {
+                if (mod == null || OwnerSphere(mod) != pqs || KeptModTypes.Contains(mod.GetType().Name)) continue;
+                if (mod.modEnabled) off.Add(mod.GetType().Name.Replace("PQSMod_", ""));
+                mod.modEnabled = false;
+            }
+            var go = new GameObject("PGTerrain");
+            go.layer = pqs.gameObject.layer;
+            go.transform.parent = pqs.transform;
+            go.transform.localPosition = Vector3.zero;
+            go.transform.localRotation = Quaternion.identity;
+            var terrain = go.AddComponent<PGTerrainMod>();
+            terrain.sphere = pqs;
+            terrain.order = PGTerrainMod.ModOrder;
+            terrain.modEnabled = true;
+            // Rocks (P5 step 8): our own scatter, driven by the same field; the template's LandControl stays off.
+            var sgo = new GameObject("PGScatter");
+            sgo.layer = pqs.gameObject.layer;
+            sgo.transform.parent = pqs.transform;
+            sgo.transform.localPosition = Vector3.zero;
+            sgo.transform.localRotation = Quaternion.identity;
+            var scatter = sgo.AddComponent<PGScatterMod>();
+            scatter.sphere = pqs;
+            scatter.order = PGScatterMod.ModOrder;
+            scatter.modEnabled = true;
+            // Near scatter (looks B5 step 6): small stones around the camera, from the same field.
+            var pgo = new GameObject("PGPebbles");
+            pgo.layer = pqs.gameObject.layer;
+            pgo.transform.parent = pqs.transform;
+            pgo.transform.localPosition = Vector3.zero;
+            pgo.transform.localRotation = Quaternion.identity;
+            var pebbles = pgo.AddComponent<PGPebbleMod>();
+            pebbles.sphere = pqs;
+            pebbles.order = PGPebbleMod.ModOrder;
+            pebbles.modEnabled = true;
+            // Rock fields (looks B5 step 7): cobbles to boulders in clustered fields, from the same field.
+            var rgo = new GameObject("PGRocks");
+            rgo.layer = pqs.gameObject.layer;
+            rgo.transform.parent = pqs.transform;
+            rgo.transform.localPosition = Vector3.zero;
+            rgo.transform.localRotation = Quaternion.identity;
+            var rocks = rgo.AddComponent<PGRockMod>();
+            rocks.sphere = pqs;
+            rocks.order = PGRockMod.ModOrder;
+            rocks.modEnabled = true;
+            // Lava glow close up (P5 step 9): an overlay material on the quads of lava worlds.
+            var ggo = new GameObject("PGGlow");
+            ggo.layer = pqs.gameObject.layer;
+            ggo.transform.parent = pqs.transform;
+            ggo.transform.localPosition = Vector3.zero;
+            ggo.transform.localRotation = Quaternion.identity;
+            var glow = ggo.AddComponent<PGGlowMod>();
+            glow.sphere = pqs;
+            glow.order = PGGlowMod.ModOrder;
+            glow.modEnabled = true;
+            Log.Info("Pool: " + name + " terrain mod installed; template mods off: " + string.Join(", ", off.ToArray()));
+        }
+
+        /// <summary>The sphere a mod belongs to: the nearest PQS above it (an ocean's mods belong to the ocean).</summary>
+        private static PQS OwnerSphere(PQSMod mod)
+        {
+            for (Transform t = mod.transform; t != null; t = t.parent)
+            {
+                PQS q = t.GetComponent<PQS>();
+                if (q != null) return q;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Removes the template's surface anomalies and decals (Duna has five, Laythe two; research 15 §10), which would
+        /// otherwise sit on every generated planet, and switches off map-driven ocean cut-outs: Laythe's ocean removes its
+        /// quads wherever Laythe has land, which would cut Laythe-shaped holes into a generated sea.
+        /// </summary>
+        private static void StripAnomalies(GameObject root, string name)
+        {
+            int n = 0;
+            foreach (PQSCity city in root.GetComponentsInChildren<PQSCity>(true))
+                if (city != null) { DestroyImmediate(city.gameObject); n++; }
+            foreach (PQSCity2 city in root.GetComponentsInChildren<PQSCity2>(true))
+                if (city != null) { DestroyImmediate(city.gameObject); n++; }
+            foreach (PQSMod_MapDecal decal in root.GetComponentsInChildren<PQSMod_MapDecal>(true))
+                if (decal != null) { DestroyImmediate(decal); n++; }
+            foreach (PQSMod_MapDecalTangent decal in root.GetComponentsInChildren<PQSMod_MapDecalTangent>(true))
+                if (decal != null) { DestroyImmediate(decal); n++; }
+            int cut = 0;
+            foreach (PQSMod_RemoveQuadMap rq in root.GetComponentsInChildren<PQSMod_RemoveQuadMap>(true))
+                if (rq != null && rq.modEnabled) { rq.modEnabled = false; cut++; }
+            if (n > 0 || cut > 0) Log.Info("Pool: " + name + " removed " + n + " anomaly/decal object(s), disabled " + cut + " ocean cut-out map(s).");
         }
 
         /// <summary>KittopiaTech RemoveStrays behaviour: no facilities, cameras or other mods' components on the clone.</summary>
@@ -455,14 +582,27 @@ namespace ProceduralGalaxies.Pool
                     b.orbit.referenceBody = parent;
                     b.orbitDriver.referenceBody = parent;
                 }
+                bool laterStar = def.Role == SlotRole.ProxyStar && def.Group > 0;
+                if (laterStar) KeepOnFirstStarOrbit(slot);
                 b.orbit.Init();
                 b.orbit.UpdateFromUT(Planetarium.GetUniversalTime());
+                if (laterStar) LogStarSeparation(slot);
             }
             if (parent != null && parent.orbitingBodies != null && !parent.orbitingBodies.Contains(b))
             {
                 Log.Warn("Pool: " + n + " was not in " + parent.bodyName + ".orbitingBodies; added.");
                 parent.orbitingBodies.Add(b);
             }
+
+            // Jool clones: stock swaps the material by graphics setting in Awake (that already ran) and again whenever the
+            // settings change, which would drop generated textures (research 16 §4). The chosen material stays.
+            if (def.Role == SlotRole.GiantPlanet && b.scaledBody != null)
+                foreach (MaterialBasedOnGraphicsSetting m in b.scaledBody.GetComponentsInChildren<MaterialBasedOnGraphicsSetting>(true))
+                {
+                    ScaledLooks.RegisterGiantMaterials(def.Slot, m);
+                    Destroy(m);
+                    Log.Info("Pool: " + n + " removed MaterialBasedOnGraphicsSetting after spawn.");
+                }
 
             // Explicit SOI/Hill (stock may have computed its own from mass).
             if (def.Role == SlotRole.ProxyStar)
@@ -518,7 +658,13 @@ namespace ProceduralGalaxies.Pool
             }
             if (!PSystemManager.OrbitRendererDataCache.ContainsKey(b))
             {
-                PSystemManager.OrbitRendererDataCache[b] = new OrbitRendererData(b);
+                // OrbitRendererBase field defaults; a zeroed entry draws nothing (zoom range 0-0). The re-skin sets colours.
+                PSystemManager.OrbitRendererDataCache[b] = new OrbitRendererData(b)
+                {
+                    orbitColor = (Color.grey * 0.5f).A(1f),
+                    lowerCamVsSmaRatio = 0.03f,
+                    upperCamVsSmaRatio = 25f,
+                };
                 Log.Info("Pool: " + n + " had no OrbitRendererDataCache entry; added a default one.");
             }
 
@@ -528,6 +674,50 @@ namespace ProceduralGalaxies.Pool
             Log.Info("Pool: live " + n + " index=" + b.flightGlobalsIndex + " ref=" + (b.referenceBody != null ? b.referenceBody.bodyName : "null") +
                      " isStar=" + b.isStar + " R=" + b.Radius + " SOI=" + b.sphereOfInfluence + " pqs=" + (b.pqsController != null) +
                      " afg=" + (b.afg != null) + " mapObject=" + (b.MapObject != null));
+        }
+
+        /// <summary>
+        /// A later group's ProxyStar must be on group 0's star orbit, <see cref="PoolLayout.ProxyPhaseRad"/> further along it,
+        /// so the two stars keep their distance for ever. Group 0's star is the reference and is never changed here: vessels
+        /// around it in existing saves depend on where it is. Runs after group 0's star was fixed up (slot order).
+        /// M1-VERIFY: stock's spawn keeps the prefab orbit's mean anomaly at epoch (this logs a warning if it did not).
+        /// </summary>
+        private static void KeepOnFirstStarOrbit(PoolSlot slot)
+        {
+            SlotDefinition def = slot.Definition;
+            Orbit o = slot.Body.orbit;
+            Orbit first = PoolRegistry.ProxyOf(0)?.Body?.orbit;
+            if (first == null)
+            {
+                Log.Error("Pool: " + def.InternalName + ": group 0's ProxyStar has no orbit; group " + def.Group + "'s star left as spawned.");
+                return;
+            }
+            double want = first.meanAnomalyAtEpoch + PoolLayout.ProxyPhaseRad(def.Group) - PoolLayout.ProxyPhaseRad(0);
+            want -= 2 * Math.PI * Math.Floor(want / (2 * Math.PI));
+            double phaseError = Math.Abs(Math.IEEERemainder(o.meanAnomalyAtEpoch - want, 2 * Math.PI));
+            bool same = Math.Abs(o.semiMajorAxis - first.semiMajorAxis) <= 1e-9 * first.semiMajorAxis &&
+                        Math.Abs(o.eccentricity - first.eccentricity) <= 1e-12 && Math.Abs(o.inclination - first.inclination) <= 1e-9 &&
+                        Math.Abs(o.LAN - first.LAN) <= 1e-9 && Math.Abs(o.argumentOfPeriapsis - first.argumentOfPeriapsis) <= 1e-9 &&
+                        o.epoch == first.epoch && phaseError <= 1e-9;
+            if (same) return;
+            Log.Warn("Pool: " + def.InternalName + " spawned at sma " + o.semiMajorAxis.ToString("G6", CultureInfo.InvariantCulture) + " m, mean anomaly " +
+                     o.meanAnomalyAtEpoch.ToString("F6", CultureInfo.InvariantCulture) + " rad, epoch " + o.epoch.ToString("G6", CultureInfo.InvariantCulture) +
+                     "; put back on " + PoolRegistry.ProxyOf(0).Definition.InternalName + "'s orbit at mean anomaly " + want.ToString("F6", CultureInfo.InvariantCulture) + " rad.");
+            o.SetOrbit(first.inclination, first.eccentricity, first.semiMajorAxis, first.LAN, first.argumentOfPeriapsis, want, first.epoch, o.referenceBody);
+        }
+
+        /// <summary>The distance between a later group's ProxyStar and group 0's, now (2 × the distance when opposite).</summary>
+        private static void LogStarSeparation(PoolSlot slot)
+        {
+            Orbit first = PoolRegistry.ProxyOf(0)?.Body?.orbit;
+            if (first == null) return;
+            double ut = Planetarium.GetUniversalTime();
+            double apart = (slot.Body.orbit.getRelativePositionAtUT(ut) - first.getRelativePositionAtUT(ut)).magnitude;
+            double want = 2 * PoolLayout.ProxyDistanceM * Math.Sin(0.5 * Math.Abs(PoolLayout.ProxyPhaseRad(slot.Definition.Group) - PoolLayout.ProxyPhaseRad(0)));
+            string text = "Pool: " + slot.Definition.InternalName + " is " + apart.ToString("G6", CultureInfo.InvariantCulture) + " m from " +
+                          PoolRegistry.ProxyOf(0).Definition.InternalName + " (expected " + want.ToString("G6", CultureInfo.InvariantCulture) + " m)";
+            if (Math.Abs(apart - want) > 1.0) Log.Warn(text + "; the stars are not where the layout puts them.");
+            else Log.Info(text + ".");
         }
 
         private static void CheckScaledSun(CelestialBody root)

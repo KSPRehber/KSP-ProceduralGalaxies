@@ -64,6 +64,12 @@ namespace ProceduralGalaxies.Persistence
         /// <summary>The Game whose Save is running (set by <see cref="VbidStamping_GameSave"/>), or null outside Game.Save.</summary>
         internal static Game SavingGame;
 
+        /// <summary>
+        /// Above 0 while a game's flight state is built from its save (<see cref="VbidStamping_FlightStateLoad"/>): every
+        /// ProtoVessel of a game load is made there. Outside it a ProtoVessel is built in scene (a restore, a mod's stored node).
+        /// </summary>
+        internal static int LoadingFlightState;
+
         public static void Register()
         {
             if (registered) return;
@@ -255,9 +261,18 @@ namespace ProceduralGalaxies.Persistence
                 return -1;
             }
 
-            // 1) The slot showing this VBID right now. 2) The slot it was saved in (provisional until Reconcile).
-            PoolSlot slot = PoolRegistry.FindShowing(vbid);
-            if (slot == null && savedSlot >= 0) slot = PoolRegistry.Get(savedSlot);
+            // While a game loads: 1) the slot it was saved in (provisional until Reconcile, which checks it against the save's
+            // own slot map once the save's skins are applied); 2) without a usable saved slot, the slot showing this VBID right
+            // now. The saved slot comes first because of the double pool: one system can sit in group 0 in one save and in group
+            // 1 in another, and while a save's vessels load the live pool still shows the previous save's skins, so "the slot
+            // showing it now" can be in the wrong group.
+            // In scene (double pool step 4: loads move systems between groups within a session) the live pool is this game's,
+            // so the slot showing the VBID now comes first, and the saved slot only without one: a ProtoVessel built from an
+            // older node (a mod storing vessel nodes) then follows its system into the group that shows it now.
+            // With one group the two always agree: a save stamps the slot its skin uses.
+            PoolSlot saved = savedSlot >= 0 ? PoolRegistry.Get(savedSlot) : null;
+            PoolSlot showing = PoolRegistry.FindShowing(vbid);
+            PoolSlot slot = LoadingFlightState > 0 ? (saved?.Body != null ? saved : showing) : (showing?.Body != null ? showing : saved);
             if (slot?.Body == null)
             {
                 Log.Error("Vessel " + label + " orbits " + vbid + " but no pool slot can hold it (saved slot " + savedSlot +
@@ -270,24 +285,68 @@ namespace ProceduralGalaxies.Persistence
             return slot.Body.flightGlobalsIndex;
         }
 
+        /// <summary>
+        /// Parks every pool vessel resolved since the last check by its stamped body, whatever slot it names: used when a
+        /// save's pool layout is incompatible, so slot numbers no longer mean the same bodies. A vessel without a usable
+        /// stamp (saves from before stamping) cannot be parked and is reported.
+        /// </summary>
+        internal static void ParkAllPending(GalaxyScenario scenario)
+        {
+            var checks = new List<PendingCheck>(pending);
+            pending.Clear();
+            // A vessel is resolved more than once while a game loads (its ProtoVessel, then again), so it was queued and
+            // counted twice ("20 confirmed" for 10 vessels). Keep its last check only.
+            var seen = new HashSet<Guid>();
+            for (int i = checks.Count - 1; i >= 0; i--)
+                if (!seen.Add(checks[i].Pid)) checks.RemoveAt(i);
+            FlightState state = HighLogic.CurrentGame?.flightState;
+            if (state == null) return;
+            int parked = 0, lost = 0;
+            foreach (PendingCheck c in checks)
+            {
+                ProtoVessel pv = state.protoVessels.Find(v => v.vesselID == c.Pid);
+                if (pv == null) continue;
+                if (c.Body != null && VesselParking.Park(pv, scenario, c.Body) != null) parked++;
+                else
+                {
+                    lost++;
+                    Log.Error("Vessel " + c.Name + " in an old pool slot has no usable body stamp; it stays in the flight state with REF " +
+                              (pv.orbitSnapShot?.ReferenceBodyIndex ?? -1) + ". Check it before flying.");
+                }
+            }
+            Log.Info("Pool layout migration: " + parked + " vessel(s) parked, " + lost + " without a stamp");
+        }
+
         /// <summary>Drops the pending check for a vessel whose REF was set explicitly (vessel restore).</summary>
         internal static void Forget(Guid pid) => pending.RemoveAll(p => p.Pid == pid);
 
+        /// <summary>The last <see cref="Reconcile"/> that checked vessels: confirmed per slot group, and parked (dev readout).</summary>
+        internal static int[] LastConfirmedByGroup { get; private set; } = new int[0];
+        internal static int LastParked { get; private set; }
+        internal static double LastCheckUt { get; private set; } = double.NaN;
+
         /// <summary>
-        /// Checks every pool vessel resolved since the last call against the save's slot map, after the scenario has
-        /// re-applied the stored skin. Vessels whose body is not where the save says are parked (with an error), never
-        /// left on the wrong body. Entries for vessels not in the current game (save previews) are discarded.
+        /// Checks every pool vessel resolved since the last call against the save's slot map (each slot against its own
+        /// group's map), after the scenario has re-applied the stored skins. Vessels whose body is not where the save says
+        /// are parked (with an error), never left on the wrong body. Entries for vessels not in the current game (save
+        /// previews) are discarded.
         /// </summary>
         internal static void Reconcile(GalaxyScenario scenario)
         {
             if (pending.Count == 0) return;
             var checks = new List<PendingCheck>(pending);
             pending.Clear();
+            // A vessel is resolved more than once while a game loads (its ProtoVessel, then again), so it was queued and
+            // counted twice ("20 confirmed" for 10 vessels). Keep its last check only.
+            var seen = new HashSet<Guid>();
+            for (int i = checks.Count - 1; i >= 0; i--)
+                if (!seen.Add(checks[i].Pid)) checks.RemoveAt(i);
 
             FlightState state = HighLogic.CurrentGame?.flightState;
             if (state == null) return;
 
             int ok = 0, parked = 0;
+            var byGroup = new int[PoolRegistry.GroupCount];
             foreach (PendingCheck c in checks)
             {
                 ProtoVessel pv = state.protoVessels.Find(v => v.vesselID == c.Pid);
@@ -301,6 +360,8 @@ namespace ProceduralGalaxies.Persistence
                 if (match)
                 {
                     ok++;
+                    int g = slot.Definition.Group;
+                    if (g >= 0 && g < byGroup.Length) byGroup[g]++;
                     continue;
                 }
 
@@ -310,7 +371,11 @@ namespace ProceduralGalaxies.Persistence
                 else Log.Error("Vessel " + c.Name + " could not be parked (no usable body identity); left in flight state with REF " +
                                (pv.orbitSnapShot?.ReferenceBodyIndex ?? -1));
             }
-            Log.Info("Pool vessel check: " + ok + " confirmed, " + parked + " parked");
+            Log.Info("Pool vessel check: " + ok + " confirmed, " + parked + " parked" +
+                     (byGroup.Length > 1 ? " (confirmed by group: " + string.Join(", ", Array.ConvertAll(byGroup, n => n.ToString())) + ")" : ""));
+            LastConfirmedByGroup = byGroup;
+            LastParked = parked;
+            LastCheckUt = Planetarium.fetch != null ? Planetarium.GetUniversalTime() : double.NaN;
         }
 
         /// <summary>Keeps the pool stamp a VESSEL node was built with, so saves made before the pool shows this game keep it.</summary>
@@ -405,5 +470,21 @@ namespace ProceduralGalaxies.Persistence
         }
 
         private static void Finalizer(Game __state) => VbidStamping.SavingGame = __state;
+    }
+
+    /// <summary>
+    /// Marks the building of a game's flight state from its save (decompile: <c>FlightState(ConfigNode, Game)</c> makes every
+    /// ProtoVessel of <c>Game</c>'s load, FlightState.cs:421), so <see cref="VbidStamping.Resolve"/> knows the live pool may
+    /// still show another save's skins (<see cref="VbidStamping.LoadingFlightState"/>).
+    /// M1-VERIFY: the constructor patch applies on KSP's Harmony and Mono (no constructor is patched elsewhere in this mod),
+    /// and a quickload, a scene change through the persistent save and the main menu's load all pass through it (the
+    /// "Pool vessel check" after each should confirm every vessel, as before).
+    /// </summary>
+    [HarmonyPatch(typeof(FlightState), MethodType.Constructor, typeof(ConfigNode), typeof(Game))]
+    internal static class VbidStamping_FlightStateLoad
+    {
+        private static void Prefix() => VbidStamping.LoadingFlightState++;
+
+        private static void Finalizer() => VbidStamping.LoadingFlightState--;
     }
 }

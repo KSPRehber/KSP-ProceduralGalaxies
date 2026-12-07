@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Surface;
 using ProceduralGalaxies.PhysicsFixes;
 using UnityEngine;
 
@@ -75,14 +76,22 @@ namespace ProceduralGalaxies.Pool
                 s.TemplateScaledMesh = mf != null ? mf.sharedMesh : null;
                 var col = b.scaledBody.GetComponent<SphereCollider>();
                 s.ScaledColliderRadius = col != null ? col.radius : ReferenceMeshRadius;
+                s.Fader = b.scaledBody.GetComponent<ScaledSpaceFader>();
+                if (s.Fader != null)
+                {
+                    s.FaderStart = s.Fader.fadeStart;
+                    s.FaderEnd = s.Fader.fadeEnd;
+                    s.FaderHqStart = s.Fader.highQualityShaderFadeStart;
+                    s.FaderHqEnd = s.Fader.highQualityShaderFadeEnd;
+                }
             }
 
             AtmosphereFromGround afg = b.afg != null ? b.afg : (b.scaledBody != null ? b.scaledBody.GetComponentInChildren<AtmosphereFromGround>(true) : null);
             s.Afg = afg;
             if (afg != null)
             {
-                s.AfgInner = afg.innerRadius;
-                s.AfgOuter = afg.outerRadius;
+                s.AfgScaleToApply = afg.scaleToApply;
+                s.AfgWaveLength = afg.waveLength;
             }
 
             PQS pqs = b.pqsController;
@@ -104,36 +113,44 @@ namespace ProceduralGalaxies.Pool
                     }
                 }
 
-                s.HeightMaps = pqs.GetComponentsInChildren<PQSMod_VertexHeightMap>(true);
-                s.HeightMapDeformity = new double[s.HeightMaps.Length];
-                for (int i = 0; i < s.HeightMaps.Length; i++) s.HeightMapDeformity[i] = s.HeightMaps[i].heightMapDeformity;
-                s.Simplex = pqs.GetComponentInChildren<PQSMod_VertexSimplexHeight>(true);
-                s.Noise = pqs.GetComponentInChildren<PQSMod_VertexHeightNoise>(true);
-                if (s.Simplex != null) s.TemplateSeed = s.Simplex.seed;
-                else if (s.Noise != null) s.TemplateSeed = s.Noise.seed;
+                s.Terrain = pqs.GetComponentInChildren<PGTerrainMod>(true);
+                s.Scatter = pqs.GetComponentInChildren<PGScatterMod>(true);
+                s.Pebbles = pqs.GetComponentInChildren<PGPebbleMod>(true);
+                s.Rocks = pqs.GetComponentInChildren<PGRockMod>(true);
+                s.Glow = pqs.GetComponentInChildren<PGGlowMod>(true);
+                if (s.Terrain == null) Log.Error("Pool: " + Name(slot) + " has no terrain mod; its surface stays a smooth sphere.");
+                s.TemplateOcean = b.ocean;
+                s.TemplateBiomeMap = b.BiomeMap;
             }
 
-            OrbitRendererBase r = b.orbitDriver != null ? b.orbitDriver.Renderer : null;
-            if (r == null && b.orbitDriver != null) r = b.orbitDriver.GetComponent<OrbitRendererBase>();
-            s.Renderer = r;
-            if (r != null)
+            // Orbit line baseline. There is no orbit renderer yet at startup: MapView.CreateOrbitRenderers adds a fresh one in
+            // every map scene, and its Start reads colour and zoom range from PSystemManager.OrbitRendererDataCache, which
+            // stock SpawnBody filled from the prefab's renderer. Take the baseline from that entry. (Before P5 step 4 it was
+            // read from the missing renderer, so every re-skin wrote a black, zero-range entry and pool orbits never drew.)
+            OrbitRendererData cached;
+            if (PSystemManager.OrbitRendererDataCache != null && PSystemManager.OrbitRendererDataCache.TryGetValue(b, out cached) &&
+                cached != null && cached.upperCamVsSmaRatio > cached.lowerCamVsSmaRatio)
             {
-                s.DrawMode = r.drawMode;
-                s.DrawIcons = r.drawIcons;
-                s.OrbitColor = r.orbitColor;
-                s.NodeColor = r.nodeColor;
-                s.LowerRatio = r.lowerCamVsSmaRatio;
-                s.UpperRatio = r.upperCamVsSmaRatio;
+                s.OrbitColor = cached.orbitColor;
+                s.NodeColor = OrbitRendererDataNodeColor != null ? (Color)OrbitRendererDataNodeColor.GetValue(cached) : cached.orbitColor;
+                s.LowerRatio = cached.lowerCamVsSmaRatio;
+                s.UpperRatio = cached.upperCamVsSmaRatio;
             }
             else
             {
-                // M1-VERIFY: OrbitDriver.Renderer is assigned by stock at spawn (it is null in the prefab). M1: it was still null
-                // at startup for both slots ("no orbit renderer at baseline") but present in later scenes.
-                Log.Warn("Pool: " + Name(slot) + " has no orbit renderer at baseline; map orbit refresh will be skipped.");
+                // OrbitRendererBase field defaults.
+                s.NodeColor = Color.grey;
+                s.OrbitColor = (Color.grey * 0.5f).A(1f);
+                s.LowerRatio = 0.03f;
+                s.UpperRatio = 25f;
+                Log.Warn("Pool: " + Name(slot) + " has no usable orbit renderer cache entry; orbit line uses stock defaults.");
             }
+            OrbitRendererBase r = RendererOf(b);
+            s.DrawMode = r != null ? r.drawMode : OrbitRendererBase.DrawMode.REDRAW_AND_RECALCULATE;
+            s.DrawIcons = r != null ? r.drawIcons : OrbitRendererBase.DrawIcons.ALL;
 
             Log.Info("Pool: baseline " + Name(slot) + " R=" + F(s.TemplateRadius) + " pqsR=" + F(s.PqsRadius) +
-                     " heightMaps=" + (s.HeightMaps?.Length ?? 0) + " simplex=" + (s.Simplex != null) + " noise=" + (s.Noise != null) +
+                     " terrainMod=" + (s.Terrain != null) +
                      " afg=" + (afg != null) + " scale=" + s.ScaledLocalScale + " drawMode=" + s.DrawMode);
         }
 
@@ -143,24 +160,70 @@ namespace ProceduralGalaxies.Pool
 
         public void Apply(PoolSlot slot, KspBodySpec spec)
         {
+            SlotApply a = BeginApply(slot, spec);
+            ApplyScaledStage(a);
+            FinishApply(a);
+        }
+
+        /// <summary>
+        /// One slot's apply in three stages (double pool step 7, <c>Swap.SplitLoad</c>): <see cref="BeginApply"/> (steps 1-10:
+        /// the body, its physics, its parent, unpark and the PQS rebuild), <see cref="ApplyScaledStage"/> (11, the scaled mesh)
+        /// and <see cref="FinishApply"/> (12-14: names, map caches, final). <see cref="Apply"/> runs the three in one call, in the
+        /// same order as before. The split load runs them in separate frames: a solid body costs 27-31 ms in one (PQS 8-11 ms,
+        /// scaled mesh about 13.5 ms, map caches 3.5-5 ms; KSP.log of 2026-12-06, S717 into group 1).
+        /// <para>After <see cref="BeginApply"/> the body's physics is complete (radius, GM, orbit, SOI, shown, PQS). What is left
+        /// is drawing and bookkeeping: the scaled mesh and its scale, the display name, the orbit line's colours, the map's zoom
+        /// limit, a star's child orbits re-initialised from its new GM (its children are other slots of the group, which hold
+        /// no vessels while a split load runs), warp limits, the collider guard's rebuild (the split load asks for one at the end
+        /// of every frame that showed a slot) and <c>slot.CurrentId</c>. The stages run in order, one slot at a time: a moon's
+        /// parent must be finished (its <c>CurrentId</c> set) before the moon begins.</para>
+        /// </summary>
+        internal sealed class SlotApply
+        {
+            internal SlotApply(PoolSlot slot, KspBodySpec spec, string what)
+            {
+                Slot = slot;
+                Spec = spec;
+                Phase = new PhaseTimer(what);
+            }
+
+            internal readonly PoolSlot Slot;
+            internal readonly KspBodySpec Spec;
+            internal readonly PhaseTimer Phase;
+            internal SlotState S;
+            internal double Ratio, Radius, RebuildMs, MeshMs;
+            internal CelestialBody Parent;
+            internal bool IsProxy;
+
+            /// <summary>1 after <see cref="BeginApply"/>, 2 after <see cref="ApplyScaledStage"/>, 3 after <see cref="FinishApply"/>.</summary>
+            internal int Stage;
+
+            /// <summary>Main-thread time spent in the stages so far (the time between them is not counted).</summary>
+            internal double WorkMs => Phase.ElapsedMs;
+        }
+
+        /// <summary>Steps 1-10 of <see cref="Apply"/> (see <see cref="SlotApply"/>). Throws as Apply does.</summary>
+        internal SlotApply BeginApply(PoolSlot slot, KspBodySpec spec)
+        {
             if (slot == null) throw new ArgumentNullException(nameof(slot));
             if (spec == null) throw new ArgumentNullException(nameof(spec));
             CelestialBody b = slot.Body;
             if (b == null) throw new InvalidOperationException("Pool slot " + slot.Definition.InternalName + " has no live body (injection failed?).");
+            DormantGroups.WakeSlot(slot); // the re-skin sets every component as it wants; the manager puts them to sleep again
             SlotState s = State(slot);
-            var total = Stopwatch.StartNew();
-            var phase = new PhaseTimer(Name(slot) + " Apply " + spec.Id);
+            var a = new SlotApply(slot, spec, Name(slot) + " Apply " + spec.Id) { S = s };
+            PhaseTimer phase = a.Phase;
 
             // 1. Guard ------------------------------------------------------------------------------------
             CheckQuiet(slot, "Apply");
             bool isProxy = slot.Definition.Role == SlotRole.ProxyStar;
-            if (isProxy != spec.IsStar)
+            if (slot.Definition.IsStar != spec.IsStar)
                 Log.Warn("Pool: " + Name(slot) + " role " + slot.Definition.Role + " receives spec role " + spec.Role + ".");
             phase.Mark("guard");
 
             // 2. Radius and gravity: Radius first; GM authoritative, the rest derived from it -----------------
             double radius = spec.RadiusM;
-            if (!isProxy && radius < MinScaledRadiusM)
+            if (!slot.Definition.IsStar && radius < MinScaledRadiusM)
                 Log.Warn("Pool: " + Name(slot) + " radius " + F(radius) + " m is below " + MinScaledRadiusM + " m; the scaled body may render black (critique C4).");
             double ratio = s.TemplateRadius > 0 ? radius / s.TemplateRadius : 1.0;
             b.Radius = radius;
@@ -222,6 +285,14 @@ namespace ProceduralGalaxies.Pool
                     s.Cbt.planetFade.highQualityShaderFadeEnd = (float)(s.FadeHqEnd * ratio);
                 }
             }
+            if (s.Fader != null)
+            {
+                // Scaled-space fade distances are metres from the surface; they follow the radius like planetFade (research 16 §2.1).
+                s.Fader.fadeStart = (float)(s.FaderStart * ratio);
+                s.Fader.fadeEnd = (float)(s.FaderEnd * ratio);
+                if (s.FaderHqStart > 0) s.Fader.highQualityShaderFadeStart = (float)(s.FaderHqStart * ratio);
+                if (s.FaderHqEnd > 0) s.Fader.highQualityShaderFadeEnd = (float)(s.FaderHqEnd * ratio);
+            }
             phase.Mark("thresholds");
 
             // 5. Atmosphere ---------------------------------------------------------------------------------
@@ -247,12 +318,44 @@ namespace ProceduralGalaxies.Pool
             phase.Mark("unpark");
 
             // 10. PQS ---------------------------------------------------------------------------------------
-            double rebuildMs = ApplyPqs(slot, s, spec, ratio);
+            a.RebuildMs = ApplyPqs(slot, s, spec, ratio);
             phase.Mark("PQS");
 
+            a.Ratio = ratio;
+            a.Radius = radius;
+            a.Parent = parent;
+            a.IsProxy = isProxy;
+            a.Stage = 1;
+            phase.Pause();
+            return a;
+        }
+
+        /// <summary>Step 11 of <see cref="Apply"/>: the scaled mesh at the new radius (see <see cref="SlotApply"/>).</summary>
+        internal void ApplyScaledStage(SlotApply a)
+        {
+            if (a == null || a.Stage != 1) throw new InvalidOperationException("Pool: the scaled-mesh stage needs a begun apply.");
+            a.Phase.Resume();
+            DormantGroups.WakeSlot(a.Slot);
             // 11. Scaled mesh ---------------------------------------------------------------------------------
-            double meshMs = ApplyScaled(slot, s, ratio);
-            phase.Mark("scaled mesh");
+            a.MeshMs = ApplyScaled(a.Slot, a.S, a.Ratio);
+            a.Phase.Mark("scaled mesh");
+            a.Stage = 2;
+            a.Phase.Pause();
+        }
+
+        /// <summary>Steps 12-14 of <see cref="Apply"/>: names, map caches, final (see <see cref="SlotApply"/>).</summary>
+        internal void FinishApply(SlotApply a)
+        {
+            if (a == null || a.Stage != 2) throw new InvalidOperationException("Pool: the final stage needs the scaled-mesh stage first.");
+            a.Phase.Resume();
+            PoolSlot slot = a.Slot;
+            KspBodySpec spec = a.Spec;
+            SlotState s = a.S;
+            CelestialBody b = slot.Body;
+            PhaseTimer phase = a.Phase;
+            double radius = a.Radius, rebuildMs = a.RebuildMs, meshMs = a.MeshMs;
+            bool isProxy = a.IsProxy;
+            DormantGroups.WakeSlot(slot);
 
             // 12. Display name only (C3: bodyName / name / transform.name stay PGSlotNN) ----------------------
             string display = string.IsNullOrEmpty(spec.DisplayName) ? slot.Definition.InternalName : spec.DisplayName;
@@ -264,7 +367,7 @@ namespace ProceduralGalaxies.Pool
             phase.Mark("names");
 
             // 13. Map caches ----------------------------------------------------------------------------------
-            RefreshMap(slot, s, true);
+            RefreshMap(slot, s, true, spec);
             RecomputeMapLimits();
             phase.Mark("map caches");
 
@@ -272,15 +375,42 @@ namespace ProceduralGalaxies.Pool
             if (isProxy) ReinitChildOrbits(b);
             SafeCBUpdate(b);
             ResetWarpLimits(b);
-            FarColliderGuard.Rebuild();
+            FarColliderGuard.Rebuild(); // deferred to the end while a whole system is applied
             slot.CurrentId = spec.Id;
+            // Scaled-space textures follow from the same field, built off the main thread (step 5).
+            if (s.HasPending && s.PendingField != null) ScaledLooks.Request(slot, spec, s.PendingField);
+            else if (slot.Definition.Role == SlotRole.GiantPlanet && !spec.HasSolidSurface) ScaledLooks.RequestGiant(slot, spec);
+            else if (slot.Definition.IsStar && spec.Star != null) ScaledLooks.RecolorStar(slot, spec);
+            else ScaledLooks.Restore(slot);
+            PlanetRings.Apply(slot, spec); // after the scaled mesh and its scale (step 7)
+            s.HasPending = false;
+            s.PendingField = null;
+            s.PendingScaledVertices = null;
+            s.PendingMedian = s.PendingMax = 0;
             phase.Mark("final");
 
             Log.Info("Pool: Apply " + Name(slot) + " <- " + spec.Id + " '" + spec.DisplayName + "' R=" + F(radius) + " GM=" + F(spec.GravParameter) +
                      " SOI=" + F(b.sphereOfInfluence) + " ref=" + (b.referenceBody != null ? b.referenceBody.bodyName : "null") +
                      " RebuildSphere=" + rebuildMs.ToString("F1", CultureInfo.InvariantCulture) + " ms scaledMesh=" +
-                     meshMs.ToString("F1", CultureInfo.InvariantCulture) + " ms total=" + total.Elapsed.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture) + " ms");
+                     meshMs.ToString("F1", CultureInfo.InvariantCulture) + " ms total=" + phase.ElapsedMs.ToString("F1", CultureInfo.InvariantCulture) + " ms");
             Log.Info("Pool: " + phase);
+            a.Stage = 3;
+            phase.Pause();
+        }
+
+        /// <summary>
+        /// Forgets terrain handed to <paramref name="slot"/> by <see cref="PrepareTerrain"/> and not used yet. A split load that
+        /// stops before a slot's apply finishes calls it, so a later apply of that slot (another system) never takes this
+        /// system's ground.
+        /// </summary>
+        internal void DropPrepared(PoolSlot slot)
+        {
+            if (slot == null) return;
+            SlotState s = State(slot);
+            s.HasPending = false;
+            s.PendingField = null;
+            s.PendingScaledVertices = null;
+            s.PendingMedian = s.PendingMax = 0;
         }
 
         // ------------------------------------------------------------------------------------------------
@@ -292,17 +422,20 @@ namespace ProceduralGalaxies.Pool
             if (slot == null) throw new ArgumentNullException(nameof(slot));
             CelestialBody b = slot.Body;
             if (b == null) throw new InvalidOperationException("Pool slot " + slot.Definition.InternalName + " has no live body.");
+            DormantGroups.WakeSlot(slot);
             SlotState s = State(slot);
             var phase = new PhaseTimer(Name(slot) + " Park");
 
             CheckQuiet(slot, "Park");
 
-            // Children first (R10, Kittopia refuses bodies that still have moons).
+            // Children first (R10, Kittopia refuses bodies that still have moons): the slots that orbit this one now, which
+            // for a moon slot is the planet it was re-parented to, not its layout parent.
             foreach (PoolSlot child in PoolRegistry.Slots)
-                if (child.Definition.ParentSlot == slot.Definition.Slot && child.Body != null && !State(child).Hidden)
+                if (child != slot && child.Body != null && !State(child).Hidden && child.Body.referenceBody == b)
                     Park(child);
             phase.Mark("children");
 
+            PlanetRings.Remove(slot);
             if (!s.Hidden)
             {
                 Hide(slot);
@@ -334,6 +467,24 @@ namespace ProceduralGalaxies.Pool
                 if (slot.Body == null) continue;
                 SlotState s = State(slot);
                 if (s.Hidden) EnforceHidden(slot, s);
+                else EnforceMapLooks(slot);
+            }
+        }
+
+        /// <summary>
+        /// A shown slot's orbit in KSP's map: its icon only, and no line for the ProxyStar (see RefreshMap). Re-applied on
+        /// every scene: a system applied while a save loads can precede the scene's orbit renderers, which then come up
+        /// with stock's defaults (seen in game: the ProxyStar's line around Kerbol was back after loading a save).
+        /// </summary>
+        private static void EnforceMapLooks(PoolSlot slot)
+        {
+            OrbitRendererBase r = RendererOf(slot.Body);
+            if (r == null) return;
+            r.drawIcons = OrbitRendererBase.DrawIcons.OBJ;
+            if (slot.Definition.Role == SlotRole.ProxyStar && r.drawMode != OrbitRendererBase.DrawMode.OFF)
+            {
+                r.drawMode = OrbitRendererBase.DrawMode.OFF;
+                Log.Info("Pool: " + Name(slot) + " orbit line around Kerbol hidden again for this scene.");
             }
         }
 
@@ -401,6 +552,8 @@ namespace ProceduralGalaxies.Pool
                 b.atmDensityASL = 0;
                 b.atmPressureASL = 0;
                 if (s.Afg != null && s.Afg.gameObject.activeSelf) s.Afg.gameObject.SetActive(false);
+                // The flight reflection probe uses any non-null afg, active or not (research 16 §1.2).
+                b.afg = null;
                 return;
             }
 
@@ -425,22 +578,37 @@ namespace ProceduralGalaxies.Pool
             b.atmosphereUseTemperatureCurve = true;
             b.atmosphereTemperatureCurveIsNormalized = false;
             b.atmosphereTemperatureCurve = BuildCurve(atm.TemperatureCurve);
-            // The sun-multiplier, latitude and axial bias curves stay the template's (spec has none yet; quirk 32).
 
-            if (s.Afg != null)
+            // Latitude, day, season and orbit offsets (research 12 §5); without them the template's (Duna's) stay.
+            KspTemperatureOffsets t = atm.TemperatureOffsets;
+            if (t != null)
             {
-                if (!s.Afg.gameObject.activeSelf) s.Afg.gameObject.SetActive(true);
-                // Inner/outer radius are in scaled units and follow the body radius; derived members recomputed
-                // the way Kopernicus' AFG loader does after an edit.
-                // M1-VERIFY: stock may overwrite AFG values on scene load (Kopernicus AtmosphereFixer re-applies for 0.5 s).
-                AtmosphereFromGround afg = s.Afg;
-                afg.innerRadius = (float)(s.AfgInner * ratio);
-                afg.outerRadius = (float)(s.AfgOuter * ratio);
-                afg.outerRadius2 = afg.outerRadius * afg.outerRadius;
-                afg.innerRadius2 = afg.innerRadius * afg.innerRadius;
-                float shell = afg.outerRadius - afg.innerRadius;
-                if (shell > 0) afg.scale = 1f / shell;
-                if (afg.scaleDepth != 0) afg.scaleOverScaleDepth = afg.scale / afg.scaleDepth;
+                b.latitudeTemperatureBiasCurve = BuildCurve(t.LatitudeBias);
+                b.latitudeTemperatureSunMultCurve = BuildCurve(t.LatitudeSunMult);
+                b.axialTemperatureSunBiasCurve = BuildCurve(t.AxialSunBias);
+                b.axialTemperatureSunMultCurve = BuildCurve(t.AxialSunMult);
+                b.atmosphereTemperatureSunMultCurve = BuildCurve(t.AltitudeSunMult);
+                b.eccentricityTemperatureBiasCurve = BuildCurve(t.EccentricityBias);
+            }
+
+            AtmosphereFromGround afg = s.Afg;
+            if (afg == null) return;
+            if (!afg.gameObject.activeSelf) afg.gameObject.SetActive(true);
+            b.afg = afg;
+
+            // The glow shell: scaleToApply sets its size, waveLength its colour. Writing the radii does nothing: the shader
+            // gets them from UpdateAtmosphere(true), which recomputes every radius from the body radius (research 16 §5.5,
+            // measured in P3 step 0: the shader kept Duna's shell until this call).
+            AtmosphereLook look = spec.Appearance?.Atmosphere;
+            afg.scaleToApply = look != null ? (float)look.ScaleToApply : s.AfgScaleToApply;
+            afg.waveLength = look != null
+                ? new Color((float)look.WaveLengthR, (float)look.WaveLengthG, (float)look.WaveLengthB, s.AfgWaveLength.a)
+                : s.AfgWaveLength;
+            if (afg.doScale && afg.scaleToApply > 0) afg.transform.localScale = Vector3.one * afg.scaleToApply;
+            if (afg.KrESun != 0) // Start has run: it sets the scattering constants and the fields UpdateAtmosphere uses
+            {
+                try { afg.UpdateAtmosphere(true); }
+                catch (Exception e) { Log.Error("Pool: " + Name(slot) + " AFG update failed: " + e.Message); }
             }
         }
 
@@ -459,8 +627,11 @@ namespace ProceduralGalaxies.Pool
             if (slot.Definition.ParentSlot < 0)
                 return b.referenceBody; // ProxyStar: keep Kerbol (root)
 
+            // The parent in the slot's own group: a system's bodies never span groups. DP4 keeps the system out of the other
+            // group, so this is the slot a global search would find; searching the group alone means a mistake elsewhere
+            // can never parent a body across groups.
             PoolSlot p = null;
-            if (spec.Parent != null) p = PoolRegistry.FindShowing(spec.Parent);
+            if (spec.Parent != null) p = PoolRegistry.FindShowing(spec.Parent, slot.Definition.Group);
             if (p == null)
             {
                 p = PoolRegistry.Get(slot.Definition.ParentSlot);
@@ -471,7 +642,11 @@ namespace ProceduralGalaxies.Pool
             if (p.IsParked)
                 throw new InvalidOperationException("Pool: parent slot " + p.Definition.InternalName + " of " + Name(slot) + " is parked; apply the parent first.");
             if (p.Definition.Slot != slot.Definition.ParentSlot)
-                Log.Warn("Pool: " + Name(slot) + " re-parented across slots (layout parent " + slot.Definition.ParentSlot + ", now " + p.Definition.Slot + ").");
+            {
+                string msg = "Pool: " + Name(slot) + " orbits " + p.Definition.InternalName + " (layout parent " + slot.Definition.ParentSlot + ").";
+                if (slot.Definition.Role == SlotRole.Moon) Log.Info(msg);
+                else Log.Warn(msg);
+            }
             return p.Body;
         }
 
@@ -550,17 +725,29 @@ namespace ProceduralGalaxies.Pool
             if (pqs == null) return 0;
 
             pqs.radius = b.Radius;
-            // Relief stays proportional to radius.
-            if (s.HeightMaps != null)
-                for (int i = 0; i < s.HeightMaps.Length; i++)
-                    if (s.HeightMaps[i] != null) s.HeightMaps[i].heightMapDeformity = s.HeightMapDeformity[i] * ratio;
+            // Child spheres (an ocean) sit at sea level, which is the body radius (research 15 §3.4).
+            foreach (PQS child in pqs.GetComponentsInChildren<PQS>(true))
+                if (child != pqs) child.radius = b.Radius;
 
-            // The one M1 terrain parameter: a noise seed derived from the VBID. Deterministic: SplitMix64 over
-            // the canonical id text (never string.GetHashCode).
-            int seed = SeedFor(spec);
-            if (s.Simplex != null) s.Simplex.seed = seed;
-            else if (s.Noise != null) s.Noise.seed = seed;
-            else Log.Warn("Pool: " + Name(slot) + " template PQS has no simplex/noise height mod; only radius changes.");
+            // The terrain: the field prepared for this body (stored surface, or regenerated), or a smooth sphere.
+            TerrainField field = s.HasPending ? s.PendingField : null;
+            if (!s.HasPending && spec.HasSolidSurface)
+                Log.Warn("Pool: " + Name(slot) + " applied without prepared terrain; its surface is a smooth sphere.");
+            if (s.Terrain != null) s.Terrain.Field = field;
+            // Rock fields (looks B5 step 7) draw boulders too: the stock-boulder scatter (P5 step 8) stays off where they do.
+            bool rockFields = s.Rocks != null && PGRockMod.Covers(field);
+            if (s.Scatter != null) s.Scatter.Configure(rockFields ? null : field, Name(slot));
+            if (s.Pebbles != null) s.Pebbles.Configure(field, Name(slot)); // near scatter (looks B5 step 6)
+            if (s.Rocks != null) s.Rocks.Configure(field, Name(slot));
+            if (s.Glow != null) s.Glow.Configure(field, Name(slot));       // lava glow close up (P5 step 9)
+            // Biomes from the same field (step 6); without a field the template's map stays.
+            SetBiomeMap(slot, s, field != null ? PGBiomeMap.Create(field, Name(slot)) : null);
+            // Buoyancy, splashes and contracts read this flag; the ocean sphere only draws the water (research 15 §5).
+            b.ocean = s.TemplateOcean && (field == null || field.Spec.HasOcean);
+            // Close-up ground detail from a donor stock body by kind (P5 step 1); before RebuildSphere hands it to the quads.
+            if (field != null)
+                SlotTerrainMaterials.Apply(pqs, s.TerrainMaterials, SlotTerrainMaterials.DonorFor(field.Spec, spec.Atmosphere != null), spec, Name(slot));
+            else SlotTerrainMaterials.Restore(pqs, s.TerrainMaterials);
 
             if (!pqs.gameObject.activeInHierarchy)
             {
@@ -580,16 +767,9 @@ namespace ProceduralGalaxies.Pool
                 Log.Error("Pool: RebuildSphere on " + Name(slot) + " threw: " + e);
             }
             double ms = sw.Elapsed.TotalMilliseconds;
-            Log.Info("Pool: M1 cost RebuildSphere " + Name(slot) + " = " + ms.ToString("F2", CultureInfo.InvariantCulture) + " ms (seed " + seed + ", R " + F(pqs.radius) + ")");
+            Log.Info("Pool: RebuildSphere " + Name(slot) + " = " + ms.ToString("F2", CultureInfo.InvariantCulture) + " ms (R " + F(pqs.radius) +
+                     ", terrain " + (field != null ? field.Spec.Kind + " " + F(field.Spec.MinHeightM) + ".." + F(field.Spec.MaxHeightM) + " m" : "smooth") + ")");
             return ms;
-        }
-
-        private static int SeedFor(KspBodySpec spec)
-        {
-            ulong h = 0x9E3779B97F4A7C15UL;
-            string text = spec.Id.ToString();
-            foreach (char c in text) h = Core.Determinism.AddressHash.Combine(h, (ulong)c);
-            return (int)Core.Determinism.AddressHash.High32(h);
         }
 
         private double ApplyScaled(PoolSlot slot, SlotState s, double ratio)
@@ -614,7 +794,8 @@ namespace ProceduralGalaxies.Pool
                 return 0;
             }
 
-            Mesh mesh = BuildScaledMesh(slot, reference, pqs);
+            Vector3[] shaped = s.HasPending ? s.PendingScaledVertices : null;
+            Mesh mesh = BuildScaledMesh(slot, reference, shaped);
             float meshRadius = ReferenceMeshRadius;
             if (b.Radius < MinScaledRadiusM)
             {
@@ -634,8 +815,24 @@ namespace ProceduralGalaxies.Pool
                 if (old != null && old == s.GeneratedMesh) UnityEngine.Object.Destroy(old); // only ours, never the template's shared mesh
             }
             s.GeneratedMesh = mesh;
+            // The vertex radii a cloud shell is sized from (CloudLayerScaled): measured on the terrain worker for a shaped mesh,
+            // the reference sphere's otherwise; in this mesh's units.
+            bool isShaped = shaped != null && shaped.Length == mesh.vertexCount && s.PendingMedian > 0;
+            float unit = meshRadius / ReferenceMeshRadius;
+            if (isShaped)
+            {
+                s.ShellMedian = s.PendingMedian * unit;
+                s.ShellMax = s.PendingMax * unit;
+            }
+            else if (referenceMedian > 0 && reference == cachedReference)
+            {
+                s.ShellMedian = referenceMedian * unit;
+                s.ShellMax = referenceMax * unit;
+            }
+            else s.ShellMedian = s.ShellMax = 0;
 
-            // M1-VERIFY: stock scaled transforms use localScale = R / 6e6 with a 1000-unit mesh (Kopernicus R_JOOL convention).
+            // Verified in stock prefabs (research 16 §2.1): mesh radius × localScale = R / 6000 (1000-unit mesh, scale R / 6e6);
+            // the Sun is the one exception, drawn at 0.917 R.
             float scale = (float)(b.Radius / ReferenceRadiusM * (ReferenceMeshRadius / meshRadius));
             scaled.transform.localScale = new Vector3(scale, scale, scale);
             var col = scaled.GetComponent<SphereCollider>();
@@ -649,90 +846,151 @@ namespace ProceduralGalaxies.Pool
         }
 
         /// <summary>
-        /// Clean-room equivalent of the behaviour of Kopernicus ComputeScaledSpaceMesh on a live PQS: run every
-        /// enabled direct-child PQSMod's height function over the reference geosphere's vertex directions.
+        /// The scaled-space mesh: the reference geosphere's triangles and UVs with vertices from
+        /// <paramref name="vertices"/> (built off the main thread from the body's terrain field, see
+        /// <c>Swap.TerrainPrep</c>), or the smooth reference sphere when there are none.
         /// </summary>
-        private static Mesh BuildScaledMesh(PoolSlot slot, Mesh reference, PQS pqs)
+        private static Mesh cachedReference;
+        private static int[] cachedTriangles;
+        private static Vector2[] cachedUv;
+        private static Vector3[] cachedNormals;
+        private static Vector4[] cachedTangents;
+
+        /// <summary>
+        /// The reference geosphere's triangles and UVs when <paramref name="mesh"/> is a scaled mesh this class built from it
+        /// (same topology), so a cloud shell can reuse them instead of copying them out of the mesh (each getter copies);
+        /// false for any other mesh. Read only; main thread.
+        /// </summary>
+        internal static bool ReferenceTopology(Mesh mesh, out int[] triangles, out Vector2[] uv)
         {
-            CelestialBody b = slot.Body;
+            bool ours = mesh != null && cachedReference != null && cachedTriangles != null && cachedUv != null &&
+                        mesh.vertexCount == cachedReference.vertexCount && mesh.name != null && mesh.name.EndsWith("_scaled", StringComparison.Ordinal);
+            triangles = ours ? cachedTriangles : null;
+            uv = ours ? cachedUv : null;
+            return ours;
+        }
+
+        private static Mesh BuildScaledMesh(PoolSlot slot, Mesh reference, Vector3[] vertices)
+        {
             var mesh = new Mesh();
             if (reference.vertexCount > 65535) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32; // before triangles
-            Vector3[] verts = reference.vertices;
-            Vector2[] uv = reference.uv;
-            mesh.vertices = verts;
-            mesh.triangles = reference.triangles;
-            mesh.uv = uv;
-            mesh.normals = reference.normals;
-            mesh.tangents = reference.tangents;
-            mesh.name = slot.Definition.InternalName + "_scaled";
-
-            var mods = new List<PQSMod>(pqs.GetComponentsInChildren<PQSMod>(true));
-            mods.Sort((x, y) => x.order.CompareTo(y.order));
-            var disabled = new List<PQSMod>();
-            foreach (PQSMod m in mods)
+            bool shaped = vertices != null && vertices.Length == reference.vertexCount;
+            if (reference != cachedReference)
             {
-                // Only mods directly under this sphere (not the ocean's or a child sphere's).
-                if (m.transform.parent != pqs.transform)
-                {
-                    if (m.modEnabled) disabled.Add(m);
-                    m.modEnabled = false;
-                }
+                // Mesh getters copy: read the reference's arrays once, not once per body.
+                cachedReference = reference;
+                cachedTriangles = reference.triangles;
+                cachedUv = reference.uv;
+                cachedNormals = reference.normals;
+                cachedTangents = reference.tangents;
             }
-
-            double toScaled = ReferenceMeshRadius / b.Radius;
-            bool started = false;
-            try
+            mesh.vertices = shaped ? vertices : reference.vertices;
+            mesh.triangles = cachedTriangles;
+            mesh.uv = cachedUv;
+            mesh.name = slot.Definition.InternalName + "_scaled";
+            if (shaped)
             {
-                // StartUpSphere (StartSphere(force: true)) sets the mods up for OnVertexBuildHeight. It also marks the sphere
-                // alive, and in flight (where the sphere has a target) builds quads and starts its update coroutine, so
-                // the finally block must reset it (see there). Flagged before the call: if StartUpSphere throws after
-                // marking the sphere alive, the reset is still needed.
-                started = true;
-                pqs.StartUpSphere();
-                pqs.isBuildingMaps = true;
-                var data = new PQS.VertexBuildData();
-                for (int i = 0; i < verts.Length; i++)
-                {
-                    Vector3 dir = verts[i].normalized;
-                    data.directionFromCenter = dir;
-                    data.vertHeight = b.Radius;
-                    data.u = i < uv.Length ? uv[i].x : 0;
-                    data.v = i < uv.Length ? uv[i].y : 0;
-                    foreach (PQSMod m in mods)
-                        if (m.modEnabled) m.OnVertexBuildHeight(data);
-                    if (pqs.mapOcean && data.vertHeight < b.Radius) data.vertHeight = b.Radius;
-                    verts[i] = dir * (float)(data.vertHeight * toScaled);
-                }
-                mesh.vertices = verts;
                 mesh.RecalculateNormals();
-                mesh.RecalculateBounds();
                 mesh.RecalculateTangents();
             }
-            catch (Exception e)
+            else
             {
-                Log.Error("Pool: scaled mesh generation for " + Name(slot) + " failed, using a smooth sphere: " + e);
-                Vector3[] smooth = reference.vertices;
-                mesh.vertices = smooth;
-                mesh.RecalculateBounds();
+                mesh.normals = cachedNormals;
+                mesh.tangents = cachedTangents;
             }
-            finally
-            {
-                pqs.isBuildingMaps = false;
-                // Nested mods back on first: the reset below runs Mod_OnSphereStart at once (ResetAndWait's first step).
-                foreach (PQSMod m in disabled) m.modEnabled = true;
-                // Not DeactivateSphere: the sphere was never active, so that is a no-op, and it would stay isAlive with
-                // quads == null (RebuildSphere just destroyed them). PQS.ActivateSphere builds quads only when !isAlive,
-                // so the next activation threw in PQS.SetVisible, no terrain appeared, and a vessel landed on the slot
-                // "crashed through terrain" (first M1 landing test, after a swap). Leave it as stock's
-                // PSystemSetup.SetPQSActive leaves every body that is not the vessel's: ResetAndWait, whose coroutine
-                // lets PQSMod_CelestialBodyTransform.OnSphereStart bring it alive once it becomes the main body.
-                if (started)
-                {
-                    if (pqs.gameObject.activeInHierarchy) pqs.ResetAndWait();
-                    else pqs.ResetSphere();
-                }
-            }
+            mesh.RecalculateBounds();
             return mesh;
+        }
+
+        // ------------------------------------------------------------------------------------------------
+        // Terrain preparation
+        // ------------------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// Hands the next <see cref="Apply"/> of <paramref name="slot"/> its terrain field and its scaled-mesh vertices
+        /// (both may be null: a smooth sphere). Main thread.
+        /// </summary>
+        internal void PrepareTerrain(PoolSlot slot, TerrainField field, Vector3[] scaledVertices) => PrepareTerrain(slot, field, scaledVertices, 0, 0);
+
+        /// <summary>
+        /// As above, with the median and largest length of <paramref name="scaledVertices"/> (measured on the worker that made
+        /// them), which size the body's cloud shells without sorting 16,000 lengths on the main thread (<see cref="ShellRadii"/>).
+        /// </summary>
+        internal void PrepareTerrain(PoolSlot slot, TerrainField field, Vector3[] scaledVertices, float median, float max)
+        {
+            SlotState s = State(slot);
+            s.PendingField = field;
+            s.PendingScaledVertices = scaledVertices;
+            s.PendingMedian = scaledVertices != null ? median : 0;
+            s.PendingMax = scaledVertices != null ? max : 0;
+            s.HasPending = true;
+        }
+
+        /// <summary>The median and largest length of <paramref name="v"/>'s vectors (pure: worker threads).</summary>
+        internal static void LengthStats(Vector3[] v, out float median, out float max)
+        {
+            median = max = 0;
+            if (v == null || v.Length == 0) return;
+            var lengths = new float[v.Length];
+            for (int i = 0; i < v.Length; i++) lengths[i] = (float)Math.Sqrt(v[i].x * v[i].x + v[i].y * v[i].y + v[i].z * v[i].z);
+            Array.Sort(lengths);
+            median = lengths[lengths.Length / 2];
+            max = lengths[lengths.Length - 1];
+        }
+
+        /// <summary>
+        /// The median and largest vertex length of <paramref name="slot"/>'s scaled mesh when it is <paramref name="mesh"/> (ours,
+        /// applied by <see cref="ApplyScaled"/>), in the mesh's units; false otherwise (the caller measures the mesh itself).
+        /// </summary>
+        internal bool ShellRadii(PoolSlot slot, Mesh mesh, out float median, out float max)
+        {
+            median = max = 0;
+            if (slot == null || mesh == null) return false;
+            SlotState s = State(slot);
+            if (s.GeneratedMesh != mesh || !(s.ShellMedian > 0)) return false;
+            median = s.ShellMedian;
+            max = s.ShellMax;
+            return true;
+        }
+
+        /// <summary>Installs <paramref name="map"/> (null: the template's) and destroys the generated map it replaces.</summary>
+        private static void SetBiomeMap(PoolSlot slot, SlotState s, PGBiomeMap map)
+        {
+            CelestialBody b = slot.Body;
+            if (b.BiomeMap is PGBiomeMap old && old != map) UnityEngine.Object.Destroy(old);
+            b.BiomeMap = map != null ? map : s.TemplateBiomeMap;
+        }
+
+        /// <summary>Unit directions of the reference geosphere's vertices, read once on the main thread for worker jobs.</summary>
+        internal Vector3[] ReferenceDirections()
+        {
+            if (referenceDirections == null && ReferenceGeosphere != null)
+            {
+                Vector3[] v = ReferenceGeosphere.vertices;
+                LengthStats(v, out referenceMedian, out referenceMax);
+                for (int i = 0; i < v.Length; i++) v[i] = v[i].normalized;
+                referenceDirections = v;
+            }
+            return referenceDirections;
+        }
+
+        private Vector3[] referenceDirections;
+        private static float referenceMedian, referenceMax;
+
+        /// <summary>
+        /// Subdivision levels to add to a slot sphere's preset (negative: remove): log2 of the slot's radius over its
+        /// template's, so vertex spacing stays near the template's. <paramref name="pqsName"/> is a slot PQS name
+        /// ("PGSlot05", "PGSlot10Ocean").
+        /// </summary>
+        internal static int LevelShiftFor(string pqsName)
+        {
+            if (pqsName == null || !pqsName.StartsWith("PGSlot", StringComparison.Ordinal) || pqsName.Length < 8) return 0;
+            if (!int.TryParse(pqsName.Substring(6, 2), NumberStyles.None, CultureInfo.InvariantCulture, out int index)) return 0;
+            PoolSlot slot = PoolRegistry.Get(index);
+            if (slot?.Body == null) return 0;
+            SlotState s = PoolInjector.Reskinner.State(slot);
+            if (!(s.TemplateRadius > 0) || !(slot.Body.Radius > 0)) return 0;
+            return (int)Math.Round(Math.Log(slot.Body.Radius / s.TemplateRadius, 2));
         }
 
         // ------------------------------------------------------------------------------------------------
@@ -743,6 +1001,10 @@ namespace ProceduralGalaxies.Pool
         {
             CelestialBody b = slot.Body;
             SlotState s = State(slot);
+            if (s.Scatter != null) s.Scatter.Configure(null, Name(slot)); // no rocks on a parked slot
+            if (s.Pebbles != null) s.Pebbles.Configure(null, Name(slot));
+            if (s.Rocks != null) s.Rocks.Configure(null, Name(slot));
+            if (s.Glow != null) s.Glow.Configure(null, Name(slot));
 
             foreach (CelestialBody other in FlightGlobals.Bodies) other.orbitingBodies?.Remove(b);
 
@@ -769,16 +1031,30 @@ namespace ProceduralGalaxies.Pool
             }
 
             if (b.orbitDriver != null) Planetarium.Orbits.Remove(b.orbitDriver);
-            OrbitRendererBase r = s.Renderer;
+            OrbitRendererBase r = RendererOf(b);
             if (r != null)
             {
                 r.drawMode = OrbitRendererBase.DrawMode.OFF;
                 r.drawIcons = OrbitRendererBase.DrawIcons.NONE;
+                HideMapDrawing(r);
             }
 
             // "Nothing finds it as a main body any more."
             b.sphereOfInfluence = 0;
             b.hillSphere = 0;
+
+            ScaledLooks.Restore(slot);
+            SetBiomeMap(slot, s, null);
+            if (b.pqsController != null) SlotTerrainMaterials.Restore(b.pqsController, s.TerrainMaterials);
+            // Give back the generated scaled mesh (about 2 MB each, research 17 §5): the template's shared mesh returns.
+            if (s.GeneratedMesh != null && b.scaledBody != null)
+            {
+                var mf = b.scaledBody.GetComponent<MeshFilter>();
+                if (mf != null && mf.sharedMesh == s.GeneratedMesh && s.TemplateScaledMesh != null) mf.sharedMesh = s.TemplateScaledMesh;
+                UnityEngine.Object.Destroy(s.GeneratedMesh);
+                s.GeneratedMesh = null;
+                s.ShellMedian = s.ShellMax = 0;
+            }
 
             // Colliders: hidden through GameObject state only (FarColliderGuard owns Collider.enabled).
             if (b.scaledBody != null) b.scaledBody.SetActive(false);
@@ -787,6 +1063,27 @@ namespace ProceduralGalaxies.Pool
             s.Hidden = true;
             Log.Info("Pool: hid " + Name(slot) + " (index " + b.flightGlobalsIndex + ")");
         }
+
+        /// <summary>
+        /// Takes a hidden body's orbit line and map icons off the screen. Stock's orbit lines are Vectrosity lines drawn in
+        /// screen space, and its map icons UI objects; only the renderer's own LateUpdate switches them off (OrbitRenderer
+        /// sets <c>OrbitLine.active</c> each frame, DrawNodes hides the icons). A body hidden here goes inactive in the same
+        /// frame, so its line and icon kept their last pixels for the rest of the scene, whatever the camera did (owner,
+        /// 2026-12-05: a second set of orbits over the home system in the Tracking Station after systems were swapped
+        /// there). Same cause as <see cref="ProxyOrbitLine"/>. Call after <c>drawIcons</c> is NONE. When the body is shown
+        /// again its renderer brings both back itself. Returns whether the line was on.
+        /// </summary>
+        internal static bool HideMapDrawing(OrbitRendererBase r)
+        {
+            bool was = r.OrbitLine != null && r.OrbitLine.active;
+            if (was) r.OrbitLine.active = false;
+            try { DrawNodes?.Invoke(r, null); }
+            catch (Exception e) { Log.Warn("Pool: hiding map icons of " + r.name + " threw: " + e.Message); }
+            return was;
+        }
+
+        private static readonly System.Reflection.MethodInfo DrawNodes =
+            typeof(OrbitRendererBase).GetMethod("DrawNodes", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
 
         private void EnforceHidden(PoolSlot slot, SlotState s)
         {
@@ -797,12 +1094,14 @@ namespace ProceduralGalaxies.Pool
             if (b.orbitDriver != null && Planetarium.Orbits.Remove(b.orbitDriver)) back.Append("Planetarium.Orbits ");
             foreach (CelestialBody other in FlightGlobals.Bodies)
                 if (other.orbitingBodies != null && other.orbitingBodies.Remove(b)) back.Append("orbitingBodies(" + other.bodyName + ") ");
-            if (s.Renderer != null && s.Renderer.drawMode != OrbitRendererBase.DrawMode.OFF)
+            OrbitRendererBase live = RendererOf(b);
+            if (live != null && live.drawMode != OrbitRendererBase.DrawMode.OFF)
             {
-                s.Renderer.drawMode = OrbitRendererBase.DrawMode.OFF;
-                s.Renderer.drawIcons = OrbitRendererBase.DrawIcons.NONE;
+                live.drawMode = OrbitRendererBase.DrawMode.OFF;
+                live.drawIcons = OrbitRendererBase.DrawIcons.NONE;
                 back.Append("renderer ");
             }
+            if (live != null && live.OrbitLine != null && live.OrbitLine.active && HideMapDrawing(live)) back.Append("line ");
             if (b.sphereOfInfluence != 0 || b.hillSphere != 0) { b.sphereOfInfluence = b.hillSphere = 0; back.Append("SOI "); }
             if (b.scaledBody != null && b.scaledBody.activeSelf) { b.scaledBody.SetActive(false); back.Append("scaled "); }
             if (b.gameObject.activeSelf) { b.gameObject.SetActive(false); back.Append("body "); }
@@ -930,20 +1229,82 @@ namespace ProceduralGalaxies.Pool
         // Map caches
         // ------------------------------------------------------------------------------------------------
 
-        private static void RefreshMap(PoolSlot slot, SlotState s, bool visible)
+        /// <summary>
+        /// The body's orbit renderer in the current scene, or null. MapView adds a new one in every map scene, so it is
+        /// looked up each time rather than kept.
+        /// </summary>
+        internal static OrbitRendererBase RendererOf(CelestialBody b)
+        {
+            OrbitDriver d = b.orbitDriver;
+            if (d == null) return null;
+            if (d.Renderer != null) return d.Renderer;
+            return d.GetComponent<OrbitRendererBase>();
+        }
+
+        /// <summary>
+        /// Orbit line colours for a skin. A body with a surface takes the hue of its palette's mid colour; others (giants,
+        /// companion stars) a hue from their id. Saturation is kept between 0.35 and 0.75 at full brightness, so the
+        /// mostly grey rock palettes still give lines that tell bodies apart. The line is half the node colour, as stock
+        /// <c>OrbitRendererBase.SetColor</c> does. Stars without an orbit spec keep the template's colours.
+        /// </summary>
+        private static void OrbitColors(SlotState s, KspBodySpec spec, out Color node, out Color line)
+        {
+            node = s.NodeColor;
+            line = s.OrbitColor;
+            if (spec == null || spec.Orbit == null) return;
+            node = BodyColor(spec);
+            line = (node * 0.5f).A(1f);
+        }
+
+        /// <summary>
+        /// A generated body's map colour (orbit lines, map markers): the hue of its surface palette's mid colour, or one from
+        /// its id for bodies without a surface, saturation 0.35–0.75 at full brightness. Shared by stock map view and the
+        /// galaxy map so a body has one colour everywhere.
+        /// </summary>
+        internal static Color BodyColor(KspBodySpec spec)
+        {
+            SurfaceSpec surface = spec.Appearance != null ? spec.Appearance.Surface : null;
+            float h, sat, v;
+            if (surface != null)
+            {
+                SurfaceColor c = surface.MidColor;
+                Color.RGBToHSV(new Color((float)c.R, (float)c.G, (float)c.B), out h, out sat, out v);
+                sat = Mathf.Clamp(sat * 2f, 0.35f, 0.75f);
+            }
+            else
+            {
+                // FNV-1a over the id text: stable across runs (presentation only, not generation).
+                uint hash = 2166136261;
+                foreach (char ch in spec.Id.ToString()) { hash ^= ch; hash *= 16777619; }
+                h = (hash % 360u) / 360f;
+                sat = 0.5f;
+            }
+            return Color.HSVToRGB(h, sat, 1f);
+        }
+
+        private static void RefreshMap(PoolSlot slot, SlotState s, bool visible, KspBodySpec spec)
         {
             CelestialBody b = slot.Body;
-            OrbitRendererBase r = s.Renderer;
+            Color node, line;
+            OrbitColors(s, spec, out node, out line);
+            OrbitRendererBase r = RendererOf(b);
             if (r != null)
             {
-                r.orbitColor = s.OrbitColor;
-                r.nodeColor = s.NodeColor;
+                r.orbitColor = line;
+                r.nodeColor = node;
                 r.lowerCamVsSmaRatio = s.LowerRatio;
                 r.upperCamVsSmaRatio = s.UpperRatio;
                 if (visible)
                 {
-                    r.drawMode = s.DrawMode == OrbitRendererBase.DrawMode.OFF ? OrbitRendererBase.DrawMode.REDRAW_AND_RECALCULATE : s.DrawMode;
-                    r.drawIcons = s.DrawIcons == OrbitRendererBase.DrawIcons.NONE ? OrbitRendererBase.DrawIcons.ALL : s.DrawIcons;
+                    // The ProxyStar's orbit around Kerbol is how the pool places a system, not part of it: no line (owner:
+                    // "this star system's orbiting a space center"; zoomed out, Kerbol and the KSC marker coincide). Its
+                    // icon still draws: OrbitRendererBase draws nodes whatever the line mode.
+                    bool proxy = slot.Definition.Role == SlotRole.ProxyStar;
+                    r.drawMode = proxy ? OrbitRendererBase.DrawMode.OFF
+                        : s.DrawMode == OrbitRendererBase.DrawMode.OFF ? OrbitRendererBase.DrawMode.REDRAW_AND_RECALCULATE : s.DrawMode;
+                    // Bodies show their icon only, as stock's do (OrbitRendererBase's default OBJ). ALL added Ap, Pe, AN and DN
+                    // markers to every orbit (owner: "so many asc and desc nodes").
+                    r.drawIcons = OrbitRendererBase.DrawIcons.OBJ;
                 }
                 try { r.RefreshMapObject(); }
                 catch (Exception e) { Log.Warn("Pool: RefreshMapObject on " + Name(slot) + " threw: " + e.Message); }
@@ -952,11 +1313,11 @@ namespace ProceduralGalaxies.Pool
             // 07 §1.4: update the cache entry, not only the live renderer. Whether stock re-reads it is UNVERIFIED.
             var data = new OrbitRendererData(b)
             {
-                orbitColor = s.OrbitColor,
+                orbitColor = line,
                 lowerCamVsSmaRatio = s.LowerRatio,
                 upperCamVsSmaRatio = s.UpperRatio,
             };
-            if (OrbitRendererDataNodeColor != null) OrbitRendererDataNodeColor.SetValue(data, s.NodeColor);
+            if (OrbitRendererDataNodeColor != null) OrbitRendererDataNodeColor.SetValue(data, node);
             else Log.Warn("Pool: OrbitRendererData.nodeColor not found by reflection; node colour left default.");
             PSystemManager.OrbitRendererDataCache[b] = data;
 
@@ -987,7 +1348,8 @@ namespace ProceduralGalaxies.Pool
 
         /// <summary>
         /// Recomputes PlanetariumCamera.maxDistance the way Kopernicus does at spawn: 3 x the largest apoapsis of the
-        /// root's visible direct children, in scaled units, cast to float (07 §1.2, §6.3). Nobody else maintains it.
+        /// root's visible direct children, in scaled units, cast to float (07 §1.2, §6.3). Nobody else maintains it. A pool
+        /// star counts through its own children's orbits, not its placement orbit around Kerbol.
         /// Never below the stock value seen on the first call: with every slot hidden the map must zoom out as far as
         /// stock (the first M1 run showed 3 x Eeloo's apoapsis is 5.7e7, under stock's 1e8).
         /// </summary>
@@ -1000,8 +1362,22 @@ namespace ProceduralGalaxies.Pool
             double max = root.Radius * 100.0;
             if (root.orbitingBodies != null)
                 foreach (CelestialBody c in root.orbitingBodies)
-                    if (c != null && c.orbit != null && c.gameObject.activeSelf)
-                        max = Math.Max(max, c.orbit.semiMajorAxis * (1.0 + c.orbit.eccentricity));
+                {
+                    if (c == null || c.orbit == null || !c.gameObject.activeSelf) continue;
+                    // A pool star's orbit around Kerbol only places its system: the zoom covers that system's own orbits
+                    // instead. Counting the placement orbit (about 1e13 m) made the map's furthest zoom 50 times stock's,
+                    // so a hand-off from the galaxy map landed where every planet's line had faded (owner, 2026-12-03).
+                    PoolSlot ps = PoolRegistry.Find(c);
+                    if (ps != null && ps.Definition.IsStar)
+                    {
+                        if (c.orbitingBodies != null)
+                            foreach (CelestialBody p in c.orbitingBodies)
+                                if (p != null && p.orbit != null && p.gameObject.activeSelf)
+                                    max = Math.Max(max, p.orbit.semiMajorAxis * (1.0 + p.orbit.eccentricity));
+                        continue;
+                    }
+                    max = Math.Max(max, c.orbit.semiMajorAxis * (1.0 + c.orbit.eccentricity));
+                }
             float factor = ScaledSpace.Instance != null ? ScaledSpace.Instance.scaleFactor : ScaledSpaceFactor;
             float before = cam.maxDistance;
             cam.maxDistance = Math.Max(stockMaxDistance, (float)(max * 3.0 / factor));
@@ -1050,8 +1426,8 @@ namespace ProceduralGalaxies.Pool
 
         private static string F(double v) => v.ToString("G6", CultureInfo.InvariantCulture);
 
-        /// <summary>Template values and runtime state of one slot.</summary>
-        private sealed class SlotState
+        /// <summary>Template values and runtime state of one slot (internal only for <see cref="SlotApply"/>).</summary>
+        internal sealed class SlotState
         {
             public bool Hidden;
             public double TemplateRadius;
@@ -1063,30 +1439,51 @@ namespace ProceduralGalaxies.Pool
             public Mesh TemplateScaledMesh;
             public Mesh GeneratedMesh;
             public AtmosphereFromGround Afg;
-            public float AfgInner, AfgOuter;
+            public float AfgScaleToApply;
+            public Color AfgWaveLength;
+            public ScaledSpaceFader Fader;
+            public float FaderStart, FaderEnd, FaderHqStart, FaderHqEnd;
             public PQSMod_CelestialBodyTransform Cbt;
             public double CbtDeactivate, CbtHqDeactivate;
             public float FadeStart, FadeEnd, FadeHqStart, FadeHqEnd;
-            public PQSMod_VertexHeightMap[] HeightMaps;
-            public double[] HeightMapDeformity;
-            public PQSMod_VertexSimplexHeight Simplex;
-            public PQSMod_VertexHeightNoise Noise;
-            public int TemplateSeed;
-            public OrbitRendererBase Renderer;
+            public PGTerrainMod Terrain;
+            public PGScatterMod Scatter;
+            public PGPebbleMod Pebbles;
+            public PGRockMod Rocks;
+            public PGGlowMod Glow;
+            public bool TemplateOcean;
+            /// <summary>Set by <see cref="PrepareTerrain"/> for the next Apply; consumed (cleared) by it.</summary>
+            public TerrainField PendingField;
+            public Vector3[] PendingScaledVertices;
+            public float PendingMedian, PendingMax;
+            public bool HasPending;
+            /// <summary>The applied scaled mesh's median and largest vertex length (its units); 0 when unknown.</summary>
+            public float ShellMedian, ShellMax;
+            public CBAttributeMapSO TemplateBiomeMap;
+            public readonly SlotTerrainMaterials.State TerrainMaterials = new SlotTerrainMaterials.State();
             public OrbitRendererBase.DrawMode DrawMode;
             public OrbitRendererBase.DrawIcons DrawIcons;
             public Color OrbitColor, NodeColor;
             public float LowerRatio, UpperRatio;
         }
 
-        /// <summary>Accumulates per-phase timings for one log line.</summary>
-        private sealed class PhaseTimer
+        /// <summary>
+        /// Accumulates per-phase timings for one log line. <see cref="Pause"/> and <see cref="Resume"/> leave the time between a
+        /// split apply's stages out (<see cref="SlotApply"/>).
+        /// </summary>
+        internal sealed class PhaseTimer
         {
             private readonly Stopwatch sw = Stopwatch.StartNew();
             private readonly StringBuilder sb;
             private double last;
 
             public PhaseTimer(string what) => sb = new StringBuilder("timings " + what + ":");
+
+            public void Pause() => sw.Stop();
+
+            public void Resume() => sw.Start();
+
+            public double ElapsedMs => sw.Elapsed.TotalMilliseconds;
 
             public void Mark(string phase)
             {

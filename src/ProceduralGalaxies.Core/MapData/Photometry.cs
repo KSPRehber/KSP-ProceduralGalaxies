@@ -31,14 +31,21 @@ namespace ProceduralGalaxies.Core.MapData
         {
             if (double.IsNaN(temperatureK)) return 0;
             double lt = Math.Log10(Math.Max(3000, Math.Min(50_000, temperatureK)));
-            if (lt < 3.70)
-                return Poly(lt, -0.190537291496456E+05, 0.155144866764412E+05, -0.421278819301717E+04, 0.381476328422343E+03);
-            if (lt < 3.90)
-                return Poly(lt, -0.370510203809015E+05, 0.385672629965804E+05, -0.150651486316025E+05, 0.261724637119416E+04,
-                    -0.170623810323864E+03);
-            return Poly(lt, -0.118115450538963E+06, 0.137145973583929E+06, -0.636233812100225E+05, 0.147412923562646E+05,
-                -0.170587278406872E+04, 0.788731721804990E+02);
+            if (lt < 3.70) return Poly(lt, BcCool);
+            if (lt < 3.90) return Poly(lt, BcWarm);
+            return Poly(lt, BcHot);
         }
+
+        // Flower (1996) / Torres (2010) BC_V coefficients, lowest order first. Static so a call allocates nothing.
+        private static readonly double[] BcCool =
+            { -0.190537291496456E+05, 0.155144866764412E+05, -0.421278819301717E+04, 0.381476328422343E+03 };
+        private static readonly double[] BcWarm =
+            { -0.370510203809015E+05, 0.385672629965804E+05, -0.150651486316025E+05, 0.261724637119416E+04, -0.170623810323864E+03 };
+        private static readonly double[] BcHot =
+        {
+            -0.118115450538963E+06, 0.137145973583929E+06, -0.636233812100225E+05, 0.147412923562646E+05, -0.170587278406872E+04,
+            0.788731721804990E+02,
+        };
 
         /// <summary>Absolute visual magnitude M_V = M_bol − BC_V; +∞ for zero luminosity.</summary>
         public static double AbsoluteVisualMagnitude(double luminositySolar, double temperatureK) =>
@@ -69,7 +76,7 @@ namespace ProceduralGalaxies.Core.MapData
         /// <summary>Flux ratio of magnitude <paramref name="m"/> relative to magnitude <paramref name="reference"/> (10^(−0.4 Δm)).</summary>
         public static double FluxRatio(double m, double reference) => Math.Pow(10, -0.4 * (m - reference));
 
-        private static double Poly(double x, params double[] c)
+        private static double Poly(double x, double[] c)
         {
             double r = 0;
             for (int i = c.Length - 1; i >= 0; i--) r = r * x + c[i];

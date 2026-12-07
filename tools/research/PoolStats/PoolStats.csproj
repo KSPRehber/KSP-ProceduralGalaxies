@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    P3 research tool (docs/research/17-p3-pool-size.md): body-count distributions of generated systems after KSP mapping,
+    and the coverage of candidate pool layouts. Not part of the solution or the mod.
+    Usage is in tools/research/README.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/ProceduralGalaxies.Core/ProceduralGalaxies.Core.csproj" />
+  </ItemGroup>
+</Project>

@@ -55,6 +55,7 @@ namespace ProceduralGalaxies.UI
         private Vbid requested;
         private int requestedEdits = -1;
         private int requestedOrigin = -1;
+        private int requestedDestination = -1;
         private bool loading;
         private double[] values = new double[8];
         private Fld renameField;
@@ -109,7 +110,8 @@ namespace ProceduralGalaxies.UI
 
             if (ctx == null || requested == null) return;
 
-            if (ctx.EditsRevision != requestedEdits || ctx.OriginRevision != requestedOrigin) Request(ctx);
+            if (ctx.EditsRevision != requestedEdits || ctx.OriginRevision != requestedOrigin || Navigation.DestinationRevision != requestedDestination)
+                Request(ctx);
 
             if (results.TryTake(out Result r) && r != null && r.Id.Equals(requested))
             {
@@ -149,6 +151,7 @@ namespace ProceduralGalaxies.UI
         {
             requestedEdits = ctx.EditsRevision;
             requestedOrigin = ctx.OriginRevision;
+            requestedDestination = Navigation.DestinationRevision;
             loading = true;
 
             // Captured here, on the main thread; the worker sees only immutable Core objects.
@@ -162,6 +165,7 @@ namespace ProceduralGalaxies.UI
             var parameters = ctx.Parameters;
             var model = ctx.Model;
             Vbid currentSystem = ctx.CurrentSystem;
+            Vbid destination = Navigation.Destination;
             ulong seed = ctx.Seed;
 
             ThreadPool.QueueUserWorkItem(_ =>
@@ -169,7 +173,7 @@ namespace ProceduralGalaxies.UI
                 try
                 {
                     if (gen != results.Current) return; // superseded before it started
-                    var r = BuildModel(id, seed, edits, stars, systems, mapper, regions, parameters, model, currentSystem);
+                    var r = BuildModel(id, seed, edits, stars, systems, mapper, regions, parameters, model, currentSystem, destination);
                     results.Offer(gen, r);
                 }
                 catch (Exception e)
@@ -182,7 +186,7 @@ namespace ProceduralGalaxies.UI
         /// <summary>Worker thread. Pure Core calls only.</summary>
         private static Result BuildModel(Vbid id, ulong seed, BrowseEdits edits, Core.Generation.SectorGenerator stars, SystemGenerator systems,
             KspMapper mapper, Core.Generation.RegionMap regions, Core.Generation.GalaxyParameters parameters, GalacticOrbitModel model,
-            Vbid currentSystem)
+            Vbid currentSystem, Vbid destination)
         {
             var r = new Result { Id = id };
             if (id.Seed != seed)
@@ -213,7 +217,7 @@ namespace ProceduralGalaxies.UI
                 // Not a KSP body (the mapper dropped it): show its star instead of an empty pane.
             }
 
-            r.Model = StarDetail.Build(star, system, edits, parameters, model, regions, currentSystem, null);
+            r.Model = StarDetail.Build(star, system, edits, parameters, model, regions, currentSystem, destination);
             r.GeneratedName = system.DisplayName;
             return r;
         }
@@ -277,8 +281,8 @@ namespace ProceduralGalaxies.UI
 
             BuildVbidStrip(card, model.VbidText);
 
-            // Not built: "Show on map" (no galaxy map yet), "Set as travel destination" and "View system" (the
-            // Travel and System tabs are placeholders). Each is one button here once its target exists.
+            // ui-design §6.2: [View system] [Show on map], then the travel action (navigation service, P5 step 6).
+            BuildActions(card, model);
 
             // Fill the live cells now rather than on the next tick, so the fields are never blank.
             var c = GalaxyContext.Get();
@@ -286,6 +290,41 @@ namespace ProceduralGalaxies.UI
             {
                 double ut = GalaxyContext.Ut;
                 Tick(c.Origin.StateAt(c.Model, ut), ut, null);
+            }
+        }
+
+        private void BuildActions(El card, DetailModel model)
+        {
+            Vbid id = model.Id;
+            Vbid starId = new Vbid(id.Seed, id.Sector, id.StarIndex);
+            var actions = UIF.Box(card, "Actions").Row(Theme.Space2).H(28);
+            if (model is StarDetail)
+                UIF.Button(actions, "View system", () => owner()?.ShowPanel<SystemPanel>()?.Preview(starId), BtnStyle.Secondary, 28).E.W(110);
+            UIF.Button(actions, "Show on map", () =>
+            {
+                string why = Navigation.ShowOnMap(id);
+                if (why != null) owner()?.Toast("Cannot open the map", why);
+            }, BtnStyle.Secondary, 28).E.W(110);
+
+            if (!(model is StarDetail star) || star.TravelActionLabel == null) return;
+            var travel = UIF.Box(card, "Travel").Row(Theme.Space2).H(28);
+            if (star.IsDestination)
+            {
+                UIF.Button(travel, "Clear destination", () =>
+                {
+                    Navigation.ClearDestination();
+                    owner()?.Toast("Destination cleared", "");
+                }, BtnStyle.Secondary, 28).E.W(140);
+            }
+            else
+            {
+                string title = model.Title;
+                UIF.Button(travel, "Set as travel destination", () =>
+                {
+                    string why = Navigation.SetDestination(starId);
+                    if (why != null) owner()?.Toast("Not set", why);
+                    else owner()?.Toast("Destination set", title + ". Travel planning comes with the next milestone.");
+                }, BtnStyle.Primary, 28).E.W(190);
             }
         }
 

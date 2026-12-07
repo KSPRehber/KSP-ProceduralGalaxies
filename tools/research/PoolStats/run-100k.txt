@@ -1,0 +1,622 @@
+# P3 pool stats (generatorVersion 1, ScaleProfile.Stock, ProxyStar SOI 4e12 m, pool limits unlimited)
+seeds: 92678FBC1719A9CB, 00000000DEADBEEF, 0123456789ABCDEF; n per seed = 100000
+pop sampled in 3847 ms
+all sampled in 36113 ms
+
+### Mix: population-weighted, 3 seeds, density 1000 (n = 300000)
+- class BrownDwarf: 37.05 %, mean bodies 3.3, p99 bodies 9, max 15
+- class M: 45.79 %, mean bodies 6.0, p99 bodies 18, max 29
+- class K: 8.94 %, mean bodies 10.5, p99 bodies 29, max 39
+- class G: 2.39 %, mean bodies 9.9, p99 bodies 29, max 36
+- class F: 1.86 %, mean bodies 7.3, p99 bodies 27, max 37
+- class A: 1.63 %, mean bodies 4.7, p99 bodies 14, max 22
+- class B: 2.18 %, mean bodies 4.0, p99 bodies 13, max 19
+- class O: 0.17 %, mean bodies 1.7, p99 bodies 3, max 4
+- primary MainSequence: 58.49 %
+- primary Giant: 0.12 %
+- primary WhiteDwarf: 3.94 %
+- primary NeutronStar: 0.29 %
+- primary BlackHole: 0.12 %
+- primary BrownDwarf: 37.05 %
+- companion none: 72.99 %, contact (visual only): 0.71 %, orbiting: 22.85 % (of which a body after mapping: 17.60 % of all systems), wide (not materialized): 3.44 %
+- systems with 0 mapped planets: 18.12 %
+
+### Mix: population-weighted, Kerbal, density 300 (n = 100000)
+- class BrownDwarf: 37.13 %, mean bodies 3.3, p99 bodies 9, max 14
+- class M: 45.71 %, mean bodies 6.0, p99 bodies 18, max 27
+- class K: 8.91 %, mean bodies 10.6, p99 bodies 29, max 37
+- class G: 2.38 %, mean bodies 9.8, p99 bodies 29, max 35
+- class F: 1.90 %, mean bodies 7.3, p99 bodies 26, max 34
+- class A: 1.66 %, mean bodies 4.7, p99 bodies 13, max 18
+- class B: 2.17 %, mean bodies 3.9, p99 bodies 14, max 17
+- class O: 0.15 %, mean bodies 1.7, p99 bodies 4, max 4
+- primary MainSequence: 58.37 %
+- primary Giant: 0.14 %
+- primary WhiteDwarf: 3.95 %
+- primary NeutronStar: 0.30 %
+- primary BlackHole: 0.11 %
+- primary BrownDwarf: 37.13 %
+- companion none: 73.00 %, contact (visual only): 0.75 %, orbiting: 22.81 % (of which a body after mapping: 17.46 % of all systems), wide (not materialized): 3.43 %
+- systems with 0 mapped planets: 18.15 %
+
+### Mix: home ring (R 26.5-28.5 kly), Kerbal (n = 100000)
+- class BrownDwarf: 36.98 %, mean bodies 3.3, p99 bodies 9, max 14
+- class M: 45.66 %, mean bodies 5.8, p99 bodies 17, max 27
+- class K: 9.10 %, mean bodies 10.0, p99 bodies 27, max 36
+- class G: 2.45 %, mean bodies 9.4, p99 bodies 27, max 34
+- class F: 1.91 %, mean bodies 7.2, p99 bodies 23, max 30
+- class A: 1.60 %, mean bodies 4.6, p99 bodies 14, max 17
+- class B: 2.17 %, mean bodies 3.9, p99 bodies 13, max 17
+- class O: 0.13 %, mean bodies 1.7, p99 bodies 3, max 3
+- primary MainSequence: 58.59 %
+- primary Giant: 0.14 %
+- primary WhiteDwarf: 3.93 %
+- primary NeutronStar: 0.27 %
+- primary BlackHole: 0.10 %
+- primary BrownDwarf: 36.98 %
+- companion none: 72.67 %, contact (visual only): 0.76 %, orbiting: 23.02 % (of which a body after mapping: 17.59 % of all systems), wide (not materialized): 3.55 %
+- systems with 0 mapped planets: 18.09 %
+
+### Mix: inner disc (R 2-6 kly), Kerbal (n = 100000)
+- class BrownDwarf: 37.19 %, mean bodies 3.3, p99 bodies 9, max 14
+- class M: 45.66 %, mean bodies 6.1, p99 bodies 19, max 28
+- class K: 8.97 %, mean bodies 11.0, p99 bodies 31, max 38
+- class G: 2.35 %, mean bodies 9.9, p99 bodies 29, max 41
+- class F: 1.85 %, mean bodies 7.9, p99 bodies 28, max 33
+- class A: 1.69 %, mean bodies 4.6, p99 bodies 13, max 18
+- class B: 2.13 %, mean bodies 4.0, p99 bodies 13, max 17
+- class O: 0.16 %, mean bodies 1.7, p99 bodies 4, max 4
+- primary MainSequence: 58.64 %
+- primary Giant: 0.12 %
+- primary WhiteDwarf: 3.67 %
+- primary NeutronStar: 0.27 %
+- primary BlackHole: 0.12 %
+- primary BrownDwarf: 37.19 %
+- companion none: 73.29 %, contact (visual only): 0.73 %, orbiting: 22.61 % (of which a body after mapping: 17.36 % of all systems), wide (not materialized): 3.37 %
+- systems with 0 mapped planets: 17.85 %
+
+### All stars, population-weighted, 3 seeds, density 1000 (n = 300000)
+| quantity | mean | p50 | p90 | p95 | p99 | p99.9 | max |
+|---|---|---|---|---|---|---|---|
+| stars (body slots: primary + orbiting companion) | 1.18 | 1 | 2 | 2 | 2 | 2 | 2 |
+| planets (mapped) | 2.54 | 2 | 6 | 6 | 9 | 10 | 10 |
+| moons per planet (all mapped planets) | 0.68 | 0 | 2 | 3 | 5 | 7 | 8 |
+| max moons on one planet | 1.26 | 1 | 3 | 4 | 6 | 8 | 8 |
+| moons per system | 1.73 | 1 | 5 | 7 | 13 | 19 | 28 |
+| total bodies (stars+planets+moons) | 5.44 | 4 | 11 | 14 | 22 | 29 | 39 |
+| non-star bodies | 4.27 | 3 | 10 | 13 | 21 | 28 | 38 |
+| solid bodies (planets+moons) | 3.38 | 2 | 8 | 11 | 17 | 24 | 32 |
+| generator planets (before mapping) | 2.54 | 2 | 6 | 6 | 9 | 10 | 10 |
+| generator moons (before mapping) | 1.91 | 1 | 5 | 8 | 14 | 20 | 29 |
+| bodies dropped by mapper (non-pool reasons) | 0.23 | 0 | 1 | 1 | 2 | 3 | 6 |
+| kind Lava | 0.02 | 0 | 0 | 0 | 1 | 2 | 4 |
+| kind Rocky | 1.12 | 1 | 3 | 4 | 5 | 6 | 8 |
+| kind Ocean | 0.03 | 0 | 0 | 0 | 1 | 1 | 2 |
+| kind Ice | 0.48 | 0 | 2 | 2 | 3 | 4 | 6 |
+| kind MiniNeptune | 0.51 | 0 | 2 | 2 | 3 | 4 | 7 |
+| kind IceGiant | 0.25 | 0 | 1 | 1 | 2 | 3 | 6 |
+| kind GasGiant | 0.11 | 0 | 0 | 1 | 2 | 3 | 4 |
+| kind HotJupiter | 0.01 | 0 | 0 | 0 | 1 | 1 | 1 |
+| kind Moon | 0.96 | 0 | 3 | 4 | 7 | 10 | 15 |
+| kind IcyMoon | 0.77 | 0 | 3 | 4 | 8 | 12 | 19 |
+| archetype Star | 1.00 | 1 | 1 | 1 | 1 | 1 | 1 |
+| archetype Companion | 0.18 | 0 | 1 | 1 | 1 | 1 | 1 |
+| archetype Giant | 0.88 | 1 | 2 | 3 | 5 | 6 | 9 |
+| archetype SolidAtm | 1.12 | 1 | 3 | 4 | 7 | 10 | 18 |
+| archetype Ocean | 0.03 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype Airless | 1.61 | 1 | 5 | 6 | 9 | 13 | 20 |
+| archetype IcyAirless | 0.63 | 0 | 2 | 3 | 7 | 11 | 18 |
+| archetype Giant as planet | 0.88 | 1 | 2 | 3 | 5 | 6 | 9 |
+| archetype SolidAtm as planet | 0.87 | 1 | 2 | 3 | 4 | 5 | 8 |
+| archetype Ocean as planet | 0.03 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype Airless as planet | 0.74 | 0 | 2 | 3 | 5 | 6 | 9 |
+| archetype IcyAirless as planet | 0.02 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype SolidAtm as moon | 0.25 | 0 | 1 | 2 | 5 | 9 | 18 |
+| archetype Ocean as moon | 0.00 | 0 | 0 | 0 | 0 | 0 | 0 |
+| archetype Airless as moon | 0.87 | 0 | 3 | 4 | 6 | 9 | 15 |
+| archetype IcyAirless as moon | 0.61 | 0 | 2 | 3 | 6 | 10 | 18 |
+
+### All stars, density 300 (Kerbal) (n = 100000)
+| quantity | mean | p50 | p90 | p95 | p99 | p99.9 | max |
+|---|---|---|---|---|---|---|---|
+| stars (body slots: primary + orbiting companion) | 1.17 | 1 | 2 | 2 | 2 | 2 | 2 |
+| planets (mapped) | 2.54 | 2 | 6 | 6 | 9 | 10 | 10 |
+| moons per planet (all mapped planets) | 0.68 | 0 | 2 | 3 | 5 | 7 | 8 |
+| max moons on one planet | 1.26 | 1 | 3 | 4 | 6 | 8 | 8 |
+| moons per system | 1.73 | 1 | 5 | 7 | 13 | 19 | 26 |
+| total bodies (stars+planets+moons) | 5.44 | 4 | 11 | 14 | 22 | 29 | 37 |
+| non-star bodies | 4.27 | 3 | 10 | 13 | 21 | 28 | 36 |
+| solid bodies (planets+moons) | 3.38 | 2 | 8 | 11 | 17 | 23 | 30 |
+| generator planets (before mapping) | 2.54 | 2 | 6 | 6 | 9 | 10 | 10 |
+| generator moons (before mapping) | 1.90 | 1 | 5 | 8 | 13 | 20 | 27 |
+| bodies dropped by mapper (non-pool reasons) | 0.23 | 0 | 1 | 1 | 2 | 3 | 5 |
+| kind Lava | 0.02 | 0 | 0 | 0 | 1 | 2 | 4 |
+| kind Rocky | 1.12 | 1 | 3 | 4 | 5 | 6 | 8 |
+| kind Ocean | 0.03 | 0 | 0 | 0 | 1 | 1 | 2 |
+| kind Ice | 0.48 | 0 | 2 | 2 | 3 | 4 | 6 |
+| kind MiniNeptune | 0.51 | 0 | 2 | 2 | 3 | 4 | 7 |
+| kind IceGiant | 0.26 | 0 | 1 | 1 | 2 | 3 | 5 |
+| kind GasGiant | 0.11 | 0 | 0 | 1 | 2 | 3 | 4 |
+| kind HotJupiter | 0.01 | 0 | 0 | 0 | 1 | 1 | 1 |
+| kind Moon | 0.96 | 0 | 3 | 4 | 7 | 10 | 14 |
+| kind IcyMoon | 0.77 | 0 | 3 | 4 | 8 | 12 | 18 |
+| archetype Star | 1.00 | 1 | 1 | 1 | 1 | 1 | 1 |
+| archetype Companion | 0.17 | 0 | 1 | 1 | 1 | 1 | 1 |
+| archetype Giant | 0.89 | 1 | 2 | 3 | 5 | 6 | 8 |
+| archetype SolidAtm | 1.11 | 1 | 3 | 4 | 6 | 10 | 14 |
+| archetype Ocean | 0.03 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype Airless | 1.61 | 1 | 5 | 6 | 9 | 13 | 17 |
+| archetype IcyAirless | 0.63 | 0 | 2 | 3 | 6 | 11 | 16 |
+| archetype Giant as planet | 0.89 | 1 | 2 | 3 | 5 | 6 | 8 |
+| archetype SolidAtm as planet | 0.87 | 1 | 2 | 3 | 4 | 5 | 7 |
+| archetype Ocean as planet | 0.03 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype Airless as planet | 0.74 | 0 | 2 | 3 | 5 | 6 | 9 |
+| archetype IcyAirless as planet | 0.02 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype SolidAtm as moon | 0.25 | 0 | 1 | 2 | 5 | 9 | 14 |
+| archetype Ocean as moon | 0.00 | 0 | 0 | 0 | 0 | 0 | 0 |
+| archetype Airless as moon | 0.87 | 0 | 3 | 4 | 6 | 9 | 14 |
+| archetype IcyAirless as moon | 0.61 | 0 | 2 | 3 | 6 | 10 | 16 |
+
+### All stars, home ring (n = 100000)
+| quantity | mean | p50 | p90 | p95 | p99 | p99.9 | max |
+|---|---|---|---|---|---|---|---|
+| stars (body slots: primary + orbiting companion) | 1.18 | 1 | 2 | 2 | 2 | 2 | 2 |
+| planets (mapped) | 2.57 | 2 | 6 | 6 | 9 | 10 | 10 |
+| moons per planet (all mapped planets) | 0.62 | 0 | 2 | 2 | 5 | 7 | 8 |
+| max moons on one planet | 1.15 | 1 | 3 | 4 | 5 | 7 | 8 |
+| moons per system | 1.58 | 1 | 4 | 6 | 11 | 17 | 25 |
+| total bodies (stars+planets+moons) | 5.33 | 4 | 11 | 14 | 20 | 28 | 36 |
+| non-star bodies | 4.15 | 3 | 10 | 12 | 19 | 27 | 35 |
+| solid bodies (planets+moons) | 3.30 | 2 | 8 | 10 | 16 | 22 | 31 |
+| generator planets (before mapping) | 2.57 | 2 | 6 | 6 | 9 | 10 | 10 |
+| generator moons (before mapping) | 1.77 | 1 | 5 | 7 | 12 | 18 | 25 |
+| bodies dropped by mapper (non-pool reasons) | 0.24 | 0 | 1 | 1 | 2 | 3 | 5 |
+| kind Lava | 0.03 | 0 | 0 | 0 | 1 | 2 | 4 |
+| kind Rocky | 1.13 | 1 | 3 | 4 | 5 | 7 | 8 |
+| kind Ocean | 0.03 | 0 | 0 | 0 | 1 | 1 | 2 |
+| kind Ice | 0.54 | 0 | 2 | 2 | 3 | 4 | 6 |
+| kind MiniNeptune | 0.51 | 0 | 2 | 2 | 3 | 5 | 6 |
+| kind IceGiant | 0.28 | 0 | 1 | 2 | 2 | 3 | 5 |
+| kind GasGiant | 0.05 | 0 | 0 | 0 | 1 | 2 | 3 |
+| kind HotJupiter | 0.01 | 0 | 0 | 0 | 0 | 1 | 1 |
+| kind Moon | 0.92 | 0 | 3 | 4 | 6 | 9 | 14 |
+| kind IcyMoon | 0.66 | 0 | 2 | 4 | 7 | 11 | 17 |
+| archetype Star | 1.00 | 1 | 1 | 1 | 1 | 1 | 1 |
+| archetype Companion | 0.18 | 0 | 1 | 1 | 1 | 1 | 1 |
+| archetype Giant | 0.85 | 1 | 2 | 3 | 4 | 6 | 9 |
+| archetype SolidAtm | 1.07 | 1 | 3 | 4 | 5 | 9 | 14 |
+| archetype Ocean | 0.03 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype Airless | 1.61 | 1 | 5 | 6 | 9 | 12 | 17 |
+| archetype IcyAirless | 0.59 | 0 | 2 | 3 | 6 | 10 | 16 |
+| archetype Giant as planet | 0.85 | 1 | 2 | 3 | 4 | 6 | 9 |
+| archetype SolidAtm as planet | 0.92 | 1 | 2 | 3 | 4 | 5 | 8 |
+| archetype Ocean as planet | 0.03 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype Airless as planet | 0.74 | 0 | 2 | 3 | 5 | 6 | 8 |
+| archetype IcyAirless as planet | 0.03 | 0 | 0 | 0 | 1 | 1 | 3 |
+| archetype SolidAtm as moon | 0.15 | 0 | 0 | 1 | 3 | 7 | 11 |
+| archetype Ocean as moon | 0.00 | 0 | 0 | 0 | 0 | 0 | 0 |
+| archetype Airless as moon | 0.86 | 0 | 3 | 4 | 6 | 9 | 14 |
+| archetype IcyAirless as moon | 0.57 | 0 | 2 | 3 | 6 | 10 | 16 |
+
+### All stars, inner disc (n = 100000)
+| quantity | mean | p50 | p90 | p95 | p99 | p99.9 | max |
+|---|---|---|---|---|---|---|---|
+| stars (body slots: primary + orbiting companion) | 1.17 | 1 | 2 | 2 | 2 | 2 | 2 |
+| planets (mapped) | 2.51 | 2 | 6 | 6 | 9 | 10 | 10 |
+| moons per planet (all mapped planets) | 0.75 | 0 | 2 | 3 | 6 | 8 | 8 |
+| max moons on one planet | 1.38 | 1 | 4 | 5 | 7 | 8 | 8 |
+| moons per system | 1.89 | 1 | 6 | 8 | 14 | 21 | 30 |
+| total bodies (stars+planets+moons) | 5.57 | 4 | 12 | 15 | 23 | 31 | 41 |
+| non-star bodies | 4.40 | 3 | 11 | 14 | 22 | 30 | 40 |
+| solid bodies (planets+moons) | 3.47 | 2 | 9 | 12 | 18 | 25 | 31 |
+| generator planets (before mapping) | 2.51 | 2 | 6 | 6 | 9 | 10 | 10 |
+| generator moons (before mapping) | 2.05 | 1 | 6 | 9 | 15 | 21 | 30 |
+| bodies dropped by mapper (non-pool reasons) | 0.21 | 0 | 1 | 1 | 2 | 3 | 5 |
+| kind Lava | 0.03 | 0 | 0 | 0 | 1 | 2 | 4 |
+| kind Rocky | 1.13 | 1 | 3 | 4 | 5 | 6 | 8 |
+| kind Ocean | 0.03 | 0 | 0 | 0 | 1 | 1 | 2 |
+| kind Ice | 0.40 | 0 | 1 | 2 | 3 | 4 | 5 |
+| kind MiniNeptune | 0.51 | 0 | 2 | 2 | 3 | 4 | 7 |
+| kind IceGiant | 0.22 | 0 | 1 | 1 | 2 | 3 | 5 |
+| kind GasGiant | 0.18 | 0 | 1 | 1 | 2 | 3 | 4 |
+| kind HotJupiter | 0.02 | 0 | 0 | 0 | 1 | 1 | 1 |
+| kind Moon | 1.01 | 0 | 3 | 4 | 7 | 10 | 14 |
+| kind IcyMoon | 0.88 | 0 | 3 | 5 | 9 | 13 | 20 |
+| archetype Star | 1.00 | 1 | 1 | 1 | 1 | 1 | 1 |
+| archetype Companion | 0.17 | 0 | 1 | 1 | 1 | 1 | 1 |
+| archetype Giant | 0.93 | 1 | 2 | 3 | 5 | 6 | 9 |
+| archetype SolidAtm | 1.15 | 1 | 3 | 4 | 7 | 11 | 18 |
+| archetype Ocean | 0.03 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype Airless | 1.63 | 1 | 5 | 6 | 9 | 13 | 17 |
+| archetype IcyAirless | 0.66 | 0 | 2 | 4 | 7 | 11 | 17 |
+| archetype Giant as planet | 0.93 | 1 | 2 | 3 | 5 | 6 | 9 |
+| archetype SolidAtm as planet | 0.80 | 1 | 2 | 3 | 4 | 5 | 7 |
+| archetype Ocean as planet | 0.03 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype Airless as planet | 0.74 | 0 | 2 | 3 | 5 | 6 | 9 |
+| archetype IcyAirless as planet | 0.01 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype SolidAtm as moon | 0.35 | 0 | 1 | 2 | 6 | 9 | 16 |
+| archetype Ocean as moon | 0.00 | 0 | 0 | 0 | 0 | 0 | 0 |
+| archetype Airless as moon | 0.89 | 0 | 3 | 4 | 6 | 9 | 14 |
+| archetype IcyAirless as moon | 0.65 | 0 | 2 | 4 | 7 | 11 | 17 |
+
+### F/G/K primaries only, population-weighted, 3 seeds (n = 300000)
+| quantity | mean | p50 | p90 | p95 | p99 | p99.9 | max |
+|---|---|---|---|---|---|---|---|
+| stars (body slots: primary + orbiting companion) | 1.30 | 1 | 2 | 2 | 2 | 2 | 2 |
+| planets (mapped) | 4.78 | 5 | 9 | 10 | 10 | 10 | 10 |
+| moons per planet (all mapped planets) | 0.82 | 0 | 2 | 4 | 6 | 8 | 8 |
+| max moons on one planet | 1.96 | 1 | 5 | 6 | 7 | 8 | 8 |
+| moons per system | 3.91 | 2 | 11 | 14 | 19 | 23 | 30 |
+| total bodies (stars+planets+moons) | 9.99 | 8 | 21 | 24 | 29 | 34 | 41 |
+| non-star bodies | 8.69 | 7 | 19 | 23 | 28 | 33 | 40 |
+| solid bodies (planets+moons) | 6.95 | 5 | 16 | 19 | 23 | 28 | 35 |
+| generator planets (before mapping) | 4.78 | 5 | 9 | 10 | 10 | 10 | 10 |
+| generator moons (before mapping) | 4.20 | 2 | 12 | 15 | 19 | 24 | 31 |
+| bodies dropped by mapper (non-pool reasons) | 0.38 | 0 | 1 | 2 | 2 | 3 | 5 |
+| kind Lava | 0.15 | 0 | 1 | 1 | 2 | 3 | 4 |
+| kind Rocky | 2.55 | 3 | 5 | 5 | 6 | 7 | 9 |
+| kind Ocean | 0.04 | 0 | 0 | 0 | 1 | 1 | 2 |
+| kind Ice | 0.30 | 0 | 1 | 2 | 3 | 5 | 8 |
+| kind MiniNeptune | 1.20 | 1 | 3 | 3 | 4 | 5 | 9 |
+| kind IceGiant | 0.20 | 0 | 1 | 1 | 3 | 4 | 6 |
+| kind GasGiant | 0.33 | 0 | 1 | 2 | 3 | 3 | 4 |
+| kind HotJupiter | 0.01 | 0 | 0 | 0 | 0 | 1 | 1 |
+| kind Moon | 2.41 | 2 | 6 | 7 | 9 | 12 | 19 |
+| kind IcyMoon | 1.50 | 0 | 6 | 8 | 12 | 15 | 21 |
+| archetype Star | 1.00 | 1 | 1 | 1 | 1 | 1 | 1 |
+| archetype Companion | 0.30 | 0 | 1 | 1 | 1 | 1 | 1 |
+| archetype Giant | 1.74 | 1 | 4 | 5 | 6 | 8 | 10 |
+| archetype SolidAtm | 1.16 | 0 | 4 | 5 | 8 | 12 | 17 |
+| archetype Ocean | 0.04 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype Airless | 4.50 | 4 | 9 | 10 | 12 | 15 | 19 |
+| archetype IcyAirless | 1.25 | 0 | 5 | 7 | 10 | 13 | 20 |
+| archetype Giant as planet | 1.74 | 1 | 4 | 5 | 6 | 8 | 10 |
+| archetype SolidAtm as planet | 0.75 | 0 | 2 | 3 | 4 | 6 | 8 |
+| archetype Ocean as planet | 0.04 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype Airless as planet | 2.23 | 2 | 4 | 5 | 6 | 7 | 10 |
+| archetype IcyAirless as planet | 0.02 | 0 | 0 | 0 | 1 | 1 | 3 |
+| archetype SolidAtm as moon | 0.41 | 0 | 1 | 3 | 7 | 11 | 15 |
+| archetype Ocean as moon | 0.00 | 0 | 0 | 0 | 0 | 0 | 0 |
+| archetype Airless as moon | 2.27 | 2 | 5 | 6 | 9 | 11 | 16 |
+| archetype IcyAirless as moon | 1.23 | 0 | 5 | 6 | 10 | 13 | 20 |
+
+### F/G/K primaries only, inner disc (worst case) (n = 100000)
+| quantity | mean | p50 | p90 | p95 | p99 | p99.9 | max |
+|---|---|---|---|---|---|---|---|
+| stars (body slots: primary + orbiting companion) | 1.29 | 1 | 2 | 2 | 2 | 2 | 2 |
+| planets (mapped) | 4.82 | 5 | 9 | 10 | 10 | 10 | 10 |
+| moons per planet (all mapped planets) | 0.90 | 0 | 3 | 4 | 7 | 8 | 8 |
+| max moons on one planet | 2.15 | 1 | 6 | 6 | 8 | 8 | 8 |
+| moons per system | 4.34 | 2 | 13 | 15 | 20 | 24 | 30 |
+| total bodies (stars+planets+moons) | 10.46 | 8 | 22 | 25 | 30 | 34 | 41 |
+| non-star bodies | 9.16 | 7 | 21 | 24 | 29 | 33 | 40 |
+| solid bodies (planets+moons) | 7.32 | 5 | 17 | 20 | 24 | 28 | 36 |
+| generator planets (before mapping) | 4.82 | 5 | 9 | 10 | 10 | 10 | 10 |
+| generator moons (before mapping) | 4.62 | 3 | 13 | 16 | 20 | 24 | 31 |
+| bodies dropped by mapper (non-pool reasons) | 0.36 | 0 | 1 | 2 | 2 | 3 | 5 |
+| kind Lava | 0.16 | 0 | 1 | 1 | 2 | 3 | 4 |
+| kind Rocky | 2.60 | 3 | 5 | 5 | 6 | 7 | 8 |
+| kind Ocean | 0.04 | 0 | 0 | 0 | 1 | 1 | 2 |
+| kind Ice | 0.18 | 0 | 1 | 1 | 3 | 4 | 7 |
+| kind MiniNeptune | 1.22 | 1 | 3 | 3 | 4 | 6 | 7 |
+| kind IceGiant | 0.14 | 0 | 1 | 1 | 2 | 3 | 6 |
+| kind GasGiant | 0.47 | 0 | 2 | 2 | 3 | 3 | 4 |
+| kind HotJupiter | 0.01 | 0 | 0 | 0 | 0 | 1 | 1 |
+| kind Moon | 2.57 | 2 | 6 | 7 | 10 | 13 | 16 |
+| kind IcyMoon | 1.78 | 0 | 7 | 9 | 12 | 16 | 20 |
+| archetype Star | 1.00 | 1 | 1 | 1 | 1 | 1 | 1 |
+| archetype Companion | 0.29 | 0 | 1 | 1 | 1 | 1 | 1 |
+| archetype Giant | 1.84 | 1 | 4 | 5 | 6 | 8 | 9 |
+| archetype SolidAtm | 1.23 | 0 | 4 | 6 | 9 | 13 | 17 |
+| archetype Ocean | 0.04 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype Airless | 4.64 | 4 | 9 | 10 | 13 | 15 | 22 |
+| archetype IcyAirless | 1.41 | 0 | 5 | 7 | 10 | 14 | 17 |
+| archetype Giant as planet | 1.84 | 1 | 4 | 5 | 6 | 8 | 9 |
+| archetype SolidAtm as planet | 0.65 | 0 | 2 | 3 | 4 | 5 | 8 |
+| archetype Ocean as planet | 0.04 | 0 | 0 | 0 | 1 | 1 | 2 |
+| archetype Airless as planet | 2.27 | 2 | 4 | 5 | 6 | 7 | 9 |
+| archetype IcyAirless as planet | 0.01 | 0 | 0 | 0 | 0 | 1 | 2 |
+| archetype SolidAtm as moon | 0.58 | 0 | 2 | 4 | 8 | 11 | 15 |
+| archetype Ocean as moon | 0.00 | 0 | 0 | 0 | 0 | 0 | 0 |
+| archetype Airless as moon | 2.36 | 2 | 6 | 7 | 9 | 12 | 16 |
+| archetype IcyAirless as moon | 1.40 | 0 | 5 | 7 | 10 | 14 | 17 |
+
+### Body kinds (mapped bodies, population-weighted, 3 seeds)
+| kind | bodies | as planet | as moon | atmosphere | atm (planets) | atm (moons) | ocean | solid surface | oxygen |
+|---|---|---|---|---|---|---|---|---|---|
+| Lava | 7319 | 7319 | 0 | 0.00 % | 0.00 % | 0.00 % | 0.00 % | 100.00 % | 0.00 % |
+| Rocky | 336628 | 336628 | 0 | 36.60 % | 36.60 % | 0.00 % | 0.00 % | 100.00 % | 0.00 % |
+| Ocean | 8794 | 8794 | 0 | 100.00 % | 100.00 % | 0.00 % | 100.00 % | 100.00 % | 8.04 % |
+| Ice | 142619 | 142619 | 0 | 95.84 % | 95.84 % | 0.00 % | 0.00 % | 100.00 % | 0.00 % |
+| MiniNeptune | 152748 | 152748 | 0 | 100.00 % | 100.00 % | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
+| IceGiant | 75414 | 75414 | 0 | 100.00 % | 100.00 % | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
+| GasGiant | 33627 | 33627 | 0 | 100.00 % | 100.00 % | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
+| HotJupiter | 3654 | 3654 | 0 | 100.00 % | 100.00 % | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
+| Moon | 288447 | 0 | 288447 | 9.22 % | 0.00 % | 9.22 % | 0.00 % | 100.00 % | 0.00 % |
+| IcyMoon | 231185 | 0 | 231185 | 20.93 % | 0.00 % | 20.93 % | 0.00 % | 100.00 % | 0.00 % |
+
+### Mapper drops with unlimited pool (population-weighted)
+- 46451 x Sphere of influence is smaller than the body and its atmosphere#
+- 15750 x Companion orbit does not fit inside the ProxyStar SOI; shown as a background star#
+- 5697 x Orbit does not fit inside the parent's sphere of influence#
+- 1 x No orbit keeps its sphere of influence clear of its neighbour#
+
+### Fraction of systems with at most N non-star bodies
+| N | all (pop) | FGK (pop) | FGK (inner) |
+|---|---|---|---|
+| 5 | 71.82 % | 41.30 % | 40.65 % |
+| 10 | 90.77 % | 67.99 % | 66.39 % |
+| 15 | 96.82 % | 81.88 % | 78.96 % |
+| 20 | 98.83 % | 91.70 % | 89.03 % |
+| 25 | 99.69 % | 97.63 % | 96.59 % |
+| 30 | 99.96 % | 99.68 % | 99.48 % |
+| 35 | 100.00 % | 99.98 % | 99.98 % |
+| 40 | 100.00 % | 100.00 % | 100.00 % |
+| 45 | 100.00 % | 100.00 % | 100.00 % |
+| 50 | 100.00 % | 100.00 % | 100.00 % |
+| 60 | 100.00 % | 100.00 % | 100.00 % |
+
+Layout columns: Companion/Giant/SolidAtm/Ocean/Airless/IcyAirless, plus 1 ProxyStar (included in 'slots').
+
+### Coverage: all stars, pop (n = 300000)
+| layout | slots | fit strict | fit w/ substitution | ocean degraded | mean dropped/system (sub) | p99 dropped among misfits (sub) | dropped by archetype (sub, % of all bodies of that archetype) |
+|---|---|---|---|---|---|---|---|
+| A-small 1/4/4/1/6/4 | 21 | 91.37 % | 96.64 % | 0.02 % | 0.1050 | 12 | Giant 1.695%; SolidAtm 3.645%; Ocean 0.034%; Airless 1.211%; IcyAirless 4.746%;  |
+| B-p95 1/5/5/1/8/6 | 27 | 96.14 % | 98.47 % | 0.02 % | 0.0358 | 9 | Giant 0.480%; SolidAtm 2.083%; Ocean 0.011%; Airless 0.154%; IcyAirless 0.924%;  |
+| C-p99 1/7/6/2/10/8 | 35 | 98.26 % | 99.63 % | 0.00 % | 0.0073 | 7 | Giant 0.017%; SolidAtm 0.599%; Airless 0.005%; IcyAirless 0.057%;  |
+| D-p99.9 1/9/8/2/12/10 | 43 | 99.45 % | 99.92 % | 0.00 % | 0.0015 | 7 | SolidAtm 0.135%;  |
+| E-merged24 1/6/12/2/0/0 | 22 | 37.88 % | 97.96 % | 0.00 % | 0.0821 | 13 | Giant 0.112%; SolidAtm 0.007%; Airless 0.582%; IcyAirless 11.386%;  |
+| F-merged32 1/8/18/2/0/0 | 30 | 37.88 % | 99.63 % | 0.00 % | 0.0107 | 9 | Giant 0.001%; Airless 0.011%; IcyAirless 1.667%;  |
+| G-merged40 1/9/24/3/0/0 | 38 | 37.88 % | 99.99 % | 0.00 % | 0.0003 | 5 | IcyAirless 0.045%;  |
+| H-merged48 1/10/30/4/0/0 | 46 | 37.88 % | 100.00 % | 0.00 % | 0.0000 | - |  |
+
+### Coverage: FGK, pop (n = 300000)
+| layout | slots | fit strict | fit w/ substitution | ocean degraded | mean dropped/system (sub) | p99 dropped among misfits (sub) | dropped by archetype (sub, % of all bodies of that archetype) |
+|---|---|---|---|---|---|---|---|
+| A-small 1/4/4/1/6/4 | 21 | 66.63 % | 85.26 % | 0.01 % | 0.5682 | 13 | Giant 5.653%; SolidAtm 9.271%; Ocean 0.118%; Airless 3.191%; IcyAirless 17.521%;  |
+| B-p95 1/5/5/1/8/6 | 27 | 82.32 % | 93.70 % | 0.02 % | 0.1611 | 9 | Giant 1.779%; SolidAtm 5.692%; Ocean 0.055%; Airless 0.418%; IcyAirless 3.622%;  |
+| C-p99 1/7/6/2/10/8 | 35 | 92.35 % | 98.74 % | 0.00 % | 0.0268 | 7 | Giant 0.069%; SolidAtm 1.932%; Airless 0.012%; IcyAirless 0.205%;  |
+| D-p99.9 1/9/8/2/12/10 | 43 | 97.51 % | 99.67 % | 0.00 % | 0.0063 | 6 | Giant 0.000%; SolidAtm 0.536%; Airless 0.000%; IcyAirless 0.003%;  |
+| E-merged24 1/6/12/2/0/0 | 22 | 8.13 % | 86.88 % | 0.00 % | 0.5739 | 13 | Giant 0.417%; SolidAtm 0.016%; Airless 1.522%; IcyAirless 39.974%;  |
+| F-merged32 1/8/18/2/0/0 | 30 | 8.13 % | 97.14 % | 0.00 % | 0.0828 | 9 | Giant 0.008%; Airless 0.032%; IcyAirless 6.515%;  |
+| G-merged40 1/9/24/3/0/0 | 38 | 8.13 % | 99.90 % | 0.00 % | 0.0020 | 6 | Giant 0.000%; IcyAirless 0.164%;  |
+| H-merged48 1/10/30/4/0/0 | 46 | 8.13 % | 100.00 % | 0.00 % | 0.0000 | 1 | IcyAirless 0.001%;  |
+
+### Coverage: FGK, inner disc (n = 100000)
+| layout | slots | fit strict | fit w/ substitution | ocean degraded | mean dropped/system (sub) | p99 dropped among misfits (sub) | dropped by archetype (sub, % of all bodies of that archetype) |
+|---|---|---|---|---|---|---|---|
+| A-small 1/4/4/1/6/4 | 21 | 64.50 % | 82.34 % | 0.01 % | 0.7498 | 14 | Giant 6.583%; SolidAtm 12.701%; Ocean 0.094%; Airless 4.076%; IcyAirless 20.119%;  |
+| B-p95 1/5/5/1/8/6 | 27 | 79.60 % | 91.54 % | 0.01 % | 0.2296 | 9 | Giant 2.150%; SolidAtm 8.033%; Ocean 0.047%; Airless 0.620%; IcyAirless 4.425%;  |
+| C-p99 1/7/6/2/10/8 | 35 | 90.26 % | 98.08 % | 0.00 % | 0.0403 | 7 | Giant 0.091%; SolidAtm 2.745%; Airless 0.024%; IcyAirless 0.262%;  |
+| D-p99.9 1/9/8/2/12/10 | 43 | 96.64 % | 99.52 % | 0.00 % | 0.0091 | 6 | SolidAtm 0.731%; Airless 0.000%; IcyAirless 0.004%;  |
+| E-merged24 1/6/12/2/0/0 | 22 | 7.36 % | 84.09 % | 0.00 % | 0.7535 | 14 | Giant 0.540%; SolidAtm 0.027%; Airless 2.210%; IcyAirless 45.575%;  |
+| F-merged32 1/8/18/2/0/0 | 30 | 7.36 % | 95.95 % | 0.00 % | 0.1214 | 10 | Giant 0.011%; Airless 0.055%; IcyAirless 8.436%;  |
+| G-merged40 1/9/24/3/0/0 | 38 | 7.36 % | 99.84 % | 0.00 % | 0.0031 | 6 | IcyAirless 0.223%;  |
+| H-merged48 1/10/30/4/0/0 | 46 | 7.36 % | 100.00 % | 0.00 % | 0.0000 | 2 | IcyAirless 0.001%;  |
+
+### Coverage: home ring (n = 100000)
+| layout | slots | fit strict | fit w/ substitution | ocean degraded | mean dropped/system (sub) | p99 dropped among misfits (sub) | dropped by archetype (sub, % of all bodies of that archetype) |
+|---|---|---|---|---|---|---|---|
+| A-small 1/4/4/1/6/4 | 21 | 92.41 % | 97.68 % | 0.01 % | 0.0621 | 12 | Giant 1.350%; SolidAtm 1.639%; Ocean 0.034%; Airless 0.817%; IcyAirless 3.352%;  |
+| B-p95 1/5/5/1/8/6 | 27 | 97.15 % | 99.21 % | 0.01 % | 0.0161 | 8 | Giant 0.320%; SolidAtm 0.818%; Airless 0.075%; IcyAirless 0.570%;  |
+| C-p99 1/7/6/2/10/8 | 35 | 98.99 % | 99.87 % | 0.00 % | 0.0023 | 5 | Giant 0.012%; SolidAtm 0.184%; Airless 0.001%; IcyAirless 0.034%;  |
+| D-p99.9 1/9/8/2/12/10 | 43 | 99.76 % | 99.98 % | 0.00 % | 0.0004 | 5 | SolidAtm 0.034%;  |
+| E-merged24 1/6/12/2/0/0 | 22 | 37.08 % | 98.54 % | 0.00 % | 0.0525 | 13 | Giant 0.060%; SolidAtm 0.001%; Airless 0.290%; IcyAirless 7.983%;  |
+| F-merged32 1/8/18/2/0/0 | 30 | 37.08 % | 99.81 % | 0.00 % | 0.0053 | 9 | Giant 0.001%; Airless 0.001%; IcyAirless 0.892%;  |
+| G-merged40 1/9/24/3/0/0 | 38 | 37.08 % | 99.99 % | 0.00 % | 0.0001 | 4 | IcyAirless 0.019%;  |
+| H-merged48 1/10/30/4/0/0 | 46 | 37.08 % | 100.00 % | 0.00 % | 0.0000 | - |  |
+
+### Fixed-role coverage: FGK, pop
+| planet slots G/Atm/Ocean/Airless/Icy | moon slots Atm/Airless/Icy | total | fit (substitution within role) |
+|---|---|---|---|
+| 5/3/1/3/2 | 2/8/6 | 32 | 90.51 % |
+| 7/4/2/4/3 | 3/12/10 | 47 | 95.45 % |
+| 8/5/2/5/3 | 4/16/12 | 57 | 96.95 % |
+
+### Fixed-role coverage: all, pop
+| planet slots G/Atm/Ocean/Airless/Icy | moon slots Atm/Airless/Icy | total | fit (substitution within role) |
+|---|---|---|---|
+| 5/3/1/3/2 | 2/8/6 | 32 | 96.01 % |
+| 7/4/2/4/3 | 3/12/10 | 47 | 97.86 % |
+| 8/5/2/5/3 | 4/16/12 | 57 | 98.64 % |
+
+### Planet/moon split needed by the layout families
+- all, pop: giant planets | 0.88 | 1 | 2 | 3 | 5 | 6 | 9 | solid planets | 1.65 | 1 | 4 | 5 | 6 | 8 | 10 | ocean planets | 0.03 | 0 | 0 | 0 | 1 | 1 | 2 | solid bodies | 3.38 | 2 | 8 | 11 | 17 | 24 | 32 | max moons on a giant | 1.55 | 1 | 4 | 5 | 7 | 8 | 8 | max moons on a solid planet | 0.59 | 1 | 1 | 1 | 2 | 2 | 2 |
+  mapper drops per system (non-pool): planets 0.000, moons 0.174, companion 0.053; generator planets 2.536, moons 1.906
+- FGK, pop: giant planets | 1.74 | 1 | 4 | 5 | 6 | 8 | 10 | solid planets | 3.04 | 3 | 6 | 6 | 8 | 9 | 10 | ocean planets | 0.04 | 0 | 0 | 0 | 1 | 1 | 2 | solid bodies | 6.95 | 5 | 16 | 19 | 23 | 28 | 35 | max moons on a giant | 2.19 | 1 | 5 | 6 | 8 | 8 | 8 | max moons on a solid planet | 0.77 | 1 | 1 | 2 | 2 | 2 | 2 |
+  mapper drops per system (non-pool): planets 0.000, moons 0.286, companion 0.090; generator planets 4.785, moons 4.195
+- FGK, inner: giant planets | 1.84 | 1 | 4 | 5 | 6 | 8 | 9 | solid planets | 2.98 | 3 | 5 | 6 | 7 | 9 | 10 | ocean planets | 0.04 | 0 | 0 | 0 | 1 | 1 | 2 | solid bodies | 7.32 | 5 | 17 | 20 | 24 | 28 | 36 | max moons on a giant | 2.44 | 2 | 6 | 7 | 8 | 8 | 8 | max moons on a solid planet | 0.77 | 1 | 1 | 2 | 2 | 2 | 2 |
+  mapper drops per system (non-pool): planets 0.000, moons 0.272, companion 0.087; generator planets 4.821, moons 4.615
+- home ring: giant planets | 0.85 | 1 | 2 | 3 | 4 | 6 | 9 | solid planets | 1.72 | 1 | 4 | 5 | 6 | 8 | 10 | ocean planets | 0.03 | 0 | 0 | 0 | 1 | 1 | 2 | solid bodies | 3.30 | 2 | 8 | 10 | 16 | 22 | 31 | max moons on a giant | 1.36 | 1 | 4 | 4 | 6 | 8 | 8 | max moons on a solid planet | 0.60 | 1 | 1 | 1 | 2 | 2 | 2 |
+  mapper drops per system (non-pool): planets 0.000, moons 0.186, companion 0.054; generator planets 2.569, moons 1.768
+
+### V1 role-agnostic solid slots, 2 ocean slots, ocean toggle unavailable: % systems that fit fully (rows giants G, columns solid slots S)
+
+**all, pop**
+| G \ S | 12 | 14 | 16 | 18 | 20 | 22 | 24 | 26 | 28 | 30 | 32 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 4 | 96.43 | 97.53 | 98.15 | 98.52 | 98.74 | 98.85 | 98.90 | 98.92 | 98.92 | 98.93 | 98.93 |
+| 5 | 96.73 | 97.93 | 98.64 | 99.11 | 99.39 | 99.55 | 99.63 | 99.66 | 99.67 | 99.67 | 99.67 |
+| 6 | 96.78 | 98.00 | 98.75 | 99.26 | 99.58 | 99.76 | 99.86 | 99.90 | 99.91 | 99.91 | 99.92 |
+| 7 | 96.79 | 98.02 | 98.78 | 99.29 | 99.63 | 99.83 | 99.92 | 99.96 | 99.98 | 99.98 | 99.99 |
+| 8 | 96.79 | 98.02 | 98.79 | 99.30 | 99.64 | 99.84 | 99.93 | 99.98 | 99.99 | 100.00 | 100.00 |
+| 9 | 96.79 | 98.02 | 98.79 | 99.30 | 99.64 | 99.84 | 99.93 | 99.98 | 99.99 | 100.00 | 100.00 |
+| 10 | 96.79 | 98.02 | 98.79 | 99.30 | 99.64 | 99.84 | 99.93 | 99.98 | 99.99 | 100.00 | 100.00 |
+
+**FGK, pop**
+| G \ S | 12 | 14 | 16 | 18 | 20 | 22 | 24 | 26 | 28 | 30 | 32 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 4 | 80.35 | 84.65 | 87.92 | 90.28 | 91.78 | 92.64 | 93.03 | 93.18 | 93.23 | 93.25 | 93.25 |
+| 5 | 81.62 | 86.51 | 90.42 | 93.40 | 95.42 | 96.64 | 97.25 | 97.50 | 97.59 | 97.62 | 97.63 |
+| 6 | 81.97 | 87.08 | 91.26 | 94.52 | 96.79 | 98.20 | 98.92 | 99.23 | 99.35 | 99.38 | 99.39 |
+| 7 | 82.04 | 87.20 | 91.45 | 94.80 | 97.15 | 98.63 | 99.39 | 99.72 | 99.85 | 99.88 | 99.89 |
+| 8 | 82.05 | 87.22 | 91.48 | 94.85 | 97.21 | 98.70 | 99.47 | 99.81 | 99.94 | 99.97 | 99.98 |
+| 9 | 82.05 | 87.23 | 91.49 | 94.85 | 97.22 | 98.72 | 99.49 | 99.82 | 99.95 | 99.99 | 100.00 |
+| 10 | 82.05 | 87.23 | 91.49 | 94.85 | 97.22 | 98.72 | 99.49 | 99.82 | 99.95 | 99.99 | 100.00 |
+
+**FGK, inner**
+| G \ S | 12 | 14 | 16 | 18 | 20 | 22 | 24 | 26 | 28 | 30 | 32 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 4 | 77.73 | 81.81 | 85.12 | 87.75 | 89.73 | 90.88 | 91.47 | 91.70 | 91.79 | 91.81 | 91.82 |
+| 5 | 78.98 | 83.70 | 87.79 | 91.24 | 93.92 | 95.55 | 96.46 | 96.84 | 96.98 | 97.02 | 97.03 |
+| 6 | 79.34 | 84.30 | 88.67 | 92.48 | 95.51 | 97.40 | 98.47 | 98.93 | 99.11 | 99.15 | 99.17 |
+| 7 | 79.42 | 84.47 | 88.93 | 92.83 | 95.96 | 97.96 | 99.08 | 99.59 | 99.79 | 99.83 | 99.85 |
+| 8 | 79.43 | 84.49 | 88.97 | 92.90 | 96.04 | 98.06 | 99.19 | 99.71 | 99.91 | 99.96 | 99.98 |
+| 9 | 79.43 | 84.49 | 88.98 | 92.90 | 96.05 | 98.07 | 99.21 | 99.73 | 99.93 | 99.98 | 100.00 |
+| 10 | 79.43 | 84.49 | 88.98 | 92.90 | 96.05 | 98.07 | 99.21 | 99.73 | 99.93 | 99.98 | 100.00 |
+
+**home ring**
+| G \ S | 12 | 14 | 16 | 18 | 20 | 22 | 24 | 26 | 28 | 30 | 32 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 4 | 97.16 | 98.09 | 98.59 | 98.89 | 99.03 | 99.10 | 99.12 | 99.12 | 99.13 | 99.13 | 99.13 |
+| 5 | 97.48 | 98.49 | 99.08 | 99.44 | 99.63 | 99.72 | 99.76 | 99.77 | 99.78 | 99.78 | 99.78 |
+| 6 | 97.54 | 98.58 | 99.19 | 99.57 | 99.78 | 99.89 | 99.93 | 99.95 | 99.96 | 99.96 | 99.96 |
+| 7 | 97.55 | 98.59 | 99.21 | 99.59 | 99.80 | 99.91 | 99.96 | 99.98 | 99.99 | 99.99 | 99.99 |
+| 8 | 97.55 | 98.59 | 99.21 | 99.59 | 99.81 | 99.92 | 99.97 | 99.99 | 100.00 | 100.00 | 100.00 |
+| 9 | 97.55 | 98.59 | 99.21 | 99.59 | 99.81 | 99.92 | 99.97 | 99.99 | 100.00 | 100.00 | 100.00 |
+| 10 | 97.55 | 98.59 | 99.21 | 99.59 | 99.81 | 99.92 | 99.97 | 99.99 | 100.00 | 100.00 | 100.00 |
+
+### V1 role-agnostic solid slots, 2 ocean slots, ocean toggle works: % systems that fit fully (rows giants G, columns solid slots S)
+
+**all, pop**
+| G \ S | 12 | 14 | 16 | 18 | 20 | 22 | 24 | 26 | 28 | 30 | 32 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 4 | 97.49 | 98.13 | 98.50 | 98.73 | 98.85 | 98.90 | 98.92 | 98.92 | 98.93 | 98.93 | 98.93 |
+| 5 | 97.89 | 98.62 | 99.09 | 99.38 | 99.55 | 99.63 | 99.66 | 99.67 | 99.67 | 99.67 | 99.67 |
+| 6 | 97.96 | 98.73 | 99.24 | 99.56 | 99.76 | 99.85 | 99.90 | 99.91 | 99.91 | 99.92 | 99.92 |
+| 7 | 97.98 | 98.76 | 99.28 | 99.62 | 99.82 | 99.92 | 99.96 | 99.98 | 99.98 | 99.99 | 99.99 |
+| 8 | 97.98 | 98.76 | 99.28 | 99.63 | 99.83 | 99.93 | 99.98 | 99.99 | 100.00 | 100.00 | 100.00 |
+| 9 | 97.98 | 98.77 | 99.28 | 99.63 | 99.83 | 99.93 | 99.98 | 99.99 | 100.00 | 100.00 | 100.00 |
+| 10 | 97.98 | 98.77 | 99.28 | 99.63 | 99.83 | 99.93 | 99.98 | 99.99 | 100.00 | 100.00 | 100.00 |
+
+**FGK, pop**
+| G \ S | 12 | 14 | 16 | 18 | 20 | 22 | 24 | 26 | 28 | 30 | 32 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 4 | 84.48 | 87.79 | 90.19 | 91.73 | 92.61 | 93.02 | 93.18 | 93.23 | 93.25 | 93.25 | 93.25 |
+| 5 | 86.32 | 90.26 | 93.29 | 95.35 | 96.60 | 97.23 | 97.50 | 97.59 | 97.62 | 97.63 | 97.63 |
+| 6 | 86.88 | 91.10 | 94.41 | 96.72 | 98.16 | 98.90 | 99.23 | 99.35 | 99.38 | 99.39 | 99.39 |
+| 7 | 87.01 | 91.29 | 94.68 | 97.07 | 98.58 | 99.37 | 99.71 | 99.84 | 99.88 | 99.89 | 99.89 |
+| 8 | 87.03 | 91.32 | 94.73 | 97.14 | 98.66 | 99.45 | 99.80 | 99.93 | 99.97 | 99.98 | 99.98 |
+| 9 | 87.03 | 91.32 | 94.74 | 97.14 | 98.67 | 99.47 | 99.82 | 99.95 | 99.99 | 100.00 | 100.00 |
+| 10 | 87.03 | 91.32 | 94.74 | 97.14 | 98.67 | 99.47 | 99.82 | 99.95 | 99.99 | 100.00 | 100.00 |
+
+**FGK, inner**
+| G \ S | 12 | 14 | 16 | 18 | 20 | 22 | 24 | 26 | 28 | 30 | 32 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 4 | 81.64 | 84.99 | 87.65 | 89.68 | 90.84 | 91.45 | 91.70 | 91.79 | 91.81 | 91.82 | 91.82 |
+| 5 | 83.50 | 87.63 | 91.12 | 93.84 | 95.50 | 96.44 | 96.83 | 96.97 | 97.02 | 97.03 | 97.03 |
+| 6 | 84.09 | 88.50 | 92.34 | 95.42 | 97.34 | 98.44 | 98.92 | 99.10 | 99.15 | 99.17 | 99.17 |
+| 7 | 84.26 | 88.76 | 92.69 | 95.87 | 97.90 | 99.05 | 99.58 | 99.78 | 99.83 | 99.85 | 99.85 |
+| 8 | 84.28 | 88.80 | 92.76 | 95.95 | 98.00 | 99.16 | 99.70 | 99.90 | 99.96 | 99.98 | 99.98 |
+| 9 | 84.28 | 88.81 | 92.76 | 95.96 | 98.02 | 99.18 | 99.72 | 99.92 | 99.98 | 100.00 | 100.00 |
+| 10 | 84.28 | 88.81 | 92.76 | 95.96 | 98.02 | 99.18 | 99.72 | 99.92 | 99.98 | 100.00 | 100.00 |
+
+**home ring**
+| G \ S | 12 | 14 | 16 | 18 | 20 | 22 | 24 | 26 | 28 | 30 | 32 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 4 | 98.05 | 98.58 | 98.88 | 99.03 | 99.10 | 99.12 | 99.12 | 99.12 | 99.13 | 99.13 | 99.13 |
+| 5 | 98.45 | 99.06 | 99.43 | 99.62 | 99.72 | 99.76 | 99.77 | 99.78 | 99.78 | 99.78 | 99.78 |
+| 6 | 98.54 | 99.17 | 99.56 | 99.78 | 99.88 | 99.93 | 99.95 | 99.96 | 99.96 | 99.96 | 99.96 |
+| 7 | 98.55 | 99.18 | 99.57 | 99.80 | 99.91 | 99.96 | 99.98 | 99.99 | 99.99 | 99.99 | 99.99 |
+| 8 | 98.55 | 99.19 | 99.58 | 99.81 | 99.92 | 99.97 | 99.99 | 100.00 | 100.00 | 100.00 | 100.00 |
+| 9 | 98.55 | 99.19 | 99.58 | 99.81 | 99.92 | 99.97 | 99.99 | 100.00 | 100.00 | 100.00 | 100.00 |
+| 10 | 98.55 | 99.19 | 99.58 | 99.81 | 99.92 | 99.97 | 99.99 | 100.00 | 100.00 | 100.00 | 100.00 |
+
+### V1 candidates (role-agnostic solids, ocean toggle unavailable)
+| ProxyStar+Comp+G+S+O | total | set | fit | ocean world degraded | mean dropped | systems dropping a planet | p99 / max dropped in misfits |
+|---|---|---|---|---|---|---|---|
+| 1+1+6+16+1 | 25 | all, pop | 98.75 % | 0.02 % | 0.0449 | 0.08 % | 12 / 16 |
+| 1+1+6+16+1 | 25 | FGK, pop | 91.26 % | 0.02 % | 0.3295 | 0.61 % | 12 / 19 |
+| 1+1+6+16+1 | 25 | FGK, inner | 88.67 % | 0.01 % | 0.4531 | 0.83 % | 12 / 20 |
+| 1+1+6+16+1 | 25 | home ring | 99.19 % | 0.01 % | 0.0264 | 0.04 % | 11 / 15 |
+| 1+1+6+18+2 | 28 | all, pop | 99.26 % | 0.00 % | 0.0234 | 0.08 % | 11 / 14 |
+| 1+1+6+18+2 | 28 | FGK, pop | 94.52 % | 0.00 % | 0.1773 | 0.61 % | 11 / 17 |
+| 1+1+6+18+2 | 28 | FGK, inner | 92.48 % | 0.00 % | 0.2529 | 0.83 % | 11 / 18 |
+| 1+1+6+18+2 | 28 | home ring | 99.57 % | 0.00 % | 0.0126 | 0.04 % | 10 / 13 |
+| 1+1+7+20+2 | 31 | all, pop | 99.63 % | 0.00 % | 0.0105 | 0.01 % | 9 / 12 |
+| 1+1+7+20+2 | 31 | FGK, pop | 97.15 % | 0.00 % | 0.0813 | 0.11 % | 9 / 15 |
+| 1+1+7+20+2 | 31 | FGK, inner | 95.96 % | 0.00 % | 0.1195 | 0.15 % | 10 / 16 |
+| 1+1+7+20+2 | 31 | home ring | 99.80 % | 0.00 % | 0.0053 | 0.01 % | 9 / 11 |
+| 1+1+8+22+2 | 34 | all, pop | 99.84 % | 0.00 % | 0.0042 | 0.00 % | 9 / 10 |
+| 1+1+8+22+2 | 34 | FGK, pop | 98.70 % | 0.00 % | 0.0331 | 0.01 % | 9 / 13 |
+| 1+1+8+22+2 | 34 | FGK, inner | 98.06 % | 0.00 % | 0.0507 | 0.02 % | 9 / 14 |
+| 1+1+8+22+2 | 34 | home ring | 99.92 % | 0.00 % | 0.0020 | 0.00 % | 9 / 9 |
+| 1+1+8+24+2 | 36 | all, pop | 99.93 % | 0.00 % | 0.0016 | 0.00 % | 7 / 8 |
+| 1+1+8+24+2 | 36 | FGK, pop | 99.47 % | 0.00 % | 0.0120 | 0.01 % | 7 / 11 |
+| 1+1+8+24+2 | 36 | FGK, inner | 99.19 % | 0.00 % | 0.0187 | 0.02 % | 7 / 12 |
+| 1+1+8+24+2 | 36 | home ring | 99.97 % | 0.00 % | 0.0008 | 0.00 % | 7 / 7 |
+| 1+1+9+26+2 | 39 | all, pop | 99.98 % | 0.00 % | 0.0005 | 0.00 % | 6 / 6 |
+| 1+1+9+26+2 | 39 | FGK, pop | 99.82 % | 0.00 % | 0.0037 | 0.00 % | 6 / 9 |
+| 1+1+9+26+2 | 39 | FGK, inner | 99.73 % | 0.00 % | 0.0057 | 0.00 % | 7 / 10 |
+| 1+1+9+26+2 | 39 | home ring | 99.99 % | 0.00 % | 0.0002 | 0.00 % | 5 / 5 |
+| 1+1+10+28+2 | 42 | all, pop | 99.99 % | 0.00 % | 0.0001 | 0.00 % | 4 / 4 |
+| 1+1+10+28+2 | 42 | FGK, pop | 99.95 % | 0.00 % | 0.0010 | 0.00 % | 7 / 7 |
+| 1+1+10+28+2 | 42 | FGK, inner | 99.93 % | 0.00 % | 0.0015 | 0.00 % | 8 / 8 |
+| 1+1+10+28+2 | 42 | home ring | 100.00 % | 0.00 % | 0.0000 | 0.00 % | 3 / 3 |
+| 1+1+10+32+2 | 46 | all, pop | 100.00 % | 0.00 % | 0.0000 | 0.00 % | - |
+| 1+1+10+32+2 | 46 | FGK, pop | 100.00 % | 0.00 % | 0.0000 | 0.00 % | 3 / 3 |
+| 1+1+10+32+2 | 46 | FGK, inner | 100.00 % | 0.00 % | 0.0001 | 0.00 % | 4 / 4 |
+| 1+1+10+32+2 | 46 | home ring | 100.00 % | 0.00 % | 0.0000 | 0.00 % | - |
+
+### V2 role-fixed (planet slots, then moon slots), moons re-parent; ocean toggle unavailable
+| G giant + P solid + O ocean planet slots, M moon slots | total | set | fit | mean dropped |
+|---|---|---|---|---|
+| 6+6+1, 14 | 29 | all, pop | 98.74 % | 0.0295 |
+| 6+6+1, 14 | 29 | FGK, pop | 90.95 % | 0.2153 |
+| 6+6+1, 14 | 29 | FGK, inner | 90.50 % | 0.2654 |
+| 6+6+1, 14 | 29 | home ring | 98.84 % | 0.0220 |
+| 6+8+2, 16 | 34 | all, pop | 99.58 % | 0.0107 |
+| 6+8+2, 16 | 34 | FGK, pop | 97.02 % | 0.0792 |
+| 6+8+2, 16 | 34 | FGK, inner | 95.99 % | 0.1164 |
+| 6+8+2, 16 | 34 | home ring | 99.77 % | 0.0052 |
+| 7+8+2, 18 | 37 | all, pop | 99.82 % | 0.0043 |
+| 7+8+2, 18 | 37 | FGK, pop | 98.54 % | 0.0332 |
+| 7+8+2, 18 | 37 | FGK, inner | 98.08 % | 0.0484 |
+| 7+8+2, 18 | 37 | home ring | 99.88 % | 0.0024 |
+| 8+8+2, 20 | 40 | all, pop | 99.90 % | 0.0019 |
+| 8+8+2, 20 | 40 | FGK, pop | 99.26 % | 0.0138 |
+| 8+8+2, 20 | 40 | FGK, inner | 99.16 % | 0.0182 |
+| 8+8+2, 20 | 40 | home ring | 99.91 % | 0.0013 |
+| 8+10+2, 20 | 42 | all, pop | 99.94 % | 0.0015 |
+| 8+10+2, 20 | 42 | FGK, pop | 99.54 % | 0.0107 |
+| 8+10+2, 20 | 42 | FGK, inner | 99.26 % | 0.0172 |
+| 8+10+2, 20 | 42 | home ring | 99.97 % | 0.0007 |
+| 8+10+2, 24 | 46 | all, pop | 99.99 % | 0.0001 |
+| 8+10+2, 24 | 46 | FGK, pop | 99.94 % | 0.0011 |
+| 8+10+2, 24 | 46 | FGK, inner | 99.91 % | 0.0015 |
+| 8+10+2, 24 | 46 | home ring | 100.00 % | 0.0000 |
+| 10+10+2, 28 | 52 | all, pop | 100.00 % | 0.0000 |
+| 10+10+2, 28 | 52 | FGK, pop | 100.00 % | 0.0001 |
+| 10+10+2, 28 | 52 | FGK, inner | 100.00 % | 0.0000 |
+| 10+10+2, 28 | 52 | home ring | 100.00 % | 0.0000 |
+
+### V3 fixed parents (each planet slot owns its moon slots, as SkinApplier does today)
+| giant slots (moon caps) | solid planet slots (moon caps) | total | set | fit |
+|---|---|---|---|---|
+| 6 (8,8,8,8,8,8) | 10 (2,2,2,2,2,2,2,2,2,2) | 86 | all, pop | 99.92 % |
+| 6 (8,8,8,8,8,8) | 10 (2,2,2,2,2,2,2,2,2,2) | 86 | FGK, pop | 99.39 % |
+| 6 (8,8,8,8,8,8) | 10 (2,2,2,2,2,2,2,2,2,2) | 86 | FGK, inner | 99.17 % |
+| 6 (8,8,8,8,8,8) | 10 (2,2,2,2,2,2,2,2,2,2) | 86 | home ring | 99.96 % |
+| 6 (8,8,6,5,4,3) | 10 (2,2,2,2,2,2,2,2,2,2) | 72 | all, pop | 99.92 % |
+| 6 (8,8,6,5,4,3) | 10 (2,2,2,2,2,2,2,2,2,2) | 72 | FGK, pop | 99.39 % |
+| 6 (8,8,6,5,4,3) | 10 (2,2,2,2,2,2,2,2,2,2) | 72 | FGK, inner | 99.17 % |
+| 6 (8,8,6,5,4,3) | 10 (2,2,2,2,2,2,2,2,2,2) | 72 | home ring | 99.96 % |
+| 8 (8,8,8,6,5,4,3,2) | 10 (2,2,2,2,2,2,2,2,2,2) | 84 | all, pop | 100.00 % |
+| 8 (8,8,8,6,5,4,3,2) | 10 (2,2,2,2,2,2,2,2,2,2) | 84 | FGK, pop | 99.99 % |
+| 8 (8,8,8,6,5,4,3,2) | 10 (2,2,2,2,2,2,2,2,2,2) | 84 | FGK, inner | 99.98 % |
+| 8 (8,8,8,6,5,4,3,2) | 10 (2,2,2,2,2,2,2,2,2,2) | 84 | home ring | 100.00 % |
+| 6 (8,6,4,3,2,2) | 10 (2,2,2,1,1,1,1,1,0,0) | 54 | all, pop | 99.86 % |
+| 6 (8,6,4,3,2,2) | 10 (2,2,2,1,1,1,1,1,0,0) | 54 | FGK, pop | 98.94 % |
+| 6 (8,6,4,3,2,2) | 10 (2,2,2,1,1,1,1,1,0,0) | 54 | FGK, inner | 98.45 % |
+| 6 (8,6,4,3,2,2) | 10 (2,2,2,1,1,1,1,1,0,0) | 54 | home ring | 99.94 % |
+
+### Best strict split (no substitution) per budget of non-star slots, FGK pop
+| budget | G/Atm/Ocean/Airless/Icy | fit strict |
+|---|---|---|
+| 24 | 4/4/1/10/5 | 83.21 % |
+| 28 | 5/5/1/11/6 | 89.33 % |
+| 32 | 6/6/1/11/8 | 93.59 % |
+| 36 | 6/8/1/12/9 | 96.58 % |
+| 40 | 7/9/1/13/10 | 98.31 % |
+| 44 | 7/10/1/14/12 | 99.24 % |
+total time 48881 ms

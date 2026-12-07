@@ -12,3 +12,6 @@ GameData/**/Plugins/*.dll
 TestResults/
 # Per-player settings written by the plugin at runtime.
 GameData/ProceduralGalaxies/PluginData/
+# In-game test output (tools/ingame).
+tools/ingame/out/
+__pycache__/

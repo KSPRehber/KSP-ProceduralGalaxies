@@ -2,6 +2,7 @@ using System;
 using HarmonyLib;
 using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.MapData;
+using ProceduralGalaxies.Core.Systems;
 using ProceduralGalaxies.PhysicsFixes;
 using UnityEngine;
 
@@ -26,12 +27,19 @@ namespace ProceduralGalaxies.Stars
         /// <summary>How far the light colour moves from white toward the star's colour (0 = white, 1 = full star colour).</summary>
         internal const float ColorTint = 0.5f;
 
+        /// <summary>How far the lens flare moves from white toward the star's colour (taste; the light uses <see cref="ColorTint"/>).</summary>
+        internal const float FlareTint = 0.85f;
+
         private static readonly AccessTools.FieldRef<Sun, Light> ScaledSunLight = AccessTools.FieldRefAccess<Sun, Light>("scaledSunLight");
 
         private static bool captured;
         private static float kerbolScaledIntensity;
         private static Color kerbolScaledColor, kerbolLocalColor, kerbolFlareColor;
         private static double kerbolSunAU, kerbolFlareAU;
+        private static float kerbolFlareMultiplier = 1;
+
+        /// <summary>Brown dwarfs barely shine in visible light: their flare at this share of Kerbol's (taste, 2026-12-05).</summary>
+        internal const float BrownDwarfFlare = 0.2f;
 
         /// <summary>Last applied scale, for readouts.</summary>
         internal static double LastScale { get; private set; } = 1;
@@ -47,6 +55,7 @@ namespace ProceduralGalaxies.Stars
             kerbolSunAU = Sun.Instance.AU;
             kerbolFlareAU = SunFlare.Instance.AU;
             kerbolFlareColor = SunFlare.Instance.sunFlare != null ? SunFlare.Instance.sunFlare.color : Color.white;
+            kerbolFlareMultiplier = SunFlare.Instance.brightnessMultiplier;
             captured = true;
             Log.Info("Star light: captured Kerbol's light (scaled intensity " + kerbolScaledIntensity + ", AU " + kerbolSunAU.ToString("G4") +
                      " / " + kerbolFlareAU.ToString("G4") + ")");
@@ -89,7 +98,38 @@ namespace ProceduralGalaxies.Stars
             double auScale = Math.Sqrt(Math.Max(spec.LuminosityW, 1e-30) / kerbolL);
             Sun.Instance.AU = kerbolSunAU * auScale;
             SunFlare.Instance.AU = kerbolFlareAU * auScale;
-            if (SunFlare.Instance.sunFlare != null) SunFlare.Instance.sunFlare.color = tint;
+            // The lens flare follows the star's colour more than the light does: at the light's tint its white core sat in the
+            // middle of a red star (owner, 2026-12-05).
+            if (SunFlare.Instance.sunFlare != null)
+                SunFlare.Instance.sunFlare.color = Color.Lerp(Color.white, new Color(c.R / max, c.G / max, c.B / max), FlareTint);
+            SunFlare.Instance.brightnessMultiplier = kerbolFlareMultiplier * (spec.Kind == StarKind.BrownDwarf ? BrownDwarfFlare : 1f);
+        }
+
+        /// <summary>
+        /// The lens flare alone for <paramref name="star"/>, for the Tracking Station and map view (where <see cref="Apply"/>
+        /// does not run): its brightness from the star's luminosity and its colour from its temperature, as in flight; Kerbol's
+        /// own values for Kerbol. Without it the map kept Kerbol's white flare at Kerbol's brightness on every star, a big
+        /// white glow over a dim brown dwarf (owner, 2026-12-05).
+        /// </summary>
+        internal static void ApplyFlare(CelestialBody star)
+        {
+            Capture();
+            if (!captured || SunFlare.Instance == null) return;
+            KspStarSpec spec = star == null || ActiveStar.IsKerbol(star) ? null : ActiveStar.SpecOf(star);
+            double kerbolL = ActiveStar.StockLuminosity;
+            if (spec == null || double.IsNaN(kerbolL) || kerbolL <= 0)
+            {
+                SunFlare.Instance.AU = kerbolFlareAU;
+                SunFlare.Instance.brightnessMultiplier = kerbolFlareMultiplier;
+                if (SunFlare.Instance.sunFlare != null) SunFlare.Instance.sunFlare.color = kerbolFlareColor;
+                return;
+            }
+            SrgbColor c = StarColor.FromTemperature(spec.TemperatureK);
+            float max = Mathf.Max(c.R, Mathf.Max(c.G, c.B), 1e-3f);
+            SunFlare.Instance.AU = kerbolFlareAU * Math.Sqrt(Math.Max(spec.LuminosityW, 1e-30) / kerbolL);
+            SunFlare.Instance.brightnessMultiplier = kerbolFlareMultiplier * (spec.Kind == StarKind.BrownDwarf ? BrownDwarfFlare : 1f);
+            if (SunFlare.Instance.sunFlare != null)
+                SunFlare.Instance.sunFlare.color = Color.Lerp(Color.white, new Color(c.R / max, c.G / max, c.B / max), FlareTint);
         }
 
         /// <summary>Puts Kerbol's captured values back.</summary>
@@ -107,6 +147,7 @@ namespace ProceduralGalaxies.Stars
             if (SunFlare.Instance != null)
             {
                 SunFlare.Instance.AU = kerbolFlareAU;
+                SunFlare.Instance.brightnessMultiplier = kerbolFlareMultiplier;
                 if (SunFlare.Instance.sunFlare != null) SunFlare.Instance.sunFlare.color = kerbolFlareColor;
             }
             LastScale = 1;

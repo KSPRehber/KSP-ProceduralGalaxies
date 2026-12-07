@@ -112,6 +112,37 @@ namespace ProceduralGalaxies.Core.Tests.Browse
         }
 
         [Fact]
+        public void Remnants_ShowWhatTheyAreNow_AndWhatTheyFormedAs()
+        {
+            // The owner's "nothing appears on the selection point": PG 421.-1.1-378 formed as a 27 Msun O star and is now a
+            // black hole, which the map rightly draws no light for. The labels must say so, not "O class".
+            Assert.True(Vbid.TryParse("G92678FBC1719A9CB/S421.-1.1/378", out Vbid? id));
+            var gen = new ProceduralGalaxies.Core.Generation.SectorGenerator(id!.Seed, P);
+            StarRecord star = gen.GenerateStar(id.Sector, id.StarIndex);
+            StarSystemData sys = Systems.Generate(star);
+            Assert.Equal(SpectralClass.O, star.SpectralClass);
+            Assert.Equal(StarKind.BlackHole, sys.Primary.Kind);
+            Assert.Equal(StarKind.BlackHole, ProceduralGalaxies.Core.MapData.StarEstimate.Evolved(star, P).Kind); // the map agrees
+
+            var view = SystemView.Build(sys, Mapper.Map(sys), BrowseEdits.Empty);
+            Assert.Equal("Black hole", BrowseFormat.StarBadge(view.Class, view.Kind));
+            Assert.Equal(star.CatalogName + BrowseFormat.Dot + BrowseFormat.SolarMass(sys.Primary.MassSolar) + BrowseFormat.Dot +
+                         "formed as an O star of " + BrowseFormat.SolarMass(star.MassSolar), view.HeaderLine);
+
+            var d = StarDetail.Build(star, sys, BrowseEdits.Empty, P, GalacticOrbitModel.Default);
+            Assert.Equal("Black hole", d.Badges[0].Text);
+            var fields = d.Sections.SelectMany(x => x.Fields).ToDictionary(f => f.Label, f => f);
+            Assert.Equal("an O star of " + BrowseFormat.SolarMass(star.MassSolar), fields["Formed as"].Value);
+            Assert.Equal(BrowseFormat.SolarMass(sys.Primary.MassSolar), fields["Mass"].Value);
+
+            // A shining star keeps its class badge and no "Formed as".
+            Assert.Equal("K class", BrowseFormat.StarBadge(SpectralClass.K, StarKind.MainSequence));
+            Assert.Equal("Brown dwarf", BrowseFormat.StarBadge(SpectralClass.BrownDwarf, StarKind.BrownDwarf));
+            Assert.Equal("White dwarf", BrowseFormat.StarBadge(SpectralClass.A, StarKind.WhiteDwarf));
+            Assert.Equal("a G star of 1.20 Msun", BrowseFormat.FormedAs(SpectralClass.G, 1.2));
+        }
+
+        [Fact]
         public void StarDetail_HasEverySection62Field()
         {
             var s = Sector(Outer);

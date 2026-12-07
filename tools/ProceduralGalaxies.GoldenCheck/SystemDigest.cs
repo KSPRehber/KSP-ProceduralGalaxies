@@ -1,6 +1,8 @@
 using System;
+using ProceduralGalaxies.Core.DeepSky;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.SmallBodies;
 using ProceduralGalaxies.Core.Systems;
 
 namespace ProceduralGalaxies.GoldenCheck
@@ -27,6 +29,76 @@ namespace ProceduralGalaxies.GoldenCheck
                 h = Str(h, b.Name);
                 h = D(h, b.InnerM);
                 h = D(h, b.OuterM);
+            }
+            return h;
+        }
+
+        public static ulong Of(SmallBodyCatalog c)
+        {
+            ulong h = 0x534D_414C_4C00_0001UL;
+            foreach (var a in c.Asteroids)
+            {
+                h = Str(h, a.Address);
+                h = Str(h, a.Name);
+                h = AddressHash.Combine(h, (ulong)a.Group);
+                h = AddressHash.Combine(h, (ulong)a.Composition);
+                h = AddressHash.Combine(h, a.IsDwarfPlanet ? 1UL : 0UL);
+                h = D(h, a.DiameterM);
+                h = D(h, a.MassKg);
+                h = D(h, a.Albedo);
+                h = D(h, a.RotationPeriodS);
+                h = Orbit(h, a.Orbit);
+            }
+            foreach (var k in c.Comets)
+            {
+                h = Str(h, k.Address);
+                h = Str(h, k.Name);
+                h = AddressHash.Combine(h, (ulong)k.Family);
+                h = D(h, k.NucleusDiameterM);
+                h = D(h, k.MassKg);
+                h = D(h, k.RotationPeriodS);
+                h = D(h, k.ActivityRadiusM);
+                h = Orbit(h, k.Orbit);
+            }
+            return h;
+        }
+
+        public static ulong Of(SpaceObjectData? o)
+        {
+            if (o == null) return 0;
+            ulong h = 0x534D_414C_4C00_0002UL;
+            h = Str(h, o.Address);
+            h = AddressHash.Combine(h, o.IsComet ? 1UL : 0UL);
+            h = AddressHash.Combine(h, (ulong)o.Group);
+            h = AddressHash.Combine(h, (ulong)o.Family);
+            h = AddressHash.Combine(h, (ulong)o.Composition);
+            h = AddressHash.Combine(h, (ulong)o.SizeClass);
+            return Orbit(h, o.Orbit);
+        }
+
+        public static ulong Of(System.Collections.Generic.IEnumerable<DeepSkyObject> objects)
+        {
+            ulong h = 0x4445_4550_534B_0001UL;
+            foreach (var o in objects)
+            {
+                h = Str(h, o.Address);
+                h = Str(h, o.Name);
+                h = AddressHash.Combine(h, (ulong)o.Kind);
+                h = Str(h, o.Position.Sector.ToString());
+                h = D(h, o.Position.LocalXLy);
+                h = D(h, o.Position.LocalYLy);
+                h = D(h, o.Position.LocalZLy);
+                h = D(h, o.RadiusLy);
+                h = D(h, o.LuminositySolar);
+                h = D(h, o.Color.R);
+                h = D(h, o.Color.G);
+                h = D(h, o.Color.B);
+                h = D(h, o.Opacity);
+                h = D(h, o.AgeYears);
+                h = AddressHash.Combine(h, (long)o.MemberCount);
+                h = Str(h, o.HostStar?.ToString() ?? "");
+                h = AddressHash.Combine(h, o.HostKind.HasValue ? (ulong)o.HostKind.Value + 1 : 0UL);
+                h = D(h, o.PulsarPeriodS);
             }
             return h;
         }
@@ -61,6 +133,33 @@ namespace ProceduralGalaxies.GoldenCheck
                         h = D(h, k.Value);
                         h = D(h, k.OutTangent);
                     }
+                    var t = b.Atmosphere.TemperatureOffsets;
+                    if (t != null)
+                        foreach (var curve in new[] { t.LatitudeBias, t.LatitudeSunMult, t.AxialSunBias, t.AxialSunMult, t.AltitudeSunMult, t.EccentricityBias })
+                            foreach (var k in curve)
+                            {
+                                h = D(h, k.Time);
+                                h = D(h, k.Value);
+                                h = D(h, k.OutTangent);
+                            }
+                }
+                var sky = b.Appearance?.Atmosphere;
+                if (sky != null)
+                {
+                    h = D(h, sky.WaveLengthR);
+                    h = D(h, sky.WaveLengthG);
+                    h = D(h, sky.WaveLengthB);
+                    h = D(h, sky.ScaleToApply);
+                }
+                if (b.Appearance?.Surface != null) h = D(h, b.Appearance.Surface.MaxHeightM);
+                var ring = b.Appearance?.Ring;
+                if (ring != null) // the mapped edges and the stored look; the radial profile is cosmetic and left out
+                {
+                    h = D(h, ring.InnerRadiusM);
+                    h = D(h, ring.OuterRadiusM);
+                    h = D(h, ring.Opacity);
+                    h = AddressHash.Combine(h, (ulong)ring.Style);
+                    h = AddressHash.Combine(h, ring.Seed);
                 }
                 if (b.Star != null) h = D(h, b.Star.FluxAtReferenceWm2);
             }
