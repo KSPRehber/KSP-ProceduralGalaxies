@@ -1170,7 +1170,8 @@ in flight), 51.5 ms (G back), 80.1 ms (Tracking Station) and 101.6 ms (Fly on a 
   frame budget, in two runs: the job's longest frame of work 26.4 ms at `Slot1solid` (was 13.5 ms for that stage; target
   20) and the longest frame while loading 33 ms (quiet 9.9 ms + 20 slack). Something from the merge, most likely the
   version 4 landform setup or the ground materials, roughly doubled one stage of a solid body's load. One hitch of about
-  three frames at 120 fps, so not blocking (owner agreed); still open: attribute it, then split the stage if needed.
+  three frames at 120 fps, so not blocking (owner: "would 30ms really matter over a 20ms budget?"); still open: attribute
+  it, then split the stage if needed.
   Results: `/home/ayd/Desktop/Procedural Galaxies/test-output/regress/merge-2026-12-07/`.
 
 **Where it fits:** after P4 step 3 (cruise), before step 5 (the Travel tab). Step 5 builds the confirm window and the D3
