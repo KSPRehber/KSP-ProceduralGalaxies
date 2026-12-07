@@ -773,22 +773,27 @@ namespace ProceduralGalaxies.Core.Surface
             {
                 // Albedo by geology, so a field reads from orbit: a pale eroded plain (paler sand in the washes), mid-toned
                 // talus on the aprons and benches, banded cliff walls (beds of uneven thickness: pale cliff-formers, darker
-                // slope-formers, a few dark marker beds) and a dark caprock on every plateau and butte.
+                // slope-formers, a few dark marker beds) and a slightly darker caprock on every plateau and butte.
                 SurfaceColor plain = SurfaceColor.Lerp(_s.MidColor, _s.HighColor, 0.55).Scaled(1.04 + 0.1 * mk.MesaWash + 0.04 * v + 0.04 * mk.MesaTone);
                 col = SurfaceColor.Lerp(col, plain, 0.5 * mk.Mesa);
                 if (mk.MesaTalus > 0)
                     col = SurfaceColor.Lerp(col, SurfaceColor.Lerp(_s.MidColor, _s.AccentColor, 0.3).Scaled(0.9 + 0.06 * v), 0.5 * mk.MesaTalus);
                 if (mk.MesaWall > 0) col = SurfaceColor.Lerp(col, Bed(mk.MesaStrata), 0.85 * mk.MesaWall);
+                // The caprock is the plain's colour a little darker and toward the accent (about 85 % of its brightness), so a
+                // field reads by its relief and edges, not as dark patches (owner, 2026-12-07: half as bright was too dark).
                 if (mk.MesaCap > 0)
-                    col = SurfaceColor.Lerp(col, SurfaceColor.Lerp(_s.LowColor, _s.AccentColor, 0.5).Scaled(0.52 + 0.06 * v + 0.1 * mk.MesaTone), 0.82 * mk.MesaCap);
+                {
+                    SurfaceColor cap = SurfaceColor.Lerp(plain, SurfaceColor.Lerp(_s.LowColor, _s.AccentColor, 0.5), 0.35);
+                    col = SurfaceColor.Lerp(col, cap.Scaled(0.86 + 0.04 * v + 0.06 * mk.MesaTone), 0.75 * mk.MesaCap);
+                }
             }
             if (mk.Rift > 0 || mk.RiftShoulder > 0 || mk.RiftScarp > 0)
             {
-                // A dark rift floor (darker fill, paler sediment in the washes), slightly paler eroded shoulders, and bright
-                // fresh fault faces on the scarps.
-                SurfaceColor fill = _s.LowColor.Scaled(0.62 + 0.06 * mk.RiftTone + 0.04 * v);
+                // A darker rift floor (paler sediment in the washes), slightly paler eroded shoulders, and bright fresh fault
+                // faces on the scarps. The floor is the low colour a little darkened, not much darker than the ground around.
+                SurfaceColor fill = _s.LowColor.Scaled(0.82 + 0.06 * mk.RiftTone + 0.04 * v);
                 fill = SurfaceColor.Lerp(fill, SurfaceColor.Lerp(_s.MidColor, _s.HighColor, 0.4), 0.22 * mk.RiftWash);
-                col = SurfaceColor.Lerp(col, fill, 0.7 * mk.Rift);
+                col = SurfaceColor.Lerp(col, fill, 0.6 * mk.Rift);
                 col = SurfaceColor.Lerp(col, SurfaceColor.Lerp(_s.MidColor, _s.HighColor, 0.7).Scaled(1.04), 0.18 * mk.RiftShoulder);
                 col = SurfaceColor.Lerp(col, SurfaceColor.Lerp(_s.HighColor, _s.PolarColor, 0.2).Scaled(1.12), 0.6 * mk.RiftScarp);
             }
@@ -821,9 +826,9 @@ namespace ProceduralGalaxies.Core.Surface
             {
                 // Plume deposits: dark wind-blown fans where there is air, bright fallout otherwise, each of its own strength.
                 SurfaceColor dep = _s.Landforms.VentDarkFans
-                    ? SurfaceColor.Lerp(_s.LowColor, _s.AccentColor, 0.4).Scaled(0.42 + 0.06 * v)
+                    ? SurfaceColor.Lerp(_s.LowColor, _s.AccentColor, 0.4).Scaled(0.58 + 0.06 * v)
                     : SurfaceColor.Lerp(_s.PolarColor, new SurfaceColor(0.92, 0.95, 0.98), 0.5).Scaled(0.97 + 0.04 * v);
-                col = SurfaceColor.Lerp(col, dep, (_s.Landforms.VentDarkFans ? 0.75 : 0.6) * mk.Fan);
+                col = SurfaceColor.Lerp(col, dep, (_s.Landforms.VentDarkFans ? 0.65 : 0.6) * mk.Fan);
             }
             return col;
         }

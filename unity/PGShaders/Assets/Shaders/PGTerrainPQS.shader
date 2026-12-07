@@ -40,14 +40,14 @@ Shader "ProceduralGalaxies/TerrainPQS"
         _MacroTileM ("Large-scale near tile (m)", Float) = 256
         _MacroMidTileM ("Large-scale middle tile (m)", Float) = 683
         _MacroFarTileM ("Large-scale far tile (m)", Float) = 2048
-        _MacroContrast ("Large-scale contrast", Float) = 0.45
+        _MacroContrast ("Large-scale contrast", Float) = 0.25
         _MacroGrain ("Large-scale relief", Float) = 1
         _FadeStartM ("Detail fade start (m)", Float) = 2500
         _FadeEndM ("Detail fade end (m)", Float) = 9000
         _MacroFade ("Large-scale layers fade with the detail (0 no, 1 as before step 1)", Float) = 0
         _FarTileM ("Far layer tile (m)", Float) = 5300
         _Far2TileM ("Second far layer tile (m)", Float) = 13900
-        _FarContrast ("Far layers' contrast", Float) = 0.3
+        _FarContrast ("Far layers' contrast", Float) = 0.15
         _LayerFadeStartPx ("A large-scale layer fades out below this many pixels per tile", Float) = 48
         _LayerFadeEndPx ("... and is whole above this many", Float) = 192
         _PGMapOn ("Ground map on (GroundMapDriver sets it)", Float) = 0

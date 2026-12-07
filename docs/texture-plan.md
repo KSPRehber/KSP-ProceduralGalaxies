@@ -695,6 +695,27 @@ with `landforms-preview` merged (terrain version 4). Dev routes `/tex/*` (`Dev/T
   - whether crust should mean "dark caprock" on every style (it picks basalt where the look has it);
   - the far layers' strength (0.3) and fade window (48-192 pixels per tile) from step 1.
 
+**Owner's look round (2026-12-07).** The owner found the ground too dark and dirty next to Parallax's Duna ("surface
+looks much cleaner while retaining the visual taste"). `tools/ingame/texlook.py` (the desert mesa spot, four views, the
+plan's changes stacked one at a time) showed where it came from:
+- **Not the texture plan:** steps 1-4 together moved the mean ground luminance by 4 of 255 (51 to 47).
+- **The version 4 caprock:** the realism pass made it half as bright as the plain (RGB 61, 41, 22 against 120, 83, 47
+  at 10 km) and it covers about half of a mesa field, so the land read as dark patches; the vessel's own view, on a
+  plateau, averaged 47 of 255 (Parallax's Duna shot: about 93).
+- **The large-scale layers:** at contrast 0.45 they made cloudy blotches on every plain.
+
+Changes (version 4 is not released, so its colours can still change; version 3 untouched):
+- caprock: the plain's colour moved 35 % toward the low-accent mix, × 0.86 (± tone), at 0.75 strength: about 88 % of
+  the plain's brightness (RGB 107, 75, 46 at 10 km);
+- rift floor: low colour × 0.82 (was 0.62) at 0.6 strength (was 0.7); dark vent fans × 0.58 (was 0.42) at 0.65 (was
+  0.75);
+- `_MacroContrast` 0.45 → 0.25 and `_FarContrast` 0.3 → 0.15 (shader defaults).
+
+Result: mean ground luminance 85-88 of 255 in the three near views (was 47-76); mesas read by their edges, terraces
+and walls. Golden regenerated (.NET and Mono OK), `--validate` 100 000 systems OK, `--landform-digest`
+E1C602E2C5FB1617 on both. Shots: `/tmp/claude-1000/s/710894806420/scratchpad/texlook3/before-after.png` (left before,
+right after; parachute view, 400 m landed, 10 km, low orbit).
+
 ### Step 5: far field and hand-over (no version)
 - **Changes:** `SurfaceTextures` box-filters (four samples a texel; cosmetic, no golden change); the ground shader uses
   the scaled maps beyond the ground map; the `_PlanetOpacity` range blends toward them.
