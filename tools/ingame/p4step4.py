@@ -236,6 +236,7 @@ def relaunch(key):
 def crash_trip(key, star, kind, want_body_star, how_parked):
     """One trip that ends the process right after its commit save, then the relaunch and the checks of the save."""
     pid = active().get("pid")
+    s2.clear_nodes()
     ksp.save("persistent")
     t = s2.plan(star)
     chk = t.get("check") or {}

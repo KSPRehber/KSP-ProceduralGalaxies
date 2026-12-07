@@ -182,6 +182,11 @@ def tripcase():
                 (after.get("panel") or {}).get("destination"))
         verdict("trip.noExceptions", not s2.exceptions(errs), s2.exceptions(errs)[:3])
         shot("trip-arrived")
+        # Since step 6 the arrival leaves a capture node (O17), and the gate wants no nodes: delete it for the next trip.
+        time.sleep(1)
+        verdict("trip.captureNode", (s2.travel().get("last") or {}).get("captureNode") == "added" and len(ui().get("nodes") or []) == 1,
+                (s2.travel().get("last") or {}).get("captureNode"))
+        ui(clearNodes="true")
         # From L, the window for G with loads pinned to group 0: a re-skin of the traveller's own group.
         nav(destination=s2.G)
         p = wait_tab(lambda p: p.get("reviewEnabled"), 90)
@@ -198,10 +203,11 @@ def tripcase():
         time.sleep(1)
         verdict("trip.cancelCloses", r.get("clicked") == "Cancel" and not (ui().get("confirm") or {}).get("open"), "")
         nav(clear="true")
-        ui(open="false")
+        ui(open="false", clearNodes="true")
     finally:
         s2.unpin()
     s2.check_trip("trip.home", "kerbol", "Insert", "scene")
+    ui(clearNodes="true")
     s2.to_ts(save=True)
 
 

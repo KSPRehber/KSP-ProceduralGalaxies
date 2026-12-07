@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -766,6 +767,37 @@ namespace ProceduralGalaxies.Swap
             string left = route != null && route.Reskins && Last.Parked > 0 ? " " + PoolGroups.LeftKspNotice(Last.ReplacedName, Last.Parked) : "";
             Toast("Arrived", (v != null ? v.vesselName : Last.VesselName) + " is near " + Last.DestinationName + "." + left);
             ReleaseSceneObjects();
+            // P4 step 6 (O17): a capture node at the arrival's periapsis, unless the player turned it off.
+            if (UI.NavigatorSettings.CaptureNodeOnArrival && v != null && v.id == pid) StartCoroutine(AddCaptureNode(v, Last));
+            else Last.CaptureNode = "off";
+        }
+
+        /// <summary>
+        /// The capture node after an arrival (P4 step 6, O17): retrograde at the periapsis of the arrival path, the burn that
+        /// leaves the vessel on a circular orbit there (<see cref="DepartureBurns.Capture"/>). Two frames after arrival, so the
+        /// patched-conic solver has the new orbit first.
+        /// </summary>
+        private IEnumerator AddCaptureNode(Vessel v, TripLog log)
+        {
+            yield return null;
+            yield return null;
+            if (v == null || v != FlightGlobals.ActiveVessel)
+            {
+                log.CaptureNode = "the traveller is no longer the active vessel";
+                yield break;
+            }
+            ManeuverBurn burn = ManeuverHelpers.PlanCapture(v);
+            if (burn == null)
+            {
+                log.CaptureNode = "no periapsis ahead about the star";
+                Log.Info("Trip: no capture node (" + log.CaptureNode + ")");
+                yield break;
+            }
+            string why = ManeuverHelpers.AddNode(v, burn.BurnUt, -burn.DeltaVMps);
+            log.CaptureNode = why ?? "added";
+            log.CaptureNodeUt = burn.BurnUt;
+            log.CaptureNodeDvMps = burn.DeltaVMps;
+            if (why != null) Log.Warn("Trip: no capture node: " + why);
         }
 
         /// <summary>
@@ -968,6 +1000,9 @@ namespace ProceduralGalaxies.Swap
         public string Travel;
         /// <summary>The traveller's own stock alarms deleted at the commit (P4 step 3), by title.</summary>
         public List<string> AlarmsDeleted = new List<string>();
+        /// <summary>The capture node after arrival (P4 step 6): "added", "off" or why not; its UT and size.</summary>
+        public string CaptureNode;
+        public double CaptureNodeUt = double.NaN, CaptureNodeDvMps = double.NaN;
         public TripKind Kind;
         /// <summary>
         /// The traveller's slot group at departure (-1 at home), the group showing the destination at arrival as planned (-1

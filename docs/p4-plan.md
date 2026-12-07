@@ -878,6 +878,69 @@ create ordinary stock maneuver nodes, so the player flies them with the navball,
   - "Arrive at a planet": after arrival, patched conics show an encounter with that planet, periapsis within 10 % of
     the chosen altitude.
 
+**Built (2026-12-07, branch `p4-travel`): departure and capture. "Arrive at a planet" is not built yet** (it changes the
+arrival plan itself: v∞, the turn of its plane and a delay; follow-up step 6b).
+- **Core `Travel/DepartureBurn.cs`** (`DepartureBurns`; 6 tests): every burn is along the velocity, so the node is
+  `DeltaV = (0, 0, ±Δv)`.
+  - **From a planet's orbit:** `EscapeFromPlanet` aims the outgoing asymptote along the planet's motion at the burn, with
+    the excess speed that leaves the star at a margin, v∞,p = √(v∞,star² + 2μ/r) − v_planet. The burn point is θ∞ behind
+    that direction in the orbit plane (iterated with the radius there); no plane change.
+  - **From the star's orbit:** `Escape` burns at the next periapsis, the cheapest point. From a near-circular orbit
+    (e < 0.05) it aims toward the destination instead (O18: for the look of it).
+  - **Capture:** `Capture` burns retrograde at the next periapsis, Δv = v_p − √(μ/r_p), the same as
+    `ArrivalPlan.CaptureDeltaVMps`.
+  - **Timing:** a burn is never sooner than 2 minutes ahead (the next orbit then).
+  - **Check value:** from an 80 km Kerbin orbit, just escaping Kerbol takes 2,739 m/s, as the plan says.
+- **Margin over just escaping:** the helpers leave the star with 1,000 m/s to spare
+  (`ManeuverHelpers.StarExcessMps`, a placeholder: 26 m/s more than just escaping from low Kerbin orbit).
+- **`Swap/ManeuverHelpers`:** KSP orbits read as Core elements (through `KspOrbitValues`), the departure and capture
+  advice for the active vessel, and the node: `AddManeuverNode`, `DeltaV`, `UpdateFlightPlan`, as stock's gizmo does.
+  - **Moon:** a vessel orbiting a moon gets "Leave <moon> first".
+  - **Already escaping:** a vessel already on an escape orbit gets no burn.
+- **Travel tab:**
+  - **Departure card (cruise):** "Escape ΔV from here", "Burn prograde in ...", "Plan departure" ("Departure planned"
+    once a node is within a minute of the burn).
+  - **Capture card (after an arrival, with or without a destination):** "Capture ΔV at periapsis", "Periapsis in ...",
+    "Plan capture".
+- **Capture node on arrival (O17):** two frames after every arrival (in scene and after the reload), unless Settings >
+  Travel > "Capture node on arrival" is off (`PG_TRAVEL` in `PluginData/Settings.cfg`, on by default). The trip log
+  records it.
+- **Not built:**
+  - the stock alarm on the node (off by default in the plan);
+  - writing the capture node into the save before the flight loads (made in flight two frames after arrival instead).
+- **Dev routes:** `GET /travel/ui` lists the active vessel's nodes with stock's own patched-conic prediction after each,
+  and `elementsCheck`. `POST /travel/ui` takes `clearNodes` and `captureNodeOnArrival`.
+- **Test:** `tools/ingame/p4step6.py depart capture`.
+
+**In game (2026-12-07, Almost-Stock, `pgtravel`): 70 checks pass, 0 fail** (depart 10, capture 60, which includes three
+full trip checks).
+- **Departure from an 80 km Kerbin orbit (cruise to L):**
+  - the card shows 2,767.9 m/s, the analytic ejection burn to 0.00001 m/s, aimed along Kerbin's motion;
+  - "Plan departure" made a prograde node of that size at that time;
+  - stock's own prediction after it: e = 3.90 about Kerbin (ESCAPE), then e = 1.015 about the Sun (about 1,140 m/s to
+    spare);
+  - Core's reading of stock's orbits: the vessel's angle to Kerbin's motion agrees to about 1e-13°.
+- **Rotating frame:** below the rotating-frame altitude stock turns its axes with the planet, so positions read through
+  `getRelativePositionAtUT` differ by a turn. Nodes are times and speeds, so this doesn't matter to them.
+- **Other cases:**
+  - from a Mun orbit: "Leave The Mun first: ...";
+  - from a circular orbit about the Sun at 20 Gm: 3,197.1 m/s, analytic to 1e-6. The aim is 32° from the destination,
+    whose direction lies mostly out of the orbit plane;
+  - on an escape orbit from the Sun: no burn.
+- **Capture:**
+  - **home → L (in scene):** a node of 9,406 m/s retrograde at the arrival's periapsis, the size the Capture card shows;
+    stock's prediction after it is a circular orbit (e = 2e-14) about L's star.
+  - **L → G (by reload):** the same with 4,027 m/s (e = 9e-16).
+  - **Plan capture:** after the node was deleted, it made it again.
+  - **Setting off:** G → home left no node.
+- **Not shown in game yet:** a full departure flown through: the node executed, Kerbin left, then the cruise row
+  passing. Stock's own prediction stands in for it.
+- **Effect on the next trip:** every arrival now leaves a node, and the gate wants none, so the next trip asks for
+  "Delete nodes" (or for the node to be flown). The earlier steps' tests delete nodes before each trip, as a player would
+  (`p4step2.clear_nodes`).
+- **Regressions:** `p4step2.py` 148/148, `p4step3.py` 70/70, `p4step4.py` 104/104 (with the crash relaunches),
+  `p4step5.py` (tab, trip, scenes; the trip case now also checks the capture node) all pass; Core 755 tests pass.
+
 ### Step 7: crew, career and CommNet
 Built to the owner's answers to O11–O15. Each part is behind a setting where the answer allows.
 - **Science per generated body (O11):** a Harmony patch on `ResearchAndDevelopment.GetExperimentSubject` that puts a

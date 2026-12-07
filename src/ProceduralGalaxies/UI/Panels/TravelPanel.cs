@@ -22,6 +22,8 @@ namespace ProceduralGalaxies.UI
     /// <item>Before you go (flight): the gate's rows with their fix buttons ("Set 1×", "Delete nodes", "Warp to the exit radius")
     /// and the other reasons a trip cannot start.</item>
     /// <item>Review trip: opens <see cref="TravelConfirmPanel"/>; disabled with the reason as its caption.</item>
+    /// <item>Maneuver helpers (P4 step 6): "Departure" (cruise) plans the escape burn as a stock node; "Capture" (after an
+    /// arrival, destination or not) plans the burn to a circular orbit at the arrival's periapsis.</item>
     /// </list>
     /// The hierarchy is rebuilt only when its shape changes (destination, mode, scene, which rows pass, the fix buttons, the
     /// reasons); the numbers and row details are set in place between rebuilds.
@@ -37,6 +39,8 @@ namespace ProceduralGalaxies.UI
         private const float CheckIntervalS = 0.5f;
 
         private TripCheck check;
+        private ManeuverHelpers.Departure departure;
+        private ManeuverBurn capture;
         private float nextCheck;
         // What one check costs on the main thread (the dev routes report it; P4 step 5 measures it in game).
         private double lastCheckMs, maxCheckMs;
@@ -93,26 +97,34 @@ namespace ProceduralGalaxies.UI
             var ctx = GalaxyContext.Get();
             if (ctx != null && ctx.OriginRevision != builtOrigin) MarkDirty();
 
-            if (Navigation.Destination == null)
-            {
-                PollPicks(ctx);
-                return;
-            }
+            if (Navigation.Destination == null) PollPicks(ctx);
             if (!HighLogic.LoadedSceneIsFlight || Tx == null) return;
             if (Time.unscaledTime < nextCheck) return;
             nextCheck = Time.unscaledTime + CheckIntervalS;
             if (Tx.Busy) return;
-            try
+            Vessel v = FlightGlobals.ActiveVessel;
+            // P4 step 6: the capture helper after an arrival, with or without a destination (a trip clears it).
+            capture = ManeuverHelpers.PlanCapture(v);
+            if (Navigation.Destination == null)
             {
-                var sw = System.Diagnostics.Stopwatch.StartNew();
-                check = Tx.Check(Navigation.Destination, Mode);
-                lastCheckMs = sw.Elapsed.TotalMilliseconds;
-                if (lastCheckMs > maxCheckMs) maxCheckMs = lastCheckMs;
-            }
-            catch (Exception e)
-            {
-                Log.Warn("Travel tab: the trip check failed: " + e.Message);
                 check = null;
+                departure = null;
+            }
+            else
+            {
+                try
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    check = Tx.Check(Navigation.Destination, Mode);
+                    lastCheckMs = sw.Elapsed.TotalMilliseconds;
+                    if (lastCheckMs > maxCheckMs) maxCheckMs = lastCheckMs;
+                }
+                catch (Exception e)
+                {
+                    Log.Warn("Travel tab: the trip check failed: " + e.Message);
+                    check = null;
+                }
+                departure = Mode == TravelMode.Cruise ? ManeuverHelpers.PlanDeparture(v, check?.Origin, Navigation.Destination) : null;
             }
             if (Shape() != builtShape) MarkDirty();
             else UpdateLive();
@@ -123,6 +135,10 @@ namespace ProceduralGalaxies.UI
         {
             var sb = new StringBuilder();
             sb.Append(HighLogic.LoadedScene).Append('|').Append(Navigation.Destination).Append('|').Append(Mode).Append('|');
+            sb.Append(capture != null).Append('|').Append(HasNodeNear(capture)).Append('|');
+            if (departure != null)
+                sb.Append(departure.Problem).Append('|').Append(departure.Escaping).Append('|').Append(departure.Burn != null).Append('|')
+                  .Append(HasNodeNear(departure.Burn)).Append('|');
             if (check == null) return sb.Append("no check").ToString();
             sb.Append(check.Pending).Append('|').Append(check.Route?.Kind).Append('|').Append(check.Plan != null).Append('|')
               .Append(check.Plan != null && check.Plan.Arrival != null).Append('|').Append(check.CanStart).Append('|');
@@ -208,6 +224,7 @@ namespace ProceduralGalaxies.UI
             UIF.ScrollView(Host, out El col, "travel").Flex(1f, 1f);
 
             Vbid dest = Navigation.Destination;
+            if (HighLogic.LoadedSceneIsFlight) BuildCapture(col);
             if (dest == null)
             {
                 BuildPicks(col);
@@ -217,6 +234,7 @@ namespace ProceduralGalaxies.UI
             BuildMode(col);
             if (HighLogic.LoadedSceneIsFlight)
             {
+                if (Mode == TravelMode.Cruise) BuildDeparture(col);
                 BuildFlightEstimate(col);
                 BuildChecks(col);
                 BuildReview(col);
@@ -284,6 +302,88 @@ namespace ProceduralGalaxies.UI
             double jump = Settings.JumpDurationS;
             string sub = Math.Abs(jump - TravelSettings.KspDayS) < 1 ? "Arrive after about one day" : "Arrive after " + TravelFormat.Duration(jump);
             UIF.Choice(row, "Jump", sub, Mode == TravelMode.Jump, () => SetMode(TravelMode.Jump)).PrefW(0).Flex(1f);
+        }
+
+        // ------------------------------------------------------------------ maneuver helpers (P4 step 6)
+
+        /// <summary>
+        /// The escape burn before a cruise: from a planet's orbit along its motion, or from the star's orbit (cheapest at
+        /// periapsis; toward the destination from a near-circular orbit), leaving the star with
+        /// <see cref="ManeuverHelpers.StarExcessMps"/> to spare.
+        /// </summary>
+        private void BuildDeparture(El col)
+        {
+            var card = UIF.Card(col, "Departure").Column(Theme.Space2).Pad(Theme.Space3);
+            UIF.Label(card, "Departure", Theme.FontSm).Bold();
+            if (departure == null)
+            {
+                UIF.Muted(card, "Working out the escape burn...").Body();
+                return;
+            }
+            if (departure.Problem != null)
+            {
+                UIF.Muted(card, departure.Problem).Body();
+                return;
+            }
+            string star = check?.Input?.CurrentStarName ?? "the star";
+            if (departure.Escaping)
+            {
+                UIF.Muted(card, departure.FromPlanet
+                    ? "On an escape orbit from " + departure.BodyName + ". Once the vessel orbits " + star + ", the check below shows the time to the exit radius."
+                    : "On an escape orbit from " + star + ". No burn is needed.").Body();
+                return;
+            }
+            Grid(card, ("Escape ΔV from here", "depDvHere"), ("Burn", "depBurnIn"));
+            UIF.Muted(card, (departure.FromPlanet ? "Leaves " + departure.BodyName + " along its motion, then " + star : "Leaves " + star) +
+                            " with " + TravelFormat.Speed(ManeuverHelpers.StarExcessMps) + " to spare. Fly the node, then delete it.").Body();
+            bool planned = HasNodeNear(departure.Burn);
+            UIF.Button(card, planned ? "Departure planned" : "Plan departure", PlanDepartureNode, BtnStyle.Secondary, 28).Interactable(!planned);
+        }
+
+        /// <summary>The capture burn after an arrival: retrograde at the closest point to the star, to a circular orbit there.</summary>
+        private void BuildCapture(El col)
+        {
+            if (capture == null) return;
+            var card = UIF.Card(col, "Capture").Column(Theme.Space2).Pad(Theme.Space3);
+            UIF.Label(card, "Capture", Theme.FontSm).Bold();
+            Grid(card, ("Capture ΔV at periapsis", "capDv"), ("Periapsis in", "capIn"));
+            Vessel v = FlightGlobals.ActiveVessel;
+            string star = v != null && v.mainBody != null ? TripCheck.Clean(v.mainBody.displayName) : "the star";
+            UIF.Muted(card, "A burn against the direction of travel there leaves the vessel on a circular orbit around " + star + ".").Body();
+            bool planned = HasNodeNear(capture);
+            UIF.Button(card, planned ? "Capture planned" : "Plan capture", PlanCaptureNode, BtnStyle.Secondary, 28).Interactable(!planned);
+        }
+
+        /// <summary>True when the active vessel has a node within a minute of <paramref name="burn"/> (already planned).</summary>
+        private static bool HasNodeNear(ManeuverBurn burn)
+        {
+            Vessel v = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
+            if (burn == null || v?.patchedConicSolver?.maneuverNodes == null) return false;
+            foreach (ManeuverNode n in v.patchedConicSolver.maneuverNodes)
+                if (Math.Abs(n.UT - burn.BurnUt) < 60) return true;
+            return false;
+        }
+
+        private void PlanDepartureNode()
+        {
+            ManeuverBurn b = departure?.Burn;
+            if (b == null) return;
+            string why = ManeuverHelpers.AddNode(FlightGlobals.ActiveVessel, b.BurnUt, b.DeltaVMps);
+            if (why != null) Owner?.Toast("No node", why);
+            else Owner?.Toast("Departure planned", TravelFormat.DeltaV(b.DeltaVMps) + " prograde in " + TravelFormat.Duration(b.BurnUt - Planetarium.GetUniversalTime()) + ".");
+            nextCheck = 0;
+            MarkDirty();
+        }
+
+        private void PlanCaptureNode()
+        {
+            ManeuverBurn b = capture;
+            if (b == null) return;
+            string why = ManeuverHelpers.AddNode(FlightGlobals.ActiveVessel, b.BurnUt, -b.DeltaVMps);
+            if (why != null) Owner?.Toast("No node", why);
+            else Owner?.Toast("Capture planned", TravelFormat.DeltaV(b.DeltaVMps) + " retrograde in " + TravelFormat.Duration(b.BurnUt - Planetarium.GetUniversalTime()) + ".");
+            nextCheck = 0;
+            MarkDirty();
         }
 
         private void BuildFlightEstimate(El col)
@@ -421,6 +521,17 @@ namespace ProceduralGalaxies.UI
 
         private void UpdateLive()
         {
+            double now = HighLogic.LoadedSceneIsFlight ? Planetarium.GetUniversalTime() : 0;
+            if (capture != null)
+            {
+                Set("capDv", TravelFormat.DeltaV(capture.DeltaVMps));
+                Set("capIn", TravelFormat.Duration(capture.BurnUt - now));
+            }
+            if (departure?.Burn != null)
+            {
+                Set("depDvHere", TravelFormat.DeltaV(departure.Burn.DeltaVMps));
+                Set("depBurnIn", "prograde in " + TravelFormat.Duration(departure.Burn.BurnUt - now));
+            }
             if (check == null) return;
             TripPlan p = check.Plan;
             if (p != null)
@@ -541,6 +652,15 @@ namespace ProceduralGalaxies.UI
                 foreach (TravelPick p in picks.Nearest) names.Add(new Dictionary<string, object> { { "id", p.Id.ToString() }, { "name", p.Name }, { "favorite", false }, { "ly", p.DistanceLy } });
                 d["picks"] = names;
             }
+            if (departure != null)
+                d["departure"] = new Dictionary<string, object>
+                {
+                    { "problem", departure.Problem }, { "escaping", departure.Escaping }, { "fromPlanet", departure.FromPlanet }, { "body", departure.BodyName },
+                    { "burnUt", departure.Burn?.BurnUt }, { "dvMps", departure.Burn?.DeltaVMps }, { "aimErrorDeg", departure.Burn?.AimErrorDeg },
+                    { "excessMps", departure.Burn?.ExcessSpeedMps },
+                };
+            if (capture != null)
+                d["capture"] = new Dictionary<string, object> { { "burnUt", capture.BurnUt }, { "dvMps", capture.DeltaVMps } };
             d["checkMs"] = lastCheckMs;
             d["checkMsMax"] = maxCheckMs;
             return d;

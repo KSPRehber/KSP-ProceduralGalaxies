@@ -25,8 +25,9 @@ namespace ProceduralGalaxies.Dev
     /// <item>POST /travel/start {star?}: starts the trip (the planned destination unless <c>star</c> is given). A trip in
     /// scene (an Insert, a re-skin in scene) has arrived when this answers; a re-skin by reload answers "reloading", and a
     /// failed one "recovering": poll GET /travel until <c>last.state</c> is arrived, recovered or failed.</item>
-    /// <item>GET /travel/ui, POST /travel/ui {open, mode, click, addNode}: the Travel tab and the confirm window (P4 step 5);
-    /// click presses an enabled navigator button by its caption; addNode adds a maneuver node that many seconds ahead.</item>
+    /// <item>GET /travel/ui, POST /travel/ui {open, mode, click, addNode, clearNodes, captureNodeOnArrival}: the Travel tab and the
+    /// confirm window (P4 step 5); click presses an enabled navigator button by its caption; addNode adds a maneuver node that
+    /// many seconds ahead; GET also lists the active vessel's nodes with stock's prediction after each (P4 step 6).</item>
     /// <item>GET /travel also returns <c>ledger</c>: the last one-place check (P4 step 4, scene, vessels, duplicates).</item>
     /// <item>POST /travel/fail {step}: the next trip throws once at that step (backup, pack, hop, park, apply, terrain,
     /// restore, skip, insert, commit; "none" clears; "crash" ends the process right after the commit save, P4 step 4). "apply"
@@ -118,6 +119,10 @@ namespace ProceduralGalaxies.Dev
             d["navigatorOpen"] = UI.NavigatorController.Current != null && UI.NavigatorController.Current.IsOpen;
             d["panel"] = UI.TravelPanel.Instance?.Describe();
             d["confirm"] = UI.TravelConfirmPanel.Current?.Describe();
+            Vessel active = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
+            d["nodes"] = ManeuverHelpers.DescribeNodes(active);
+            d["elementsCheck"] = active != null ? ManeuverHelpers.ElementsCheck(active) : null;
+            d["captureNodeOnArrival"] = UI.NavigatorSettings.CaptureNodeOnArrival;
             var buttons = new List<object>();
             foreach (UnityEngine.UI.Button b in NavigatorButtons())
                 buttons.Add(new Dictionary<string, object> { { "caption", Caption(b) }, { "interactable", b.interactable } });
@@ -147,6 +152,14 @@ namespace ProceduralGalaxies.Dev
             {
                 if (!ParseMode(mode, TravelMode.Jump, out TravelMode m, out string why)) return Refuse(why);
                 UI.TravelPanel.Instance?.SetMode(m);
+            }
+            string capture = Str(body, "captureNodeOnArrival");
+            if (capture != null) UI.NavigatorSettings.CaptureNodeOnArrival = capture == "true";
+            if (Str(body, "clearNodes") == "true")
+            {
+                Vessel v = FlightGlobals.ActiveVessel;
+                if (v?.patchedConicSolver != null)
+                    while (v.patchedConicSolver.maneuverNodes.Count > 0) v.patchedConicSolver.RemoveManeuverNode(v.patchedConicSolver.maneuverNodes[0]);
             }
             string addNode = Str(body, "addNode");
             if (addNode != null)
@@ -429,6 +442,7 @@ namespace ProceduralGalaxies.Dev
                 { "state", l.State }, { "destination", l.Destination?.ToString() }, { "destinationName", l.DestinationName }, { "origin", l.Origin?.ToString() },
                 { "kind", l.Kind.ToString() }, { "route", l.Route }, { "mode", l.Mode }, { "travel", l.Travel }, { "vessel", l.VesselName }, { "pid", l.Pid.ToString("N") },
                 { "alarmsDeleted", new List<object>(l.AlarmsDeleted) },
+                { "captureNode", l.CaptureNode }, { "captureNodeUt", l.CaptureNodeUt }, { "captureNodeDvMps", l.CaptureNodeDvMps },
                 { "hereGroup", l.HereGroup }, { "destinationGroup", l.DestinationGroup }, { "reskinGroup", l.ReskinGroup },
                 { "arrivalGroup", l.ArrivalGroup }, { "replacesOrigin", l.ReplacesOrigin }, { "replaced", l.Replaced?.ToString() },
                 { "replacedName", l.ReplacedName },

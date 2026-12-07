@@ -420,6 +420,7 @@ def start_position():
     to_ts(save=True)
     materialize(L)
     fly(TRAVELLER)
+    clear_nodes()
     return pid
 
 def plan(star, timeout=180, how="Jump"):
@@ -494,9 +495,18 @@ def setup():
                               if (v.get("name") or "").startswith(("P4T-L-", "P4T2-"))]})
 
 
+def clear_nodes():
+    """Deletes the active vessel's maneuver nodes: since P4 step 6 every arrival leaves a capture node (O17), and the gate
+    wants none before the next trip, as a player would delete or fly it."""
+    try:
+        tp("node", {"clear": True, "dv": "0,0,0"})
+    except Exception as e:
+        print("clear_nodes:", e, flush=True)
+
 def check_trip(key, star, kind, mode, how="Jump"):
     """One trip of the active vessel (the traveller) to `star`, with every step 2 check. Returns the arrival's /travel.
     how: "Jump" (a fixed skip) or "Cruise" (P4 step 3: the skip is the plan's coast plus distance over cruise speed)."""
+    clear_nodes()
     t = plan(star, how=how)
     chk = t.get("check") or {}
     before = snapshot()
@@ -627,6 +637,7 @@ def trips():
 def fail_case(key, star, step, origin_body):
     """A trip to `star` that throws at `step` and must reload the pre-trip backup: the world as before."""
     pid = active().get("pid")
+    clear_nodes()
     ksp.save("persistent")
     t = plan(star)
     if not (t.get("check") or {}).get("canStart"):
