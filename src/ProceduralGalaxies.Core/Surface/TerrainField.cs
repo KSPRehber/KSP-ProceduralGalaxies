@@ -40,17 +40,17 @@ namespace ProceduralGalaxies.Core.Surface
         Volcanoes,
         /// <summary>Impact basin floors (looks phase B3).</summary>
         Basins,
-        /// <summary>Dune seas (looks phase B6 candidate).</summary>
+        /// <summary>Dune seas (looks phase B6).</summary>
         Dunes,
-        /// <summary>Mesa fields: plateaus, cliffs and their aprons (looks phase B6 candidate).</summary>
+        /// <summary>Mesa fields: plateaus, cliffs and their aprons (looks phase B6).</summary>
         Mesas,
-        /// <summary>Rift valley floors (looks phase B6 candidate).</summary>
+        /// <summary>Rift valley floors (looks phase B6).</summary>
         RiftFloor,
-        /// <summary>Fresh rayed craters, their ejecta blankets and rays (looks phase B6 candidate).</summary>
+        /// <summary>Fresh rayed craters, their ejecta blankets and rays (looks phase B6).</summary>
         Rays,
-        /// <summary>Vent fields on icy bodies (looks phase B6 candidate).</summary>
+        /// <summary>Vent fields on icy bodies (looks phase B6).</summary>
         Vents,
-        /// <summary>Caldera lava lakes (looks phase B6 candidate).</summary>
+        /// <summary>Caldera lava lakes (looks phase B6).</summary>
         LavaLake,
     }
 
@@ -180,11 +180,26 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>Height, colour, height band and biome at unit direction (x, y, z).</summary>
         public SurfaceSample Sample(double x, double y, double z)
         {
-            SurfaceSample result = Evaluate(x, y, z, out BiomeCategory cat);
-            int index = _biomeOf[(int)cat];
-            if (index < 0) index = _biomeOf[(int)BandCategory(result.A)];
-            result.Biome = index;
+            SurfaceSample result = Evaluate(x, y, z, out BiomeCategory cat, false, out _);
+            result.Biome = BiomeIndex(cat, result.A);
             return result;
+        }
+
+        /// <summary>
+        /// <see cref="Sample(double, double, double)"/> plus what the ground is made of there (texture plan step 2): the
+        /// <see cref="GroundMaterial"/> weights the ground map bakes for the ground shader. The sample is the same, bit for bit.
+        /// </summary>
+        public SurfaceSample Sample(double x, double y, double z, out GroundMaterial material)
+        {
+            SurfaceSample result = Evaluate(x, y, z, out BiomeCategory cat, true, out material);
+            result.Biome = BiomeIndex(cat, result.A);
+            return result;
+        }
+
+        private int BiomeIndex(BiomeCategory cat, float band)
+        {
+            int index = _biomeOf[(int)cat];
+            return index >= 0 ? index : _biomeOf[(int)BandCategory(band)];
         }
 
         /// <summary>
@@ -197,7 +212,7 @@ namespace ProceduralGalaxies.Core.Surface
             for (int i = 0; i < n; i++)
             {
                 SurfaceGenerator.FibonacciDirection(i, n, out double x, out double y, out double z);
-                field.Evaluate(x, y, z, out BiomeCategory cat);
+                field.Evaluate(x, y, z, out BiomeCategory cat, false, out _);
                 count[(int)cat]++;
             }
             int mask = BandBiomes;
@@ -206,13 +221,13 @@ namespace ProceduralGalaxies.Core.Surface
             // A feature too small for the sample still gets its biome where it is plainly there.
             foreach (var (x, y, z) in field.FeatureProbes())
             {
-                field.Evaluate(x, y, z, out BiomeCategory cat);
+                field.Evaluate(x, y, z, out BiomeCategory cat, false, out _);
                 if (cat >= BiomeCategory.Canyons) mask |= 1 << (int)cat;
             }
             return mask;
         }
 
-        private SurfaceSample Evaluate(double x, double y, double z, out BiomeCategory cat)
+        private SurfaceSample Evaluate(double x, double y, double z, out BiomeCategory cat, bool wantMaterial, out GroundMaterial material)
         {
             double h = Bound(Raw(x, y, z, out Marks mk) + _s.SeaLevelOffsetM);
             double c = mk.C, ridge = mk.Ridge, bowl = mk.Bowl, bigBowl = mk.BigBowl;
@@ -235,6 +250,7 @@ namespace ProceduralGalaxies.Core.Surface
             col = col.Scaled(1 + 0.07 * v);
 
             bool polar = false;
+            double cap = 0;
             if (_s.HasPolarCaps && !(_s.HasOcean && h < 0))
             {
                 // A ragged edge: large-scale relief and finer noise push the cap line around.
@@ -242,7 +258,8 @@ namespace ProceduralGalaxies.Core.Surface
                 if (p > 0)
                 {
                     if (p > 1) p = 1;
-                    col = SurfaceColor.Lerp(col, _s.PolarColor, p * p * (3 - 2 * p));
+                    cap = p * p * (3 - 2 * p);
+                    col = SurfaceColor.Lerp(col, _s.PolarColor, cap);
                     polar = p > 0.5;
                 }
             }
@@ -275,6 +292,7 @@ namespace ProceduralGalaxies.Core.Surface
             double glow = Math.Max(_s.Kind == BodyKind.Lava ? LavaGlow(band, v, n) : _s.Style == SurfaceStyle.Sulfur ? CalderaGlow(v, n) : 0,
                 _hotCalderas ? 0.8 * mk.Caldera : 0); // volcanic worlds: lava lakes in the summit calderas
             if (lakeGlow > glow) glow = lakeGlow;
+            material = wantMaterial ? Material(mk, cap) : default;
             return new SurfaceSample
             {
                 Height = h,
@@ -301,6 +319,10 @@ namespace ProceduralGalaxies.Core.Surface
             /// its caprock; on a rift floor or scarp; ray brightness and fresh crater; vent field, fracture, fan; lava lake.
             /// </summary>
             public double Dune, DuneCrest, Mesa, MesaWall, MesaStrata, MesaCap, Rift, RiftScarp, Ray, RayCrater, Vent, Stripe, Fan, Lake;
+            /// <summary>Version 4 detail, 0–1: mesa talus and washes, rift shoulders and floor washes; mesa and rift floor tone (−1…1).</summary>
+            public double MesaTalus, MesaWash, MesaTone, RiftShoulder, RiftWash, RiftTone;
+            /// <summary>Metres above the plain of the strongest mesa field here, everywhere in it (H x cliff): the ground map's strata height.</summary>
+            public double MesaLevel;
             /// <summary>Lava depth in metres; share of the detail relief flattened so far, and that relief once computed.</summary>
             public double LakeDepth, Flat, DetailM;
             public bool HasDetail;
@@ -650,6 +672,8 @@ namespace ProceduralGalaxies.Core.Surface
             }
             if (t <= 0) return col;
             if (t > 1) t = 1;
+            // Version 4: tiger stripes vary in tone along their length and never cover the ice completely.
+            if (_s.Style == SurfaceStyle.TigerStripes && _s.Version >= 4) return SurfaceColor.Lerp(col, _s.AccentColor.Scaled(0.9 + 0.12 * v), 0.8 * t);
             return SurfaceColor.Lerp(col, _s.AccentColor, t);
         }
 

@@ -46,8 +46,8 @@ namespace ProceduralGalaxies.Core.Surface
     /// </summary>
     public sealed class GroundLook
     {
-        /// <summary>Bump when the families or the variation of an existing body change.</summary>
-        public const int Version = 1;
+        /// <summary>Bump when the families or the variation of an existing body change. 2: material slots (texture plan step 4).</summary>
+        public const int Version = 2;
 
         private const ulong GroundStream = 40;
 
@@ -121,6 +121,36 @@ namespace ProceduralGalaxies.Core.Surface
 
         /// <summary>The four families in band order: low, mid, high, steep.</summary>
         public GroundFamily[] Families => new[] { Low, Mid, High, Steep };
+
+        /// <summary>
+        /// Which band slot (0 low, 1 mid, 2 high; −1 none) draws the ground map's loose fines, its crust and its frost (texture
+        /// plan step 4): the ground shader moves those materials' share of a pixel to that slot's family, whatever the height
+        /// band says. Rock goes to the steep slot. Fines: the first slot with sand, dust, soot or soil; crust: the highest slot
+        /// with basalt, sulfur crust, regolith or water ice (caprock and lava crust are hard and dark); frost: the first slot
+        /// with snow or nitrogen frost.
+        /// </summary>
+        public int FinesSlot => FirstSlot(GroundFamily.Sand, GroundFamily.RustDust, GroundFamily.CarbonSoot, GroundFamily.Soil);
+
+        public int CrustSlot
+        {
+            get
+            {
+                GroundFamily[] f = Families;
+                for (int i = 2; i >= 0; i--)
+                    if (f[i] == GroundFamily.Basalt || f[i] == GroundFamily.SulfurCrust || f[i] == GroundFamily.Regolith || f[i] == GroundFamily.WaterIce) return i;
+                return -1;
+            }
+        }
+
+        public int FrostSlot => FirstSlot(GroundFamily.Snow, GroundFamily.NitrogenFrost);
+
+        private int FirstSlot(params GroundFamily[] kinds)
+        {
+            GroundFamily[] f = Families;
+            for (int i = 0; i < 3; i++)
+                if (Array.IndexOf(kinds, f[i]) >= 0) return i;
+            return -1;
+        }
 
         /// <summary>The ground of <paramref name="spec"/>. Pure: the same spec always gives the same look.</summary>
         public static GroundLook For(SurfaceSpec spec)

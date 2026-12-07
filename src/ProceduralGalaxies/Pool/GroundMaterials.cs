@@ -70,11 +70,18 @@ namespace ProceduralGalaxies.Pool
             m.SetFloat("_Grain", (float)look.Grain);
             m.SetFloat("_Turns", look.QuarterTurns);
             m.SetFloat("_Mirror", look.Mirrored ? 1 : 0);
+            // Texture plan step 4: the band slot each ground map material moves its share to (none: the vector stays zero).
+            m.SetVector("_FinesSlot", Slot(look.FinesSlot));
+            m.SetVector("_CrustSlot", Slot(look.CrustSlot));
+            m.SetVector("_FrostSlot", Slot(look.FrostSlot));
             foreach (GroundFamily f in look.Families) Request(f);
             RequestMacro();
             SetTextures(m, look);
             return m;
         }
+
+        private static Vector4 Slot(int slot) =>
+            slot == 0 ? new Vector4(1, 0, 0, 0) : slot == 1 ? new Vector4(0, 1, 0, 0) : slot == 2 ? new Vector4(0, 0, 1, 0) : Vector4.zero;
 
         /// <summary>The slot's PQS now uses <paramref name="surface"/>'s ground (for texture arrivals); null forgets it.</summary>
         internal static void Track(PQS pqs, SurfaceSpec surface)

@@ -11,6 +11,14 @@ a fresh texture system perhaps?"
 Tags: [code] read in our code or the stock decompile (`acs/`); [measured] from the experiment or an earlier in-game
 run; [derived] arithmetic on those; UNVERIFIED where neither.
 
+**Owner decisions (2026-12-06): "go with recs".** All eight open questions in §7 take the recommended answer:
+shading first and geometry only if tests still show teeth; build the ground map for N = 1024 and set the default
+after step 3's measurements; one background worker steady, up to three at a cold start; generated textures first, CC0
+cliffs decided after step 4; steps 1-6 apply to every stored and pinned surface, only step 7 is version-gated; both
+true and plausible detail, the shader's share subtle and tied to materials; crisp strata from a bed table; Terrain
+Detail is the only switch. Steps 0 and 1 are built on top of the `landforms-preview` branch, so mesas, rifts and vent
+fields exist in game; both go into `p5-plan` together once the owner approves the landforms' look.
+
 ## Summary
 
 ### What is wrong
@@ -79,7 +87,7 @@ about 0.64 ×. For PG 420.0.0-6 b (R 660.2 km, desert, 13.7 kPa, max level 10):
 D is the arc distance from the **active vessel** to the quad centre and h the vessel's height above the ground
 (`acs/PQ.cs:397-398, 555-590`, `acs/PQS.cs:1137`). `minDetailDistance` is 8 on terrain detail High (4 Low, 6 Default,
 `acs/PQSCache.cs:620-669`; m1-results confirmed 8 for Duna). The prefab's `subdivisionThreshold` multiplies this and
-is assumed 1 (its `Reset` default, `acs/PQS.cs:649`; the per-body value is UNVERIFIED). So the level shown is
+is 1 (its `Reset` default, `acs/PQS.cs:649`; measured 1 on every slot in step 0). So the level shown is
 ceil(log2(8R / (1.3D + h))), clamped to 2 and `maxLevel`, and the spacing is 0.7-1.4 % of 1.3D + h. The camera does
 not enter the rule; it only feeds visibility and fades (`acs/PQS.cs:2504-2549`).
 
@@ -202,11 +210,12 @@ colour is still a 72 m blur there, but the textures carry the eye.
   | uv3.x | altitude ratio, only on slots whose template has `AltitudeUV` | stock |
   | uv4 (float4) | glow, wrapped planet x, y, z | `PGTerrainMod.OnQuadBuilt` |
   | tangent | a static flat-grid cache, only with `MeshAssignTangents` (we build ours in the vertex stage) | PQS |
-  | uv5-uv8 | never touched by PQS (`Mod_OnMeshBuild` writes uv to uv4 only, `acs/PQS.cs:4215-4345`) | free; UNVERIFIED that the pooled meshes keep them between builds |
+  | uv5-uv8 | never touched by PQS (`Mod_OnMeshBuild` writes uv to uv4 only, `acs/PQS.cs:4215-4345`) | free; step 0: PQS never clears them, so a reused mesh keeps stale values until written again |
 
 ### 2.2 Build time per quad [measured earlier]
-The field costs about 1.7 µs per sample under Mono (P3), plus 0.8-1.1 µs inside a mesa field (looks B6). A quad is
-225 samples, so 0.4-0.7 ms, on the main thread, against research 15's budget of 2 µs per vertex. Every extra sample
+The field costs about 1.7 µs per sample under Mono (P3), plus 0.8-1.1 µs inside a mesa field (looks B6); step 0
+measured 2.0-6.0 µs. A quad is 225 samples, so 0.4-1.4 ms of field alone, and step 0 measured 1.4-2.3 ms for the
+whole quad build, on the main thread, against research 15's budget of 2 µs per vertex. Every extra sample
 per vertex costs that again; PQS builds hundreds of quads at a scene start in one go (`UpdateQuadsInit`). **Anything
 that needs more field samples belongs on a worker**, not in the quad build.
 
@@ -223,7 +232,7 @@ that needs more field samples belongs on a worker**, not in the quad build.
   plus the macro layers: well over 100 fetches a pixel before the `[branch]` skips. GPU time was never measured alone
   (the game is CPU-bound at 6-7 ms; research 24 §5.1b). Measure before adding.
 - `Graphics.CopyTexture` for partial updates: D3D11, Vulkan and Metal yes; OpenGL Core needs 4.3, so macOS OpenGL
-  4.1 has none (check `SystemInfo.copyTextureSupport`; UNVERIFIED in KSP).
+  4.1 has none (check `SystemInfo.copyTextureSupport`). Step 0: full support on D3D11 and OpenGL Core 4.5 in KSP.
 - Colour space is Gamma; height, normal and weight maps are linear data.
 - The contract from research 24 §2.5 stays: `_PlanetOpacity` dither, opaque queue with depth, shadow caster,
   `AERIAL_ON/OFF`, stock donors at low and medium terrain detail.
@@ -326,7 +335,7 @@ that needs more field samples belongs on a worker**, not in the quad build.
   order).
 - **For:** resolution follows PQS's own LOD; no projection or window logic.
 - **Against:** about 500-1 300 live quads (about 145 per level over 9 levels; a rough estimate from the thresholds,
-  UNVERIFIED until counted in step 0), 4 k samples each at 64²: 2-5 M samples cold, plus a bake for every new quad
+  step 0 counted 720-1 460 visible, 98-300 per level), 4 k samples each at 64²: 2-5 M samples cold, plus a bake for every new quad
   (latency shows as a colour pop); seams at level changes; tied to quad pooling, reuse and `LocalSpace/PQStorage`
   quirks. At 32² it is only 4.6 × finer than the vertices.
 
@@ -453,6 +462,49 @@ from the landed rover. Frame cap off for timings; `GET /scatter` and `PGTerrainM
 - **Done:** the shot set and numbers in a results file, the probe answers in this plan.
 - **Risk:** none to the game. KSP must not run while bundles are built.
 
+**Step 0 done (2026-12-06).** Almost-Stock, D3D11 through DXVK, RTX 4080, Terrain Detail 3, save `pgland`, this branch
+with `landforms-preview` merged (terrain version 4). Dev routes `/tex/*` (`Dev/TextureProbe.cs`), probe shader
+`ProceduralGalaxies/ArrayProbe`, script `tools/ingame/texbaseline.py <phase> [tags]`. Shots and `texbaseline.json` in
+`/tmp/claude-1000/s/710894806420/scratchpad/textureplan/ingame/before/` (scratch, wiped on reboot).
+- **Fixed spots used:** mesa probe on PG 420.0.0-6 b (−24.79, 161.19); the rim of the rayed crater on PG 420.0.0-6 d II
+  (13.86, −10.79; airless moon, 183 km); Jeivon's vent fracture (−42.45, 9.23; ice, 391 km); PG 420.0.0-31 b (lava,
+  384 km, airless) at 51.0, −10.6. The desert and lava planets are locked to their star: the mesa spot sits 18-21° from
+  noon (kept), the lava lake is on the night side, so that target moved to the noon longitude (lava plains, no lake).
+  `/tex/noon` moves the clock for moons locked to their planet.
+- **Level of detail [measured]:** `subdivisionThreshold` 1, `minDetailDistance` 8, collapse 2 / 16 / 1e7 on every slot,
+  the code defaults: §1.1's rule holds. Max level 10 (660 km), 9 (384-391 km), 8 (183 km). Visible leaf quads: 720-1 460
+  per body, 98-300 per level (mesa, landed: 8, 51, 156, 175, 147, 148, 148, 129, 188 for levels 2-10).
+- **Hysteresis matters [measured]:** after the vessel goes from the ground to 10 km, levels 8-10 keep their quads (188 at
+  level 10), because a quad collapses only past about twice its subdivide distance. A descending vessel sees coarser
+  ground than a climbing one at the same height; §1.1's table is the descending case. Future flying shots should place
+  the vessel above the target height first.
+- **Quad build time [measured]:** 1.4-2.3 ms per quad, mean over a full rebuild (800-1 800 quads), main thread. That is
+  PQS's whole build (every mod's callbacks, normals, mesh), 3-5 × research 15's 0.45 ms budget. Any extra field sample
+  per vertex (3.1, 3.2) would add about 0.5-1.3 ms a quad: ruled out.
+- **TerrainField.Sample under Mono [measured]:** 2.0-4.8 µs over the sphere, 1.8-6.0 µs around the spots (mesa field
+  3.0-6.0), main thread and worker alike within run-to-run noise. §3.4 assumed 2.6 µs, so the ground map's bake costs
+  up to 2.3 × that: N = 512 cold about 4-11 s of CPU (1.5-4 s on three workers), N = 1 024 at 8 m about 15-45 s.
+- **Texture arrays [measured]:** `copyTextureSupport` Basic, Copy3D, DifferentTypes, TextureToRT, RTToTexture on
+  D3D11 and on OpenGL Core 4.5 (`-force-glcore`); 2D arrays supported; 16 of 16 probe pixels right on both: an RGBA32
+  and a DXT1 array filled slice by slice with `CopyTexture`, plus a 32 × 32 block-aligned region (a strip update), the
+  DXT1 one read through the RGBA one's sampler. The probe compiles for Vulkan and Metal too (the bundle build fails on
+  any error); their runtime is still UNVERIFIED.
+- **uv5 [measured]:** PQS never clears extra UV sets: 983 quads rebuilt from the pool still held the marker, none lost
+  one. Anything kept there must be written on every build.
+- **GPU time [measured]:** KSP's build has no `FrameTimingManager` data (0 timings). From nvidia-smi's busy share times
+  the frame interval, frame cap off: 2.1-3.5 ms of GPU a frame at the fixed views; ours against the stock donor at the
+  mesa 400 m view 2.9 against 3.0 ms in one run, 4.8 against 3.8 ms in another, so the method's noise is about ±1 ms.
+  Frames are CPU-bound: 6-10 ms, of which 3.3-5.8 ms scripts.
+- **For the later steps:**
+  - Step 2/3: the bake is 1.5-2.3 × dearer than §3.4 assumed; measure N = 512 at 8 m first, and N = 1 024 at 16 m
+    (the same CPU as 512 at 8 m) against it, before the default (owner's answer 2 stands: decide after step 3).
+  - Step 3: arrays, region copies and shared samplers work on D3D11 and OpenGL Core, so the design holds; Vulkan and
+    Metal need a run on those APIs.
+  - Step 3's level blend should weigh levels by pixels per texel, as step 1 weighs layers by pixels per tile.
+  - Step 6 (geometry) stays last: quad builds already take 1.4-2.3 ms.
+  - Budgets (§4.4): GPU differences under 1 ms cannot be seen with this method; a GPU-bound view (a larger window or
+    the frame cap off with more terrain on screen) or DXVK's own timing is needed for step 3.
+
 ### Step 1: shader quick wins (no version)
 - **Changes:** large-scale layers no longer faded (only the fine families fade, by their mips); a far albedo layer at
   4-16 km on the unwrapped planet coordinate. Nothing here can bring back the steep texture at coarse levels: the slope
@@ -463,6 +515,29 @@ from the landed rover. Frame cap off for timings; `GET /scatter` and `PGTerrainM
 - **Risk:** visible tiling of the large layers from high up (B5's reason for the fade). Mitigation: contrast by
   distance, permuted axes as now.
 
+**Step 1 done (2026-12-06).** `PGTerrainPQS.shader`, bundles rebuilt; no plugin or Core change, no version.
+- **Changes:**
+  - The large-scale layers (P/8, P/3, P) no longer fade from 2.5 to 9 km. Un-faded, they turned the ground into pixel
+    noise from 10-20 km (first try, `ingame/after-first/`), so each now fades by its own size on screen instead: whole
+    while a tile spans 192 pixels or more, gone below 48 (`_LayerFadeStartPx`, `_LayerFadeEndPx`). Zooming out only
+    loses detail; the pattern never changes. The near layer's normal follows the same weight.
+  - Two far albedo layers from the large-scale texture at 5.3 and 13.9 km (`_FarTileM`, `_Far2TileM`, axes permuted,
+    contrast `_FarContrast` 0.3), on KSP's planet-relative coordinate (uv, uv2.x; continuous across quads, float steps
+    of centimetres that do not show at this size), with the same screen-size weight.
+  - `_MacroFade` 1, `_FarContrast` 0, `_LayerFadeStartPx` 0 and `_LayerFadeEndPx` 0.001 give the old shader exactly;
+    the dev route `/tex/material` sets them on the live material. The after run takes every far shot both ways in the
+    same second (`-old` files), so light and LOD match.
+  - The slope moved into the planet coordinate's fourth component: no new interpolator.
+- **Result:** tone variation on plains, plateaus and ice from 2 to 20 km on all four bodies (mean change 0.3-5 of 255
+  per pixel against the old switches); the saw-teeth and the hard caprock borders are unchanged, as expected (steps
+  2-4). Frame time and GPU time unchanged within noise: before / after, frame 6.0-9.8 / 6.1-9.2 ms, GPU 2.2-3.5 /
+  2.1-3.3 ms.
+- **Pictures:** `/tmp/claude-1000/s/710894806420/scratchpad/textureplan/ingame/pairs/<body>-before-old-new.png` (rows:
+  20 km camera, 400 m landed, 10 km flying 35° down, 20 km flying 7° down; columns: before run, after run with the old
+  switches, after run new) and `<body>-<view>-crop-old-new.png` (full-size centre crops); bodies mesa, crater, ice,
+  lava. Tuning shots in `ingame/tune/`.
+- **Owner to judge:** the far layers' strength (0.3) and the fade window (48-192 pixels per tile).
+
 ### Step 2: Core ground map and material weights (no `SurfaceGenerator.Version`)
 - **Changes:** `Core/Surface/GroundMap.cs` (window maths on the cube face, strip bake, downsampling, BC encode),
   `TerrainField` material output from its marks (rock from wall and slope marks, caprock, fines, washes, frost, strata
@@ -471,6 +546,57 @@ from the landed rover. Frame cap off for timings; `GET /scatter` and `PGTerrainM
   renders the four world types with the map, at N = 512 and 1024.
 - **Done:** preview sheets for the owner; bake times per level under .NET and Mono (Mono UNVERIFIED until measured).
 - **Risk:** the material weights are taste and will need a round; Mono speed decides N.
+
+**Step 2 done (2026-12-06).** Core only; no `SurfaceGenerator.Version`.
+- **Material weights:** `TerrainField.Sample(x, y, z, out GroundMaterial)` gives the same sample bit for bit plus
+  `GroundMaterial` (`Core/Surface/GroundMaterial.cs`): rock (mesa risers, rift scarps, canyon and caldera walls, 0.6 of
+  talus, 0.5 of fresh crater interiors), fines (dune sand, washes, plume fans), crust (mesa caprock, lava-lake crust, 0.7
+  of fracture troughs), frost (the polar caps) and the strata height (a new cosmetic mark, `MesaLevel` = plateau height ×
+  cliff share, smooth across the field so it interpolates). `StrataTable` and `StrataTopM` give the body's bed colours
+  for step 4.
+- **Ground map:** `Core/Surface/GroundMap.cs`.
+  - Six gnomonic cube faces (U × V = N); texel (i, j) of level k is a fixed lattice cell of TexelM × 2^k (at the face
+    centre).
+  - `GroundMap.Bake(field, settings, rect)` gives, per texel:
+    - colour (RGB, averaged in about-linear light) with the strata height in alpha;
+    - the normal in the face's local frame (x in alpha, y in green), from the heights of the neighbouring texels (one
+      ring of extra heights at the block's edge);
+    - the weights, rock raised to `RockFromSlope` of that normal (the shader's 0.12-0.3 steepness);
+    - the heights.
+  - Level 2 and up take 2 × 2 samples a texel; finer levels take one.
+  - Each texture of a block encodes to BC3 alone (`Dxt.EncodeLevel0`).
+  - `GroundMapWindows` keeps a window per level on the vessel's face. A window moves by strides of N/16 once the vessel
+    is N/8 off its centre, and the face changes once the vessel is 10 % past the face's edge. It returns exactly the
+    texels a window gains.
+- **Tests (17 new, `GroundMapTests`):**
+  - the material sample leaves the sample alone, on all six landform kinds;
+  - the materials show on mesas, dunes, lava lakes and rifts;
+  - face coordinates round-trip;
+  - a block equals the same texels of a larger block (levels 0 and 3) and the same bake twice gives the same bytes;
+  - normals are unit length and face up;
+  - the mean BC3 error is under 6 of 255;
+  - window moves bake exactly the texels gained, over 40 random moves and a change of face;
+  - the strata table holds the body's beds.
+
+  All 736 Core tests pass. The golden file is OK under .NET and Mono, and the landform digest is unchanged
+  (CD6FC078647DA89F on both).
+- **Bake cost [measured], `GoldenCheck --bench-groundmap`** (one thread, the mesa spot, the busiest field):
+  - Mono takes 5.3-5.7 µs a sample; .NET takes 0.9-4.1 µs.
+  - N = 512, 8 m, 8 levels, 2 × 2 from level 2: 7.3 M samples for a cold start, 38 s on one Mono thread (13 s on three).
+  - The same with one sample a texel everywhere: 2.2 M samples, 13 s (4 s on three).
+  - One 512 × 32 strip: 0.10 s at levels 0-1 and 0.37 s at the 2 × 2 levels.
+  - Encoding a strip's three textures to BC3: 2-3 ms.
+- **Previews:** `LodPreview <out> --groundmap [body]` writes
+  `/tmp/claude-1000/s/710894806420/scratchpad/textureplan/groundmap/sheet-<body>.png` for mesa, crater, ice and lava.
+  Panels: 1 today; 2 ground map 512 × 8 m; 3 1 024 × 16 m; 4 1 024 × 8 m; 5 the material weights top-down (rock red,
+  fines yellow, crust blue, frost white, strata as bands); 6 512 × 8 m point-sampled; 7 the reference. All three
+  configurations remove the teeth; 1 024 is a little sharper. One sample a texel leaves texel-sized stairs on the cliff
+  edges (`cmp-ss-vs-point.png`, top 2 × 2, bottom point), so the 2 × 2 levels stay.
+- **For step 3:** a cold start of every level at once is too slow under Mono. Bake by need instead:
+  - the levels the camera can use first (texel at least about a quarter of a pixel's footprint), from the vessel out;
+  - each level fades in when it is whole;
+  - levels finer than the camera needs are not kept up to date (at 20 km up, level 0's 8 m texels are 2.5 pixels' worth
+    of nothing).
 
 ### Step 3: plugin ground map and shader colour and normal (no version)
 - **Changes:** `Pool/GroundMapDriver.cs`, shader sampling with shared samplers, fade-in, fallback to vertex data,
@@ -482,6 +608,47 @@ from the landed rover. Frame cap off for timings; `GET /scatter` and `PGTerrainM
 - **Risks:** worker contention during system loads; GL Core on macOS without `CopyTexture` (re-upload whole slices
   there); the cube-face switch.
 
+**Step 3 done (2026-12-06).** Plugin and shader; Core gained buffer reuse; no version.
+- **`Pool/GroundMapDriver.cs`** (flight scene), for the active vessel's pool body when our ground shader is on it:
+  - textures: three `Texture2DArray`s of DXT5, 512² × 8 levels, 6 MB in all;
+  - baking: windows follow the vessel; gained blocks are baked in strips of 32 rows or columns on up to three workers
+    (one once the needed levels are whole), BC3-encoded on the worker into pooled arrays and copied with
+    `CopyTexture` into their toroidal places, two strips a frame, clipped to the window;
+  - showing: each level shows only the texels it holds (after a move, what its old and new windows share) and fades in
+    over half a second;
+  - order: the needed level (texel about a pixel looking down from the camera's height) first, then coarser, then
+    finer, nearest the vessel first;
+  - workers wait while `ScaledLooks.Hold` is open; a change of body, field, face or settings drops stale jobs (a
+    generation number);
+  - the dev route `GET/POST /tex/groundmap` gives the state, a switch, the settings and the timings.
+- **Shader:**
+  - `GroundMapAt` projects the pixel's planet position onto the face and takes the finest level whose texel is at
+    least half a pixel. A level gives way to the next coarser over 24 texels at its window's edge.
+  - The map's colour and normal replace the vertex ones in proportion to its share; the steep input uses the map's
+    normal.
+  - The three arrays share one inline `linear_repeat` sampler. The colour array's own sampler failed in passes that
+    drop the colour ("Unrecognized sampler"), and the bundle build shipped that silently.
+- **`BuildBundles` now fails on any "Shader error in" line** logged while the bundles compile, not only on import
+  errors. The step 0 claim "the bundle build fails on any error" was not true for variant errors until now.
+- **Garbage:** the first in-game try allocated about 0.5 MB per strip (tile arrays, a ring of heights, encoded
+  blocks). It is now zero per strip: `GroundMap.Bake(..., reuse)`, a ring per thread, `Dxt.EncodeLevel0(..., dst)`,
+  pooled block arrays.
+- **In game** (`texbaseline.py step3`; save pgland; four bodies; `-old` = map off, same second):
+  - Cold start: the needed level whole and faded in 2.3-2.6 s after landing on every body. All 8 levels (128 strips,
+    7.3 M samples) were done before the rover had settled (25 s).
+  - Strip bake 180-240 ms on a worker (Mono). Copying a strip into the arrays takes 0.04-0.08 ms on average, 3.8 ms at
+    most.
+  - Frame and GPU time with the map on and off at the 400 m landed view: frame 4.8-6.8 ms against 4.7-7.1 ms, GPU
+    1.6-2.3 against 1.5-2.4 ms. No difference within noise.
+  - A fast low pass (the vessel put 2 km up every 0.25 s along a line, 1 km/s for 20 s):
+    - with the map off: frame mean 19 ms, p95 107 ms, longest 496 ms, 15 collections (the teleports' own cost);
+    - with it on: mean 17 ms, p95 86 ms, longest 188 ms, 6 collections, 308 strips, the queue empty at the end.
+  - The mesa from 10 km: the terraces and caprock borders are smooth, with thin bed lines on the walls
+    (`/tmp/claude-1000/s/710894806420/scratchpad/textureplan/ingame/pairs-step3/mesa-fly-10km-35deg-crop.png`, left off,
+    right on); sheets `pairs-step3/<body>-off-on.png`.
+- **Not done:** Vulkan and Metal are compiled but not run. A face change, a fast vertical arrival and the cold start
+  after a scene load were not tested apart; the cold start above is a landing.
+
 ### Step 4: materials per pixel, cliffs and strata (no version)
 - **Changes:** `GroundLook` maps materials to families (version bump of `GroundLook`, cache folder moves); shader picks
   families by material weights with height blending and breakup noise; cliff family on the rock weight; bed table per
@@ -490,6 +657,64 @@ from the landed rover. Frame cap off for timings; `GET /scatter` and `PGTerrainM
   20 km; rocks only where the shader shows rock.
 - **Test:** full shot set; the owner judges mesas, crater rims, vent troughs, lava lake edges.
 - **Risk:** sampler and fetch budget; taste.
+
+**Step 4 done (2026-12-06).** Core, plugin and shader; `GroundLook.Version` 2 (cosmetic; the texture cache keys on
+`GroundTextures.Version`, unchanged); no `SurfaceGenerator.Version`.
+- **Materials to families:**
+  - `GroundLook.FinesSlot`, `CrustSlot` and `FrostSlot` name the band slot (low, mid or high) whose family draws each
+    material:
+    - fines: the first slot with sand, dust, soot or soil;
+    - crust: the highest slot with basalt, sulfur crust, regolith or water ice;
+    - frost: the first slot with snow or nitrogen frost;
+    - none when the look has no such family.
+  - The shader moves the map's fines, crust and frost share of a pixel to those slots (`_FinesSlot` and so on, set by
+    `GroundMaterials`), and rock to the steep family (`max` with the slope).
+  - `_MaterialStrength` 0 gives step 3 back.
+- **Strata:** `GroundMapDriver` builds the body's strata table (256 entries from the plain to the highest mesa top,
+  mips) as a global texture. On mesa walls (rock weight, strata height over 5 m) the shader takes the bed colour from it
+  by the map's strata height, mip by pixel size, at `_StrataStrength` 0.85. So beds are crisp at every distance (owner's
+  answer 7).
+- **Rocks:** `PGRockMod` samples each quad corner once with materials (as it did for the biome) and weighs rocks with
+  `Rocks.GroundWeight(look, band, slope, material)`, the shader's own blend, so rocks follow the same families.
+- **Tests:** a new test checks that the slots name families of their kind on every body of the first 60 systems, and
+  that the weight with no material equals the old one. All 737 Core tests pass.
+- **In game** (`texbaseline.py step4`; `-old` = materials and strata off, same second; the map on in both):
+  - Cold start 2.1-2.7 s as before. Frame and GPU time unchanged within noise (GPU 1.4-3.0 ms).
+  - The fast pass: mean 16.9 ms, p95 86 ms, longest 173 ms with the map; off: 17.5, 89, 576 ms.
+  - The change is subtle where the material families equal the band families, as on the desert (sand below, basalt
+    above, cliffs on the walls): mean change 1.4-1.9 of 255 on the mesa, under 0.6 elsewhere. The mesa walls get darker,
+    crisper bed lines (`pairs-step4/mesa-fly-10km-35deg-crop.png`, and `ingame/wall/sheet-wall.png`: columns map off,
+    materials off, on; rows 300 m and 1.2 km above a wall).
+- **Bug found and fixed on the way:** the strata table first went up with `LoadRawTextureData` without its mips. That
+  threw in `Begin`, which switched the map off for the session on every body with mesas (`GroundMapDriver` turns itself
+  off on an exception). It now uses `SetPixels32` and `Apply` with mips.
+- **Seen, not fixed (step 6):** at grazing views near the vessel the max-level geometry still shows stepped cliff edges
+  in silhouette and in cast shadows (`step4/check-mesa-2km7.png`); the map cannot touch geometry.
+- **For the owner to judge:**
+  - the material strength (1) and strata strength (0.85);
+  - whether crust should mean "dark caprock" on every style (it picks basalt where the look has it);
+  - the far layers' strength (0.3) and fade window (48-192 pixels per tile) from step 1.
+
+**Owner's look round (2026-12-07).** The owner found the ground too dark and dirty next to Parallax's Duna ("surface
+looks much cleaner while retaining the visual taste"). `tools/ingame/texlook.py` (the desert mesa spot, four views, the
+plan's changes stacked one at a time) showed where it came from:
+- **Not the texture plan:** steps 1-4 together moved the mean ground luminance by 4 of 255 (51 to 47).
+- **The version 4 caprock:** the realism pass made it half as bright as the plain (RGB 61, 41, 22 against 120, 83, 47
+  at 10 km) and it covers about half of a mesa field, so the land read as dark patches; the vessel's own view, on a
+  plateau, averaged 47 of 255 (Parallax's Duna shot: about 93).
+- **The large-scale layers:** at contrast 0.45 they made cloudy blotches on every plain.
+
+Changes (version 4 is not released, so its colours can still change; version 3 untouched):
+- caprock: the plain's colour moved 35 % toward the low-accent mix, × 0.86 (± tone), at 0.75 strength: about 88 % of
+  the plain's brightness (RGB 107, 75, 46 at 10 km);
+- rift floor: low colour × 0.82 (was 0.62) at 0.6 strength (was 0.7); dark vent fans × 0.58 (was 0.42) at 0.65 (was
+  0.75);
+- `_MacroContrast` 0.45 → 0.25 and `_FarContrast` 0.3 → 0.15 (shader defaults).
+
+Result: mean ground luminance 85-88 of 255 in the three near views (was 47-76); mesas read by their edges, terraces
+and walls. Golden regenerated (.NET and Mono OK), `--validate` 100 000 systems OK, `--landform-digest`
+E1C602E2C5FB1617 on both. Shots: `/tmp/claude-1000/s/710894806420/scratchpad/texlook3/before-after.png` (left before,
+right after; parachute view, 400 m landed, 10 km, low orbit).
 
 ### Step 5: far field and hand-over (no version)
 - **Changes:** `SurfaceTextures` box-filters (four samples a texel; cosmetic, no golden change); the ground shader uses
@@ -544,6 +769,8 @@ the same renderer, so these cancel out, but absolute looks will differ from KSP.
 ---
 
 ## 7. Open questions for the owner
+
+**Answered 2026-12-06: "go with recs"** (every recommended answer below holds).
 
 1. **Order:** shading first (ground map, materials, far field), geometry band-limiting only if tests still show teeth?
    *Recommended: yes; the experiment says shading is most of it.*

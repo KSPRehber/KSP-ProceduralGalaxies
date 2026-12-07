@@ -186,6 +186,9 @@ namespace ProceduralGalaxies.Pool
         private static int holdDepth;
         private static readonly List<Job> Held = new List<Job>();
 
+        /// <summary>True while a <see cref="Hold"/> scope is open: other worker jobs (the ground map) wait too.</summary>
+        internal static bool Holding => holdDepth > 0;
+
         /// <summary>
         /// Queues texture jobs until the returned scope is disposed, then starts them (<see cref="MaxWorkers"/> at a time):
         /// while a system is applied the workers' large allocations would set off garbage collections that stall the main thread

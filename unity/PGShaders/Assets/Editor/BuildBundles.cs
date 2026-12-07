@@ -50,7 +50,23 @@ namespace PGShaders
                 foreach (string path in shaders) if (Report(path)) broken++;
                 // A shader with errors ships as a fallback that draws something else (looks B5 step 0): refuse to build.
                 if (broken > 0) throw new InvalidOperationException(broken + " shader(s) have compile errors; see the PGShaders lines above.");
-                foreach (Target t in Targets) Build(t, shaders, outDir);
+                // A single variant or pass can still fail while the bundles compile (texture plan step 3: a sampler that one
+                // pass optimised away); Unity only logs it and ships the bundle. Count those errors and refuse too.
+                int variantErrors = 0;
+                Application.LogCallback onLog = (message, stack, type) =>
+                {
+                    if (message != null && message.StartsWith("Shader error in", StringComparison.Ordinal)) variantErrors++;
+                };
+                Application.logMessageReceived += onLog;
+                try
+                {
+                    foreach (Target t in Targets) Build(t, shaders, outDir);
+                }
+                finally
+                {
+                    Application.logMessageReceived -= onLog;
+                }
+                if (variantErrors > 0) throw new InvalidOperationException(variantErrors + " shader variant error(s) while building; see the 'Shader error in' lines above.");
                 Debug.Log("PGShaders: bundles written to " + outDir);
             }
             catch (Exception e)

@@ -55,14 +55,25 @@ planet needs.
 `--ground-size 1024` sets the texture size. `--max-stars 0` skips the planet scan (a minute) and writes the family
 sheets only.
 
-`--landforms` (looks phase B6) draws the six opt-in landform candidates (`SurfaceLandforms`) instead: for each, two or
-three scanned bodies the placement rules give it to (forced past the draw only if fewer than two), one row each in
+`--landforms` (looks phase B6) draws the six landforms (`SurfaceLandforms`; terrain version 3 places three, version 4
+all six) instead: for each, up to three scanned bodies the current version's rules give it to, each shown as that
+version makes it with all its landforms (forced past the draw, with only that landform, if fewer than two), one row each in
 `landform-<name>.png` (dunes, mesas, rifts, rays, vents, lavalakes): a globe centred on the landform, the other side,
 the colour map with the landform's biome outlined in magenta and yellow rings at each landform, a top-down close-up at
 about low-orbit scale, a local top-down close-up, and an oblique view from a few km up with vertical exaggeration. Each
-panel is also written alone. `index.txt` gives how often the rules place each landform over all candidates, and per
-row the body, the placed landforms, the biome's share of the map, the panel scales and the cost per
-`TerrainField.Sample` with and without the landform. `--per-kind 12` (720 candidates) takes about 90 seconds.
+panel is also written alone. `index.txt` gives how many of all candidates get each landform (the current version's
+default, version 3's, and every body that suits it with the draw forced), and per row the body, the placed landforms,
+the biome's share of the map, the panel scales and the cost per `TerrainField.Sample` with and without its landforms.
+`--per-kind 12` (720 candidates) takes about 90 seconds. `--landform-only mesas,rifts` draws only the named sheets
+(dunes, mesas, rifts, rays, vents, lavalakes); with `--globe-size 640` the panels are larger.
+
+`--landforms --realism` draws far views at true relief instead, to judge how the landforms read from orbit and from
+high up (the sheets above exaggerate slopes 1.5–8×): `realism-<name>.png`, one row per body, the orbit globe (sun about
+35° up over the landform, haze by the body's air thickening toward the limb, a limb glow), a low-orbit view, a far view
+from 15–50 km up looking toward the horizon and a near view from a few km up, both with aerial perspective (optical
+depth from the sea-level pressure, scale height a tenth of the atmosphere depth, haze in the sky colour). Each panel is
+also written alone (`-orbit`, `-low`, `-far`, `-near`). It uses only Core's public surface API, so for a before/after
+comparison the same tool can be built against an older Core.
 
 ## LodPreview (texture plan)
 
@@ -90,6 +101,13 @@ the `landforms-preview` branch, terrain version 4, which has the mesas). About 1
   4 point + clipmap, 5 band-limited + colour and normal per pixel, 6 reference.
 - `stats.txt`: levels and spacings, widths of the narrowest features, errors against the band-limited ideal, the share
   the ground shader would call steep at each level, and which level stock shows at which distance.
+
+`--groundmap [mesa|crater|ice|lava]` (texture plan step 2) bakes the Core ground map (`GroundMap`, `GroundMapWindows`)
+around the four in-game test spots of `tools/ingame/texbaseline.py` at 512 × 8 m, 1 024 × 16 m, 1 024 × 8 m and
+512 × 8 m point-sampled, and writes `sheet-<body>.png`: 1 today, 2-4 today's geometry with the ground map's colour and
+normal per pixel, 5 the material weights top-down (rock red, fines yellow, crust blue, frost white), 6 the point-sampled
+map, 7 the reference; `groundmap.txt` has the bake times on this machine (`GoldenCheck --bench-groundmap` times one
+thread under Mono).
 
 ## unity-assets (research 16)
 
