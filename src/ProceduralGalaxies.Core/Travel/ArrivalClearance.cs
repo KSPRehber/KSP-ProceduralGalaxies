@@ -13,7 +13,8 @@ namespace ProceduralGalaxies.Core.Travel
     /// </summary>
     public sealed class ArrivalBody
     {
-        public ArrivalBody(string name, int parentIndex, KeplerElements orbit, double sphereOfInfluenceM, Vbid? id = null)
+        public ArrivalBody(string name, int parentIndex, KeplerElements orbit, double sphereOfInfluenceM, Vbid? id = null,
+            double gravParameter = double.NaN, double radiusM = double.NaN)
         {
             if (parentIndex < -1) throw new ArgumentOutOfRangeException(nameof(parentIndex));
             if (!(sphereOfInfluenceM > 0) || double.IsInfinity(sphereOfInfluenceM)) throw new ArgumentOutOfRangeException(nameof(sphereOfInfluenceM));
@@ -23,6 +24,8 @@ namespace ProceduralGalaxies.Core.Travel
             Orbit = orbit;
             SphereOfInfluenceM = sphereOfInfluenceM;
             Id = id;
+            GravParameter = gravParameter;
+            RadiusM = radiusM;
         }
 
         /// <summary>
@@ -31,8 +34,8 @@ namespace ProceduralGalaxies.Core.Travel
         /// <c>epoch</c>) and the parent's gravitational parameter, which is what KSP propagates with.
         /// </summary>
         public static ArrivalBody FromKsp(string name, int parentIndex, KspOrbitValues orbit, double parentGravParameter, double sphereOfInfluenceM,
-            Vbid? id = null) =>
-            new ArrivalBody(name, parentIndex, orbit.ToElements(parentGravParameter), sphereOfInfluenceM, id);
+            Vbid? id = null, double gravParameter = double.NaN, double radiusM = double.NaN) =>
+            new ArrivalBody(name, parentIndex, orbit.ToElements(parentGravParameter), sphereOfInfluenceM, id, gravParameter, radiusM);
 
         /// <summary>
         /// Every body of a mapped system that has an orbit, parents first: planets and the companion orbit
@@ -66,7 +69,7 @@ namespace ProceduralGalaxies.Core.Travel
                     o.MeanAnomalyAtEpochRad, o.EpochS);
                 index.Add(b.Id, result.Count);
                 mu.Add(b.GravParameter);
-                result.Add(FromKsp(b.DisplayName, parent, values, parentMu, b.SphereOfInfluenceM, b.Id));
+                result.Add(FromKsp(b.DisplayName, parent, values, parentMu, b.SphereOfInfluenceM, b.Id, b.GravParameter, b.RadiusM));
             }
             return result;
         }
@@ -81,6 +84,10 @@ namespace ProceduralGalaxies.Core.Travel
 
         public double SphereOfInfluenceM { get; }
         public Vbid? Id { get; }
+
+        /// <summary>The body's own gravitational parameter (m³/s²) and radius (m); NaN when not given ("Arrive at a planet" needs them).</summary>
+        public double GravParameter { get; }
+        public double RadiusM { get; }
 
         /// <summary>Fastest speed about the parent (m/s): the speed at periapsis, √(μ(1 + e)/q).</summary>
         internal double MaxSpeedMps => Math.Sqrt(Orbit.GravitationalParameter * (1 + Orbit.Eccentricity) / Orbit.PeriapsisRadius);

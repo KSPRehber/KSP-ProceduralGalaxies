@@ -25,7 +25,7 @@ namespace ProceduralGalaxies.Dev
     /// <item>POST /travel/start {star?}: starts the trip (the planned destination unless <c>star</c> is given). A trip in
     /// scene (an Insert, a re-skin in scene) has arrived when this answers; a re-skin by reload answers "reloading", and a
     /// failed one "recovering": poll GET /travel until <c>last.state</c> is arrived, recovered or failed.</item>
-    /// <item>GET /travel/ui, POST /travel/ui {open, mode, click, addNode, clearNodes, captureNodeOnArrival}: the Travel tab and the
+    /// <item>GET /travel/ui, POST /travel/ui {open, mode, arriveAt, click, addNode, clearNodes, captureNodeOnArrival}: the Travel tab and the
     /// confirm window (P4 step 5); click presses an enabled navigator button by its caption; addNode adds a maneuver node that
     /// many seconds ahead; GET also lists the active vessel's nodes with stock's prediction after each (P4 step 6).</item>
     /// <item>GET /travel also returns <c>ledger</c>: the last one-place check (P4 step 4, scene, vessels, duplicates).</item>
@@ -34,6 +34,7 @@ namespace ProceduralGalaxies.Dev
     /// also hides the re-skinned group's slots first, as a failed apply does.</item>
     /// <item>POST /travel/reskin-path {path: scene | reload}: how re-skin trips run (double pool step 5, Q5: in scene; the
     /// reload is the fallback). Trips that re-skin the traveller's own group always reload. Not saved; scene by default.</item>
+    /// <item>P4 step 6: /travel/plan and /travel/start take {arriveAt: planet name or VBID | star}; plan remembers it.</item>
     /// <item>P4 step 3: /travel/plan and /travel/start take {mode: jump | cruise} (jump by default; plan remembers it).
     /// POST /travel/settings {exitRadiusM, cruiseFromEscapeOrbit, maxTripDurationS, maxUniversalTimeS, cruiseSpeedFractionOfC,
     /// reset}: the values trips use, changed from the current ones (reset: from the defaults first); answers with them.
@@ -46,6 +47,11 @@ namespace ProceduralGalaxies.Dev
 
         private static Vbid planned;
         private static TravelMode plannedMode = TravelMode.Jump;
+        /// <summary>P4 step 6: the planet to arrive at ({arriveAt: name} on plan or start; "star" or empty for the star).</summary>
+        private static ArrivalTarget plannedTarget;
+
+        private static ArrivalTarget ParseTarget(string text) =>
+            string.IsNullOrEmpty(text) || text == "star" ? null : new ArrivalTarget(Vbid.TryParse(text, out Vbid id) ? id : null, text);
 
         public static object Dispatch(string method, string path, IDictionary<string, object> body)
         {
@@ -103,7 +109,7 @@ namespace ProceduralGalaxies.Dev
             d["parkedBySystem"] = parked;
             d["active"] = HighLogic.LoadedSceneIsFlight ? Active(FlightGlobals.ActiveVessel) : null;
             if (Tx != null && planned != null && HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null && !Tx.Busy)
-                d["check"] = Check(Tx.Check(planned, plannedMode));
+                d["check"] = Check(Tx.Check(planned, plannedMode, plannedTarget));
             d["last"] = Tx?.Last != null ? LogRow(Tx.Last) : null;
             d["record"] = sc?.LastTrip != null ? Values(sc.LastTrip.ToValues()) : null;
             d["ledger"] = Ledger();
@@ -121,6 +127,8 @@ namespace ProceduralGalaxies.Dev
             d["confirm"] = UI.TravelConfirmPanel.Current?.Describe();
             Vessel active = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
             d["nodes"] = ManeuverHelpers.DescribeNodes(active);
+            d["patches"] = ManeuverHelpers.DescribePatches(active);
+            d["bodyCheck"] = BodyCheck(UI.TravelPanel.Instance?.CurrentCheck);
             d["elementsCheck"] = active != null ? ManeuverHelpers.ElementsCheck(active) : null;
             d["captureNodeOnArrival"] = UI.NavigatorSettings.CaptureNodeOnArrival;
             var buttons = new List<object>();
@@ -153,6 +161,7 @@ namespace ProceduralGalaxies.Dev
                 if (!ParseMode(mode, TravelMode.Jump, out TravelMode m, out string why)) return Refuse(why);
                 UI.TravelPanel.Instance?.SetMode(m);
             }
+            if (body != null && body.ContainsKey("arriveAt")) UI.TravelPanel.Instance?.SetArriveAt(Str(body, "arriveAt"));
             string capture = Str(body, "captureNodeOnArrival");
             if (capture != null) UI.NavigatorSettings.CaptureNodeOnArrival = capture == "true";
             if (Str(body, "clearNodes") == "true")
@@ -160,6 +169,13 @@ namespace ProceduralGalaxies.Dev
                 Vessel v = FlightGlobals.ActiveVessel;
                 if (v?.patchedConicSolver != null)
                     while (v.patchedConicSolver.maneuverNodes.Count > 0) v.patchedConicSolver.RemoveManeuverNode(v.patchedConicSolver.maneuverNodes[0]);
+            }
+            string approach = Str(body, "approach");
+            if (approach != null)
+            {
+                var r = (Dictionary<string, object>)UiState();
+                r["approach"] = Approach(approach, Dbl(body, "aroundUt"), Dbl(body, "spanS"));
+                return r;
             }
             string addNode = Str(body, "addNode");
             if (addNode != null)
@@ -190,6 +206,90 @@ namespace ProceduralGalaxies.Dev
             d["clicked"] = clicked;
             return d;
         }
+
+        /// <summary>
+        /// The destination's planets as the plan has them (TripStar bodies) against KSP's live bodies of the same name, when
+        /// the destination is loaded: position now (about the star, m apart) and mean motion (relative difference).
+        /// </summary>
+        private static List<object> BodyCheck(TripCheck c)
+        {
+            var list = new List<object>();
+            if (c?.Plan?.Destination?.Bodies == null) return list;
+            double now = Planetarium.GetUniversalTime();
+            foreach (KeyValuePair<int, ArrivalBody> kv in ArrivalTargeting.Planets(c.Plan.Destination.Bodies))
+            {
+                ArrivalBody b = kv.Value;
+                CelestialBody live = null;
+                foreach (CelestialBody cb in FlightGlobals.Bodies)
+                    if (cb != null && cb.orbit != null && TripCheck.Clean(cb.displayName) == b.Name) live = cb;
+                var row = new Dictionary<string, object> { { "name", b.Name }, { "live", live != null ? live.bodyName : null } };
+                if (live != null)
+                {
+                    Core.Orbits.Double3 core = b.Orbit.StateAt(now).Position;
+                    Vector3d ksp = live.orbit.getRelativePositionAtUT(now);
+                    row["positionM"] = (new Core.Orbits.Double3(ksp.x, ksp.y, ksp.z) - core).Length;
+                    row["meanMotionRel"] = live.orbit.meanMotion / b.Orbit.MeanMotion - 1;
+                    row["muRel"] = live.orbit.referenceBody.gravParameter / b.Orbit.GravitationalParameter - 1;
+                    row["smaRel"] = live.orbit.semiMajorAxis / b.Orbit.SemiMajorAxis - 1;
+                    row["soiM"] = live.sphereOfInfluence;
+                    row["periodS"] = live.orbit.period;
+                    KspOrbitValues spec = KspOrbitValues.FromElements(b.Orbit);
+                    Orbit o = live.orbit;
+                    row["ksp"] = new List<object> { o.inclination, o.LAN, o.argumentOfPeriapsis, o.meanAnomalyAtEpoch, o.epoch, o.eccentricity };
+                    row["spec"] = new List<object> { spec.InclinationDeg, spec.AscendingNodeDeg, spec.ArgPeriapsisDeg, spec.MeanAnomalyAtEpochRad, spec.EpochS, spec.Eccentricity };
+                    row["kspMeanAnomalyNow"] = o.getMeanAnomalyAtUT(now);
+                    row["specMeanAnomalyNow"] = OrbitMathMean(b.Orbit, now);
+                }
+                list.Add(row);
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// The closest approach between the active vessel's own orbit (its first patch, as KSP propagates it) and the body named
+        /// <paramref name="name"/>'s orbit, sampled every 2 s within <paramref name="spanS"/> of <paramref name="aroundUt"/>; both
+        /// relative to the same star, so in the same axes. P4 step 6b: does the arrival meet the planet in KSP's own terms?
+        /// </summary>
+        private static Dictionary<string, object> Approach(string name, double aroundUt, double spanS)
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            CelestialBody target = null;
+            foreach (CelestialBody cb in FlightGlobals.Bodies)
+                if (cb != null && cb.orbit != null && (TripCheck.Clean(cb.displayName) == name || cb.bodyName == name)) target = cb;
+            var d = new Dictionary<string, object> { { "name", name } };
+            if (v?.orbit == null || target == null || target.orbit.referenceBody != v.orbit.referenceBody)
+            {
+                d["error"] = "no vessel orbit, no such body, or not about the same star";
+                return d;
+            }
+            if (!(spanS > 0)) spanS = 2e5;
+            double best = double.MaxValue, bestUt = double.NaN;
+            for (double t = aroundUt - spanS; t <= aroundUt + spanS; t += 2)
+            {
+                double dist = (v.orbit.getRelativePositionAtUT(t) - target.orbit.getRelativePositionAtUT(t)).magnitude;
+                if (dist < best) { best = dist; bestUt = t; }
+            }
+            d["closestM"] = best;
+            d["atUt"] = bestUt;
+            // The same at the asked time, from Core's propagation of KSP's own elements (both bodies), and the radii and the angle
+            // between the two (the same in any turn of the axes): does KSP's propagation agree with Core's?
+            Core.Orbits.KeplerElements ve = ManeuverHelpers.ElementsOf(v.orbit), pe = ManeuverHelpers.ElementsOf(target.orbit);
+            Core.Orbits.Double3 cv = ve.StateAt(aroundUt).Position, cp = pe.StateAt(aroundUt).Position;
+            Vector3d kv = v.orbit.getRelativePositionAtUT(aroundUt), kp = target.orbit.getRelativePositionAtUT(aroundUt);
+            d["coreDistanceM"] = (cv - cp).Length;
+            d["kspDistanceM"] = (kv - kp).magnitude;
+            d["coreRadiiM"] = new List<object> { cv.Length, cp.Length };
+            d["kspRadiiM"] = new List<object> { kv.magnitude, kp.magnitude };
+            d["vesselElements"] = new List<object> { v.orbit.semiMajorAxis, v.orbit.eccentricity, v.orbit.inclination, v.orbit.LAN, v.orbit.argumentOfPeriapsis,
+                v.orbit.meanAnomalyAtEpoch, v.orbit.epoch };
+            d["soiM"] = target.sphereOfInfluence;
+            d["radiusM"] = target.Radius;
+            d["planetSpeedMps"] = target.orbit.getOrbitalSpeedAt(bestUt);
+            d["relSpeedMps"] = (v.orbit.getOrbitalVelocityAtUT(bestUt) - target.orbit.getOrbitalVelocityAtUT(bestUt)).magnitude;
+            return d;
+        }
+
+        private static double OrbitMathMean(Core.Orbits.KeplerElements el, double ut) => Math.IEEERemainder(el.MeanAnomalyAt(ut), 2 * Math.PI);
 
         /// <summary>The active buttons under the navigator's canvas (the sidebar and its windows).</summary>
         private static List<UnityEngine.UI.Button> NavigatorButtons()
@@ -239,6 +339,7 @@ namespace ProceduralGalaxies.Dev
             if (!ParseMode(Str(body, "mode"), plannedMode, out TravelMode mode, out why)) return Refuse(why);
             planned = star;
             plannedMode = mode;
+            plannedTarget = ParseTarget(Str(body, "arriveAt"));
             Tx.Prepared(star, out bool pending, out string error);
             Log.Info("Travel route: planned " + star + (pending ? " (generating)" : ""));
             var d = (Dictionary<string, object>)Get();
@@ -261,11 +362,12 @@ namespace ProceduralGalaxies.Dev
             }
             if (star == null) return Refuse("No destination: POST /travel/plan first, or pass star.");
             if (!ParseMode(Str(body, "mode"), plannedMode, out TravelMode mode, out string modeWhy)) return Refuse(modeWhy);
-            if (!Tx.TryStart(star, mode, out string reason, out bool pending))
+            ArrivalTarget target = body != null && body.ContainsKey("arriveAt") ? ParseTarget(Str(body, "arriveAt")) : plannedTarget;
+            if (!Tx.TryStart(star, mode, target, out string reason, out bool pending))
             {
                 var r = Refuse(reason);
                 r["pending"] = pending;
-                if (HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null && !Tx.Busy) r["check"] = Check(Tx.Check(star, mode));
+                if (HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null && !Tx.Busy) r["check"] = Check(Tx.Check(star, mode, target));
                 return r;
             }
             var d = Ok("Trip started: " + Tx.Last.State);
@@ -400,6 +502,16 @@ namespace ProceduralGalaxies.Dev
                     { "exitCoastS", Num(p.ExitCoastS) }, { "interstellarDurationS", Num(p.InterstellarDurationS) }, { "cruiseSpeedMps", Num(p.CruiseSpeedMps) },
                     { "distanceLy", p.DistanceLy }, { "clearance", p.Clearance.IsClear ? "clear" : p.Clearance.Warning },
                 };
+                if (p.Target != null)
+                    plan["target"] = new Dictionary<string, object>
+                    {
+                        { "planet", p.Target.PlanetName }, { "delayS", p.Target.DelayS }, { "altitudeM", p.Target.AltitudeM },
+                        { "periapsisM", p.Target.PlanetPeriapsisM }, { "impactM", p.Target.ImpactParameterM }, { "relSpeedMps", p.Target.RelativeSpeedMps },
+                        { "missM", p.Target.MissM }, { "excessMps", p.Arrival?.ExcessSpeedMps },
+                    };
+                var planets = new List<object>();
+                foreach (KeyValuePair<int, ArrivalBody> kv in ArrivalTargeting.Planets(p.Destination.Bodies)) planets.Add(kv.Value.Name);
+                plan["planets"] = planets;
                 if (p.Arrival != null && c.Route != null && !c.Route.IsRefused)
                 {
                     ArrivalOrbit a = ArrivalOrbit.FromPlan(p.Arrival, c.Route);
@@ -443,6 +555,8 @@ namespace ProceduralGalaxies.Dev
                 { "kind", l.Kind.ToString() }, { "route", l.Route }, { "mode", l.Mode }, { "travel", l.Travel }, { "vessel", l.VesselName }, { "pid", l.Pid.ToString("N") },
                 { "alarmsDeleted", new List<object>(l.AlarmsDeleted) },
                 { "captureNode", l.CaptureNode }, { "captureNodeUt", l.CaptureNodeUt }, { "captureNodeDvMps", l.CaptureNodeDvMps },
+                { "captureBody", l.CaptureBody }, { "target", l.Target }, { "targetPeriapsisM", l.TargetPeriapsisM }, { "targetDelayS", l.TargetDelayS },
+                { "targetMeetUt", l.TargetMeetUt },
                 { "hereGroup", l.HereGroup }, { "destinationGroup", l.DestinationGroup }, { "reskinGroup", l.ReskinGroup },
                 { "arrivalGroup", l.ArrivalGroup }, { "replacesOrigin", l.ReplacesOrigin }, { "replaced", l.Replaced?.ToString() },
                 { "replacedName", l.ReplacedName },
@@ -508,6 +622,9 @@ namespace ProceduralGalaxies.Dev
         }
 
         private static object Num(double x) => double.IsNaN(x) || double.IsInfinity(x) ? null : (object)x;
+
+        private static double Dbl(IDictionary<string, object> body, string key) =>
+            double.TryParse(Str(body, key), NumberStyles.Float, CultureInfo.InvariantCulture, out double x) ? x : double.NaN;
 
         private static string Str(IDictionary<string, object> body, string key) =>
             body != null && body.TryGetValue(key, out object v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture) : null;

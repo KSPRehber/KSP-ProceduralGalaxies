@@ -121,6 +121,8 @@ namespace ProceduralGalaxies.Swap
         private uint persistentId;
         private TripRoute route;
         private TripPlan plan;
+        /// <summary>"Arrive at a planet" (P4 step 6): kept for the plan again after a re-skin.</summary>
+        private ArrivalTarget target;
         private MaterializeSpec spec;
         /// <summary>The slot group the trip re-skins (its destination's group), or -1 for an Insert.</summary>
         private int reskinGroup = -1;
@@ -199,10 +201,10 @@ namespace ProceduralGalaxies.Swap
         }
 
         /// <summary>The gate and plan for a trip of the active vessel to <paramref name="destination"/> now, as a jump or a cruise.</summary>
-        internal TripCheck Check(Vbid destination, TravelMode mode = TravelMode.Jump)
+        internal TripCheck Check(Vbid destination, TravelMode mode = TravelMode.Jump, ArrivalTarget target = null)
         {
             MaterializeSpec s = Prepared(destination, out bool pending, out string error);
-            TripCheck c = TripCheck.Evaluate(FlightGlobals.ActiveVessel, destination, s, settings, mode, Planetarium.GetUniversalTime());
+            TripCheck c = TripCheck.Evaluate(FlightGlobals.ActiveVessel, destination, s, settings, mode, Planetarium.GetUniversalTime(), target);
             if (error != null) c.Problems.Add(error);
             if (pending) c.Pending = true;
             return c;
@@ -239,12 +241,16 @@ namespace ProceduralGalaxies.Swap
         /// As <see cref="TryStart(Vbid, out string, out bool)"/>, as a jump (a fixed skip) or a cruise (P4 step 3: the coast out to
         /// the exit radius plus the distance at the cruise speed, from an escape orbit or from beyond the exit radius, O9).
         /// </summary>
-        public bool TryStart(Vbid destination, TravelMode mode, out string reason, out bool pending)
+        public bool TryStart(Vbid destination, TravelMode mode, out string reason, out bool pending) =>
+            TryStart(destination, mode, null, out reason, out pending);
+
+        /// <summary>As above, arriving at a planet of the destination (P4 step 6, "Arrive at a planet") when <paramref name="target"/> is set.</summary>
+        internal bool TryStart(Vbid destination, TravelMode mode, ArrivalTarget target, out string reason, out bool pending)
         {
             pending = false;
             reason = WhyNotNow();
             if (reason != null) return false;
-            TripCheck check = Check(destination, mode);
+            TripCheck check = Check(destination, mode, target);
             if (!check.CanStart)
             {
                 pending = check.Pending;
@@ -268,6 +274,7 @@ namespace ProceduralGalaxies.Swap
             persistentId = traveller.persistentId;
             route = check.Route;
             plan = check.Plan;
+            target = check.Target;
             spec = route.Reskins ? Prepared(route.Destination, out _, out _) : null;
             prepared = null; // generate again next time: surface pins can change with parking
             reskinGroup = route.Reskins ? route.DestinationGroup : -1;
@@ -290,6 +297,10 @@ namespace ProceduralGalaxies.Swap
                 Route = route.ToString(),
                 Mode = reloadPath ? "reload" : "scene",
                 Travel = plan.Mode.ToString(),
+                Target = plan.Target?.PlanetName,
+                TargetPeriapsisM = plan.Target?.PlanetPeriapsisM ?? double.NaN,
+                TargetDelayS = plan.Target?.DelayS ?? 0,
+                TargetMeetUt = plan.Target?.MeetUt ?? double.NaN,
                 HereGroup = route.HereGroup,
                 DestinationGroup = route.DestinationGroup,
                 ReskinGroup = reskinGroup,
@@ -525,7 +536,7 @@ namespace ProceduralGalaxies.Swap
             var galaxy = new GalaxyParameters(densityPerMille: sc.DensityPerMille);
             TripStar dest = TripCheck.LoadedTripStar(sc, reskinGroup, galaxy);
             TripPlan again = new TripPlanner(settings, galaxy).Plan(plan.Mode, route.Origin, TripCheck.PositionOf(sc, route.Origin, galaxy), dest,
-                plan.DepartureUt, null, plan.ExitCoastS);
+                plan.DepartureUt, null, plan.ExitCoastS, target);
             if (!again.IsValid) throw new InvalidOperationException("The arrival could not be planned again: " + string.Join(" ", ToArray(again.Issues)));
             if (again.ArrivalUt != plan.ArrivalUt)
                 Log.Warn("Trip: the plan again from the applied specs arrives at UT " + again.ArrivalUt.ToString("R", CultureInfo.InvariantCulture) +
@@ -772,6 +783,8 @@ namespace ProceduralGalaxies.Swap
             else Last.CaptureNode = "off";
         }
 
+        private static bool AtStar(Vessel v, string body) => v?.mainBody != null && body == TripCheck.Clean(v.mainBody.displayName);
+
         /// <summary>
         /// The capture node after an arrival (P4 step 6, O17): retrograde at the periapsis of the arrival path, the burn that
         /// leaves the vessel on a circular orbit there (<see cref="DepartureBurns.Capture"/>). Two frames after arrival, so the
@@ -779,14 +792,28 @@ namespace ProceduralGalaxies.Swap
         /// </summary>
         private IEnumerator AddCaptureNode(Vessel v, TripLog log)
         {
-            yield return null;
-            yield return null;
-            if (v == null || v != FlightGlobals.ActiveVessel)
+            // An arrival aimed at a planet captures there: wait (up to a second) for stock's patched conics to show the encounter.
+            string body = null;
+            ManeuverBurn burn = null;
+            for (int frame = 0; frame < 60; frame++)
             {
-                log.CaptureNode = "the traveller is no longer the active vessel";
+                yield return null;
+                if (v == null || v != FlightGlobals.ActiveVessel)
+                {
+                    log.CaptureNode = "the traveller is no longer the active vessel";
+                    yield break;
+                }
+                if (frame < 1) continue;
+                burn = ManeuverHelpers.PlanCapture(v, out body);
+                if (log.Target == null || (burn != null && !AtStar(v, body))) break;
+            }
+            if (log.Target != null && (burn == null || AtStar(v, body)))
+            {
+                log.CaptureNode = "no encounter with " + log.Target + " in stock's prediction";
+                Log.Warn("Trip: no capture node: " + log.CaptureNode);
                 yield break;
             }
-            ManeuverBurn burn = ManeuverHelpers.PlanCapture(v);
+            log.CaptureBody = body;
             if (burn == null)
             {
                 log.CaptureNode = "no periapsis ahead about the star";
@@ -1000,8 +1027,11 @@ namespace ProceduralGalaxies.Swap
         public string Travel;
         /// <summary>The traveller's own stock alarms deleted at the commit (P4 step 3), by title.</summary>
         public List<string> AlarmsDeleted = new List<string>();
-        /// <summary>The capture node after arrival (P4 step 6): "added", "off" or why not; its UT and size.</summary>
-        public string CaptureNode;
+        /// <summary>The capture node after arrival (P4 step 6): "added", "off" or why not; its UT and size; the body it captures at.</summary>
+        public string CaptureNode, CaptureBody;
+        /// <summary>"Arrive at a planet" (P4 step 6): the planet, the closest approach asked for, the wait added; null without.</summary>
+        public string Target;
+        public double TargetPeriapsisM = double.NaN, TargetDelayS, TargetMeetUt = double.NaN;
         public double CaptureNodeUt = double.NaN, CaptureNodeDvMps = double.NaN;
         public TripKind Kind;
         /// <summary>

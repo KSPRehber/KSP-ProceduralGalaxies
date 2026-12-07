@@ -878,8 +878,7 @@ create ordinary stock maneuver nodes, so the player flies them with the navball,
   - "Arrive at a planet": after arrival, patched conics show an encounter with that planet, periapsis within 10 % of
     the chosen altitude.
 
-**Built (2026-12-07, branch `p4-travel`): departure and capture. "Arrive at a planet" is not built yet** (it changes the
-arrival plan itself: v∞, the turn of its plane and a delay; follow-up step 6b).
+**Built (2026-12-07, branch `p4-travel`): departure and capture; "Arrive at a planet" followed as 6b (below).**
 - **Core `Travel/DepartureBurn.cs`** (`DepartureBurns`; 6 tests): every burn is along the velocity, so the node is
   `DeltaV = (0, 0, ±Δv)`.
   - **From a planet's orbit:** `EscapeFromPlanet` aims the outgoing asymptote along the planet's motion at the burn, with
@@ -940,6 +939,67 @@ full trip checks).
   (`p4step2.clear_nodes`).
 - **Regressions:** `p4step2.py` 148/148, `p4step3.py` 70/70, `p4step4.py` 104/104 (with the crash relaunches),
   `p4step5.py` (tab, trip, scenes; the trip case now also checks the capture node) all pass; Core 755 tests pass.
+
+**6b, "Arrive at a planet" (2026-12-07, branch `p4-travel`).**
+- **Core `Travel/ArrivalTargeting.cs`** (`ArrivalTarget`, `TargetedArrival`; 14 tests):
+  - **At periapsis:** the arrival's periapsis direction lies on the cone P̂·û = 1/e about the incoming direction. Where
+    that cone cuts the planet's orbital plane, the planet's distance there sets the periapsis. The hyperbola's plane is
+    turned about û to contain that point.
+  - **On the way in:** when the cone does not reach the plane (an inner planet, or a steep line of travel), the vessel
+    meets the planet before periapsis. A lower periapsis puts the inbound crossing of the planet's distance at any angle
+    from û, so almost any direction works, and v∞ stays at O6's 5 km/s. Periapsis meetings come first; other v∞ (0.75–3×)
+    only if neither works.
+  - **Delay:** the entry is delayed (under one planet period, added to the trip) so the planet is at the meeting point.
+  - **Flyby offset:** a further delay of b / |V_planet × v̂_rel| moves the planet off the path by the impact parameter
+    b = r_pp √(1 + 2μ_p/(r_pp v_rel²)), giving a flyby at the chosen altitude instead of a hit. The default altitude is
+    half the planet's radius, above any stock-like atmosphere.
+  - **Geometry check:** a solution is kept only when the straight-line miss across the relative velocity is that b
+    (within 25%). This catches meeting points not on the path.
+  - **The planet's pull before its sphere of influence is ignored.**
+- **Planner:** `TripPlanner.Plan(..., ArrivalTarget target)`.
+  - **Timing:** the delay joins `DurationS` (`ArrivalDelayS`), so the trip and UT limits include it.
+  - **Clearance:** checked against every body but the planet and its moons.
+  - **Bodies:** `ArrivalBody` now carries the body's own gravity and radius (from the specs, or from KSP for home).
+  - **Re-plan:** after a re-skin, `TravelTransaction.Replan` keeps the target. This was a bug found by reading: the first
+    version dropped it.
+- **How close to the star an aimed arrival may pass:** `TripPlanner.TargetFloorM`.
+  - **The rule:** the usual 10 star radii, or half the planet's own closest distance when the planet orbits inside that,
+    never under 2 star radii. A warning says the path passes closer than an arrival at the star would, "where the heat is
+    strong".
+  - **Why:** all three of L's planets orbit inside 10 radii of its F star (2.8 Gm), so the usual rule refused them all.
+- **Capture:** after an aimed arrival the capture node waits up to a second for stock's patched conics to show the
+  encounter, then sits at the planet's closest approach (`ManeuverHelpers.PlanCapture` prefers an encounter ahead). The
+  Capture card in the tab does the same.
+- **Travel tab:**
+  - **Arrive at (flight):** "The star" and each planet of the destination, three to a row.
+  - **Estimate when aimed:** "Wait for the planet", "Flyby altitude", "Meets it in", "Capture ΔV there".
+  - **Refusal:** a planet that cannot be met says why.
+  - **What happens:** says how long the wait is and when the path meets the planet, at what altitude.
+- **Dev routes:**
+  - `/travel/plan` and `/travel/start` take `{arriveAt}`; `/travel/ui` takes `{arriveAt}` and `{approach, aroundUt}`. The
+    approach is the closest approach between the vessel's and a planet's orbits as KSP propagates them, with Core's
+    propagation of the same elements beside it.
+  - `GET /travel/ui` adds the vessel's patches and `bodyCheck` (the plan's planets against KSP's live bodies).
+- **Test:** `tools/ingame/p4step6.py target`.
+
+**In game (2026-12-07, Almost-Stock, `pgtravel`): `p4step6.py depart capture target` 85 checks pass, 0 fail (target 13);
+`p4step2.py` 148/148 and `p4step5.py` 43/43 again; Core 769 tests pass.**
+- **All of L's planets can be aimed at** (b, c, d). b was flown from the tab: "Arrive at", "Review trip" (what happens
+  names the wait of 3d and the meeting 2y 343d after entry), "Engage jump".
+- **Stock's prediction after arrival:**
+  - an ENCOUNTER with b; closest approach 1,451,476 m against 1,450,838 m asked (0.04%);
+  - the meeting at 61 km/s relative to the planet;
+  - the capture node at b, with a circular orbit about b after it (e = 1e-10).
+- **Home aimed at Kerbin:** closest approach 900,271 m against 900,000 m; capture at Kerbin circular (e = 8e-11).
+- **Core against KSP:** Core's propagation of KSP's own elements agrees with KSP's to 1e-6 m in distance. L's planets in
+  KSP have exactly the elements of the specs.
+- **For the owner:**
+  - **Inner planets of hot stars are expensive to stop at:** L's b needs 58 km/s to capture (the tab shows it).
+  - **The 10-star-radii arrival distance:** a placeholder that puts the whole planet system of compact stars inside
+    it. The usual arrival at L passes outside every planet.
+- **Axes in KSP:** positions read through `getRelativePositionAtUT` come back in axes turned against the inertial
+  elements (stock's rotating-frame bookkeeping). Comparisons in this step use elements, or distances between two KSP
+  positions.
 
 ### Step 7: crew, career and CommNet
 Built to the owner's answers to O11–O15. Each part is behind a setting where the answer allows.

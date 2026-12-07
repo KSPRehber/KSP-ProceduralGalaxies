@@ -33,8 +33,16 @@ namespace ProceduralGalaxies.UI
         /// <summary>The live tab, for the dev routes (P4 step 5's in-game test reads what it shows).</summary>
         internal static TravelPanel Instance { get; private set; }
 
+        /// <summary>The last trip check (dev routes).</summary>
+        internal TripCheck CurrentCheck => check;
+
         /// <summary>The mode chosen this session.</summary>
         internal static TravelMode Mode { get; private set; } = TravelMode.Jump;
+
+        /// <summary>P4 step 6, "Arrive at a planet": the planet of the destination to arrive at (its name), or null for the star.</summary>
+        internal static string ArriveAt { get; private set; }
+
+        private static ArrivalTarget Target => ArriveAt != null ? new ArrivalTarget(null, ArriveAt) : null;
 
         private const float CheckIntervalS = 0.5f;
 
@@ -64,6 +72,7 @@ namespace ProceduralGalaxies.UI
             Instance = this;
             Navigation.DestinationChanged += _ =>
             {
+                ArriveAt = null;
                 check = null;
                 nextCheck = 0;
                 MarkDirty();
@@ -79,6 +88,16 @@ namespace ProceduralGalaxies.UI
         {
             check = null;
             nextCheck = 0;
+        }
+
+        internal void SetArriveAt(string planet)
+        {
+            string value = string.IsNullOrEmpty(planet) || planet == "star" ? null : planet;
+            if (ArriveAt == value) return;
+            ArriveAt = value;
+            check = null;
+            nextCheck = 0;
+            MarkDirty();
         }
 
         internal void SetMode(TravelMode mode)
@@ -115,7 +134,7 @@ namespace ProceduralGalaxies.UI
                 try
                 {
                     var sw = System.Diagnostics.Stopwatch.StartNew();
-                    check = Tx.Check(Navigation.Destination, Mode);
+                    check = Tx.Check(Navigation.Destination, Mode, Target);
                     lastCheckMs = sw.Elapsed.TotalMilliseconds;
                     if (lastCheckMs > maxCheckMs) maxCheckMs = lastCheckMs;
                 }
@@ -134,7 +153,9 @@ namespace ProceduralGalaxies.UI
         private string Shape()
         {
             var sb = new StringBuilder();
-            sb.Append(HighLogic.LoadedScene).Append('|').Append(Navigation.Destination).Append('|').Append(Mode).Append('|');
+            sb.Append(HighLogic.LoadedScene).Append('|').Append(Navigation.Destination).Append('|').Append(Mode).Append('|').Append(ArriveAt).Append('|');
+            foreach (string planet in Planets()) sb.Append(planet).Append(',');
+            sb.Append(check?.Plan?.Target != null).Append('|');
             sb.Append(capture != null).Append('|').Append(HasNodeNear(capture)).Append('|');
             if (departure != null)
                 sb.Append(departure.Problem).Append('|').Append(departure.Escaping).Append('|').Append(departure.Burn != null).Append('|')
@@ -232,6 +253,7 @@ namespace ProceduralGalaxies.UI
             }
             BuildDestination(col, ctx, dest);
             BuildMode(col);
+            if (HighLogic.LoadedSceneIsFlight) BuildArriveAt(col);
             if (HighLogic.LoadedSceneIsFlight)
             {
                 if (Mode == TravelMode.Cruise) BuildDeparture(col);
@@ -302,6 +324,39 @@ namespace ProceduralGalaxies.UI
             double jump = Settings.JumpDurationS;
             string sub = Math.Abs(jump - TravelSettings.KspDayS) < 1 ? "Arrive after about one day" : "Arrive after " + TravelFormat.Duration(jump);
             UIF.Choice(row, "Jump", sub, Mode == TravelMode.Jump, () => SetMode(TravelMode.Jump)).PrefW(0).Flex(1f);
+        }
+
+        /// <summary>The planets of the destination (orbiting its star), from the trip check's plan; empty before it exists.</summary>
+        private List<string> Planets()
+        {
+            var list = new List<string>();
+            if (check?.Plan?.Destination?.Bodies == null) return list;
+            foreach (KeyValuePair<int, ArrivalBody> kv in ArrivalTargeting.Planets(check.Plan.Destination.Bodies)) list.Add(kv.Value.Name);
+            return list;
+        }
+
+        /// <summary>"Arrive at": the star, or a planet the arrival is aimed at (P4 step 6), three choices to a row.</summary>
+        private void BuildArriveAt(El col)
+        {
+            List<string> planets = Planets();
+            if (planets.Count == 0) return;
+            UIF.Muted(col, "ARRIVE AT");
+            var options = new List<string> { null };
+            options.AddRange(planets);
+            El row = null;
+            for (int i = 0; i < options.Count; i++)
+            {
+                if (i % 3 == 0) row = UIF.Box(col, "ArriveAt").Row(Theme.Space1).H(24);
+                string planet = options[i];
+                bool on = planet == ArriveAt;
+                // UI-VERIFY: long planet names in a third of the narrow panel (the caption is cut to fit).
+                var b = UIF.Button(row, planet ?? "The star", () => SetArriveAt(planet), on ? BtnStyle.Selected : BtnStyle.Ghost, 24, Theme.Space1);
+                b.E.PrefW(0).Flex(1f);
+                if (!on) b.Label.Color(Theme.MutedForeground);
+            }
+            for (int i = options.Count % 3; i != 0 && i < 3; i++) UIF.Box(row, "Empty").PrefW(0).Flex(1f);
+            if (ArriveAt != null && check?.Plan != null && check.Plan.Target == null)
+                UIF.Label(col, "This arrival cannot be aimed at " + ArriveAt + ": see below.", Theme.FontXs, Theme.Status("warning")).Body();
         }
 
         // ------------------------------------------------------------------ maneuver helpers (P4 step 6)
@@ -414,7 +469,14 @@ namespace ProceduralGalaxies.UI
             Grid(card, ("Distance", "distance"), (Mode == TravelMode.Cruise ? "Cruise speed" : "Time skipped", "speed"));
             Grid(card, ("Travel time", "time"), ("Arrival", "arrival"));
             Grid(card, ("Departure ΔV", "depDv"), ("Arrival ΔV", "arrDv"));
-            if (p.Arrival != null)
+            if (p.Arrival != null && p.Target != null)
+            {
+                UIF.Divider(card);
+                UIF.Muted(card, "ARRIVAL AT " + p.Target.PlanetName.ToUpperInvariant());
+                Grid(card, ("Wait for the planet", "delay"), ("Flyby altitude", "flyby"));
+                Grid(card, ("Meets it in", "coast"), ("Capture ΔV there", "capture"));
+            }
+            else if (p.Arrival != null)
             {
                 UIF.Divider(card);
                 UIF.Muted(card, "ARRIVAL");
@@ -543,7 +605,15 @@ namespace ProceduralGalaxies.UI
                 Set("depDv", p.DepartureDeltaVMps > 0 ? TravelFormat.DeltaV(p.DepartureDeltaVMps) : "None");
                 Set("arrDv", p.ArrivalDeltaVMps > 0 ? TravelFormat.DeltaV(p.ArrivalDeltaVMps) : "None");
                 ArrivalPlan a = p.Arrival;
-                if (a != null)
+                if (a != null && p.Target != null)
+                {
+                    Set("delay", TravelFormat.Duration(p.Target.DelayS));
+                    Set("flyby", TravelFormat.Distance(p.Target.AltitudeM));
+                    Set("coast", TravelFormat.Duration(p.Target.MeetAfterEntryS));
+                    int bi = Target != null ? Target.IndexIn(p.Destination.Bodies) : -1;
+                    Set("capture", bi >= 0 ? TravelFormat.DeltaV(p.Target.CaptureDeltaVMps(p.Destination.Bodies[bi].GravParameter)) : "-");
+                }
+                else if (a != null)
                 {
                     Set("entry", TravelFormat.Distance(a.EntryRadiusM));
                     Set("periapsis", TravelFormat.Distance(a.PeriapsisRadiusM));
@@ -613,7 +683,7 @@ namespace ProceduralGalaxies.UI
         private void OpenConfirm()
         {
             if (Navigation.Destination == null) return;
-            TravelConfirmPanel.Current?.Open(Navigation.Destination, Mode);
+            TravelConfirmPanel.Current?.Open(Navigation.Destination, Mode, Target);
         }
 
         // ------------------------------------------------------------------ helpers
@@ -632,7 +702,8 @@ namespace ProceduralGalaxies.UI
         {
             var d = new Dictionary<string, object>
             {
-                { "mode", Mode.ToString() }, { "destination", Navigation.Destination?.ToString() },
+                { "mode", Mode.ToString() }, { "destination", Navigation.Destination?.ToString() }, { "arriveAt", ArriveAt },
+                { "planets", Planets() }, { "target", check?.Plan?.Target != null ? check.Plan.Target.PlanetName : null },
                 { "review", ReviewCaption(out bool enabled) }, { "reviewEnabled", enabled },
                 { "picksFavorites", picks?.Favorites.Count }, { "picksNearest", picks?.Nearest.Count },
             };

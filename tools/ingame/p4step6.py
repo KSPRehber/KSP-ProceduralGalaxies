@@ -7,6 +7,9 @@ Save: pgtravel only, set up by `p4step2.py setup`; uses p4step2.py's helpers and
 Writes p4step6.json and shots/ to PG_TEST_OUT (default tools/ingame/out/p4step6). Each check prints PASS or FAIL.
 
 Usage: python3 p4step6.py <case> [<case> ...] [--switch-save]
+  target   "Arrive at a planet": a jump home -> L aimed at L's first planet, from the tab (Arrive at, Review trip, Engage
+           jump): stock's prediction after arrival meets the planet at the closest approach asked for (within 10 %), and the
+           capture node is at the planet (circular orbit about it after the node); then home aimed at Kerbin, the same
   depart   cruise to L, the traveller on an 80 km Kerbin orbit: the Departure card's escape burn equals the analytic
            ejection burn (Kerbol left with 1 000 m/s to spare); "Plan departure" makes a prograde node of that size at that
            time, and stock's own prediction after it leaves Kerbin, then Kerbol, on escape orbits. Core's reading of KSP's
@@ -202,7 +205,102 @@ def capture():
     s2.to_ts(save=True)
 
 
-CASE_FUNCS = {"depart": depart, "capture": capture}
+# ------------------------------------------------------------------ arrive at a planet
+
+def check_meeting(key, planet):
+    """After a trip aimed at `planet`: stock's prediction meets it, at about the closest approach asked for; the capture
+    node is at that planet and stock's prediction after it is a circular orbit about it."""
+    time.sleep(3)
+    last = travel().get("last") or {}
+    ap = call("/travel/ui", {"approach": planet, "aroundUt": last.get("targetMeetUt") or 0, "spanS": 2e5}).get("approach") or {}
+    record(key + ".kspApproach", "KSP's own orbits: closest %s m at %s (planned meeting %s), SOI %s m, relative speed %s m/s" %
+           (ap.get("closestM"), ap.get("atUt"), last.get("targetMeetUt"), ap.get("soiM"), ap.get("relSpeedMps")))
+    full = travel().get("last") or {}
+    log(key + ".orbits", {"approach": ap, "values": full.get("values"), "arrivalOrbit": full.get("arrivalOrbit")})
+    u = wait_ui(lambda u: len(u.get("nodes") or []) == 1, 15)
+    patches = u.get("patches") or []
+    meet = next((p for p in patches[1:] if p.get("name") == planet), {})
+    first = patches[0] if patches else {}
+    want = last.get("targetPeriapsisM") or 0
+    log(key + ".meeting", {"last": {k: last.get(k) for k in ("target", "targetPeriapsisM", "targetDelayS", "captureNode", "captureBody", "captureNodeDvMps")},
+                           "patches": patches, "nodes": u.get("nodes")})
+    verdict(key + ".encounter", first.get("transition") == "ENCOUNTER" and bool(meet),
+            "first patch %s -> %s; then %s" % (first.get("name"), first.get("transition"), [p.get("name") for p in patches[1:]]))
+    pe = meet.get("peR") or 0
+    verdict(key + ".closestApproach", want > 0 and abs(pe / want - 1) < 0.10 and pe > (meet.get("radius") or 0),
+            "stock's closest approach %.0f m (%.0f m above %s), asked %.0f m" % (pe, pe - (meet.get("radius") or 0), planet, want))
+    n = (u.get("nodes") or [{}])[0]
+    after = (n.get("after") or [{}])[0]
+    verdict(key + ".captureAtPlanet", last.get("captureNode") == "added" and last.get("captureBody") == planet and after.get("name") == planet and
+            (after.get("ecc") or 1) < 0.01, "%s at %s; after the node: %s e %s" % (last.get("captureNode"), last.get("captureBody"), after.get("name"), after.get("ecc")))
+
+
+def target():
+    s2.start_position()
+    s2.clear_nodes()
+    ui(captureNodeOnArrival="true")
+    call("/nav", {"destination": s2.L})
+    ui(open="true", mode="jump", arriveAt="star")
+    u = wait_ui(lambda u: panel(u).get("planets"), 90)
+    planets = panel(u).get("planets") or []
+    log("target.planets", planets)
+    verdict("target.planetsOffered", len(planets) > 0, planets)
+    if not planets:
+        return
+    # Each planet: aimed, or refused with its reason (a planet closer to the star than an arrival may pass cannot be met).
+    planet, outcomes = None, {}
+    for name in planets:
+        ui(arriveAt=name)
+        u = wait_ui(lambda u: (panel(u).get("target") == name and panel(u).get("reviewEnabled")) or
+                    any(name in r for r in panel(u).get("reasons") or []), 60)
+        p = panel(u)
+        outcomes[name] = "aimed" if p.get("target") == name else "; ".join(r for r in p.get("reasons") or [] if name in r)
+        if planet is None and p.get("target") == name:
+            planet = name
+    log("target.outcomes", outcomes)
+    verdict("target.someAimed", planet is not None and all(v == "aimed" or v for v in outcomes.values()), outcomes)
+    if planet is None:
+        return
+    ui(arriveAt=planet)
+    u = wait_ui(lambda u: panel(u).get("target") == planet and panel(u).get("reviewEnabled"), 60)
+    p = panel(u)
+    f = p.get("fields") or {}
+    log("target.tab", p)
+    verdict("target.estimate", p.get("target") == planet and f.get("delay", "-") != "-" and f.get("flyby", "-") != "-" and f.get("capture", "-") != "-",
+            {k: f.get(k) for k in ("time", "delay", "flyby", "coast", "capture")})
+    s2.shot("target-tab")
+    r = ui(click="Review trip")
+    time.sleep(1.5)
+    c = ui().get("confirm") or {}
+    verdict("target.confirm", r.get("clicked") and any(("meets " + planet) in l for l in c.get("steps") or []), c.get("steps"))
+    s2.shot("target-confirm")
+    r = ui(click="Engage jump")
+    t = s2.wait_trip(60)
+    last = t.get("last") or {}
+    verdict("target.arrived", r.get("clicked") and last.get("state") == "arrived" and last.get("target") == planet,
+            "%s, aimed at %s" % (last.get("state"), last.get("target")))
+    check_meeting("target.L", planet)
+    s2.shot("target-arrived")
+    # Home, aimed at Kerbin (home bodies come from KSP's own orbits).
+    s2.clear_nodes()
+    ui(open="false")
+    t = s2.plan("kerbol")
+    t = call("/travel/plan", {"star": "kerbol", "mode": "jump", "arriveAt": "Kerbin"})
+    chk = t.get("check") or {}
+    log("target.home.plan", {"canStart": chk.get("canStart"), "reasons": chk.get("reasons"), "target": (chk.get("plan") or {}).get("target")})
+    verdict("target.home.gate", chk.get("canStart") and (chk.get("plan") or {}).get("target"), "; ".join(chk.get("reasons") or []))
+    r = call("/travel/start", {})
+    t = travel() if r.get("state") == "arrived" else s2.wait_trip(60)
+    verdict("target.home.arrived", (t.get("last") or {}).get("state") == "arrived" and (t.get("last") or {}).get("target") == "Kerbin",
+            (t.get("last") or {}).get("target"))
+    check_meeting("target.home", "Kerbin")
+    call("/travel/plan", {"star": "kerbol", "mode": "jump", "arriveAt": "star"})
+    s2.clear_nodes()
+    s2.kerbin_orbit()
+    s2.to_ts(save=True)
+
+
+CASE_FUNCS = {"depart": depart, "capture": capture, "target": target}
 
 if __name__ == "__main__":
     if not CASES or any(c not in CASE_FUNCS for c in CASES):

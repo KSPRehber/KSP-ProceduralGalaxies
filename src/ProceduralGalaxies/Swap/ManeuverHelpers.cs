@@ -100,14 +100,32 @@ namespace ProceduralGalaxies.Swap
             return d;
         }
 
-        /// <summary>The capture burn at the next periapsis of an orbit about a star that has not reached periapsis yet, or null.</summary>
-        internal static ManeuverBurn PlanCapture(Vessel v)
+        /// <summary>
+        /// The capture burn after an arrival, or null: at the closest approach to a planet when stock's prediction shows an
+        /// encounter with one ahead (an arrival aimed at a planet), else at the next periapsis of an open orbit about the star.
+        /// <paramref name="bodyName"/> is where it captures (display name).
+        /// </summary>
+        internal static ManeuverBurn PlanCapture(Vessel v, out string bodyName)
         {
+            bodyName = null;
             if (v == null || v.orbit == null || v.mainBody == null || v.LandedOrSplashed) return null;
-            if (v.mainBody != ActiveStar.ForVessel(v) || v.orbit.eccentricity < 1) return null; // an arrival: open, about the star
+            if (v.mainBody != ActiveStar.ForVessel(v)) return null;
             try
             {
-                return DepartureBurns.Capture(ElementsOf(v.orbit), Planetarium.GetUniversalTime(), 60);
+                double now = Planetarium.GetUniversalTime();
+                Orbit next = v.orbit.patchEndTransition == Orbit.PatchTransitionType.ENCOUNTER ? v.orbit.nextPatch : null;
+                if (next != null && next.referenceBody != null && next.eccentricity >= 1)
+                {
+                    ManeuverBurn atPlanet = DepartureBurns.Capture(ElementsOf(next), now, 60);
+                    if (atPlanet != null)
+                    {
+                        bodyName = TripCheck.Clean(next.referenceBody.displayName);
+                        return atPlanet;
+                    }
+                }
+                if (v.orbit.eccentricity < 1) return null; // an arrival is open about the star
+                bodyName = TripCheck.Clean(v.mainBody.displayName);
+                return DepartureBurns.Capture(ElementsOf(v.orbit), now, 60);
             }
             catch (Exception e)
             {
@@ -115,6 +133,8 @@ namespace ProceduralGalaxies.Swap
                 return null;
             }
         }
+
+        internal static ManeuverBurn PlanCapture(Vessel v) => PlanCapture(v, out _);
 
         /// <summary>The destination's direction in the origin system's frame (galactic direction turned as TripPlanner turns arrivals).</summary>
         private static Double3? AimAt(Vbid origin, Vbid destination)
@@ -153,6 +173,25 @@ namespace ProceduralGalaxies.Swap
             return Math.Acos(Math.Max(-1.0, Math.Min(1.0, c))) * 180.0 / Math.PI;
         }
 
+        /// <summary>The vessel's own patches as stock predicts them (body, display name, e, periapsis, transition), first four.</summary>
+        internal static List<object> DescribePatches(Vessel v)
+        {
+            var list = new List<object>();
+            Orbit o = v?.orbit;
+            for (int i = 0; o != null && i < 4; i++, o = o.nextPatch)
+            {
+                list.Add(new Dictionary<string, object>
+                {
+                    { "body", o.referenceBody != null ? o.referenceBody.bodyName : null },
+                    { "name", o.referenceBody != null ? TripCheck.Clean(o.referenceBody.displayName) : null },
+                    { "ecc", o.eccentricity }, { "peR", o.PeR }, { "radius", o.referenceBody != null ? o.referenceBody.Radius : double.NaN },
+                    { "startUt", o.StartUT }, { "transition", o.patchEndTransition.ToString() },
+                });
+                if (o.patchEndTransition == Orbit.PatchTransitionType.FINAL || o.patchEndTransition == Orbit.PatchTransitionType.INITIAL) break;
+            }
+            return list;
+        }
+
         /// <summary>The active vessel's nodes with stock's own prediction after each (dev routes: P4 step 6's test).</summary>
         internal static List<object> DescribeNodes(Vessel v)
         {
@@ -170,7 +209,9 @@ namespace ProceduralGalaxies.Swap
                 {
                     patches.Add(new Dictionary<string, object>
                     {
-                        { "body", next.referenceBody != null ? next.referenceBody.bodyName : null }, { "ecc", next.eccentricity }, { "sma", next.semiMajorAxis },
+                        { "body", next.referenceBody != null ? next.referenceBody.bodyName : null },
+                        { "name", next.referenceBody != null ? TripCheck.Clean(next.referenceBody.displayName) : null },
+                        { "ecc", next.eccentricity }, { "sma", next.semiMajorAxis },
                         { "peR", next.PeR }, { "transition", next.patchEndTransition.ToString() },
                     });
                     if (next.patchEndTransition == Orbit.PatchTransitionType.FINAL || next.patchEndTransition == Orbit.PatchTransitionType.INITIAL) break;

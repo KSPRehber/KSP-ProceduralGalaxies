@@ -40,6 +40,8 @@ namespace ProceduralGalaxies.Swap
         /// <summary>The plan, or null while the destination's star is not known yet (see <see cref="PlanProblem"/>).</summary>
         public TripPlan Plan;
         public string PlanProblem;
+        /// <summary>The planet the plan aims the arrival at (P4 step 6), or null for the star.</summary>
+        public ArrivalTarget Target;
         /// <summary>True while a re-skin trip waits for its system to be generated on a worker.</summary>
         public bool Pending;
         public double DistanceLy = double.NaN;
@@ -85,7 +87,7 @@ namespace ProceduralGalaxies.Swap
         /// (<see cref="SystemLoader.Prepare"/>), needed to plan a re-skin trip; Insert trips plan from the live bodies.
         /// </summary>
         internal static TripCheck Evaluate(Vessel v, Vbid destination, MaterializeSpec destinationSpec, TravelSettings settings, TravelMode mode,
-            double departureUt)
+            double departureUt, ArrivalTarget target = null)
         {
             var c = new TripCheck { Vessel = v, Destination = destination };
             GalaxyScenario sc = GalaxyScenario.Instance;
@@ -214,7 +216,8 @@ namespace ProceduralGalaxies.Swap
                 foreach (MaterializeIssue i in destinationSpec.Issues)
                     if (i.Severity == IssueSeverity.Invalid) c.Problems.Add(c.DestinationName + " cannot be loaded: " + i.Message);
             var planner = new TripPlanner(settings, galaxy);
-            c.Plan = planner.Plan(mode, c.Origin, PositionOf(sc, c.Origin, galaxy), dest, departureUt, null, c.Gate.ExitCoastS);
+            c.Target = target;
+            c.Plan = planner.Plan(mode, c.Origin, PositionOf(sc, c.Origin, galaxy), dest, departureUt, null, c.Gate.ExitCoastS, target);
             return c;
         }
 
@@ -294,7 +297,8 @@ namespace ProceduralGalaxies.Swap
                 Orbit o = b.orbit;
                 var values = new KspOrbitValues(o.semiMajorAxis, o.eccentricity, o.inclination, o.argumentOfPeriapsis, o.LAN, o.meanAnomalyAtEpoch, o.epoch);
                 index[b] = bodies.Count;
-                bodies.Add(ArrivalBody.FromKsp(b.bodyName, parent, values, b.referenceBody.gravParameter, b.sphereOfInfluence));
+                bodies.Add(ArrivalBody.FromKsp(Clean(b.displayName), parent, values, b.referenceBody.gravParameter, b.sphereOfInfluence, null,
+                    b.gravParameter, b.Radius));
                 if (parent == -1)
                 {
                     inner = Math.Min(inner, o.PeR);

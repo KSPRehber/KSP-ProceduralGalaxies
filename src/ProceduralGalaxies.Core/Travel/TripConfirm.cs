@@ -150,12 +150,18 @@ namespace ProceduralGalaxies.Core.Travel
             }
             else
                 list.Add("Time advances by " + TravelFormat.Duration(plan.DurationS) + ".");
+            TargetedArrival? t = plan.Target;
+            if (t != null && t.DelayS > 0)
+                list[list.Count - 1] += " Of that, " + TravelFormat.Duration(t.DelayS) + " is waiting, so " + t.PlanetName + " is there when the vessel passes.";
 
             ArrivalPlan? a = plan.Arrival;
             list.Add(a == null
                 ? vessel + " arrives near " + dest + "."
-                : vessel + " arrives " + TravelFormat.Distance(a.EntryRadiusM) + " from " + dest + ", on a path that passes " +
-                  TravelFormat.Distance(a.PeriapsisRadiusM) + " from it " + TravelFormat.Duration(a.TimeToPeriapsisS) + " later.");
+                : t != null
+                    ? vessel + " arrives " + TravelFormat.Distance(a.EntryRadiusM) + " from " + dest + ", on a path that meets " + t.PlanetName + " " +
+                      TravelFormat.Duration(t.MeetAfterEntryS) + " later, passing " + TravelFormat.Distance(t.AltitudeM) + " above it."
+                    : vessel + " arrives " + TravelFormat.Distance(a.EntryRadiusM) + " from " + dest + ", on a path that passes " +
+                      TravelFormat.Distance(a.PeriapsisRadiusM) + " from it " + TravelFormat.Duration(a.TimeToPeriapsisS) + " later.");
 
             list.Add(reload ? "The game is saved, and KSP reloads the flight." : "The game is saved.");
             return list;

@@ -24,6 +24,7 @@ namespace ProceduralGalaxies.UI
 
         private Vbid destination;
         private TravelMode mode;
+        private ArrivalTarget target;
         private TripCheck check;
         private float nextCheck;
         private string builtShape;
@@ -42,10 +43,11 @@ namespace ProceduralGalaxies.UI
         internal bool IsOpen => Window != null && Window.IsOpen;
 
         /// <summary>Opens the window for a trip to <paramref name="star"/> in <paramref name="travelMode"/>.</summary>
-        internal void Open(Vbid star, TravelMode travelMode)
+        internal void Open(Vbid star, TravelMode travelMode, ArrivalTarget arriveAt = null)
         {
             destination = star;
             mode = travelMode;
+            target = arriveAt;
             check = Evaluate();
             nextCheck = Time.unscaledTime + CheckIntervalS;
             ClearStatus();
@@ -58,7 +60,7 @@ namespace ProceduralGalaxies.UI
             if (Tx == null || destination == null || !HighLogic.LoadedSceneIsFlight || Tx.Busy) return null;
             try
             {
-                return Tx.Check(destination, mode);
+                return Tx.Check(destination, mode, target);
             }
             catch (Exception e)
             {
@@ -174,8 +176,9 @@ namespace ProceduralGalaxies.UI
             Owner?.Toast(mode == TravelMode.Cruise ? "Cruise engaged" : "Jump engaged", "To " + (check.DestinationName ?? "the destination") + ".");
             Vbid star = destination;
             TravelMode m = mode;
+            ArrivalTarget t = target;
             CloseWindow();
-            if (!Tx.TryStart(star, m, out string reason, out bool pending))
+            if (!Tx.TryStart(star, m, t, out string reason, out bool pending))
             {
                 Owner?.Toast("Trip not started", pending ? "The destination is still being prepared. Try again in a moment." : reason);
                 return reason ?? "Not started.";
