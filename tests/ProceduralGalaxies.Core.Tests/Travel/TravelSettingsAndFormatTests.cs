@@ -21,6 +21,24 @@ namespace ProceduralGalaxies.Core.Tests.Travel
         }
 
         [Fact]
+        public void With_ChangesOnlyTheNamedValues()
+        {
+            TravelSettings d = new TravelSettings(jumpDurationS: 1234, entryRadiusM: 3e11, arrivalClearanceMarginFraction: 0.5);
+            TravelSettings w = d.With(exitRadiusM: 2e12, cruiseFromEscapeOrbit: false, maxTripDurationS: 1e9);
+            Assert.Equal(2e12, w.ExitRadiusM);
+            Assert.False(w.CruiseFromEscapeOrbit);
+            Assert.Equal(1e9, w.MaxTripDurationS);
+            Assert.Equal(1234, w.JumpDurationS);
+            Assert.Equal(3e11, w.EntryRadiusM);
+            Assert.Equal(0.5, w.ArrivalClearanceMarginFraction);
+            Assert.Equal(d.CruiseSpeedFractionOfC, w.CruiseSpeedFractionOfC);
+            Assert.Equal(d.MaxUniversalTimeS, w.MaxUniversalTimeS);
+            Assert.Equal(d.PreferredPeriapsisM, w.PreferredPeriapsisM);
+            Assert.Equal(d.NearbyVesselRangeM, w.NearbyVesselRangeM);
+            Assert.Throws<ArgumentOutOfRangeException>(() => d.With(cruiseSpeedFractionOfC: 1.5));
+        }
+
+        [Fact]
         public void Validate_FlagsRadiiOutsideTheProxySoi()
         {
             var s = new TravelSettings(exitRadiusM: 3.8e12);

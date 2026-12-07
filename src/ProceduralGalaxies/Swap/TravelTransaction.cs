@@ -102,6 +102,13 @@ namespace ProceduralGalaxies.Swap
         internal string FailAt { get; set; }
 
         private TravelSettings settings = TravelSettings.Default;
+
+        /// <summary>The travel values trips use (dev route <c>/travel/settings</c> sets variants: exit rule, limits).</summary>
+        internal TravelSettings Settings
+        {
+            get => settings;
+            set => settings = value ?? TravelSettings.Default;
+        }
         private Vbid preparedStar;
         private Task<MaterializeSpec> prepared;
 
@@ -190,11 +197,11 @@ namespace ProceduralGalaxies.Swap
             return prepared.Result;
         }
 
-        /// <summary>The gate and plan for a trip of the active vessel to <paramref name="destination"/> now.</summary>
-        internal TripCheck Check(Vbid destination)
+        /// <summary>The gate and plan for a trip of the active vessel to <paramref name="destination"/> now, as a jump or a cruise.</summary>
+        internal TripCheck Check(Vbid destination, TravelMode mode = TravelMode.Jump)
         {
             MaterializeSpec s = Prepared(destination, out bool pending, out string error);
-            TripCheck c = TripCheck.Evaluate(FlightGlobals.ActiveVessel, destination, s, settings, TravelMode.Jump, Planetarium.GetUniversalTime());
+            TripCheck c = TripCheck.Evaluate(FlightGlobals.ActiveVessel, destination, s, settings, mode, Planetarium.GetUniversalTime());
             if (error != null) c.Problems.Add(error);
             if (pending) c.Pending = true;
             return c;
@@ -224,12 +231,19 @@ namespace ProceduralGalaxies.Swap
         /// arrived when this returns, a re-skin by the reload path is reloading flight, and a trip that failed after its backup
         /// is reloading the backup (see <see cref="Last"/>).
         /// </summary>
-        public bool TryStart(Vbid destination, out string reason, out bool pending)
+        public bool TryStart(Vbid destination, out string reason, out bool pending) =>
+            TryStart(destination, TravelMode.Jump, out reason, out pending);
+
+        /// <summary>
+        /// As <see cref="TryStart(Vbid, out string, out bool)"/>, as a jump (a fixed skip) or a cruise (P4 step 3: the coast out to
+        /// the exit radius plus the distance at the cruise speed, from an escape orbit or from beyond the exit radius, O9).
+        /// </summary>
+        public bool TryStart(Vbid destination, TravelMode mode, out string reason, out bool pending)
         {
             pending = false;
             reason = WhyNotNow();
             if (reason != null) return false;
-            TripCheck check = Check(destination);
+            TripCheck check = Check(destination, mode);
             if (!check.CanStart)
             {
                 pending = check.Pending;
@@ -274,6 +288,7 @@ namespace ProceduralGalaxies.Swap
                 Kind = route.Kind,
                 Route = route.ToString(),
                 Mode = reloadPath ? "reload" : "scene",
+                Travel = plan.Mode.ToString(),
                 HereGroup = route.HereGroup,
                 DestinationGroup = route.DestinationGroup,
                 ReskinGroup = reskinGroup,
@@ -292,7 +307,8 @@ namespace ProceduralGalaxies.Swap
                 State = "running",
             };
             Log.Info("Trip " + route + " for '" + traveller.vesselName + "' (pid " + pid.ToString("N") + ", persistentId " + persistentId + ") from " +
-                     Last.OriginBody + " (group " + route.HereGroup + "): jump of " + TravelFormat.Duration(plan.DurationS) + ", " + Last.Mode +
+                     Last.OriginBody + " (group " + route.HereGroup + "): " + (plan.Mode == TravelMode.Cruise ? "cruise" : "jump") + " of " + TravelFormat.Duration(plan.DurationS) +
+                     (plan.Mode == TravelMode.Cruise ? " (coast to the exit radius " + TravelFormat.Duration(plan.ExitCoastS) + ")" : "") + ", " + Last.Mode +
                      (route.Reskins ? ", re-skins group " + reskinGroup + " (was " + (route.ParkedSystem?.ToString() ?? "empty") + ")" : "") +
                      (failAt != null ? ", failure injected at " + failAt : ""));
             try
@@ -568,8 +584,8 @@ namespace ProceduralGalaxies.Swap
             string stamp = VbidStamping.Stamp(new ConfigNode("ORBIT"), refIndex, "'" + traveller.vesselName + "' (arrival check)");
             if (stamp != Last.ExpectedStamp)
                 throw new InvalidOperationException("The arrival star is stamped " + (stamp ?? "<none>") + ", not " + Last.ExpectedStamp + ".");
-            Traveller t = Traveller.Start(pid.ToString("N"), traveller.vesselName, plan, route)
-                .MoveTo(TravelPhase.Jumping).MoveTo(TravelPhase.Arriving).MoveTo(TravelPhase.Arrived);
+            Traveller t = Traveller.Start(pid.ToString("N"), traveller.vesselName, plan, route);
+            t = t.MoveTo(t.TransitPhase).MoveTo(TravelPhase.Arriving).MoveTo(TravelPhase.Arrived);
             Last.Record = t;
             sc.LastTrip = t;
         }
@@ -596,6 +612,9 @@ namespace ProceduralGalaxies.Swap
 
         private void Commit()
         {
+            // P4 step 3: the traveller's own alarms (maneuvers, SOI changes, its old system) go before the save; alarms of other
+            // vessels inside the skip are left to stock, which fires them on the next tick (owner, 2026-12-04: accepted, warned).
+            Last.AlarmsDeleted = DeleteTravellerAlarms(persistentId);
             // D8: revert is blocked after a trip (SwapTransaction re-asserts the flags on the next flight start).
             sc.RevertBlocked = true;
             string file = reloadGame != null
@@ -610,6 +629,47 @@ namespace ProceduralGalaxies.Swap
                 FlightDriver.CanRevertToPostInit = false;
                 FlightDriver.CanRevertToPrelaunch = false;
             }
+        }
+
+        /// <summary>Deletes the stock alarms tied to the vessel (<c>AlarmTypeBase.vesselId</c> is its persistentId); their titles.</summary>
+        private static List<string> DeleteTravellerAlarms(uint vesselPersistentId)
+        {
+            var titles = new List<string>();
+            if (AlarmClockScenario.Instance == null || AlarmClockScenario.Instance.alarms == null || vesselPersistentId == 0) return titles;
+            var mine = new List<AlarmTypeBase>();
+            foreach (AlarmTypeBase a in AlarmClockScenario.Instance.alarms.Values)
+                if (a != null && a.vesselId == vesselPersistentId) mine.Add(a);
+            foreach (AlarmTypeBase a in mine)
+                if (AlarmClockScenario.DeleteAlarm(a)) titles.Add(a.title);
+            if (titles.Count > 0) Log.Info("Trip: deleted the traveller's " + titles.Count + " alarm(s): " + string.Join("; ", titles.ToArray()));
+            return titles;
+        }
+
+        /// <summary>
+        /// "Warp to the exit radius" (P4 step 3): stock's warp to the moment the active vessel's orbit crosses the exit radius
+        /// outbound. Null when the warp started, else why not (already beyond it, an orbit that never reaches it, a trip or
+        /// load running). With the escape-orbit rule (O9) a cruise does not need it; it is for the other way, and for bound
+        /// orbits whose apoapsis lies beyond the exit radius.
+        /// </summary>
+        internal string WarpToExit()
+        {
+            string why = WhyNotNow();
+            if (why != null) return why;
+            Vessel v = FlightGlobals.ActiveVessel;
+            CelestialBody star = ActiveStar.ForVessel(v);
+            ExitStatus? exit = TripCheck.ExitOf(v, star, settings);
+            if (!exit.HasValue) return "The vessel's state about its star is not known.";
+            ExitStatus e = exit.Value;
+            if (e.State == ExitState.Exited) return "The vessel is already beyond the exit radius.";
+            if (e.State == ExitState.WillNotExit || double.IsInfinity(e.TimeToExitS))
+                return "The vessel's orbit never reaches the exit radius (" + TravelFormat.Distance(settings.ExitRadiusM) + ").";
+            if (double.IsNaN(e.TimeToExitS) || e.TimeToExitS <= 0) return "The time to the exit radius is not known.";
+            if (TimeWarp.fetch == null) return "Time warp is not available.";
+            // M1-VERIFY: TimeWarp.WarpTo(ut) warps on rails at the highest allowed rate and stops at ut, as stock's alarm
+            // "warp to" does (Assembly-CSharp:TimeWarp.cs WarpTo).
+            TimeWarp.fetch.WarpTo(Planetarium.GetUniversalTime() + e.TimeToExitS);
+            Log.Info("Trip: warp to the exit radius in " + TravelFormat.Duration(e.TimeToExitS) + " for '" + v.vesselName + "'");
+            return null;
         }
 
         private void Reload()
@@ -885,6 +945,10 @@ namespace ProceduralGalaxies.Swap
 
         public Vbid Destination, Origin;
         public string DestinationName, Route, Mode, VesselName, OriginBody, HopBody, TargetsCleared;
+        /// <summary>Jump or Cruise (<see cref="Mode"/> is the path: scene or reload).</summary>
+        public string Travel;
+        /// <summary>The traveller's own stock alarms deleted at the commit (P4 step 3), by title.</summary>
+        public List<string> AlarmsDeleted = new List<string>();
         public TripKind Kind;
         /// <summary>
         /// The traveller's slot group at departure (-1 at home), the group showing the destination at arrival as planned (-1

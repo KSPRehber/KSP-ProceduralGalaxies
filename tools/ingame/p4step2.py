@@ -342,6 +342,11 @@ def home_diffs(a, b, traveller):
     ha, hb = home_vessels(a, traveller), home_vessels(b, traveller)
     for pid in set(ha) | set(hb):
         x, y = ha.get(pid), hb.get(pid)
+        if x is None and y is not None and (a["vessels"].get(pid) or {}).get("situation") == "ESCAPING":
+            # P4 step 3: over a long skip a vessel escaping another star can leave its sphere and orbit the Sun: physics,
+            # not the trip. Recorded, not a difference.
+            print("RECORD homeDiffs: %s (%s) escaped %s and orbits the Sun now" % (pid[:8], y.get("name"), a["vessels"][pid].get("star")), flush=True)
+            continue
         if x is None or y is None:
             diffs.append("%s %s" % (pid[:8], "appeared" if x is None else "gone"))
             continue
@@ -417,10 +422,10 @@ def start_position():
     fly(TRAVELLER)
     return pid
 
-def plan(star, timeout=180):
-    """POST /travel/plan, then GET /travel until the destination is generated (re-skin trips)."""
+def plan(star, timeout=180, how="Jump"):
+    """POST /travel/plan (as a jump or, P4 step 3, a cruise), then GET /travel until the destination is generated (re-skin trips)."""
     t0 = time.time()
-    r = call("/travel/plan", {"star": star})
+    r = call("/travel/plan", {"star": star, "mode": how.lower()})
     while (r.get("pending") or (r.get("check") or {}).get("pending")) and time.time() - t0 < timeout:
         time.sleep(1)
         r = travel()
@@ -489,9 +494,10 @@ def setup():
                               if (v.get("name") or "").startswith(("P4T-L-", "P4T2-"))]})
 
 
-def check_trip(key, star, kind, mode):
-    """One trip of the active vessel (the traveller) to `star`, with every step 2 check. Returns the arrival's /travel."""
-    t = plan(star)
+def check_trip(key, star, kind, mode, how="Jump"):
+    """One trip of the active vessel (the traveller) to `star`, with every step 2 check. Returns the arrival's /travel.
+    how: "Jump" (a fixed skip) or "Cruise" (P4 step 3: the skip is the plan's coast plus distance over cruise speed)."""
+    t = plan(star, how=how)
     chk = t.get("check") or {}
     before = snapshot()
     a0 = active()
@@ -520,10 +526,13 @@ def check_trip(key, star, kind, mode):
     saved = saved_traveller(pid)
     log(key, {"start": {k: r.get(k) for k in ("ok", "reason", "state")}, "last": last, "active": a, "stampNow": ta.get("stampNow"), "saved": saved,
               "errors": errs, "parkedBefore": before["bySystem"], "parkedAfter": after["bySystem"], "inPoolBefore": len(in_pool_before)})
-    jump = t.get("jumpDurationS") or JUMP_S
+    # The skip to expect: a jump's fixed time, or the cruise's planned duration as the trip computed it at the start.
+    jump = (t.get("jumpDurationS") or JUMP_S) if how == "Jump" else last.get("durationS")
     vals, orb = last.get("values") or {}, last.get("arrivalOrbit") or {}
     verdict(key + ".arrived", last.get("state") == "arrived", last.get("failure") or last.get("state"))
     verdict(key + ".mode", last.get("mode") == mode, last.get("mode"))
+    if how != "Jump":
+        verdict(key + ".travel", last.get("travel") == how, last.get("travel"))
     verdict(key + ".sameVessel", last.get("pidMatches") and last.get("persistentIdMatches") and a.get("pid") == pid and
             a.get("persistentId") == a0.get("persistentId"), "pid %s, persistentId %s -> %s" % (last.get("pidMatches"), a0.get("persistentId"), a.get("persistentId")))
     verdict(key + ".ref", orb.get("ref") == last.get("refIndex") and a.get("ref") == last.get("refIndex") and str(saved.get("ref")) == str(last.get("refIndex")),
@@ -534,7 +543,7 @@ def check_trip(key, star, kind, mode):
             "sma %s / %s, ecc %s / %s, peR %s / %s" % (orb.get("sma"), vals.get("sma"), orb.get("ecc"), vals.get("ecc"), orb.get("peR"), vals.get("periapsisM")))
     dep, arr = last.get("departureUt"), last.get("plannedArrivalUt")
     # arrival = departure + jump in doubles: equal to the jump within the rounding of a UT near 1e6-1e9 s.
-    skip_ok = dep is not None and arr is not None and abs((arr - dep) - jump) <= 1e-6 + 4e-16 * abs(arr)
+    skip_ok = dep is not None and arr is not None and jump is not None and abs((arr - dep) - jump) <= 1e-6 + 4e-16 * abs(arr)
     if mode == "scene":
         clock_ok = last.get("skippedTo") == arr and last.get("skippedFrom") == dep
         clock = "skipped %s -> %s" % (last.get("skippedFrom"), last.get("skippedTo"))
@@ -569,7 +578,7 @@ def check_trip(key, star, kind, mode):
     rec = t.get("record") or {}
     want_dest = last.get("destination") if star == "kerbol" else star
     verdict(key + ".record", rec.get("phase") == "Arrived" and rec.get("kind") == kind and rec.get("vesselPid") == pid and rec.get("destination") == want_dest and
-            rec.get("mode") == "Jump", {k: rec.get(k) for k in ("phase", "kind", "mode", "vesselPid", "destination", "origin")})
+            rec.get("mode") == how, {k: rec.get(k) for k in ("phase", "kind", "mode", "vesselPid", "destination", "origin")})
     verdict(key + ".revertBlocked", t.get("revertBlocked") is True and t.get("canRevertToLaunch") is False,
             "revertBlocked %s, canRevertToLaunch %s" % (t.get("revertBlocked"), t.get("canRevertToLaunch")))
     verdict(key + ".noExceptions", not exceptions(errs), exceptions(errs)[:3])

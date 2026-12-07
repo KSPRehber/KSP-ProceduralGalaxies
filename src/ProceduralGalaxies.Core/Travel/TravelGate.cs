@@ -187,6 +187,9 @@ namespace ProceduralGalaxies.Core.Travel
     /// <summary>Pure precondition check for starting a trip (research 09 §6 step 1; ui-design §6.5).</summary>
     public static class TravelGate
     {
+        /// <summary>The cruise row's fix when the orbit reaches the exit radius later: stock's warp to that moment.</summary>
+        public const string WarpToExitLabel = "Warp to the exit radius";
+
         public const string ReviewCaption = "Review trip";
         public const string ChooseDestinationCaption = "Choose a destination first";
         public const string ResolveChecksCaption = "Resolve the checks above";
@@ -286,7 +289,9 @@ namespace ProceduralGalaxies.Core.Travel
                 else
                     detail = TravelFormat.Distance(d) + " from " + star + "; the exit radius is " + TravelFormat.Distance(settings.ExitRadiusM) + ".";
                 string label = rule ? "On an escape orbit or beyond the exit radius" : "Beyond the exit radius";
-                Add(checks, blocking, new TravelCheck(TravelCheckId.BeyondExitRadius, label, ok, detail, null));
+                // An orbit that crosses the exit radius later can be warped there (P4 step 3, TravelTransaction.WarpToExit).
+                bool warpable = !ok && input.OrbitsCurrentStar && !far && input.TimeToExitS > 0 && !double.IsInfinity(input.TimeToExitS);
+                Add(checks, blocking, new TravelCheck(TravelCheckId.BeyondExitRadius, label, ok, detail, warpable ? WarpToExitLabel : null));
             }
 
             // --- Warnings -----------------------------------------------------------------------------------------

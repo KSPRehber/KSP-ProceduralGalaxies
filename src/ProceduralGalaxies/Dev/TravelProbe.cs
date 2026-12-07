@@ -45,7 +45,8 @@ namespace ProceduralGalaxies.Dev
     /// every loaded vessel packed unless <c>force</c>. Keeps each vessel's orbit for /skip-check.</item>
     /// <item>GET /travel/probe/skip-check: every vessel against its pre-skip orbit propagated to now (SMA, ECC, position), each
     /// with a class (drift within a budget relative to orbit size and UT, or a named error) and the failures listed.</item>
-    /// <item>POST /travel/probe/alarms {offsets: "s,s,...", clear}: raw stock alarms at now + offset (no pause, no message).</item>
+    /// <item>POST /travel/probe/alarms {offsets: "s,s,...", clear, vessel}: raw stock alarms at now + offset (no pause, no message);
+    /// with vessel true they belong to the active vessel (its persistentId), as stock's vessel alarms do.</item>
     /// <item>POST /travel/probe/rewrite {pid, orbit: arrival|keep, arrival params, sit, rot: keep|reset|write, target:
     /// keep|clear|&lt;body&gt;, maneuver: "x,y,z"|clear, maneuverDt, save}: Tracking Station. Rewrites a vessel's VESSEL node
     /// (D5 ORBIT values from Core, REF, PG_BODY, sit, rot, TARGET, FLIGHTPLAN) and loads it again (P0.1, P0.3, P0.4, P0.7).</item>
@@ -53,7 +54,7 @@ namespace ProceduralGalaxies.Dev
     /// for it, at five times (P0.1, P0.11, P0.13).</item>
     /// <item>POST /travel/probe/node {axes | dv: "x,y,z", dtS, keep, clear, force}: stock maneuver nodes with unit ΔV and how
     /// the velocity changes at the node time against radial-out, orbit normal and prograde (P0.3); refuses on a degenerate orbit.</item>
-    /// <item>POST /travel/probe/teleport {to: proxy|kerbol, shape: arrival|circular, body, altitudeM, inclinationDeg,
+    /// <item>POST /travel/probe/teleport {to: proxy|kerbol, shape: arrival|circular|escape, body, altitudeM, inclinationDeg,
     /// meanAnomalyDeg, arrival params, afterSwap, hold, watchS, recentre: none|driver|setOffset|precise, legacyPack}:
     /// <c>SetShipOrbit</c> in flight (A1), then <c>FrameSafety.AfterSwap</c> (P0.7, P0.11).</item>
     /// <item>POST /travel/probe/prepare {star}: generates a system on a worker for the in-flight re-skin.</item>
@@ -452,7 +453,7 @@ namespace ProceduralGalaxies.Dev
                     alarms.Add(new Dictionary<string, object>
                     {
                         { "id", a.Id }, { "title", a.title }, { "ut", a.ut }, { "triggered", a.Triggered }, { "actioned", a.Actioned },
-                        { "type", a.TypeName }, { "timeToAlarm", a.TimeToAlarm },
+                        { "type", a.TypeName }, { "timeToAlarm", a.TimeToAlarm }, { "vesselId", a.vesselId },
                     });
             d["alarms"] = alarms;
             var contracts = new List<object>();
@@ -841,14 +842,20 @@ namespace ProceduralGalaxies.Dev
                 if (part.Trim().Length == 0) continue;
                 if (!double.TryParse(part.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double off)) return Refuse("Bad offset '" + part + "'.");
                 // No pause, no message and no warp kill: an alarm that fires in the skip must not block the bridge.
+                bool own = Bool(body, "vessel", false) && FlightGlobals.ActiveVessel != null;
                 var alarm = new AlarmTypeRaw
                 {
-                    title = "PG probe +" + off.ToString("G6", CultureInfo.InvariantCulture) + " s",
+                    title = "PG probe +" + off.ToString("G6", CultureInfo.InvariantCulture) + " s" + (own ? " (vessel)" : ""),
                     ut = Now + off,
                     actions = new AlarmActions(AlarmActions.WarpEnum.DoNothing, AlarmActions.MessageEnum.No, false, false),
                 };
+                if (own)
+                {
+                    alarm.vesselId = FlightGlobals.ActiveVessel.persistentId;
+                    alarm.vesselName = FlightGlobals.ActiveVessel.vesselName;
+                }
                 bool ok = AlarmClockScenario.AddAlarm(alarm);
-                made.Add(new Dictionary<string, object> { { "title", alarm.title }, { "ut", alarm.ut }, { "added", ok }, { "id", alarm.Id } });
+                made.Add(new Dictionary<string, object> { { "title", alarm.title }, { "ut", alarm.ut }, { "added", ok }, { "id", alarm.Id }, { "vesselId", alarm.vesselId } });
             }
             Log.Info("Travel probe: removed " + removed + " probe alarms, added " + made.Count);
             var d = Ok("Alarms: removed " + removed + ", added " + made.Count);
@@ -1579,6 +1586,8 @@ namespace ProceduralGalaxies.Dev
         /// see <see cref="Recentre"/>) and <c>legacyPack</c> (true: pack every loaded vessel first, even the landed active one,
         /// and do not repair its OrbitDriver mode: the order of the first runs, for comparison only).
         /// </summary>
+        private static double Atanh(double x) => 0.5 * Math.Log((1 + x) / (1 - x));
+
         private static object Teleport(IDictionary<string, object> body)
         {
             if (!HighLogic.LoadedSceneIsFlight || FlightGlobals.ActiveVessel == null) return Refuse("Only in flight, with an active vessel.");
@@ -1617,11 +1626,34 @@ namespace ProceduralGalaxies.Dev
                 if (a == null) return Refuse(why);
                 d["arrival"] = a.Describe();
             }
-            else return Refuse("shape must be arrival or circular.");
-            foreach (KeyValuePair<string, object> kv in DoTeleport(v, a, circle, radius, Num(body, "inclinationDeg", 0), Num(body, "meanAnomalyDeg", 0),
-                         Bool(body, "afterSwap", true), hold, Num(body, "watchS", 60), recentre, !legacyPack))
-                d[kv.Key] = kv.Value;
-            d["message"] = "Teleported " + Shown(v.vesselName) + " to " + (a != null ? "an arrival hyperbola about " + a.Star.bodyName : circle.bodyName + " at " + radius + " m") +
+            else if (shape == "escape")
+            {
+                // P4 step 3: an escape hyperbola from a star (default: the vessel's), outbound at radiusM, with periapsis periapsisM
+                // and excess speed vInfMps: a = -mu / v^2, e = 1 + rp v^2 / mu, true anomaly from the radius, hyperbolic mean anomaly.
+                circle = BodyByName(Str(body, "body")) ?? ActiveStar.ForVessel(v);
+                double mu = circle.gravParameter, rp = Num(body, "periapsisM", 1.5e10), vInf = Num(body, "vInfMps", 5000), r = Num(body, "radiusM", 2e10);
+                if (!(rp > circle.Radius) || !(vInf > 0) || !(r >= rp) || r >= circle.sphereOfInfluence)
+                    return Refuse("An escape needs periapsisM above the surface, vInfMps > 0 and periapsisM <= radiusM inside the SOI.");
+                double sma = -mu / (vInf * vInf), ecc = 1 + rp * vInf * vInf / mu, semiLatus = sma * (1 - ecc * ecc);
+                double nu = Math.Acos(Math.Max(-1, Math.Min(1, (semiLatus / r - 1) / ecc)));
+                double f = 2 * Atanh(Math.Sqrt((ecc - 1) / (ecc + 1)) * Math.Tan(nu / 2));
+                double meanAnomaly = ecc * Math.Sinh(f) - f;
+                d["escape"] = new Dictionary<string, object>
+                {
+                    { "body", circle.bodyName }, { "sma", sma }, { "ecc", ecc }, { "periapsisM", rp }, { "vInfMps", vInf }, { "radiusM", r },
+                    { "trueAnomalyDeg", nu * 180 / Math.PI }, { "meanAnomaly", meanAnomaly },
+                };
+                foreach (KeyValuePair<string, object> kv in DoTeleport(v, null, circle, sma, Num(body, "inclinationDeg", 30), meanAnomaly * 180 / Math.PI,
+                             Bool(body, "afterSwap", true), hold, Num(body, "watchS", 60), recentre, !legacyPack, ecc))
+                    d[kv.Key] = kv.Value;
+            }
+            else return Refuse("shape must be arrival, circular or escape.");
+            if (shape != "escape")
+                foreach (KeyValuePair<string, object> kv in DoTeleport(v, a, circle, radius, Num(body, "inclinationDeg", 0), Num(body, "meanAnomalyDeg", 0),
+                             Bool(body, "afterSwap", true), hold, Num(body, "watchS", 60), recentre, !legacyPack))
+                    d[kv.Key] = kv.Value;
+            d["message"] = "Teleported " + Shown(v.vesselName) + " to " + (a != null ? "an arrival hyperbola about " + a.Star.bodyName
+                               : shape == "escape" ? "an escape hyperbola from " + circle.bodyName : circle.bodyName + " at " + radius + " m") +
                            (recentre != "none" ? ", recentre " + recentre : "");
             TravelProbeHost.Instance.LastTeleport = d;
             return d;
@@ -1641,7 +1673,7 @@ namespace ProceduralGalaxies.Dev
         /// landed) is set to UPDATE, as GoOnRails would have done for a vessel in flight.</para>
         /// </summary>
         private static Dictionary<string, object> DoTeleport(Vessel v, Arrival a, CelestialBody circle, double radius, double incDeg, double mnaDeg,
-            bool afterSwap, int hold, double watchS, string recentre = "none", bool fixDriver = true)
+            bool afterSwap, int hold, double watchS, string recentre = "none", bool fixDriver = true, double ecc = 0)
         {
             TravelProbeHost h = TravelProbeHost.Instance;
             var d = new Dictionary<string, object>();
@@ -1666,7 +1698,8 @@ namespace ProceduralGalaxies.Dev
             }
             else
             {
-                FlightGlobals.fetch.SetShipOrbit(circle.flightGlobalsIndex, 0, radius, incDeg, 0, mnaDeg * Math.PI / 180, 0, 0);
+                // radius is the semi-major axis: a circle (ecc 0), or a hyperbola's negative one (the escape shape).
+                FlightGlobals.fetch.SetShipOrbit(circle.flightGlobalsIndex, ecc, radius, incDeg, 0, mnaDeg * Math.PI / 180, 0, 0);
                 Expected.Remove(v.id);
             }
             d["setOrbitMs"] = sw.Elapsed.TotalMilliseconds;

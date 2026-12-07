@@ -62,6 +62,7 @@ namespace ProceduralGalaxies.Core.Tests.Travel
             Assert.Equal("Beyond the exit radius", Row(r).Label);
             Assert.Equal("20.0000 Gm from Kerbol; the exit radius is 1,000.0000 Gm.", Row(r).Detail);
             Assert.True(double.IsNaN(r.ExitCoastS));
+            Assert.Equal(TravelGate.WarpToExitLabel, Row(r).FixLabel); // it crosses the exit radius later: warp there
         }
 
         [Fact]
@@ -81,6 +82,12 @@ namespace ProceduralGalaxies.Core.Tests.Travel
             Assert.False(Row(r).Passed);
             Assert.Equal("10.0000 Gm from Kerbol; the exit radius is 1,000.0000 Gm.", Row(r).Detail);
             Assert.Equal("On an escape orbit or beyond the exit radius", Row(r).Label);
+            Assert.Equal(TravelGate.WarpToExitLabel, Row(r).FixLabel);
+
+            // An orbit that never reaches the exit radius has nothing to warp to.
+            TravelGateResult bound = TravelGate.Evaluate(Cruise(2e10, false, double.PositiveInfinity), RuleOn);
+            Assert.False(Row(bound).Passed);
+            Assert.Null(Row(bound).FixLabel);
         }
 
         [Fact]

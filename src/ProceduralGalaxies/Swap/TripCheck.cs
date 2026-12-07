@@ -64,7 +64,14 @@ namespace ProceduralGalaxies.Swap
                 if (Route != null && Route.IsRefused) Add(Route.RefusalReason);
                 if (Gate != null) foreach (string s in Gate.BlockingReasons) Add(s);
                 foreach (string s in Problems) Add(s);
-                if (Plan != null) foreach (string s in Plan.Issues) Add(s);
+                // The planner's coast issues repeat a failed cruise row (P4 step 3): the row's own detail says why.
+                bool cruiseRowFailed = false;
+                if (Gate != null)
+                    foreach (TravelCheck r in Gate.Checks)
+                        if (r.Id == TravelCheckId.BeyondExitRadius && !r.Passed) cruiseRowFailed = true;
+                if (Plan != null)
+                    foreach (string s in Plan.Issues)
+                        if (!(cruiseRowFailed && (s == TripPlanner.CoastUnknownIssue || s == TripPlanner.CoastNeverIssue))) Add(s);
                 Add(PlanProblem);
                 return list;
             }
@@ -165,7 +172,7 @@ namespace ProceduralGalaxies.Swap
                 // live slots and the save disagree.
                 else if (SkinApplier.WhyNotLoad(sc, group, destination) != null) c.Problems.Add("KSP's slots do not match this save; see the log.");
             }
-            c.Exit = ExitOf(v, star);
+            c.Exit = ExitOf(v, star, settings);
             if (c.Exit.HasValue) input.ApplyExitStatus(c.Exit.Value);
             else c.Problems.Add("The vessel's orbit cannot be read. Stop time warp and try again.");
             if (c.Origin != null && !destination.Equals(c.Origin))
@@ -308,7 +315,7 @@ namespace ProceduralGalaxies.Swap
         /// and dot products, so no frame mapping), or null when it is not finite: a broken orbit (NaN state) made
         /// ExitDetector throw in the first step 0 runs (P0.3), so callers are guarded here.
         /// </summary>
-        internal static ExitStatus? ExitOf(Vessel v, CelestialBody star)
+        internal static ExitStatus? ExitOf(Vessel v, CelestialBody star, TravelSettings settings = null)
         {
             try
             {
@@ -324,7 +331,7 @@ namespace ProceduralGalaxies.Swap
                 }
                 if (b != star) return null;
                 if (!Finite(r) || !Finite(vel) || !(r.magnitude > 0)) return null;
-                return ExitDetector.Evaluate(new Double3(r.x, r.y, r.z), new Double3(vel.x, vel.y, vel.z), star.gravParameter, ut, TravelSettings.Default);
+                return ExitDetector.Evaluate(new Double3(r.x, r.y, r.z), new Double3(vel.x, vel.y, vel.z), star.gravParameter, ut, settings ?? TravelSettings.Default);
             }
             catch (Exception e)
             {

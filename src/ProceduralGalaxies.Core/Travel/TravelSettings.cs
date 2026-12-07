@@ -103,6 +103,18 @@ namespace ProceduralGalaxies.Core.Travel
         /// <summary>The placeholder defaults.</summary>
         public static TravelSettings Default { get; } = new TravelSettings();
 
+        /// <summary>
+        /// A copy with the given values changed and every other kept (dev routes and tests: exit-rule variants, a short trip
+        /// limit, another cruise speed). Validated like the constructor.
+        /// </summary>
+        public TravelSettings With(double? cruiseSpeedFractionOfC = null, double? exitRadiusM = null, bool? cruiseFromEscapeOrbit = null,
+            double? maxTripDurationS = null, double? maxUniversalTimeS = null) =>
+            new TravelSettings(cruiseSpeedFractionOfC ?? CruiseSpeedFractionOfC, JumpDurationS, JumpMaxRangeLy, DepartureDeltaVCostMps,
+                ArrivalDeltaVCostMps, ArrivalExcessSpeedMps, InterstellarDistanceScale, exitRadiusM ?? ExitRadiusM, EntryRadiusM,
+                EntrySoiMarginFraction, MinPeriapsisStarRadii, PreferredPeriapsisM, maxTripDurationS ?? MaxTripDurationS,
+                maxUniversalTimeS ?? MaxUniversalTimeS, NearbyVesselRangeM, cruiseFromEscapeOrbit ?? CruiseFromEscapeOrbit, ArrivalClearanceS,
+                ArrivalClearanceMarginFraction);
+
         /// <summary>Cruise speed as a fraction of c. <b>TBD by owner</b> (placeholder 0.15 c, ui-design §6.5).</summary>
         public double CruiseSpeedFractionOfC { get; }
 

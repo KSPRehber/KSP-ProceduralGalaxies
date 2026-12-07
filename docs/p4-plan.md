@@ -629,6 +629,46 @@ D7's "Finish the trip") is not built; the M1 `SwapTransaction` stays as the debu
 - **In game (`p4step3.py`):** from Kerbin orbit, an escape set by a dev route, cruise to a generated star 3–5 ly away and
   back home; UT advanced by the plan; a trip past 1e12 s refused with its reason; `R_exit` and escape-rule variants.
 
+**Built (2026-12-07, branch `p4-travel`).** Core already planned cruises (coast to the exit radius under O9, distance over
+cruise speed, the trip and UT limits); step 3 wires them into the trip.
+- **`TravelTransaction`:** `Check(destination, mode)` and `TryStart(destination, mode, ...)` (jump by default); the trip log
+  records `Travel` (Jump or Cruise); the `TRAVELLER` record moves through the mode's own transit phase (Cruising for a
+  cruise). At the commit the traveller's own stock alarms (`AlarmTypeBase.vesselId` = its persistentId) are deleted
+  before the save; other alarms in the skip are left to stock, which fires them on the next tick.
+- **`WarpToExit()`:** stock's `TimeWarp.WarpTo` to the moment the orbit crosses the exit radius outbound, or why not
+  (already beyond, never reaches it, a trip or load running). The gate's cruise row offers it as its fix ("Warp to the
+  exit radius", `TravelGate.WarpToExitLabel`) when the orbit reaches the exit radius later, for step 5's UI.
+- **Reasons:** the planner's coast issues (`TripPlanner.CoastUnknownIssue`, `CoastNeverIssue`) are left out when the cruise
+  row already refuses: they repeated it ("The time to reach the exit radius is not known." under "Leave Kerbin's sphere
+  of influence first").
+- **Settings:** `TravelSettings.With(...)` for variants; `TripCheck.ExitOf` uses the trip's settings, not the defaults.
+- **Dev routes:** `/travel/plan` and `/travel/start` take `mode`; `POST /travel/settings` (exit radius, escape-orbit rule,
+  trip and UT limits, cruise speed; `reset`); `POST /travel/warp-exit`; teleport shape `escape` (a hyperbola from the
+  vessel's star, outbound at a given radius); test alarms can belong to the active vessel.
+- **Test:** `tools/ingame/p4step3.py cruise limits exitrule` (save `pgtravel`; it reuses `p4step2.py`'s full trip check,
+  which now takes `how="Cruise"`). The runner keeps `pgtravel`'s persistent save as it was: each cruise moves its clock
+  by centuries.
+
+**In game (2026-12-07, Almost-Stock, `pgtravel`): 69 checks pass, 0 fail.**
+- **Cruises:** home → L (139.7 ly: 3 207.7 KSP years, of which the coast out to 1 Tm from a 20 Gm escape orbit is
+  1.2e8 s), L → home, home → G (39.9 ly, 923.9 years; a re-skin in scene). Each with the full step 2 trip check (same
+  vessel, REF and PG_BODY live and saved, orbit equal to the plan, the skip equal to the plan's duration, parked and
+  restored counts, home vessels untouched, the record, revert blocked, no exceptions or PQS restarts). The plan's
+  interstellar time equals distance / (0.15 c) exactly, and its coast equals the exit status's time to exit.
+- **Alarms:** the traveller's own alarm inside the skip was deleted; another one fired (triggered and actioned).
+- **Refusals:** a cruise from Kerbin orbit ("Leave Kerbin's sphere of influence first; ...") while a jump from the same
+  orbit may start; past the trip limit ("The trip would skip 3207y 281d 4h; the limit is ..."); past the game's time
+  limit ("Arrival would be at Y10548, ..., past the game's time limit of ..."); with the escape-orbit rule off, an escape
+  orbit inside the exit radius. "Warp to the exit radius" starts stock's warp; beyond the exit radius it refuses.
+- **Trip times:** 0.5 s for an Insert (two saves of 0.2-0.3 s each), 1.2 s for the re-skin, as for jumps.
+- **For the owner (O1, O8):** at 0.15 c the test systems are 924 and 3 208 KSP years away; O8's recommended limit
+  (1e10 s, about 1 090 years) would refuse the second. The galaxy's star spacing makes most cruises long: the cruise
+  speed and the trip limit decide whether cruising beyond the nearest stars is possible at all.
+- **Found:** two old test probes on escape orbits from L's star (P4T-p07, P4T-p011) left its sphere of influence during
+  the 3 200-year skip and now orbit the Sun about 1e13 m out, near the ProxyStar's place. Physics is right, but a vessel
+  that leaves a generated system on its own is neither parked nor home in any useful sense, and a later re-skin can put
+  a different system around it. Open for step 4 or 8: what happens to vessels that escape a generated star.
+
 ### Step 4: saves mid-trip, failures and resume
 - **What is on disk at each point:**
   - before the commit: no `TRAVELLER`; the vessel is in the flight state at the origin;

@@ -30,6 +30,10 @@ namespace ProceduralGalaxies.Dev
     /// does.</item>
     /// <item>POST /travel/reskin-path {path: scene | reload}: how re-skin trips run (double pool step 5, Q5: in scene; the
     /// reload is the fallback). Trips that re-skin the traveller's own group always reload. Not saved; scene by default.</item>
+    /// <item>P4 step 3: /travel/plan and /travel/start take {mode: jump | cruise} (jump by default; plan remembers it).
+    /// POST /travel/settings {exitRadiusM, cruiseFromEscapeOrbit, maxTripDurationS, maxUniversalTimeS, cruiseSpeedFractionOfC,
+    /// reset}: the values trips use, changed from the current ones (reset: from the defaults first); answers with them.
+    /// POST /travel/warp-exit: stock's warp to the active vessel's crossing of the exit radius, or why not.</item>
     /// </list>
     /// </summary>
     internal static class TravelRoutes
@@ -37,6 +41,7 @@ namespace ProceduralGalaxies.Dev
         private static readonly string[] Steps = { "backup", "pack", "hop", "park", "apply", "terrain", "restore", "skip", "insert", "commit" };
 
         private static Vbid planned;
+        private static TravelMode plannedMode = TravelMode.Jump;
 
         public static object Dispatch(string method, string path, IDictionary<string, object> body)
         {
@@ -50,6 +55,8 @@ namespace ProceduralGalaxies.Dev
                     case "POST /travel/start": return Start(body);
                     case "POST /travel/fail": return Fail(body);
                     case "POST /travel/reskin-path": return ReskinPath(body);
+                    case "POST /travel/settings": return SettingsRoute(body);
+                    case "POST /travel/warp-exit": return WarpExit();
                     default: return null;
                 }
             }
@@ -72,6 +79,8 @@ namespace ProceduralGalaxies.Dev
             d["busy"] = Tx != null && Tx.Busy;
             d["failArmed"] = Tx?.FailAt;
             d["planned"] = planned?.ToString();
+            d["plannedMode"] = plannedMode.ToString();
+            d["settings"] = Tx != null ? SettingsRow(Tx.Settings) : null;
             d["jumpDurationS"] = TravelSettings.Default.JumpDurationS;
             d["currentSystem"] = sc?.CurrentSystem?.ToString();
             var groups = new List<object>();
@@ -88,7 +97,7 @@ namespace ProceduralGalaxies.Dev
             d["parkedBySystem"] = parked;
             d["active"] = HighLogic.LoadedSceneIsFlight ? Active(FlightGlobals.ActiveVessel) : null;
             if (Tx != null && planned != null && HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null && !Tx.Busy)
-                d["check"] = Check(Tx.Check(planned));
+                d["check"] = Check(Tx.Check(planned, plannedMode));
             d["last"] = Tx?.Last != null ? LogRow(Tx.Last) : null;
             d["record"] = sc?.LastTrip != null ? Values(sc.LastTrip.ToValues()) : null;
             return d;
@@ -101,7 +110,9 @@ namespace ProceduralGalaxies.Dev
             if (Tx == null) return Refuse("The TravelTransaction addon is missing.");
             Vbid star = ParseStar(sc, Str(body, "star"), out string why);
             if (star == null) return Refuse(why);
+            if (!ParseMode(Str(body, "mode"), plannedMode, out TravelMode mode, out why)) return Refuse(why);
             planned = star;
+            plannedMode = mode;
             Tx.Prepared(star, out bool pending, out string error);
             Log.Info("Travel route: planned " + star + (pending ? " (generating)" : ""));
             var d = (Dictionary<string, object>)Get();
@@ -123,11 +134,12 @@ namespace ProceduralGalaxies.Dev
                 if (star == null) return Refuse(why);
             }
             if (star == null) return Refuse("No destination: POST /travel/plan first, or pass star.");
-            if (!Tx.TryStart(star, out string reason, out bool pending))
+            if (!ParseMode(Str(body, "mode"), plannedMode, out TravelMode mode, out string modeWhy)) return Refuse(modeWhy);
+            if (!Tx.TryStart(star, mode, out string reason, out bool pending))
             {
                 var r = Refuse(reason);
                 r["pending"] = pending;
-                if (HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null && !Tx.Busy) r["check"] = Check(Tx.Check(star));
+                if (HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null && !Tx.Busy) r["check"] = Check(Tx.Check(star, mode));
                 return r;
             }
             var d = Ok("Trip started: " + Tx.Last.State);
@@ -161,6 +173,64 @@ namespace ProceduralGalaxies.Dev
             d["reskinPath"] = path;
             return d;
         }
+
+        private static object SettingsRoute(IDictionary<string, object> body)
+        {
+            if (Tx == null) return Refuse("The TravelTransaction addon is missing.");
+            TravelSettings from = Str(body, "reset") == "true" ? TravelSettings.Default : Tx.Settings;
+            double? D(string k)
+            {
+                string t = Str(body, k);
+                return t != null && double.TryParse(t, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double x)
+                    ? x : (double?)null;
+            }
+            string esc = Str(body, "cruiseFromEscapeOrbit");
+            try
+            {
+                Tx.Settings = from.With(D("cruiseSpeedFractionOfC"), D("exitRadiusM"), esc != null ? esc == "true" : (bool?)null, D("maxTripDurationS"),
+                    D("maxUniversalTimeS"));
+            }
+            catch (ArgumentException e)
+            {
+                return Refuse(e.Message);
+            }
+            Log.Info("Travel route: settings exit " + Tx.Settings.ExitRadiusM + " m, cruise from escape orbit " + Tx.Settings.CruiseFromEscapeOrbit +
+                     ", max trip " + Tx.Settings.MaxTripDurationS + " s, max UT " + Tx.Settings.MaxUniversalTimeS + " s, cruise " + Tx.Settings.CruiseSpeedFractionOfC + " c");
+            var d = Ok("Travel settings set");
+            d["settings"] = SettingsRow(Tx.Settings);
+            return d;
+        }
+
+        private static object WarpExit()
+        {
+            if (Tx == null) return Refuse("The TravelTransaction addon is missing.");
+            string why = Tx.WarpToExit();
+            if (why != null) return Refuse(why);
+            var d = Ok("Warping to the exit radius");
+            d["warpRate"] = TimeWarp.fetch != null ? TimeWarp.CurrentRate : 1f;
+            d["ut"] = Planetarium.GetUniversalTime();
+            return d;
+        }
+
+        private static bool ParseMode(string text, TravelMode fallback, out TravelMode mode, out string why)
+        {
+            why = null;
+            mode = fallback;
+            if (text == null) return true;
+            switch (text.Trim().ToLowerInvariant())
+            {
+                case "jump": mode = TravelMode.Jump; return true;
+                case "cruise": mode = TravelMode.Cruise; return true;
+                default: why = "mode must be jump or cruise."; return false;
+            }
+        }
+
+        private static Dictionary<string, object> SettingsRow(TravelSettings t) => new Dictionary<string, object>
+        {
+            { "exitRadiusM", t.ExitRadiusM }, { "entryRadiusM", t.EntryRadiusM }, { "cruiseFromEscapeOrbit", t.CruiseFromEscapeOrbit },
+            { "maxTripDurationS", t.MaxTripDurationS }, { "maxUniversalTimeS", t.MaxUniversalTimeS }, { "cruiseSpeedFractionOfC", t.CruiseSpeedFractionOfC },
+            { "cruiseSpeedMps", t.CruiseSpeedMps }, { "jumpDurationS", t.JumpDurationS },
+        };
 
         // ------------------------------------------------------------------ rows
 
@@ -200,6 +270,7 @@ namespace ProceduralGalaxies.Dev
                 {
                     { "valid", p.IsValid }, { "issues", new List<object>(p.Issues) }, { "warnings", new List<object>(p.Warnings) },
                     { "mode", p.Mode.ToString() }, { "departureUt", p.DepartureUt }, { "arrivalUt", p.ArrivalUt }, { "durationS", p.DurationS },
+                    { "exitCoastS", Num(p.ExitCoastS) }, { "interstellarDurationS", Num(p.InterstellarDurationS) }, { "cruiseSpeedMps", Num(p.CruiseSpeedMps) },
                     { "distanceLy", p.DistanceLy }, { "clearance", p.Clearance.IsClear ? "clear" : p.Clearance.Warning },
                 };
                 if (p.Arrival != null && c.Route != null && !c.Route.IsRefused)
@@ -242,7 +313,8 @@ namespace ProceduralGalaxies.Dev
             var d = new Dictionary<string, object>
             {
                 { "state", l.State }, { "destination", l.Destination?.ToString() }, { "destinationName", l.DestinationName }, { "origin", l.Origin?.ToString() },
-                { "kind", l.Kind.ToString() }, { "route", l.Route }, { "mode", l.Mode }, { "vessel", l.VesselName }, { "pid", l.Pid.ToString("N") },
+                { "kind", l.Kind.ToString() }, { "route", l.Route }, { "mode", l.Mode }, { "travel", l.Travel }, { "vessel", l.VesselName }, { "pid", l.Pid.ToString("N") },
+                { "alarmsDeleted", new List<object>(l.AlarmsDeleted) },
                 { "hereGroup", l.HereGroup }, { "destinationGroup", l.DestinationGroup }, { "reskinGroup", l.ReskinGroup },
                 { "arrivalGroup", l.ArrivalGroup }, { "replacesOrigin", l.ReplacesOrigin }, { "replaced", l.Replaced?.ToString() },
                 { "replacedName", l.ReplacedName },

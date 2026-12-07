@@ -156,6 +156,12 @@ namespace ProceduralGalaxies.Core.Travel
     /// </summary>
     public sealed class TripPlanner
     {
+        /// <summary>A cruise's issue when its coast to the exit radius is not known (the gate's cruise row says why).</summary>
+        public const string CoastUnknownIssue = "The time to reach the exit radius is not known.";
+
+        /// <summary>A cruise's issue when the vessel's orbit never reaches the exit radius (the gate's cruise row says why).</summary>
+        public const string CoastNeverIssue = "The vessel's orbit never reaches the exit radius.";
+
         private readonly TravelSettings _settings;
         private readonly GalaxyParameters _galaxy;
 
@@ -211,9 +217,9 @@ namespace ProceduralGalaxies.Core.Travel
             if (mode == TravelMode.Cruise)
             {
                 if (double.IsNaN(exitCoastS) || exitCoastS < 0)
-                    issues.Add("The time to reach the exit radius is not known.");
+                    issues.Add(CoastUnknownIssue);
                 else if (double.IsInfinity(exitCoastS))
-                    issues.Add("The vessel's orbit never reaches the exit radius.");
+                    issues.Add(CoastNeverIssue);
                 else
                     coast = exitCoastS;
             }
