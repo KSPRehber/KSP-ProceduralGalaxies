@@ -217,6 +217,12 @@ namespace ProceduralGalaxies.Persistence
             Guid pid = VbidStamping.ReadPid(node);
             uint persistentId = 0;
             node.TryGetValue("persistentId", ref persistentId);
+            // P4 step 4's one-place rule: a pid the flight state already holds stays parked (VesselLedger logs it on every scene).
+            if (VesselLedger.InFlightState(pid))
+            {
+                Log.Error("Cannot restore " + label + ": the flight state already holds a vessel with this pid; the parked copy stays parked");
+                return null;
+            }
 
             ProtoVessel pv = new ProtoVessel(node, HighLogic.CurrentGame);
             Diagnostics.LeakWatch.Track(pv, "parking.restoredProto");

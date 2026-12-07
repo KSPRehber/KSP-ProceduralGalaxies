@@ -25,9 +25,10 @@ namespace ProceduralGalaxies.Dev
     /// <item>POST /travel/start {star?}: starts the trip (the planned destination unless <c>star</c> is given). A trip in
     /// scene (an Insert, a re-skin in scene) has arrived when this answers; a re-skin by reload answers "reloading", and a
     /// failed one "recovering": poll GET /travel until <c>last.state</c> is arrived, recovered or failed.</item>
+    /// <item>GET /travel also returns <c>ledger</c>: the last one-place check (P4 step 4, scene, vessels, duplicates).</item>
     /// <item>POST /travel/fail {step}: the next trip throws once at that step (backup, pack, hop, park, apply, terrain,
-    /// restore, skip, insert, commit; "none" clears). "apply" also hides the re-skinned group's slots first, as a failed apply
-    /// does.</item>
+    /// restore, skip, insert, commit; "none" clears; "crash" ends the process right after the commit save, P4 step 4). "apply"
+    /// also hides the re-skinned group's slots first, as a failed apply does.</item>
     /// <item>POST /travel/reskin-path {path: scene | reload}: how re-skin trips run (double pool step 5, Q5: in scene; the
     /// reload is the fallback). Trips that re-skin the traveller's own group always reload. Not saved; scene by default.</item>
     /// <item>P4 step 3: /travel/plan and /travel/start take {mode: jump | cruise} (jump by default; plan remembers it).
@@ -100,7 +101,21 @@ namespace ProceduralGalaxies.Dev
                 d["check"] = Check(Tx.Check(planned, plannedMode));
             d["last"] = Tx?.Last != null ? LogRow(Tx.Last) : null;
             d["record"] = sc?.LastTrip != null ? Values(sc.LastTrip.ToValues()) : null;
+            d["ledger"] = Ledger();
             return d;
+        }
+
+        /// <summary>The last one-place check (P4 step 4, Persistence/VesselLedger: run on every scene load).</summary>
+        private static object Ledger()
+        {
+            Persistence.VesselLedger.Result r = Persistence.VesselLedger.Last;
+            if (r == null) return null;
+            var dups = new List<object>();
+            foreach (VesselDuplicate dup in r.Duplicates) dups.Add(new Dictionary<string, object> { { "pid", dup.Pid }, { "places", new List<string>(dup.Places) } });
+            return new Dictionary<string, object>
+            {
+                { "scene", r.Scene }, { "ageS", (DateTime.UtcNow - r.At).TotalSeconds }, { "vessels", r.Vessels }, { "duplicates", dups },
+            };
         }
 
         private static object Plan(IDictionary<string, object> body)
@@ -157,7 +172,8 @@ namespace ProceduralGalaxies.Dev
                 Tx.FailAt = null;
                 return Ok("No failure armed");
             }
-            if (Array.IndexOf(Steps, step) < 0) return Refuse("step must be one of " + string.Join(", ", Steps) + " (or none).");
+            if (Array.IndexOf(Steps, step) < 0 && step != "crash")
+                return Refuse("step must be one of " + string.Join(", ", Steps) + ", crash (the process ends after the commit save) or none.");
             Tx.FailAt = step;
             Log.Info("Travel route: the next trip fails at " + step);
             return Ok("The next trip fails at " + step);

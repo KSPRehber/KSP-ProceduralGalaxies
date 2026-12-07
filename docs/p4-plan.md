@@ -692,6 +692,60 @@ cruise speed, the trip and UT limits); step 3 wires them into the trip.
   - F9 to a quicksave made before the trip, and one made after; revert unavailable after arrival;
   - a crewed traveller: crew stay Assigned while between systems, past the 2000 s respawn time.
 
+**Built (2026-12-07, branch `p4-travel`).** Trips run in one frame and save once (step 2), so no save ever holds a vessel
+between systems: the resume, "Finish the trip" and the traveller's `VESSEL` in `TRAVELLER` above are not needed. Step 4
+checks the saves on either side of a trip instead.
+- **One place per vessel:** Core `VesselPlaces` (5 tests) and `Persistence/VesselLedger`. After every scene load
+  (`PoolInjector`'s scene check) each pid must be in the flight state or parked in one system, once; a duplicate is logged
+  as an error and left as it is. `VesselParking.Restore` refuses a pid the flight state already holds (that copy stays
+  parked), so a bad save never gains a second vessel with the same pid. `GET /travel` shows the last check (`ledger`).
+- **Revert after a new launch (bug, fixed):** `SwapTransaction.BlockRevertIfNeeded` made its first pass at GUI ready,
+  before stock fires `OnVesselRollout` (which clears the block), so after any trip or map load in a save every later
+  launch lost "Revert to launch". A new launch (`FlightDriver.StartupBehaviour` `NEW_FROM_FILE` or `NEW_FROM_CRAFT_NODE`)
+  now clears the block and is not blocked. Stock captures `PostInitState` after the rollout, so the revert point holds the
+  pool as it was at launch.
+- **Dev:** `POST /travel/fail {step: crash}` ends the process right after the commit save
+  (`TravelTransaction.CrashIfArmed`, compiled only with `PGAgentBridge=true`).
+- **Test:** `tools/ingame/p4step4.py quick crew ledger crash` (`crash` relaunches KSP and needs `--allow-restart`).
+
+**In game (2026-12-07, Almost-Stock, `pgtravel`): 104 checks pass, 0 fail.**
+- **F5 and F9:** a fresh launch (revert available), F5 at Kerbin, a re-skin trip home → G (L's 10 vessels parked), F5 at
+  G.
+  - F9 to the before file: L's skin back with its vessels, the vessel at Kerbin, the clock 5 s past the F5, nothing
+    duplicated, crew unchanged, no exceptions or PQS restarts (2.5 s).
+  - F9 to the after file: G back, L's vessels parked, the vessel at G, revert blocked, the record Arrived (1.8 s).
+  - The before file loaded from the Tracking Station (the bridge's quickload): the same world.
+  - After F9 to the before file stock itself offers no revert: after any resume it allows revert only while the vessel is
+    on the pad (`FlightDriver`'s start).
+- **Crash after the commit:** KSP ended right after the commit save of home → G (in scene) and of G → L (by reload, before
+  the flight reload), then was relaunched (72–75 s to the loaded save). Each time the save holds the arrival:
+  - the destination loaded and the traveller at its star (REF and PG_BODY);
+  - the clock exactly one jump after the backup's;
+  - the record Arrived and revert blocked;
+  - L's 10 vessels parked (or restored) and G's one vessel restored (or parked);
+  - crew unchanged, no duplicates, home vessels as before;
+  - flying the traveller gives the saved orbit.
+
+  The backup `pg-before-trip` holds the departure.
+- **Crew:** a 924-year cruise home → G with the crewed traveller (Valentina) while L's crewed lander (Bill) was parked.
+  Both stayed Assigned with an unchanged respawn time:
+  - after the trip, in the Tracking Station, and at the Space Center (stock's respawn check);
+  - after loading the save;
+  - after L was loaded again, with the lander back and Bill aboard.
+- **Ledger:** a copy of the save with one of L's parked vessels written twice.
+  - The load logs the error, and the ledger names the pid in both places.
+  - Loading L restores the vessel once; the second copy stays parked and is reported against the flight state.
+  - The save put back is clean.
+- **Found:** stock never refreshes an unloaded vessel's saved situation (`Vessel.BackupVessel` leaves `sit` alone for an
+  unloaded vessel).
+  - Three step 0 probes saved as FLYING before the pressure fix (2026-12-05) still say FLYING in `pgtravel` and in the
+    Tracking Station, while flight computes ORBITING.
+  - Saves flown in a generated system with a build before that fix can carry the same stale text. It corrects itself the
+    next time each vessel is loaded.
+  - Not fixed.
+- **Still open:** vessels that leave a generated star on their own (step 3's finding). The step 8 item "a save between
+  systems, then Finish the trip" no longer applies, since no such save exists.
+
 ### Step 5: the Travel tab and the confirm window
 Built to ui-design §6.5 and §11, `UI-VERIFY` on unverified layout.
 - **Flight:**

@@ -341,6 +341,9 @@ namespace ProceduralGalaxies.Swap
                     Do(TravelStep.Insert, InsertInScene);
                 }
                 Do(TravelStep.Commit, Commit);
+#if PG_AGENT_BRIDGE
+                CrashIfArmed();
+#endif
             }
             catch (Exception e)
             {
@@ -373,6 +376,19 @@ namespace ProceduralGalaxies.Swap
             Last.StepMs[step.ToString()] = stepWatch.Elapsed.TotalMilliseconds;
             Log.Info("Trip step " + step + " done in " + stepWatch.Elapsed.TotalMilliseconds.ToString("0.0", CultureInfo.InvariantCulture) + " ms");
         }
+
+#if PG_AGENT_BRIDGE
+        /// <summary>
+        /// Dev (P4 step 4, <c>POST /travel/fail {step: crash}</c>): ends the process right after the commit save, as a crash or a
+        /// power cut would, before the arrival (in scene) or the flight reload (re-skin by reload). Nothing else is written.
+        /// </summary>
+        private void CrashIfArmed()
+        {
+            if (failAt != "crash") return;
+            Log.Warn("Trip: dev crash after the commit save (" + Last.CommitFile + "); the process ends now");
+            System.Diagnostics.Process.GetCurrentProcess().Kill();
+        }
+#endif
 
         private void Inject(TravelStep step)
         {
