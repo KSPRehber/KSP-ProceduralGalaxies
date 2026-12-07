@@ -97,6 +97,55 @@ namespace ProceduralGalaxies.Core.Tests.Surface
         }
 
         [Fact]
+        public void SurfaceTextures_BoxFilter_KeepsTheMeanAndCalmsTheTexels()
+        {
+            // Texture plan step 5: 2 x 2 samples a texel. One sample takes the texel's centre (as before step 5); two average
+            // the four quarter-texel samples in about linear light, so the map keeps its mean and loses texel-to-texel noise.
+            var (body, ksp) = SurfaceBodies.All.First(b => b.Body.Kind == Core.Systems.BodyKind.Moon);
+            var field = new TerrainField(SurfaceGenerator.Generate(body, ksp)!);
+            const int w = 256, h = 128;
+            byte[] one = Dxt.DecodeLevel0(SurfaceTextures.Build(field, w, false, 1).Color, w, h, true);
+            byte[] two = Dxt.DecodeLevel0(SurfaceTextures.Build(field, w, false, 2).Color, w, h, true);
+            double errOne = 0, errTwo = 0;
+            for (int k = 0; k < 200; k++)
+            {
+                int i = (k * 37) % w, j = (k * 23) % h;
+                SurfaceSample c = At(field, i + 0.5, j + 0.5, w, h);
+                errOne += Math.Abs(one[(j * w + i) * 4 + 1] - c.G * 255);
+                double sq = 0;
+                for (int b = 0; b < 2; b++)
+                    for (int a = 0; a < 2; a++)
+                    {
+                        SurfaceSample s = At(field, i + 0.25 + 0.5 * a, j + 0.25 + 0.5 * b, w, h);
+                        sq += s.G * s.G;
+                    }
+                errTwo += Math.Abs(two[(j * w + i) * 4 + 1] - Math.Sqrt(sq / 4) * 255);
+            }
+            Assert.True(errOne / 200 < 3, "one sample a texel is not the centre sample: " + errOne / 200);
+            Assert.True(errTwo / 200 < 3, "two per axis are not the mean of the four: " + errTwo / 200);
+
+            double meanOne = 0, meanTwo = 0, stepOne = 0, stepTwo = 0;
+            for (int j = 0; j < h; j++)
+                for (int i = 0; i < w; i++)
+                {
+                    int p = (j * w + i) * 4 + 1, q = (j * w + (i + 1) % w) * 4 + 1;
+                    meanOne += one[p];
+                    meanTwo += two[p];
+                    stepOne += Math.Abs(one[p] - one[q]);
+                    stepTwo += Math.Abs(two[p] - two[q]);
+                }
+            Assert.True(Math.Abs(meanOne - meanTwo) / (w * h) < 2, "the box filter moved the mean");
+            Assert.True(stepTwo < stepOne, "texel-to-texel steps " + stepTwo / (w * h) + " not below " + stepOne / (w * h));
+        }
+
+        /// <summary>The field at texel coordinates (i, j) of a w x h map in the scaled layout (fractions place it inside a texel).</summary>
+        private static SurfaceSample At(TerrainField field, double i, double j, int w, int h)
+        {
+            double lat = (j / h - 0.5) * Math.PI, theta = i / w * 2 * Math.PI;
+            return field.Sample(Math.Cos(lat) * Math.Sin(theta), Math.Sin(lat), Math.Cos(lat) * Math.Cos(theta));
+        }
+
+        [Fact]
         public void GiantLook_CloseUp_IsTheBaseMapWithFinerDetail()
         {
             Assert.True(Core.Model.Vbid.TryParse("G92678FBC1719A9CB/S420.0.0/144/8", out Core.Model.Vbid? id));

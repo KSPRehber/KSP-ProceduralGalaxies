@@ -307,6 +307,13 @@ rock for lava).
   `Texture2DArray`s, 6 MB) on the vessel's cube face. The shader takes colour and normal per pixel from them, instead of
   from the PQS vertices. Rock goes to the steep family, fines, crust and frost to the band slots `GroundLook` names, and
   mesa walls take crisp bed colours from the body's strata table. Rock fields follow the same materials;
+- the far field and hand-over (texture plan step 5): `Pool/GroundMaterials.cs` gives each live ground the maps its scaled
+  body shows (`ScaledLooks.FarMaps`), its rim light and fade, and our cloud layer (`CloudOverlay.ForGround`). Where
+  vertices are coarser than the scaled colour map's texels and the ground map does not reach, its filtered colour
+  replaces the vertex colour. Over the first half of KSP's fade to scaled space (`_PlanetOpacity` 0-0.5) the ground,
+  still opaque, turns into the scaled look (colour, normal, rim, no detail layers); over the second half it dithers away
+  between two pictures that match. The cloud layer, drawn in scaled space only, is drawn on the ground too, with the
+  scaled body's fade and the parallax to its shell;
 - aerial fog runs under stock's `AERIAL_ON`, calibrated to stock.
 
 **Rocks and pebbles** follow KSP's Planet Scatter setting and are seeded by quad and surface, so a spot always gets
@@ -319,7 +326,8 @@ collider from its mesh's 48-vertex hull (`Core/Surface/RockColliders.cs`), on th
 rock that would appear inside a loaded vessel for as long as that vessel stays loaded.
 
 **Scaled space** (`Pool/ScaledLooks.cs`). Solid bodies get colour and normal maps built on a worker from the field
-(DXT5 with mips); the body largest on screen gets a 4096-wide close-up map, one at a time. Giants get bands and colour
+(DXT5 with mips, each texel box-filtered from 2 × 2 samples since texture plan step 5); the body largest on screen gets a
+4096-wide close-up map, one at a time. The ground hands over to these maps (above). Giants get bands and colour
 ramps for KSP's gas giant shader (`Core/Surface/GiantLook.cs`: Sudarsky temperature classes for gas giants, colour
 families for ice giants; the rim matches the bands). Stars take the Sun template's colours scaled by their blackbody
 colour over Kerbol's, with their own tinted corona mesh; brown dwarfs are dimmed. `Core/Surface/AtmosphereLook.cs` gives
