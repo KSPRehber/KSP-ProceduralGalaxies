@@ -15,10 +15,10 @@ namespace ProceduralGalaxies.Core.Tests.Travel
     {
         internal static readonly Vbid OriginId = new Vbid(0xC0FFEE, new SectorCoord(0, 0, 0), 1);
         internal static readonly Vbid DestId = new Vbid(0xC0FFEE, new SectorCoord(1, 0, 0), 7);
-        private static readonly GalaxyParameters Gp = GalaxyParameters.Default;
-        private static readonly GalaxyPosition Origin = new GalaxyPosition(new SectorCoord(0, 0, 0), 10, 10, 10);
+        internal static readonly GalaxyParameters Gp = GalaxyParameters.Default;
+        internal static readonly GalaxyPosition Origin = new GalaxyPosition(new SectorCoord(0, 0, 0), 10, 10, 10);
 
-        private static TripStar Dest(double dxLy, double dyLy = 0, double dzLy = 0, double soi = 4e12, double radius = 2.6e8,
+        internal static TripStar Dest(double dxLy, double dyLy = 0, double dzLy = 0, double soi = 4e12, double radius = 2.6e8,
             double inner = 0, double outer = 0) =>
             new TripStar(DestId, Origin.Offset(dxLy, dyLy, dzLy, Gp), OrbitTestUtil.KerbolMu, radius, soi, inner, outer, "Hjalmar's Star");
 
@@ -96,7 +96,7 @@ namespace ProceduralGalaxies.Core.Tests.Travel
             Assert.Equal(7e10, p.Arrival!.PeriapsisRadiusM);
             // ...and clamped to half the entry radius beyond it, with a warning.
             p = planner.Plan(TravelMode.Jump, OriginId, Origin, Dest(5), 0, requestedPeriapsisM: 4e11);
-            Assert.Equal(2.5e11, p.Arrival!.PeriapsisRadiusM);
+            Assert.Equal(0.5 * TravelSettings.Default.EntryRadiusM, p.Arrival!.PeriapsisRadiusM);
             Assert.NotEmpty(p.Warnings);
             // A star too large for the entry radius blocks the trip.
             p = planner.Plan(TravelMode.Jump, OriginId, Origin, Dest(5, radius: 3e10), 0);
@@ -118,8 +118,8 @@ namespace ProceduralGalaxies.Core.Tests.Travel
             Assert.False(late.IsValid);
             Assert.Single(late.Issues);
 
-            // Entry radius outside the target SOI (with margin).
-            TripPlan tiny = planner.Plan(TravelMode.Jump, OriginId, Origin, Dest(1, soi: 5.2e11), 0);
+            // Entry radius outside the target SOI (with margin): the SOI 5 % larger than the entry radius, less 10 %.
+            TripPlan tiny = planner.Plan(TravelMode.Jump, OriginId, Origin, Dest(1, soi: 1.05 * TravelSettings.Default.EntryRadiusM), 0);
             Assert.False(tiny.IsValid);
             Assert.Contains(tiny.Issues, i => i.Contains("sphere of influence"));
 

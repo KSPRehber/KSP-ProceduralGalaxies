@@ -604,6 +604,9 @@ namespace ProceduralGalaxies.Swap
             t = t.MoveTo(t.TransitPhase).MoveTo(TravelPhase.Arriving).MoveTo(TravelPhase.Arrived);
             Last.Record = t;
             sc.LastTrip = t;
+            // P4 step 5: the trip reaches the destination the player set, so it is cleared before the commit save (the Travel
+            // tab then offers the next one). A failure reloads the backup, which still has it.
+            if (route.Destination.Equals(sc.Destination)) Navigation.ClearDestination();
         }
 
         /// <summary>

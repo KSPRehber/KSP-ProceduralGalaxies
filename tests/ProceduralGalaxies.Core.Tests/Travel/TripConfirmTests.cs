@@ -144,6 +144,58 @@ namespace ProceduralGalaxies.Core.Tests.Travel
             Assert.Throws<ArgumentNullException>(() => TripConfirm.CountInSkip(null!, 0, 1));
         }
 
+        private static TripPlan PlanTo(TravelMode mode, double exitCoastS = 0) =>
+            new TripPlanner(TravelSettings.Default, TripPlannerTests.Gp).Plan(mode, Home, TripPlannerTests.Origin, TripPlannerTests.Dest(3.754),
+                1e6, null, exitCoastS);
+
+        [Fact]
+        public void WhatHappens_InsertJump_BackupTimeArrivalSave()
+        {
+            TripPlan p = PlanTo(TravelMode.Jump);
+            Assert.True(p.IsValid);
+            IReadOnlyList<string> w = TripConfirm.WhatHappens(p, TripRoute.Classify(Home, L, One(L), 0), "Kerbal X", "Lumen", null, 3, 2, false);
+            Assert.Equal(4, w.Count);
+            Assert.Equal("The game is saved as pg-before-trip, a backup you can load to undo the trip.", w[0]);
+            Assert.Equal("Time advances by 1d 0h 0m.", w[1]);
+            Assert.StartsWith("Kerbal X arrives " + TravelFormat.Distance(TravelSettings.Default.EntryRadiusM) + " from Lumen, on a path that passes ", w[2]);
+            Assert.Equal("The game is saved.", w[3]);
+            Assert.All(w, line => Assert.All(line, c => Assert.InRange(c, ' ', '~')));
+        }
+
+        [Fact]
+        public void WhatHappens_ReskinCruise_ParksLoadsAndReloads()
+        {
+            TripPlan p = PlanTo(TravelMode.Cruise, exitCoastS: 1.2e8);
+            Assert.True(p.IsValid);
+            // From L, G replaces L in the only group: L's other vessels are parked, G's come back, and the flight reloads.
+            TripRoute r = TripRoute.Classify(L, G, One(L), 0);
+            Assert.True(r.Reskins);
+            IReadOnlyList<string> w = TripConfirm.WhatHappens(p, r, "Kerbal X", "Hjalmar's Star", "Lumen", 3, 1, true);
+            Assert.Equal(new[]
+            {
+                "The game is saved as pg-before-trip, a backup you can load to undo the trip.",
+                "Lumen leaves KSP. Its 3 vessels are parked in the save and come back when you load it again.",
+                "Hjalmar's Star is loaded into KSP. The vessel parked there comes back.",
+                "Time advances by " + TravelFormat.Duration(p.DurationS) + ": " + TravelFormat.Duration(1.2e8) + " to reach the exit radius, then " +
+                TravelFormat.Duration(p.InterstellarDurationS) + " between the stars at 0.15 c.",
+            }, w.Take(4));
+            Assert.StartsWith("Kerbal X arrives ", w[4]);
+            Assert.Equal("The game is saved, and KSP reloads the flight.", w[5]);
+            // One vessel, none to restore, no name for the replaced system.
+            w = TripConfirm.WhatHappens(p, r, null, null, null, 1, 0, false);
+            Assert.Equal("The loaded system leaves KSP. Its vessel is parked in the save and comes back when you load it again.", w[1]);
+            Assert.Equal("The destination is loaded into KSP.", w[2]);
+            Assert.StartsWith("The vessel arrives ", w[4]);
+        }
+
+        [Fact]
+        public void WhatHappens_CruiseWithoutCoast_SaysTheDistance()
+        {
+            TripPlan p = PlanTo(TravelMode.Cruise);
+            IReadOnlyList<string> w = TripConfirm.WhatHappens(p, TripRoute.Classify(Home, L, One(L), 0), "V", "Lumen", null, 0, 0, false);
+            Assert.Equal("Time advances by " + TravelFormat.Duration(p.DurationS) + ", 3.754 ly at 0.15 c.", w[1]);
+        }
+
         [Fact]
         public void Gate_ParkingWarningNamesTheParkedSystem()
         {

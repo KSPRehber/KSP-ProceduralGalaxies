@@ -1,63 +1,549 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Threading;
+using ProceduralGalaxies.Core.Browse;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Sky;
+using ProceduralGalaxies.Core.Travel;
+using ProceduralGalaxies.Swap;
+using UnityEngine;
 
 namespace ProceduralGalaxies.UI
 {
     /// <summary>
-    /// The Travel tab (docs/ui/ui-design.md §6.5). Until trip planning (P4) it shows the travel destination set through
-    /// the navigation service: its name and distance, with "Show on map" and "Clear destination".
+    /// The Travel tab (docs/ui/ui-design.md §6.5, docs/p4-plan.md step 5).
+    /// <list type="bullet">
+    /// <item>Destination: the one set through <see cref="Navigation"/>, or, when none is set, the favourite stars and the 12
+    /// nearest (<see cref="TravelPicks"/>, built on a worker); a click sets it.</item>
+    /// <item>Mode: Cruise or Jump (this session's choice; jump first, since it needs no escape orbit).</item>
+    /// <item>Estimate: in flight from the trip check of the active vessel (<see cref="TravelTransaction.Check"/>, every half
+    /// second); at the Space Center and in the Tracking Station from the distance alone.</item>
+    /// <item>Before you go (flight): the gate's rows with their fix buttons ("Set 1×", "Delete nodes", "Warp to the exit radius")
+    /// and the other reasons a trip cannot start.</item>
+    /// <item>Review trip: opens <see cref="TravelConfirmPanel"/>; disabled with the reason as its caption.</item>
+    /// </list>
+    /// The hierarchy is rebuilt only when its shape changes (destination, mode, scene, which rows pass, the fix buttons, the
+    /// reasons); the numbers and row details are set in place between rebuilds.
     /// </summary>
     internal sealed class TravelPanel : SidebarPanel
     {
+        /// <summary>The live tab, for the dev routes (P4 step 5's in-game test reads what it shows).</summary>
+        internal static TravelPanel Instance { get; private set; }
+
+        /// <summary>The mode chosen this session.</summary>
+        internal static TravelMode Mode { get; private set; } = TravelMode.Jump;
+
+        private const float CheckIntervalS = 0.5f;
+
+        private TripCheck check;
+        private float nextCheck;
+        // What one check costs on the main thread (the dev routes report it; P4 step 5 measures it in game).
+        private double lastCheckMs, maxCheckMs;
+        private string builtShape;
+        private int builtOrigin = -1;
+
+        // Live labels, set in place between rebuilds.
+        private readonly Dictionary<string, Lbl> fields = new Dictionary<string, Lbl>();
+        private readonly List<KeyValuePair<TravelCheckId, Lbl>> rowDetails = new List<KeyValuePair<TravelCheckId, Lbl>>();
+        private Btn review;
+
+        // Destination picks (no destination set).
+        private readonly LatestResult<TravelPicks> picksResult = new LatestResult<TravelPicks>();
+        private TravelPicks picks;
+        private bool picksLoading;
+        private int picksOrigin = -1, picksEdits = -1;
+        private string picksError;
+
         public TravelPanel()
         {
-            Navigation.DestinationChanged += _ => MarkDirty();
+            Instance = this;
+            Navigation.DestinationChanged += _ =>
+            {
+                check = null;
+                nextCheck = 0;
+                MarkDirty();
+            };
         }
 
         public override string Title => "Travel";
 
-        /// <summary>The origin the distance was measured from: where you are changes in scene (double pool step 3).</summary>
-        private int builtOrigin = -1;
+        private static TravelTransaction Tx => TravelTransaction.Instance;
+        private static TravelSettings Settings => Tx != null ? Tx.Settings : TravelSettings.Default;
+
+        internal override void OnShown()
+        {
+            check = null;
+            nextCheck = 0;
+        }
+
+        internal void SetMode(TravelMode mode)
+        {
+            if (Mode == mode) return;
+            Mode = mode;
+            check = null;
+            nextCheck = 0;
+            MarkDirty();
+        }
+
+        // ------------------------------------------------------------------ polling
 
         protected override void Poll()
         {
             var ctx = GalaxyContext.Get();
             if (ctx != null && ctx.OriginRevision != builtOrigin) MarkDirty();
+
+            if (Navigation.Destination == null)
+            {
+                PollPicks(ctx);
+                return;
+            }
+            if (!HighLogic.LoadedSceneIsFlight || Tx == null) return;
+            if (Time.unscaledTime < nextCheck) return;
+            nextCheck = Time.unscaledTime + CheckIntervalS;
+            if (Tx.Busy) return;
+            try
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                check = Tx.Check(Navigation.Destination, Mode);
+                lastCheckMs = sw.Elapsed.TotalMilliseconds;
+                if (lastCheckMs > maxCheckMs) maxCheckMs = lastCheckMs;
+            }
+            catch (Exception e)
+            {
+                Log.Warn("Travel tab: the trip check failed: " + e.Message);
+                check = null;
+            }
+            if (Shape() != builtShape) MarkDirty();
+            else UpdateLive();
         }
+
+        /// <summary>What decides the hierarchy: anything else is a number or a detail line set in place.</summary>
+        private string Shape()
+        {
+            var sb = new StringBuilder();
+            sb.Append(HighLogic.LoadedScene).Append('|').Append(Navigation.Destination).Append('|').Append(Mode).Append('|');
+            if (check == null) return sb.Append("no check").ToString();
+            sb.Append(check.Pending).Append('|').Append(check.Route?.Kind).Append('|').Append(check.Plan != null).Append('|')
+              .Append(check.Plan != null && check.Plan.Arrival != null).Append('|').Append(check.CanStart).Append('|');
+            if (check.Gate != null)
+            {
+                sb.Append(check.Gate.Signature).Append('|');
+                foreach (TravelCheck r in check.Gate.Checks) sb.Append(r.FixLabel).Append(',');
+            }
+            foreach (string s in OtherReasons()) sb.Append(s).Append(';');
+            if (check.Plan != null) foreach (string w in check.Plan.Warnings) sb.Append(w).Append(';');
+            return sb.ToString();
+        }
+
+        /// <summary>Reasons the trip cannot start that no gate row shows (the route, KSP-side problems, the plan's issues).</summary>
+        private List<string> OtherReasons()
+        {
+            var list = new List<string>();
+            if (check == null) return list;
+            var rowDetail = new HashSet<string>();
+            if (check.Gate != null) foreach (TravelCheck r in check.Gate.Checks) rowDetail.Add(r.Detail);
+            foreach (string s in check.Reasons)
+                if (!rowDetail.Contains(s) && s != "Choose a destination first.") list.Add(s);
+            return list;
+        }
+
+        private void PollPicks(GalaxyContext ctx)
+        {
+            if (ctx == null) return;
+            if (picksResult.TryTake(out TravelPicks next) && next != null)
+            {
+                picks = next;
+                picksLoading = false;
+                MarkDirty();
+            }
+            string err = Interlocked.Exchange(ref picksError, null);
+            if (err != null)
+            {
+                picksLoading = false;
+                Log.Warn("Travel tab: the nearby stars could not be listed: " + err);
+                MarkDirty();
+            }
+            if (picksLoading || (picks != null && picksOrigin == ctx.OriginRevision && picksEdits == ctx.EditsRevision)) return;
+            picksOrigin = ctx.OriginRevision;
+            picksEdits = ctx.EditsRevision;
+            picksLoading = true;
+            long gen = picksResult.Request();
+            var edits = ctx.Edits;
+            var stars = ctx.Stars;
+            var origin = ctx.Origin;
+            var model = ctx.Model;
+            double ut = GalaxyContext.Ut;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    if (gen != picksResult.Current) return;
+                    picksResult.Offer(gen, TravelPicks.Build(edits, stars, ctx.Sector, origin, model, ut));
+                }
+                catch (Exception e)
+                {
+                    Interlocked.Exchange(ref picksError, e.Message);
+                }
+            });
+        }
+
+        // ------------------------------------------------------------------ build
 
         protected override void Rebuild()
         {
-            UIF.PanelHeader(Host, "Travel", null);
-            var card = UIF.Card(Host, "Destination").Column(Theme.Space2).Pad(Theme.Space3);
-            Vbid dest = Navigation.Destination;
+            fields.Clear();
+            rowDetails.Clear();
+            review = null;
             var ctx = GalaxyContext.Get();
             builtOrigin = ctx != null ? ctx.OriginRevision : -1;
-            if (dest == null || ctx == null)
+            builtShape = Shape();
+
+            UIF.PanelHeader(Host, "Travel", null);
+            if (ctx == null)
             {
-                UIF.Label(card, "No destination", Theme.FontSm).Bold();
-                UIF.Muted(card, "Pick a star in the Galaxy tab, on the galaxy map or in the sky, then choose Set as travel destination.").Body();
+                GalaxyContext.BuildNoGalaxy(Host);
                 return;
             }
+            UIF.ScrollView(Host, out El col, "travel").Flex(1f, 1f);
 
-            var star = ctx.Stars.GenerateStar(dest.Sector, dest.StarIndex);
-            string name = ctx.Edits.DisplayName(dest, star.CatalogName);
-            GalaxyPosition here = ctx.CurrentSystem != null && !HomeSystem.IsHome(ctx.CurrentSystem)
-                ? GalaxyPosition.Of(ctx.Stars.GenerateStar(ctx.CurrentSystem.Sector, ctx.CurrentSystem.StarIndex))
-                : HomeSystem.Position(ctx.Parameters);
-            double ly = here.DistanceLy(GalaxyPosition.Of(star), ctx.Parameters);
+            Vbid dest = Navigation.Destination;
+            if (dest == null)
+            {
+                BuildPicks(col);
+                return;
+            }
+            BuildDestination(col, ctx, dest);
+            BuildMode(col);
+            if (HighLogic.LoadedSceneIsFlight)
+            {
+                BuildFlightEstimate(col);
+                BuildChecks(col);
+                BuildReview(col);
+            }
+            else
+                BuildDistanceEstimate(col, ctx, dest);
+            DrawStatus(col);
+        }
 
-            UIF.Muted(card, "Destination");
-            UIF.Label(card, name, Theme.FontXl).Bold().Body();
-            UIF.Muted(card, star.SpectralClass + " star, " + GalaxyMap.GalaxyMapHud.Fmt(ly) + " from where you are").Body();
-            var row = UIF.Box(card, "Actions").Row(Theme.Space2).H(28);
+        private void BuildPicks(El col)
+        {
+            UIF.Notice(col, "No destination yet.",
+                "Choose a star below, or pick one in the Galaxy tab, on the galaxy map or in the sky, then choose Set as travel destination.");
+            if (picks == null)
+            {
+                UIF.Muted(col, picksLoading ? "Finding nearby stars..." : "Nearby stars could not be listed.").Body();
+                return;
+            }
+            var host = UIF.Box(col, "Picks").Column(1).Pad(Theme.Space1).Bg(Theme.Alpha(Theme.Muted, 0.35f), Theme.RadiusSm, Theme.Border);
+            if (picks.Favorites.Count > 0)
+            {
+                UIF.Muted(host, "FAVORITES").E.H(20);
+                foreach (TravelPick p in picks.Favorites) PickRow(host, p);
+            }
+            UIF.Muted(host, "NEAREST STARS").E.H(20);
+            if (picks.Nearest.Count == 0) UIF.Muted(host, "No stars nearby.");
+            foreach (TravelPick p in picks.Nearest) PickRow(host, p);
+        }
+
+        private void PickRow(El host, TravelPick p)
+        {
+            Vbid id = p.Id;
+            var row = UIF.ClickableRow(host, () => SetDestination(id), false, Theme.RadiusSm)
+                         .Row(Theme.Space2).Pad(Theme.Space2, Theme.Space2, 0, 0).ChildAlign(TextAnchor.MiddleLeft).H(36);
+            UIF.Node(row, "Pip").Dot(GalaxyPalette.Star(p.Class), 8).Raycast(false);
+            var text = UIF.Box(row, "Text").Column(1).PrefW(0).Flex(1f);
+            UIF.Label(text, p.Name, Theme.FontSm).Ellipsis();
+            UIF.Muted(text, p.SubLine).Ellipsis();
+        }
+
+        private void SetDestination(Vbid id)
+        {
+            string why = Navigation.SetDestination(id);
+            if (why != null) Owner?.Toast("Cannot travel there", why);
+        }
+
+        private void BuildDestination(El col, GalaxyContext ctx, Vbid dest)
+        {
+            StarRecord star = ctx.Stars.GenerateStar(dest.Sector, dest.StarIndex);
+            UIF.Selection(col, "Destination", ctx.Edits.DisplayName(dest, star.CatalogName), Navigation.ClearDestination);
+            var row = UIF.Box(col, "Where").Row(Theme.Space2).H(24);
+            UIF.Muted(row, star.SpectralClass + " star, " + GalaxyMap.GalaxyMapHud.Fmt(DistanceLy(ctx, dest)) + " from where you are").Ellipsis().E.PrefW(0).Flex(1f);
             UIF.Button(row, "Show on map", () =>
             {
                 string why = Navigation.ShowOnMap(dest);
                 if (why != null) Owner?.Toast("Cannot open the map", why);
-            }, BtnStyle.Secondary, 28).E.W(110);
-            UIF.Button(row, "Clear destination", Navigation.ClearDestination, BtnStyle.Secondary, 28).E.W(140);
-            UIF.Divider(card);
-            UIF.Muted(card, "Trip planning comes in a later update.").Body();
+            }, BtnStyle.Ghost, 24).E.W(104);
+        }
+
+        private void BuildMode(El col)
+        {
+            UIF.Muted(col, "MODE");
+            var row = UIF.Box(col, "Mode").Row(Theme.Space2);
+            UIF.Choice(row, "Cruise", "Leave the star, then skip time", Mode == TravelMode.Cruise, () => SetMode(TravelMode.Cruise)).PrefW(0).Flex(1f);
+            double jump = Settings.JumpDurationS;
+            string sub = Math.Abs(jump - TravelSettings.KspDayS) < 1 ? "Arrive after about one day" : "Arrive after " + TravelFormat.Duration(jump);
+            UIF.Choice(row, "Jump", sub, Mode == TravelMode.Jump, () => SetMode(TravelMode.Jump)).PrefW(0).Flex(1f);
+        }
+
+        private void BuildFlightEstimate(El col)
+        {
+            var card = UIF.Card(col, "Estimate").Column(Theme.Space2).Pad(Theme.Space3);
+            UIF.Label(card, "Estimate", Theme.FontSm).Bold();
+            if (Tx == null)
+            {
+                UIF.Muted(card, "Travel is not available: the trip service did not start. See KSP.log.").Body();
+                return;
+            }
+            if (check == null)
+            {
+                UIF.Muted(card, "Checking the trip...").Body();
+                return;
+            }
+            if (check.Pending)
+            {
+                UIF.Muted(card, "Working out the arrival at " + (check.DestinationName ?? "the destination") + "...").Body();
+                return;
+            }
+            TripPlan p = check.Plan;
+            if (p == null)
+            {
+                UIF.Muted(card, OtherReasons().Count > 0 ? "No estimate: see below." : "No estimate yet.").Body();
+                return;
+            }
+            Grid(card, ("Distance", "distance"), (Mode == TravelMode.Cruise ? "Cruise speed" : "Time skipped", "speed"));
+            Grid(card, ("Travel time", "time"), ("Arrival", "arrival"));
+            Grid(card, ("Departure ΔV", "depDv"), ("Arrival ΔV", "arrDv"));
+            if (p.Arrival != null)
+            {
+                UIF.Divider(card);
+                UIF.Muted(card, "ARRIVAL");
+                Grid(card, ("Entry distance", "entry"), ("Periapsis", "periapsis"));
+                Grid(card, ("Coast to periapsis", "coast"), ("Capture ΔV", "capture"));
+            }
+            foreach (string w in p.Warnings) UIF.Muted(card, w).Body();
+            UpdateLive();
+        }
+
+        private void Grid(El card, (string label, string key) a, (string label, string key) b)
+        {
+            var row = UIF.Box(card, "Fields").Row(Theme.Space4).ChildAlign(TextAnchor.UpperLeft);
+            Cell(row, a.label, a.key);
+            Cell(row, b.label, b.key);
+        }
+
+        private void Cell(El row, string label, string key)
+        {
+            var cell = UIF.Box(row, "Field").Column(1).PrefW(0).Flex(1f);
+            UIF.Muted(cell, label.ToUpperInvariant()).Ellipsis();
+            fields[key] = UIF.Label(cell, "-", Theme.FontSm).Body();
+        }
+
+        private void BuildChecks(El col)
+        {
+            UIF.Muted(col, "BEFORE YOU GO");
+            var card = UIF.Card(col, "Checks").Column(Theme.Space2).Pad(Theme.Space3);
+            if (check == null || check.Gate == null)
+            {
+                UIF.Muted(card, check == null ? "Checking..." : "The checks could not run.").Body();
+                foreach (string s in OtherReasons()) ReasonRow(card, s);
+                return;
+            }
+            foreach (TravelCheck r in check.Gate.Checks)
+            {
+                var item = UIF.Box(card, "Check").Column(1);
+                var head = UIF.Box(item, "Head").Row(Theme.Space2).ChildAlign(TextAnchor.MiddleLeft).MinH(24);
+                UIF.Node(head, "Pip").Dot(Theme.Status(r.Passed ? "success" : "danger"), 8).Raycast(false);
+                UIF.Label(head, r.Label, Theme.FontSm).Ellipsis().E.PrefW(0).Flex(1f);
+                if (r.FixLabel != null)
+                {
+                    string label = r.FixLabel;
+                    UIF.Button(head, label, () => Fix(label), BtnStyle.Ghost, 22, Theme.Space2).E.PrefW(label.Length * 7 + 20);
+                }
+                UIF.Badge(head, r.Passed ? "OK" : "Blocked", Theme.Status(r.Passed ? "success" : "danger"));
+                rowDetails.Add(new KeyValuePair<TravelCheckId, Lbl>(r.Id, UIF.Muted(item, r.Detail).Body()));
+            }
+            foreach (string s in OtherReasons()) ReasonRow(card, s);
+        }
+
+        private static void ReasonRow(El card, string reason)
+        {
+            var head = UIF.Box(card, "Reason").Row(Theme.Space2).ChildAlign(TextAnchor.UpperLeft);
+            UIF.Node(head, "Pip").Dot(Theme.Status("danger"), 8).Raycast(false);
+            UIF.Label(head, reason, Theme.FontXs).Body().E.PrefW(0).Flex(1f);
+        }
+
+        private void BuildReview(El col)
+        {
+            string caption = ReviewCaption(out bool enabled);
+            review = UIF.Button(col, caption, OpenConfirm, BtnStyle.Primary, 28).Interactable(enabled);
+        }
+
+        /// <summary>"Review trip", or why it is not offered (ui-design §11: a disabled button says why).</summary>
+        internal string ReviewCaption(out bool enabled)
+        {
+            enabled = false;
+            if (Navigation.Destination == null) return TravelGate.ChooseDestinationCaption;
+            if (!HighLogic.LoadedSceneIsFlight) return "Trips start in flight";
+            if (Tx == null) return "Travel is not available";
+            if (Tx.Busy) return "A trip is in progress";
+            if (check == null) return "Checking the trip";
+            if (check.Pending) return "Preparing " + (check.DestinationName ?? "the destination");
+            if (!check.CanStart) return TravelGate.ResolveChecksCaption;
+            enabled = true;
+            return TravelGate.ReviewCaption;
+        }
+
+        private void BuildDistanceEstimate(El col, GalaxyContext ctx, Vbid dest)
+        {
+            var card = UIF.Card(col, "Estimate").Column(Theme.Space2).Pad(Theme.Space3);
+            UIF.Label(card, "Estimate", Theme.FontSm).Bold();
+            double ly = DistanceLy(ctx, dest);
+            TravelSettings s = Settings;
+            var planner = new TripPlanner(s, ctx.Parameters);
+            double skip = planner.DurationFor(Mode, ly);
+            double now = GalaxyContext.Ut;
+            Grid(card, ("Distance", "distance"), (Mode == TravelMode.Cruise ? "Cruise speed" : "Time skipped", "speed"));
+            Grid(card, (Mode == TravelMode.Cruise ? "Between the stars" : "Travel time", "time"), ("Arrival", "arrival"));
+            Set("distance", TravelFormat.LightYears(ly));
+            Set("speed", Mode == TravelMode.Cruise ? TravelFormat.FractionOfC(s.CruiseSpeedFractionOfC) : TravelFormat.Duration(skip));
+            Set("time", TravelFormat.Duration(skip));
+            Set("arrival", (Mode == TravelMode.Cruise ? "after " : "") + TravelFormat.Date(now + skip));
+            if (Mode == TravelMode.Cruise)
+                UIF.Muted(card, "Plus the time to leave the star, which depends on the vessel's orbit.").Body();
+            if (skip > s.MaxTripDurationS)
+                UIF.Label(card, "Longer than the trip limit of " + TravelFormat.Duration(s.MaxTripDurationS) + ": this trip would be refused.",
+                    Theme.FontXs, Theme.Status("warning")).Body();
+            UIF.Muted(card, "Trips start in flight. Fly a vessel to see the checks and the exact arrival.").Body();
+        }
+
+        // ------------------------------------------------------------------ live values
+
+        private void UpdateLive()
+        {
+            if (check == null) return;
+            TripPlan p = check.Plan;
+            if (p != null)
+            {
+                Set("distance", TravelFormat.LightYears(p.DistanceLy));
+                Set("speed", Mode == TravelMode.Cruise ? TravelFormat.FractionOfC(p.CruiseSpeedMps / TravelSettings.SpeedOfLight) : TravelFormat.Duration(p.DurationS));
+                Set("time", TravelFormat.Duration(p.DurationS));
+                Set("arrival", TravelFormat.Date(p.ArrivalUt));
+                Set("depDv", p.DepartureDeltaVMps > 0 ? TravelFormat.DeltaV(p.DepartureDeltaVMps) : "None");
+                Set("arrDv", p.ArrivalDeltaVMps > 0 ? TravelFormat.DeltaV(p.ArrivalDeltaVMps) : "None");
+                ArrivalPlan a = p.Arrival;
+                if (a != null)
+                {
+                    Set("entry", TravelFormat.Distance(a.EntryRadiusM));
+                    Set("periapsis", TravelFormat.Distance(a.PeriapsisRadiusM));
+                    Set("coast", TravelFormat.Duration(a.TimeToPeriapsisS));
+                    Set("capture", TravelFormat.DeltaV(a.CaptureDeltaVMps));
+                }
+            }
+            if (check.Gate != null)
+                foreach (KeyValuePair<TravelCheckId, Lbl> kv in rowDetails)
+                    foreach (TravelCheck r in check.Gate.Checks)
+                        if (r.Id == kv.Key && kv.Value.Text != r.Detail) kv.Value.Set(r.Detail);
+            if (review != null)
+            {
+                string caption = ReviewCaption(out bool enabled);
+                if (review.Label.Text != caption) review.Label.Set(caption);
+                review.Interactable(enabled);
+            }
+        }
+
+        private void Set(string key, string text)
+        {
+            if (fields.TryGetValue(key, out Lbl l) && l.Text != text) l.Set(text);
+        }
+
+        // ------------------------------------------------------------------ actions
+
+        /// <summary>A row's fix button: "Set 1×", "Delete nodes", "Warp to the exit radius".</summary>
+        internal string Fix(string label)
+        {
+            string done;
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (label == "Set 1×")
+            {
+                TimeWarp.SetRate(0, true);
+                done = "Time warp set to 1×.";
+            }
+            else if (label == "Delete nodes")
+            {
+                int n = 0;
+                if (v != null && v.patchedConicSolver != null && v.patchedConicSolver.maneuverNodes != null)
+                    foreach (ManeuverNode node in v.patchedConicSolver.maneuverNodes.ToArray())
+                    {
+                        v.patchedConicSolver.RemoveManeuverNode(node);
+                        n++;
+                    }
+                done = n == 1 ? "Deleted 1 maneuver node." : "Deleted " + n + " maneuver nodes.";
+            }
+            else if (label == TravelGate.WarpToExitLabel)
+            {
+                string why = Tx != null ? Tx.WarpToExit() : "Travel is not available.";
+                done = why == null ? "Warping to the exit radius." : null;
+                if (why != null)
+                {
+                    Owner?.Toast("Cannot warp", why);
+                    return why;
+                }
+            }
+            else
+                return "No such fix: " + label;
+            Owner?.Toast(label == "Delete nodes" ? "Nodes deleted" : label == "Set 1×" ? "Time warp 1×" : "Warping", done);
+            check = null;
+            nextCheck = 0;
+            MarkDirty();
+            return null;
+        }
+
+        private void OpenConfirm()
+        {
+            if (Navigation.Destination == null) return;
+            TravelConfirmPanel.Current?.Open(Navigation.Destination, Mode);
+        }
+
+        // ------------------------------------------------------------------ helpers
+
+        private static double DistanceLy(GalaxyContext ctx, Vbid dest)
+        {
+            StarRecord star = ctx.Stars.GenerateStar(dest.Sector, dest.StarIndex);
+            GalaxyPosition here = ctx.CurrentSystem != null && !HomeSystem.IsHome(ctx.CurrentSystem)
+                ? GalaxyPosition.Of(ctx.Stars.GenerateStar(ctx.CurrentSystem.Sector, ctx.CurrentSystem.StarIndex))
+                : HomeSystem.Position(ctx.Parameters);
+            return here.DistanceLy(GalaxyPosition.Of(star), ctx.Parameters);
+        }
+
+        /// <summary>What the tab shows now, for the dev routes (P4 step 5's in-game test).</summary>
+        internal Dictionary<string, object> Describe()
+        {
+            var d = new Dictionary<string, object>
+            {
+                { "mode", Mode.ToString() }, { "destination", Navigation.Destination?.ToString() },
+                { "review", ReviewCaption(out bool enabled) }, { "reviewEnabled", enabled },
+                { "picksFavorites", picks?.Favorites.Count }, { "picksNearest", picks?.Nearest.Count },
+            };
+            var rows = new List<object>();
+            if (check?.Gate != null)
+                foreach (TravelCheck r in check.Gate.Checks)
+                    rows.Add(new Dictionary<string, object> { { "id", r.Id.ToString() }, { "label", r.Label }, { "passed", r.Passed }, { "detail", r.Detail }, { "fix", r.FixLabel } });
+            d["rows"] = rows;
+            d["reasons"] = OtherReasons();
+            var shown = new Dictionary<string, object>();
+            foreach (var kv in fields) shown[kv.Key] = kv.Value.Text;
+            d["fields"] = shown;
+            if (picks != null)
+            {
+                var names = new List<object>();
+                foreach (TravelPick p in picks.Favorites) names.Add(new Dictionary<string, object> { { "id", p.Id.ToString() }, { "name", p.Name }, { "favorite", true }, { "ly", p.DistanceLy } });
+                foreach (TravelPick p in picks.Nearest) names.Add(new Dictionary<string, object> { { "id", p.Id.ToString() }, { "name", p.Name }, { "favorite", false }, { "ly", p.DistanceLy } });
+                d["picks"] = names;
+            }
+            d["checkMs"] = lastCheckMs;
+            d["checkMsMax"] = maxCheckMs;
+            return d;
         }
     }
 }

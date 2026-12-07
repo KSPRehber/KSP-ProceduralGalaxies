@@ -16,9 +16,9 @@ namespace ProceduralGalaxies.Core.Travel
     }
 
     /// <summary>
-    /// Every knob of interstellar travel. Values marked <b>TBD by owner</b> are placeholders chosen so the UI and
-    /// tests have sensible numbers; the owner sets the real values during local development. Immutable; invalid
-    /// values throw in the constructor. Use <see cref="Validate"/> to check the radii against the pool layout.
+    /// Every knob of interstellar travel. The defaults are the recommended values of docs/p4-plan.md's owner tables (O1-O10),
+    /// accepted by the owner on 2026-12-07 ("go with the defaults") for now; the owner may tune them later. Immutable;
+    /// invalid values throw in the constructor. Use <see cref="Validate"/> to check the radii against the pool layout.
     /// </summary>
     public sealed class TravelSettings
     {
@@ -49,11 +49,11 @@ namespace ProceduralGalaxies.Core.Travel
             double arrivalExcessSpeedMps = 5_000,
             double interstellarDistanceScale = 1.0,
             double exitRadiusM = 1e12,
-            double entryRadiusM = 5e11,
+            double entryRadiusM = 2e11,
             double entrySoiMarginFraction = 0.1,
             double minPeriapsisStarRadii = 10,
             double preferredPeriapsisM = KspMapper.ReferenceDistanceM,
-            double maxTripDurationS = 1e11,
+            double maxTripDurationS = 1e10,
             double maxUniversalTimeS = KspUniversalTimeLimitS,
             double nearbyVesselRangeM = 2_500,
             bool cruiseFromEscapeOrbit = true,
@@ -100,7 +100,7 @@ namespace ProceduralGalaxies.Core.Travel
             ArrivalClearanceMarginFraction = arrivalClearanceMarginFraction;
         }
 
-        /// <summary>The placeholder defaults.</summary>
+        /// <summary>The defaults (the recommended values, owner 2026-12-07).</summary>
         public static TravelSettings Default { get; } = new TravelSettings();
 
         /// <summary>
@@ -115,33 +115,33 @@ namespace ProceduralGalaxies.Core.Travel
                 maxUniversalTimeS ?? MaxUniversalTimeS, NearbyVesselRangeM, cruiseFromEscapeOrbit ?? CruiseFromEscapeOrbit, ArrivalClearanceS,
                 ArrivalClearanceMarginFraction);
 
-        /// <summary>Cruise speed as a fraction of c. <b>TBD by owner</b> (placeholder 0.15 c, ui-design §6.5).</summary>
+        /// <summary>Cruise speed as a fraction of c (O1: 0.15 c, about 22.9 KSP years per light-year).</summary>
         public double CruiseSpeedFractionOfC { get; }
 
         /// <summary>Cruise speed (m/s).</summary>
         public double CruiseSpeedMps => CruiseSpeedFractionOfC * SpeedOfLight;
 
-        /// <summary>UT advanced by a jump (s), whatever the distance. <b>TBD by owner</b> (placeholder 1 KSP day).</summary>
+        /// <summary>UT advanced by a jump (s), whatever the distance (O2: one KSP day).</summary>
         public double JumpDurationS { get; }
 
-        /// <summary>Longest allowed jump (ly). <b>TBD by owner</b> (placeholder: unlimited).</summary>
+        /// <summary>Longest allowed jump (ly) (O3: unlimited).</summary>
         public double JumpMaxRangeLy { get; }
 
-        /// <summary>ΔV the trip costs at departure (m/s), both modes. <b>TBD by owner</b> (placeholder: no cost).</summary>
+        /// <summary>ΔV the trip costs at departure (m/s), both modes (O4: none; a cost would need a rule for paying it).</summary>
         public double DepartureDeltaVCostMps { get; }
 
-        /// <summary>ΔV the trip costs at arrival (m/s), both modes. <b>TBD by owner</b> (placeholder: no cost).</summary>
+        /// <summary>ΔV the trip costs at arrival (m/s), both modes (O5: none; the capture burn is real physics).</summary>
         public double ArrivalDeltaVCostMps { get; }
 
         /// <summary>
         /// Hyperbolic excess speed v∞ of the arrival hyperbola (m/s), i.e. the arrival ΔV model's speed relative to the
-        /// target star. <b>TBD by owner</b> (placeholder 5 km/s).
+        /// target star (O6: 5 km/s).
         /// </summary>
         public double ArrivalExcessSpeedMps { get; }
 
         /// <summary>
         /// Multiplier on real light-years for travel time (e.g. 0.01 for a Galaxies-Unbound-style 1/100 scale).
-        /// Display distances stay real. <b>TBD by owner</b> (placeholder 1).
+        /// Display distances stay real (O7: 1, real distances).
         /// </summary>
         public double InterstellarDistanceScale { get; }
 
@@ -151,7 +151,8 @@ namespace ProceduralGalaxies.Core.Travel
         /// </summary>
         public double ExitRadiusM { get; }
 
-        /// <summary>R_entry (m): distance from the target star where the traveller is re-inserted (research 09: 1e11-1e12 m).</summary>
+        /// <summary>R_entry (m): distance from the target star where the traveller is re-inserted (research 09: 1e11-1e12 m; O10: 2e11 m, a coast
+        /// to periapsis of about 3 KSP years from 5 km/s instead of 9; the arrival clearance check keeps it clear of planets).</summary>
         public double EntryRadiusM { get; }
 
         /// <summary>Exit and entry radii must stay below (1 − margin) × the star's SOI.</summary>
@@ -163,7 +164,7 @@ namespace ProceduralGalaxies.Core.Travel
         /// <summary>Arrival periapsis when nothing better is known (m); default Kerbin's orbit radius. Clamped into the planet zone.</summary>
         public double PreferredPeriapsisM { get; }
 
-        /// <summary>Longest UT skip one trip may take (s). <b>TBD by owner</b> (placeholder 1e11 s, about 10 900 KSP years).</summary>
+        /// <summary>Longest UT skip one trip may take (s) (O8: 1e10 s, about 1 090 KSP years, so one trip uses at most 1 % of the UT budget).</summary>
         public double MaxTripDurationS { get; }
 
         /// <summary>Arrival UT must not exceed this (s); at most <see cref="KspUniversalTimeLimitS"/>.</summary>

@@ -47,6 +47,8 @@ namespace ProceduralGalaxies.UI
             navigator.AddPanel(new TravelPanel());
             navigator.AddPanel(new SettingsPanel());
             setupWindow = navigator.AddWindow(new GalaxySetupPanel(), 380, 330, new Vector2(0, 120));
+            // P4 step 5: right of centre, so the vessel stays in view while the trip is read.
+            navigator.AddWindow(new TravelConfirmPanel(), 420, 560, new Vector2(260, 0));
 
             toolbarIcon = ToolbarIcon.Create();
 

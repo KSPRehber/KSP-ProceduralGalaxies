@@ -25,7 +25,7 @@ namespace ProceduralGalaxies.Core.Travel
 
     /// <summary>
     /// The confirm window's title and warning lines (ui-design §6.5 "Confirm travel", §11: plain and direct, no emoji, KSP
-    /// time). Independent of how the trip runs (decision D1 is open), so the "What happens" steps are not here.
+    /// time), and its "What happens" lines (<see cref="WhatHappens"/>, P4 step 5).
     /// </summary>
     public static class TripConfirm
     {
@@ -102,6 +102,62 @@ namespace ProceduralGalaxies.Core.Travel
             }
 
             list.Add(RevertWarning);
+            return list;
+        }
+
+        /// <summary>The save a trip writes before anything changes (the plugin's <c>TravelTransaction.BackupSave</c>).</summary>
+        public const string BackupSaveName = "pg-before-trip";
+
+        /// <summary>
+        /// The confirm window's "What happens" lines, in the order the trip does them (docs/p4-plan.md step 2: one frame, the
+        /// backup save first and the commit save last). <paramref name="toPark"/> counts the vessels of the replaced system (never
+        /// the traveller), <paramref name="toRestore"/> the destination's parked vessels. <paramref name="reload"/> is true when
+        /// the trip re-skins the traveller's own slot group, so KSP reloads the flight at the end. No parking or loading line for
+        /// an Insert trip.
+        /// </summary>
+        public static IReadOnlyList<string> WhatHappens(TripPlan plan, TripRoute route, string? vesselName, string? destinationName,
+            string? replacedName, int toPark, int toRestore, bool reload)
+        {
+            if (plan == null) throw new ArgumentNullException(nameof(plan));
+            if (route == null) throw new ArgumentNullException(nameof(route));
+            string vessel = string.IsNullOrEmpty(vesselName) ? "The vessel" : vesselName!;
+            string dest = string.IsNullOrEmpty(destinationName) ? "the destination" : destinationName!;
+            var list = new List<string>(6) { "The game is saved as " + BackupSaveName + ", a backup you can load to undo the trip." };
+
+            if (route.Reskins)
+            {
+                if (route.ParkedSystem != null)
+                {
+                    string replaced = string.IsNullOrEmpty(replacedName) ? "The loaded system" : replacedName!;
+                    int n = Math.Max(0, toPark);
+                    list.Add(n == 0
+                        ? replaced + " leaves KSP."
+                        : replaced + " leaves KSP. Its " + (n == 1 ? "vessel is" : Count(n) + " vessels are") +
+                          " parked in the save and " + (n == 1 ? "comes" : "come") + " back when you load it again.");
+                }
+                int back = Math.Max(0, toRestore);
+                list.Add((string.IsNullOrEmpty(destinationName) ? "The destination" : dest) + " is loaded into KSP." + (back == 0 ? ""
+                    : back == 1 ? " The vessel parked there comes back." : " The " + Count(back) + " vessels parked there come back."));
+            }
+
+            if (plan.Mode == TravelMode.Cruise)
+            {
+                string speed = TravelFormat.FractionOfC(plan.CruiseSpeedMps / TravelSettings.SpeedOfLight);
+                list.Add(plan.ExitCoastS > 0
+                    ? "Time advances by " + TravelFormat.Duration(plan.DurationS) + ": " + TravelFormat.Duration(plan.ExitCoastS) +
+                      " to reach the exit radius, then " + TravelFormat.Duration(plan.InterstellarDurationS) + " between the stars at " + speed + "."
+                    : "Time advances by " + TravelFormat.Duration(plan.DurationS) + ", " + TravelFormat.LightYears(plan.DistanceLy) + " at " + speed + ".");
+            }
+            else
+                list.Add("Time advances by " + TravelFormat.Duration(plan.DurationS) + ".");
+
+            ArrivalPlan? a = plan.Arrival;
+            list.Add(a == null
+                ? vessel + " arrives near " + dest + "."
+                : vessel + " arrives " + TravelFormat.Distance(a.EntryRadiusM) + " from " + dest + ", on a path that passes " +
+                  TravelFormat.Distance(a.PeriapsisRadiusM) + " from it " + TravelFormat.Duration(a.TimeToPeriapsisS) + " later.");
+
+            list.Add(reload ? "The game is saved, and KSP reloads the flight." : "The game is saved.");
             return list;
         }
 

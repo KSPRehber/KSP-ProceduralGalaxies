@@ -263,7 +263,7 @@ namespace ProceduralGalaxies.Core.Tests.Travel
         [Fact]
         public void VeryLongTrips_AreRefusedAtTheDefaultLimit()
         {
-            // The default limit is 1e11 s (about 10 900 KSP years): about 475 ly at 0.15 c.
+            // The default limit is 1e10 s (about 1 090 KSP years, O8): about 47.5 ly at 0.15 c.
             var planner = new TripPlanner(RuleOn, Gp);
             double limitLy = RuleOn.MaxTripDurationS * RuleOn.CruiseSpeedMps / Units.LightYear;
             Assert.True(planner.Plan(TravelMode.Cruise, TripPlannerTests.OriginId, Origin, Dest(0.99 * limitLy), 0).IsValid);

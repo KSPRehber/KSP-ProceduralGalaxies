@@ -25,6 +25,8 @@ namespace ProceduralGalaxies.Dev
     /// <item>POST /travel/start {star?}: starts the trip (the planned destination unless <c>star</c> is given). A trip in
     /// scene (an Insert, a re-skin in scene) has arrived when this answers; a re-skin by reload answers "reloading", and a
     /// failed one "recovering": poll GET /travel until <c>last.state</c> is arrived, recovered or failed.</item>
+    /// <item>GET /travel/ui, POST /travel/ui {open, mode, click, addNode}: the Travel tab and the confirm window (P4 step 5);
+    /// click presses an enabled navigator button by its caption; addNode adds a maneuver node that many seconds ahead.</item>
     /// <item>GET /travel also returns <c>ledger</c>: the last one-place check (P4 step 4, scene, vessels, duplicates).</item>
     /// <item>POST /travel/fail {step}: the next trip throws once at that step (backup, pack, hop, park, apply, terrain,
     /// restore, skip, insert, commit; "none" clears; "crash" ends the process right after the commit save, P4 step 4). "apply"
@@ -55,6 +57,8 @@ namespace ProceduralGalaxies.Dev
                     case "POST /travel/plan": return Plan(body);
                     case "POST /travel/start": return Start(body);
                     case "POST /travel/fail": return Fail(body);
+                    case "GET /travel/ui": return UiState();
+                    case "POST /travel/ui": return Ui(body);
                     case "POST /travel/reskin-path": return ReskinPath(body);
                     case "POST /travel/settings": return SettingsRoute(body);
                     case "POST /travel/warp-exit": return WarpExit();
@@ -103,6 +107,100 @@ namespace ProceduralGalaxies.Dev
             d["record"] = sc?.LastTrip != null ? Values(sc.LastTrip.ToValues()) : null;
             d["ledger"] = Ledger();
             return d;
+        }
+
+        // ------------------------------------------------------------------ the Travel tab (P4 step 5)
+
+        /// <summary>What the Travel tab and the confirm window show, and the navigator's buttons with their captions.</summary>
+        private static object UiState()
+        {
+            var d = Ok("travel ui");
+            d["navigatorOpen"] = UI.NavigatorController.Current != null && UI.NavigatorController.Current.IsOpen;
+            d["panel"] = UI.TravelPanel.Instance?.Describe();
+            d["confirm"] = UI.TravelConfirmPanel.Current?.Describe();
+            var buttons = new List<object>();
+            foreach (UnityEngine.UI.Button b in NavigatorButtons())
+                buttons.Add(new Dictionary<string, object> { { "caption", Caption(b) }, { "interactable", b.interactable } });
+            d["buttons"] = buttons;
+            return d;
+        }
+
+        /// <summary>
+        /// Drives the Travel tab as a player would, without the mouse (the bridge's clicks need ydotool):
+        /// {open: true|false} opens the navigator on the Travel tab or closes it; {mode: jump|cruise}; {click: caption} presses
+        /// the enabled navigator button with that caption (Button.onClick, so the tab's own handler runs), refused when it
+        /// is missing or disabled. Answers as GET /travel/ui.
+        /// </summary>
+        private static object Ui(IDictionary<string, object> body)
+        {
+            UI.NavigatorController nav = UI.NavigatorController.Current;
+            if (nav == null) return Refuse("The navigator is not built.");
+            string open = Str(body, "open");
+            if (open == "true")
+            {
+                nav.SetOpen(true);
+                nav.ShowPanel<UI.TravelPanel>();
+            }
+            else if (open == "false") nav.SetOpen(false);
+            string mode = Str(body, "mode");
+            if (mode != null)
+            {
+                if (!ParseMode(mode, TravelMode.Jump, out TravelMode m, out string why)) return Refuse(why);
+                UI.TravelPanel.Instance?.SetMode(m);
+            }
+            string addNode = Str(body, "addNode");
+            if (addNode != null)
+            {
+                Vessel v = FlightGlobals.ActiveVessel;
+                if (v == null || v.patchedConicSolver == null) return Refuse("No active vessel with a flight plan.");
+                double dt = double.TryParse(addNode, NumberStyles.Float, CultureInfo.InvariantCulture, out double x) ? x : 600;
+                v.patchedConicSolver.AddManeuverNode(Planetarium.GetUniversalTime() + dt);
+            }
+            string click = Str(body, "click");
+            string clicked = null;
+            if (click != null)
+            {
+                UnityEngine.UI.Button hit = null, disabled = null;
+                foreach (UnityEngine.UI.Button b in NavigatorButtons())
+                    if (Caption(b) == click)
+                    {
+                        if (b.interactable) { hit = b; break; }
+                        disabled = b;
+                    }
+                if (hit == null)
+                    return Refuse(disabled != null ? "'" + click + "' is disabled." : "No button '" + click + "' is on screen.");
+                hit.onClick.Invoke();
+                clicked = click;
+                Log.Info("Travel route: pressed '" + click + "'");
+            }
+            var d = (Dictionary<string, object>)UiState();
+            d["clicked"] = clicked;
+            return d;
+        }
+
+        /// <summary>The active buttons under the navigator's canvas (the sidebar and its windows).</summary>
+        private static List<UnityEngine.UI.Button> NavigatorButtons()
+        {
+            var list = new List<UnityEngine.UI.Button>();
+            foreach (UnityEngine.UI.Button b in UnityEngine.Object.FindObjectsOfType<UnityEngine.UI.Button>())
+                if (b != null && b.isActiveAndEnabled && UnderNavigator(b.transform)) list.Add(b);
+            return list;
+        }
+
+        /// <summary>True under the navigator's canvas root (PG_Navigator, itself a child of the host object).</summary>
+        private static bool UnderNavigator(UnityEngine.Transform t)
+        {
+            for (; t != null; t = t.parent)
+                if (t.name == "PG_Navigator") return true;
+            return false;
+        }
+
+        private static string Caption(UnityEngine.UI.Button b)
+        {
+            TMPro.TMP_Text t = b.GetComponentInChildren<TMPro.TMP_Text>();
+            if (t != null) return t.text;
+            UnityEngine.UI.Text l = b.GetComponentInChildren<UnityEngine.UI.Text>();
+            return l != null ? l.text : "";
         }
 
         /// <summary>The last one-place check (P4 step 4, Persistence/VesselLedger: run on every scene load).</summary>

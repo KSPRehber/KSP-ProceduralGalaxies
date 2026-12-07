@@ -37,6 +37,9 @@ ksp = s2.ksp
 LY_M = 9.4607304725808e15       # Core Units.LightYear
 C_MPS = 299_792_458.0
 ESCAPE = {"shape": "escape", "radiusM": 2e10, "periapsisM": 1.5e10, "vInfMps": 8000, "inclinationDeg": 30, "watchS": 5}
+# Since P4 step 5 the default trip limit is 1e10 s (O8, about 1 090 KSP years) and L is 3 208 years away at 0.15 c: the cruise
+# cases raise the limit to the old 1e11 s. limits checks the default refusal first.
+LONG_TRIPS = 1e11
 CASES = [a for a in sys.argv[1:] if not a.startswith("--")]
 
 
@@ -83,7 +86,7 @@ def plan_math(key, chk, settings_now):
 def cruise():
     s2.start_position()                      # the traveller on a 150 km Kerbin orbit, L loaded
     s2.pin_group0()
-    settings(reset=True)
+    settings(reset=True, maxTripDurationS=LONG_TRIPS)
     try:
         # 1. Bound to Kerbol (Kerbin orbit): a cruise is refused with a reason, a jump is not.
         chk = check_of(s2.L)
@@ -146,14 +149,19 @@ def limits():
     settings(reset=True)
     try:
         escape()
+        # The default trip limit (O8, 1e10 s) refuses L, 3 208 years away.
+        chk = check_of(s2.L)
+        why = "; ".join(chk.get("reasons") or [])
+        verdict("limits.defaultRefusesL", not chk.get("canStart") and "the limit is" in why, why)
+        settings(maxTripDurationS=LONG_TRIPS)
         chk = check_of(s2.L)
         dur = (chk.get("plan") or {}).get("durationS") or 0
-        verdict("limits.baseline", chk.get("canStart"), "cruise %.3g s with the default limits" % dur)
+        verdict("limits.baseline", chk.get("canStart"), "cruise %.3g s with the trip limit at %g s" % (dur, LONG_TRIPS))
         settings(maxTripDurationS=dur / 2)
         chk = check_of(s2.L)
         why = "; ".join(chk.get("reasons") or [])
         verdict("limits.tripLimit", not chk.get("canStart") and "the limit is" in why, why)
-        settings(reset=True, maxUniversalTimeS=(travel().get("ut") or 0) + dur / 2)
+        settings(reset=True, maxTripDurationS=LONG_TRIPS, maxUniversalTimeS=(travel().get("ut") or 0) + dur / 2)
         chk = check_of(s2.L)
         why = "; ".join(chk.get("reasons") or [])
         verdict("limits.timeLimit", not chk.get("canStart") and "time limit" in why, why)
@@ -168,7 +176,7 @@ def exitrule():
     settings(reset=True)
     try:
         escape()
-        settings(cruiseFromEscapeOrbit=False)
+        settings(cruiseFromEscapeOrbit=False, maxTripDurationS=LONG_TRIPS)
         chk = check_of(s2.L)
         log("exitrule.inside", {k: chk.get(k) for k in ("canStart", "reasons", "exit", "rows")})
         verdict("exitrule.insideRefused", not chk.get("canStart") and (chk.get("exit") or {}).get("state") == "WillExit",
@@ -183,7 +191,7 @@ def exitrule():
         verdict("exitrule.warpToExit", w.get("ok") and ut1 is not None and ut0 is not None and ut1 - ut0 > 100,
                 "%s; UT %s -> %s in 3 s" % (w.get("reason") or w.get("message"), ut0, ut1))
         # The exit radius moved inside the vessel's distance: it has left the system, so the cruise may start.
-        settings(exitRadiusM=1.5e10)
+        settings(exitRadiusM=1.5e10, maxTripDurationS=LONG_TRIPS)
         chk = check_of(s2.L)
         verdict("exitrule.beyondAllowed", chk.get("canStart") and (chk.get("exit") or {}).get("state") == "Exited",
                 "%s; exit %s" % ("; ".join(chk.get("reasons") or []), (chk.get("exit") or {}).get("state")))

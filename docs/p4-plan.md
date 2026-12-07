@@ -233,6 +233,11 @@ These are proposals. D1–D3 and O9 need the owner's agreement before step 1; th
 values "TBD by owner" (O1–O8). The exit and entry radii are not marked but are gameplay values too, so they are listed
 as O9 and O10.
 
+**Owner, 2026-12-07: "go with the defaults".** Every recommendation below is now the code's default
+(`TravelSettings`): O8's trip limit went from 1e11 s to 1e10 s and O10's entry radius from 5e11 m to 2e11 m; the others
+already matched. The owner may tune them later. With them, a cruise reaches at most about 47.5 ly before the trip limit
+refuses it.
+
 | # | Value | Placeholder | Recommendation |
 |---|---|---|---|
 | O1 | `CruiseSpeedFractionOfC` | 0.15 c (`TravelSettings.cs:94`) | Keep 0.15 c, as a new-game setting beside star density. 22.9 KSP years per ly. |
@@ -768,6 +773,63 @@ Built to ui-design §6.5 and §11, `UI-VERIFY` on unverified layout.
 - Toasts: "Game saved", "Cruise engaged" / "Jump engaged", "Arrived".
 - **In game (`p4step5.py`):** screenshots of each state; the gate rows flip as the vessel climbs out of an atmosphere
   and as warp changes; a full jump driven from the UI.
+
+**Built (2026-12-07, branch `p4-travel`).** Trips run in flight in one frame (step 2), so the Tracking Station overlay,
+the input lock during the transaction and the "between systems" notice above are not needed.
+- **`UI/Panels/TravelPanel`:**
+  - **No destination:** the favourite stars and the 12 nearest (Core `Browse/TravelPicks`, on a worker; 2 tests); a
+    click sets one.
+  - **Destination:** a Selection with Clear, the class and distance, and "Show on map".
+  - **Mode:** Cruise / Jump choice cards. Jump is chosen first, since it needs no escape orbit.
+  - **In flight:** the estimate (distance, cruise speed or time skipped, travel time, arrival date, departure and arrival
+    ΔV, and the arrival: entry distance, periapsis, coast to periapsis, capture ΔV), from `TravelTransaction.Check` every
+    0.5 s.
+  - **Before you go:** the gate rows with "Set 1×", "Delete nodes" and "Warp to the exit radius", plus every other reason
+    the trip cannot start (route, KSP-side problems, the plan's issues).
+  - **Review trip:** disabled with the reason as its caption.
+  - **Re-render:** the hierarchy is rebuilt only when its shape changes (destination, mode, which rows pass, fix buttons,
+    reasons); numbers and row details are set in place.
+  - **Space Center and Tracking Station:** the estimate from the distance alone. A cruise adds "Plus the time to leave
+    the star" and, past the trip limit, "this trip would be refused". There is no Review trip there.
+- **`UI/Panels/TravelConfirmPanel`** (FloatWindow 420×560, right of centre):
+  - **Contents:** "Confirm jump" or "Confirm cruise", "To <star>" with the distance, travel time and arrival, then WHAT
+    HAPPENS (Core `TripConfirm.WhatHappens`, 3 tests: backup, the system that leaves with its vessels parked, the one
+    loaded with its vessels back, the time skip split into coast and cruise, the arrival path, the save or the flight
+    reload). Then the warnings (`TripConfirm.Warnings`, counted by `Swap/TripWarnings`: contracts with a deadline in the
+    skip, alarms in the skip other than the traveller's own, vessels to park and the suborbital ones, revert).
+  - **Buttons:** "Engage jump" / "Engage cruise" and "Cancel".
+  - **Re-check:** the trip is checked again every 0.5 s; Engage is disabled with the reason when it can no longer start.
+  - **Engage:** toasts "Jump engaged" / "Cruise engaged", then the trip's own "Arrived".
+  - **Title:** the window's title is fixed ("Confirm travel"), because FloatWindow keys its remembered position by it.
+- **The destination is cleared when a trip reaches it**, before the commit save (`TravelTransaction.Record`). A failed
+  trip reloads the backup, which still has it.
+- **Not built:** the "Game saved" toast. The What happens lines say when the game saves.
+- **Dev routes:** `GET /travel/ui` (what the tab and the window show, the navigator's buttons) and
+  `POST /travel/ui {open, mode, click, addNode}`. `click` presses an enabled button by its caption through its own
+  `onClick`, since the bridge's mouse clicks need ydotool.
+- **Test:** `tools/ingame/p4step5.py tab trip scenes`.
+
+**In game (2026-12-07, Almost-Stock, `pgtravel`): 42 checks pass, 0 fail.**
+- **Tab:** 1 favourite and 12 nearest stars offered; a click on one set it.
+- **Jump to L (139.74 ly):** every row passes and the estimate is filled (1d 0h 0m skipped; entry 200 Gm, periapsis
+  2.80 Gm, coast 2y 357d, capture 9,406 m/s).
+- **Cruise from Kerbin orbit:** refused by the cruise row ("Leave Kerbin's sphere of influence first; ...").
+- **Rows flip and fix:** time warp at 10× ("Set 1×" fixes it); a maneuver node ("Delete nodes" fixes it); 69 km fails
+  the atmosphere and minimum-altitude rows, and back at 150 km they pass.
+- **Cost:** one check costs up to 8.5 ms on the main thread, every 0.5 s while the tab is open (0.1 ms typical; the
+  peak is the first plan of a destination).
+- **Trip from the tab:** "Review trip" opened "Confirm jump" with the four Insert lines and the revert warning.
+  "Engage jump" ran the trip: arrived at L, window closed, destination cleared, no exceptions.
+- **Re-skin confirm (from L to G, loads pinned to group 0):** the six lines ("PG 420.0.-2-300 leaves KSP. Its 10 vessels
+  are parked ...", "... The vessel parked there comes back.", "The game is saved, and KSP reloads the flight.") and the
+  parking warning. Cancel closed it.
+- **Tracking Station and Space Center:** the distance estimate for both modes. The cruise to L (3194 years) is marked as
+  past the trip limit.
+- **Screenshots:** `test-output/p4/step5-2026-12-07/run3/shots/`. Layout UI-VERIFY: judged from these shots, not by a
+  player.
+- **Step 3's test follows the new limit:** its cruise cases raise the trip limit to 1e11 s, and `limits` first checks
+  that the default refuses L.
+- **Regressions:** `p4step3.py` 70/70, `p4step2.py` 148/148; Core 749 tests pass.
 
 ### Step 6: maneuver helpers
 Owner requirement (2026-12-04): "make sure travel supports helpers for maneuvers". The helpers compute burns in Core and
