@@ -108,6 +108,33 @@ namespace ProceduralGalaxies.Core.Tests.Travel
         }
 
         [Fact]
+        public void SuborbitalVessels_AreNamedWhenKnown()
+        {
+            TripRoute r = TripRoute.Classify(L, G, One(L), 0);
+            TripWarningCounts c = Counts(park: 3, suborbital: 1);
+            c.SuborbitalNames.Add("Hopper");
+            Assert.Equal("Hopper is on a suborbital path and will keep falling when you return.", TripConfirm.Warnings(r, c, "Lumen")[1]);
+            c = Counts(park: 3, suborbital: 2);
+            c.SuborbitalNames.Add("Hopper");
+            c.SuborbitalNames.Add("Lander 2");
+            Assert.Equal("Hopper and Lander 2 are on a suborbital path and will keep falling when you return.", TripConfirm.Warnings(r, c, "Lumen")[1]);
+            c = Counts(park: 4, suborbital: 3);
+            foreach (string n in new[] { "A", "B", "C" }) c.SuborbitalNames.Add(n);
+            Assert.Equal("A, B and C are on a suborbital path and will keep falling when you return.", TripConfirm.Warnings(r, c, "Lumen")[1]);
+            c = Counts(park: 9, suborbital: 5);
+            foreach (string n in new[] { "A", "B", "C", "D", "E" }) c.SuborbitalNames.Add(n);
+            Assert.Equal("A, B, C and 2 more are on a suborbital path and will keep falling when you return.", TripConfirm.Warnings(r, c, "Lumen")[1]);
+            // Fewer names than vessels: the rest are counted. Blank names do not count as names.
+            c = Counts(park: 4, suborbital: 2);
+            c.SuborbitalNames.Add(" ");
+            c.SuborbitalNames.Add("Hopper");
+            Assert.Equal("Hopper and 1 more are on a suborbital path and will keep falling when you return.", TripConfirm.Warnings(r, c, "Lumen")[1]);
+            c = Counts(park: 4, suborbital: 2);
+            c.SuborbitalNames.Add("");
+            Assert.Equal("2 of them are on a suborbital path and will keep falling when you return.", TripConfirm.Warnings(r, c, "Lumen")[1]);
+        }
+
+        [Fact]
         public void LeavingHomeForAnotherSystem_ParksTheLoadedSystemsVessels()
         {
             TripRoute r = TripRoute.Classify(Home, G, One(L), 0);

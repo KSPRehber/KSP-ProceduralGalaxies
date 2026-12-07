@@ -21,6 +21,12 @@ namespace ProceduralGalaxies.Core.Travel
 
         /// <summary>Of <see cref="VesselsToPark"/>, those on a suborbital path (flying or falling); they keep falling when restored.</summary>
         public int SuborbitalVesselsToPark { get; set; }
+
+        /// <summary>
+        /// The names of the suborbital vessels (P4 step 7, problem 8), for the warning to list them; may be empty (the warning
+        /// then counts them). <see cref="TripConfirm.SuborbitalNamesShown"/> are named, the rest counted.
+        /// </summary>
+        public IList<string> SuborbitalNames { get; } = new List<string>();
     }
 
     /// <summary>
@@ -92,7 +98,9 @@ namespace ProceduralGalaxies.Core.Travel
                     string what = park == 1 ? (fromThere ? "other vessel" : "vessel") : (fromThere ? "other vessels" : "vessels");
                     string star = string.IsNullOrEmpty(parkedSystemName) ? "the loaded star" : parkedSystemName!;
                     list.Add(Count(park) + " " + what + " around " + star + " will be parked in the save.");
-                    if (suborbital > 0)
+                    if (suborbital > 0 && Named(counts.SuborbitalNames, suborbital) is string named)
+                        list.Add(named + (suborbital == 1 ? " is" : " are") + " on a suborbital path and will keep falling when you return.");
+                    else if (suborbital > 0)
                         list.Add(suborbital == park
                             ? (park == 1 ? "It is" : park == 2 ? "Both are" : "All " + Count(park) + " are") +
                               " on a suborbital path and will keep falling when you return."
@@ -168,5 +176,29 @@ namespace ProceduralGalaxies.Core.Travel
         }
 
         private static string Count(int n) => n.ToString("#,0", CultureInfo.InvariantCulture);
+
+        /// <summary>How many suborbital vessels the warning names; the others are "and N more".</summary>
+        public const int SuborbitalNamesShown = 3;
+
+        /// <summary>
+        /// "A", "A and B", "A, B and C", "A, B, C and 2 more" for <paramref name="count"/> vessels of which
+        /// <paramref name="names"/> are known; null when no name is known.
+        /// </summary>
+        private static string? Named(IList<string>? names, int count)
+        {
+            var shown = new List<string>(SuborbitalNamesShown);
+            if (names != null)
+                foreach (string n in names)
+                {
+                    if (string.IsNullOrWhiteSpace(n)) continue;
+                    if (shown.Count == SuborbitalNamesShown) break;
+                    shown.Add(n.Trim());
+                }
+            if (shown.Count == 0) return null;
+            int more = Math.Max(0, count - shown.Count);
+            if (more > 0) return string.Join(", ", shown.ToArray()) + " and " + Count(more) + " more";
+            if (shown.Count == 1) return shown[0];
+            return string.Join(", ", shown.GetRange(0, shown.Count - 1).ToArray()) + " and " + shown[shown.Count - 1];
+        }
     }
 }

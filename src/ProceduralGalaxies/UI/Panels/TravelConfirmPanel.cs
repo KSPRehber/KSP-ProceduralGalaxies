@@ -90,7 +90,7 @@ namespace ProceduralGalaxies.UI
             if (check == null || check.Plan == null) return "none";
             TripWarningCounts w = TripWarnings.Count(check);
             return mode + "|" + check.Route?.Kind + "|" + check.CanStart + "|" + w.ContractsFailing + "|" + w.AlarmsInSkip + "|" + w.VesselsToPark + "|" +
-                   w.SuborbitalVesselsToPark + "|" + TripWarnings.ToRestore(check) + "|" + TripWarnings.Reloads(check) + "|" +
+                   w.SuborbitalVesselsToPark + "|" + string.Join(",", new List<string>(w.SuborbitalNames).ToArray()) + "|" + TripWarnings.ToRestore(check) + "|" + TripWarnings.Reloads(check) + "|" +
                    TravelFormat.Duration(check.Plan.DurationS);
         }
 

@@ -237,6 +237,25 @@ namespace ProceduralGalaxies.Dev
             d["geeForce"] = v.geeForce;
             d["rotation"] = Quat(v.transform.rotation);
             d["srfRelRotation"] = Quat(v.srfRelRotation);
+            var crewNames = new List<string>();
+            foreach (ProtoCrewMember c in v.GetVesselCrew()) crewNames.Add(c.name);
+            d["crewNames"] = crewNames;
+            // P4 step 7 (O15, stock CommNet): the vessel's link and control.
+            try
+            {
+                CommNet.CommNetVessel cn = v.connection as CommNet.CommNetVessel;
+                d["commNet"] = cn == null ? null : new Dictionary<string, object>
+                {
+                    { "connected", cn.IsConnected }, { "home", cn.IsConnectedHome }, { "control", cn.ControlState.ToString() },
+                    { "signal", cn.SignalStrength }, { "hops", cn.ControlPath != null ? cn.ControlPath.Count : 0 },
+                    { "enabled", HighLogic.CurrentGame?.Parameters?.CustomParams<CommNet.CommNetParams>()?.enableGroundStations },
+                    { "network", CommNet.CommNetScenario.CommNetEnabled },
+                };
+            }
+            catch (Exception ex)
+            {
+                d["commNet"] = "failed: " + ex.Message;
+            }
             if (Expected.TryGetValue(v.id, out Expectation e))
             {
                 if (e.Rot.HasValue) d["rotErrDeg"] = (double)Quaternion.Angle(v.srfRelRotation, e.Rot.Value);
@@ -447,6 +466,10 @@ namespace ProceduralGalaxies.Dev
             d["mode"] = HighLogic.CurrentGame?.Mode.ToString();
             d["ut"] = Now;
             d["savedUt"] = HighLogic.CurrentGame?.flightState?.universalTime;
+            // P4 step 7: World Firsts pay per system (O12).
+            d["funds"] = Funding.Instance != null ? (object)Funding.Instance.Funds : null;
+            d["science"] = ResearchAndDevelopment.Instance != null ? (object)ResearchAndDevelopment.Instance.Science : null;
+            d["reputation"] = Reputation.Instance != null ? (object)Reputation.Instance.reputation : null;
             var alarms = new List<object>();
             if (AlarmClockScenario.Instance != null && AlarmClockScenario.Instance.alarms != null)
                 foreach (AlarmTypeBase a in AlarmClockScenario.Instance.alarms.Values)
@@ -1647,13 +1670,29 @@ namespace ProceduralGalaxies.Dev
                              Bool(body, "afterSwap", true), hold, Num(body, "watchS", 60), recentre, !legacyPack, ecc))
                     d[kv.Key] = kv.Value;
             }
-            else return Refuse("shape must be arrival, circular or escape.");
-            if (shape != "escape")
+            else if (shape == "ellipse")
+            {
+                // P4 step 7 (problem 8): an ellipse about a body (default the vessel's), periapsisRadiusM and apoapsisRadiusM from
+                // its centre, at meanAnomalyDeg (default 180: apoapsis). A periapsis under the surface makes a suborbital path
+                // that starts in free fall, so stock lets the game be saved there (out of any atmosphere).
+                circle = BodyByName(Str(body, "body")) ?? v.mainBody;
+                double ra = Num(body, "apoapsisRadiusM", 1.6 * circle.Radius), rp = Num(body, "periapsisRadiusM", 0.5 * circle.Radius);
+                if (!(rp > 0) || !(ra >= rp) || ra >= circle.sphereOfInfluence)
+                    return Refuse("An ellipse needs 0 < periapsisRadiusM <= apoapsisRadiusM inside the SOI.");
+                double sma = (ra + rp) / 2, ecc = (ra - rp) / (ra + rp);
+                d["ellipse"] = new Dictionary<string, object> { { "body", circle.bodyName }, { "sma", sma }, { "ecc", ecc }, { "periapsisRadiusM", rp }, { "apoapsisRadiusM", ra } };
+                foreach (KeyValuePair<string, object> kv in DoTeleport(v, null, circle, sma, Num(body, "inclinationDeg", 0), Num(body, "meanAnomalyDeg", 180),
+                             Bool(body, "afterSwap", true), hold, Num(body, "watchS", 60), recentre, !legacyPack, ecc))
+                    d[kv.Key] = kv.Value;
+            }
+            else return Refuse("shape must be arrival, circular, escape or ellipse.");
+            if (shape != "escape" && shape != "ellipse")
                 foreach (KeyValuePair<string, object> kv in DoTeleport(v, a, circle, radius, Num(body, "inclinationDeg", 0), Num(body, "meanAnomalyDeg", 0),
                              Bool(body, "afterSwap", true), hold, Num(body, "watchS", 60), recentre, !legacyPack))
                     d[kv.Key] = kv.Value;
             d["message"] = "Teleported " + Shown(v.vesselName) + " to " + (a != null ? "an arrival hyperbola about " + a.Star.bodyName
-                               : shape == "escape" ? "an escape hyperbola from " + circle.bodyName : circle.bodyName + " at " + radius + " m") +
+                               : shape == "escape" ? "an escape hyperbola from " + circle.bodyName
+                               : shape == "ellipse" ? "an ellipse about " + circle.bodyName : circle.bodyName + " at " + radius + " m") +
                            (recentre != "none" ? ", recentre " + recentre : "");
             TravelProbeHost.Instance.LastTeleport = d;
             return d;
@@ -2776,11 +2815,52 @@ namespace ProceduralGalaxies.Dev
                     {
                         { "body", b }, { "displayName", t.Body.displayName }, { "reached", t.IsReached }, { "complete", t.IsComplete },
                         { "flyby", Node(t.flyBy) }, { "orbit", Node(t.orbit) }, { "landing", Node(t.landing) }, { "escape", Node(t.escape) },
+                        // P4 step 7: a tree swapped in by ProgressRecords must be the body's and in the achievement tree.
+                        { "orbitVessel", RecordVessel(t.orbit) }, { "flybyVessel", RecordVessel(t.flyBy) },
+                        { "bodyTree", ReferenceEquals(t.Body.progressTree, t) }, { "inTree", pt.achievementTree != null && pt.achievementTree.Contains(t) },
                     });
                 }
             d["trees"] = rows;
             d["treeCount"] = pt.celestialBodyNodes != null ? pt.celestialBodyNodes.Length : 0;
+            int achievementNodes = 0;
+            if (pt.achievementTree != null)
+                foreach (ProgressNode n in pt.achievementTree)
+                    if (n is CelestialBodySubtree) achievementNodes++;
+            d["achievementBodyTrees"] = achievementNodes;
+            d["deployed"] = Persistence.ProgressRecords.Deployed;
+            d["last"] = Persistence.ProgressRecords.Last;
+            var parked = new List<object>();
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (sc != null)
+                foreach (string system in sc.Parked.ProgressSystems)
+                {
+                    var bodies = new List<object>();
+                    Vbid.TryParse(system, out Vbid sid);
+                    foreach (KeyValuePair<string, ConfigNode> kv in sc.Parked.ProgressOf(sid))
+                    {
+                        ConfigNode tree = kv.Value.GetNode("TREE");
+                        var parts = new List<string>();
+                        if (tree != null)
+                            foreach (ConfigNode n in tree.GetNodes()) parts.Add(n.name);
+                        bodies.Add(new Dictionary<string, object>
+                        {
+                            { "id", kv.Key }, { "slot", kv.Value.GetValue("slot") }, { "parts", parts },
+                            { "orbitVessel", tree?.GetNode("Orbit")?.GetNode("vessel")?.GetValue("name") },
+                        });
+                    }
+                    parked.Add(new Dictionary<string, object> { { "system", system }, { "bodies", bodies } });
+                }
+            d["parked"] = parked;
             return d;
+        }
+
+        /// <summary>The vessel a progress record names (stock writes <c>vessel { name flag }</c> under a completed node), or null.</summary>
+        private static string RecordVessel(ProgressNode n)
+        {
+            if (n == null || !n.IsReached) return null;
+            var cn = new ConfigNode("n");
+            n.Save(cn);
+            return cn.GetNode("vessel")?.GetValue("name");
         }
 
         private static ProgressNode Part(CelestialBodySubtree t, string part)

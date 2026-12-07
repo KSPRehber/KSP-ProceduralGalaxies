@@ -59,7 +59,7 @@ The repo is private, so git asks you to sign in. GitHub Desktop or the GitHub CL
 | Celestial objects | In Core on `p3-plan`: asteroids, comets, constellations, nebulae, remnants, clusters (`docs/celestial-objects.md`) | Spawning asteroids and comets as KSP vessels; drawing constellations and nebulae |
 | System tab | Merged into `p5-plan` (P5 step 6): System panel (ui-design §6.3) and "View system" on the star detail | Check its `UI-VERIFY` layout in game |
 | Sky, galaxy map, planet visuals (P5) | Done locally on branch `p5-plan` (`docs/p5-plan.md`, `docs/p5-results.md`): generated sky; galaxy map with KSP-style systems and hand-offs to KSP's map; loading a system from the map; rings, rocks, lava glow, close-up textures; our own shaders (D3D11 and OpenGL checked) | Taste review (`tools/ingame/out/p5review/`); Escape/Alt+G by hand; Metal on a Mac |
-| Not started | — | Travel tab and travel flow (P4) |
+| Travel (P4) | Steps 1–7 done on branch `p4-travel` (`docs/p4-plan.md`): jumps and cruises from the Travel tab and its confirm window, maneuver helpers, arriving at a planet, progress records per system; each step checked in game | Steps 8–10 (exit tests, warp drives, uninstall tool); merge to main |
 
 Every guess about stock KSP behaviour is marked in the code. To list them:
 ```bash
@@ -81,9 +81,9 @@ grep -rn "UI-VERIFY" src/ProceduralGalaxies/UI
 3. **Owner decisions:**
    - P3 taste values: palettes, relief, crater density, sky and water colours, band contrast, star colour strength;
    - thick atmospheres (some ocean worlds get 1 100–3 400 kPa);
-   - the travel numbers in `src/ProceduralGalaxies.Core/Travel/TravelSettings.cs` (all marked "TBD by owner");
+   - the travel numbers: decided 2026-12-07 (the defaults, O1–O10);
    - star-light taste values (`docs/m2-results.md`, "Open");
-   - contracts in foreign systems, and progress and crew XP keyed by slot name (P4).
+   - contracts, progress, science, crew XP and CommNet in foreign systems: decided 2026-12-07 (O11–O15, built in P4 step 7).
 4. **P4:** travel between systems, with parked vessels and save keys per system (`docs/research/00-SUMMARY.md` §8).
 5. **Later (owner request 2026-12-05, not to build yet): an API for customizers.** Let other modders and players add
    handmade (static) star systems at chosen galaxy positions, tune the procedural looks (palettes, styles, cloud kinds,

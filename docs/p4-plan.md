@@ -1029,6 +1029,64 @@ Built to the owner's answers to O11–O15. Each part is behind a setting where t
 - **In game (career copy of `pgtest`):** a crewed lander trip; the roster during and after; science subject IDs; the
   contract offers after visiting two systems.
 
+**Built (2026-12-07), to the owner's answers (science universal, CommNet stock, progress per system):**
+- **Progress per system (O12):** `Persistence/ProgressRecords.cs`, called from `GalaxyScenario.SetMaterialized` whenever
+  a slot group's system changes. That covers Tracking Station and map loads, trips, split loads and their rollbacks, and
+  unloading a group.
+  - **What stock does (decompile, so P0.6 was not run as written):** `ProgressTracking` builds one
+    `CelestialBodySubtree` per body in `FlightGlobals.Bodies` at scene start and loads it from `Progress/<bodyName>`.
+    Slot bodies always exist, so every slot always has a tree and keeps it whatever system it shows. That is the sharing
+    O12 removes; research 03's question (whether stock drops nodes of missing bodies) does not arise.
+  - **The swap:** when a group leaves system A for B, each of its slots' trees that has records is saved under A, keyed
+    by the body's VBID, and every slot of the group gets a new, empty tree; then B's kept trees are loaded onto the slots
+    its bodies now use. Keyed by VBID, a system's records follow its bodies to either slot group.
+  - **Live** (any scene of a running game): `ProgressNode.Load` can only set fields, so the old tree object is replaced in
+    `celestialBodyNodes`, the achievement tree and `CelestialBody.progressTree`. The old one is stowed (its event
+    handlers removed), the new one deployed when stock's `Start` has run (a Harmony postfix records that), and the body
+    trees' parent links are rebuilt as stock does at scene start (`LinkBodyHome`).
+  - **No live ProgressTracking:** the module's saved `Progress` node is edited instead (not exercised by the tests).
+  - **Save:** `PARKED/SYSTEM/PROGRESS/BODY { id slot TREE {...} }` (`ParkedVesselStore`); a system may have records and no
+    vessels. Records on a slot that showed no body of the leaving system have no owner and are dropped with a warning.
+- **Science (O11):** no change; subjects stay named after the slot.
+- **Crew XP (O13):** no change. Stock's flight log names the slot (after the trip to G: "Escape PGSlot00").
+- **Contracts (O14):** the confirm-window warning from step 5; the home guards checked after two systems (below).
+- **CommNet (O15):** stock. In a generated system a probe has no link to KSC (the DSN cannot reach 1e13 m); crew, or a
+  probe control point the player brings, gives control.
+- **Suborbital vessels (problem 8):** the confirm window names them: "P4T7-L-falling is on a suborbital path and will
+  keep falling when you return."; up to three names, then "and N more" (`TripWarningCounts.SuborbitalNames`).
+- **Dev routes:**
+  - `POST /travel/probe/progress` adds the kept records (`parked`), the last swap (`last`), and per tree whether it is
+    the body's own and in the achievement tree, plus the vessel its orbit record names.
+  - `GET /travel/probe/world` adds funds, science and reputation.
+  - The active vessel row adds `crewNames` and `commNet` (link, home, control, signal).
+  - `POST /travel/probe/teleport {shape: ellipse}`.
+- **Test:** `tools/ingame/p4step7.py setup records trip contracts`, on `pgtravelcareer`, a fresh copy of `pgcareer`
+  (dpool.py's career game) made by `setup`.
+
+**In game (2026-12-07, Almost-Stock, `pgtravelcareer`): `p4step7.py setup records trip contracts`, one fresh run, 61
+checks pass, 0 fail; no exceptions. `p4step2.py` 148/148 and `p4step5.py` 43/43 again; Core 770 tests pass.**
+- **Setup:** `pgcareer` showed G in group 1, with dpool's `DP6-career-orbit` record on G's first planet (PGSlot41).
+  Unloading group 1 kept it under G.
+- **Records:**
+  - A probe orbiting L's first planet (PGSlot01) was a World First and was paid (funds 177,305 to 263,545).
+  - With G loaded into group 0, PGSlot01 held G's record, not L's. L's was kept in PARKED. G's DP6 record came back
+    from group 1 onto PGSlot01, where G's planet now is.
+  - A probe orbiting G's next planet (PGSlot03) was paid again: funds 247,390 to 333,630.
+  - Both records survived a save and a main-menu reload, live and in the file.
+  - L loaded into group 1: its record followed its planet to PGSlot41. Unloading group 1 kept it again, and group 1's
+    slots were blank.
+  - L back in group 0: its record was on PGSlot01 and G's two were kept. A save and reload kept them.
+  - After every change: 97 trees for 97 bodies, each the body's own and in the achievement tree.
+- **Trip** (crewed traveller, home to G, parking L; loads pinned to group 0):
+  - The confirm window named the falling probe.
+  - G's star got its own flyby record, a World First worth 38,000 funds.
+  - L's records were kept.
+  - Jebediah stayed Assigned with the same experience.
+  - In G the traveller had no link (control "KerbalFull" from its crew). Back home on a 2,000 km Kerbin orbit it had a
+    link again.
+- **Contracts:** with L and G loaded and 30 days passed: 6 offered (CollectScience, ExplorationContract; 7 in an earlier
+  run), none naming a pool body. The home guards' lists hold no pool body.
+
 ### Step 8: exit tests
 `tools/ingame/p4exit.py`, results in `docs/p4-results.md`.
 - **The round trip:** home → A (jump) → B (cruise) → home (jump). Left behind: a probe in orbit and a rover landed in A,
