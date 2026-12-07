@@ -31,6 +31,7 @@ namespace ProceduralGalaxies.Dev
     /// <item>POST /tex/place {slot, lat, lon, alt}: puts the active vessel alt metres above the terrain at (lat, lon), at
     /// rest, with no easing to the ground (it falls from there): for shots from a flying vessel, which the LOD follows.</item>
     /// <item>GET /tex/frametiming: whether Unity's FrameTimingManager gives CPU and GPU frame times in this build.</item>
+    /// <item>GET/POST /tex/far: the far field and hand-over (texture plan step 5), see <see cref="Far"/>.</item>
     /// </list>
     /// </summary>
     internal static class TextureProbe
@@ -54,6 +55,8 @@ namespace ProceduralGalaxies.Dev
                     case "POST /tex/noon": return Noon(body);
                     case "GET /tex/groundmap": return GroundMapState(null);
                     case "POST /tex/groundmap": return GroundMapState(body);
+                    case "GET /tex/far": return Far(null);
+                    case "POST /tex/far": return Far(body);
                     default: return null;
                 }
             }
@@ -419,6 +422,122 @@ namespace ProceduralGalaxies.Dev
             d["ok"] = true;
             return d;
         }
+
+        // ------------------------------------------------------------------ far field and hand-over (step 5)
+
+        /// <summary>
+        /// GET /tex/far: for the active vessel's body (or {slot}), what the hand-over is made of: KSP's fade of the ground
+        /// (PQSMod_CelestialBodyTransform's planetFade, its value now) and of the scaled body (ScaledSpaceFader, its value now),
+        /// the scaled material's shader and lighting values, the maps the ground has from it, the camera's height, and the scene's
+        /// lights. POST {slot, on, subsamples, closeUpSubsamples, rebuild}: the far field on or off, samples per axis of the
+        /// scaled maps, and rebuild: true builds the slot's scaled maps again with them (the close-up follows by itself).
+        /// </summary>
+        private static object Far(IDictionary<string, object> body)
+        {
+            if (body != null)
+            {
+                if (Str(body, "on") != null)
+                {
+                    GroundMaterials.FarEnabled = Str(body, "on") != "false";
+                    foreach (PoolSlot s in PoolRegistry.Slots) GroundMaterials.FarChanged(s);
+                }
+                ScaledLooks.Subsamples = (int)Num(body, "subsamples", ScaledLooks.Subsamples);
+                ScaledLooks.CloseUpSubsamples = (int)Num(body, "closeUpSubsamples", ScaledLooks.CloseUpSubsamples);
+            }
+            PoolSlot slot = body != null && Str(body, "slot") != null ? PoolRegistry.Get((int)Num(body, "slot", -1)) :
+                FlightGlobals.ActiveVessel != null ? PoolRegistry.Find(FlightGlobals.ActiveVessel.mainBody) : null;
+            var d = Ok("Far field");
+            d["farEnabled"] = GroundMaterials.FarEnabled;
+            d["subsamples"] = ScaledLooks.Subsamples;
+            d["closeUpSubsamples"] = ScaledLooks.CloseUpSubsamples;
+            d["closeUp"] = ScaledLooks.CloseUpStatus;
+            if (slot?.Body == null || slot.IsParked) return d;
+            CelestialBody b = slot.Body;
+            PQS pqs = b.pqsController;
+            if (body != null && Str(body, "rebuild") == "true")
+                d["rebuilt"] = ScaledLooks.Rebuild(slot, pqs != null ? pqs.GetComponentInChildren<PGTerrainMod>(true)?.Field : null);
+            d["slot"] = slot.Definition.Slot;
+            d["body"] = b.bodyDisplayName;
+            d["radius"] = b.Radius;
+            d["terrainQuality"] = GameSettings.TERRAIN_SHADER_QUALITY;
+            Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : null;
+            if (cam != null) d["cameraAltitude"] = b.GetAltitude(cam.transform.position);
+            if (FlightGlobals.ActiveVessel != null && FlightGlobals.ActiveVessel.mainBody == b) d["vesselAltitude"] = FlightGlobals.ActiveVessel.altitude;
+            if (pqs != null)
+            {
+                Material m = pqs.surfaceMaterial;
+                var g = new Dictionary<string, object>
+                {
+                    { "active", pqs.isActive }, { "visibleAltitude", pqs.visibleAltitude }, { "shader", m != null ? m.shader.name : null },
+                };
+                if (m != null)
+                {
+                    foreach (string f in new[] { "_PlanetOpacity", "_PGFarOn", "_PGHandStart", "_PGHandEnd", "_PGDitherStart", "_PGDitherEnd", "_PGFadeOverride", "_PGFarFromTexels", "_PGFarFullTexels" })
+                        if (m.HasProperty(f)) g[f] = m.GetFloat(f);
+                    if (m.HasProperty("_PGFarSize")) g["_PGFarSize"] = V(m.GetVector("_PGFarSize"));
+                    foreach (string t in new[] { "_PGFarColour", "_PGFarNormal" })
+                        if (m.HasProperty(t)) g[t] = TexInfo(m.GetTexture(t));
+                }
+                d["ground"] = g;
+                PQSMod_CelestialBodyTransform cbt = pqs.GetComponentInChildren<PQSMod_CelestialBodyTransform>(true);
+                if (cbt != null)
+                {
+                    var c = new Dictionary<string, object> { { "deactivateAltitude", cbt.deactivateAltitude }, { "hqDeactivateAltitude", cbt.highQualityShaderDeactivateAltitude } };
+                    PQSMod_CelestialBodyTransform.AltitudeFade f = cbt.planetFade;
+                    if (f != null)
+                    {
+                        c["floatName"] = f.fadeFloatName;
+                        c["fadeStart"] = f.fadeStart;
+                        c["fadeEnd"] = f.fadeEnd;
+                        c["hqFadeStart"] = f.highQualityShaderFadeStart;
+                        c["hqFadeEnd"] = f.highQualityShaderFadeEnd;
+                        c["valueStart"] = f.valueStart;
+                        c["valueEnd"] = f.valueEnd;
+                    }
+                    d["groundFade"] = c;
+                }
+            }
+            GameObject scaled = b.scaledBody;
+            if (scaled != null)
+            {
+                Renderer r = scaled.GetComponent<Renderer>();
+                ScaledSpaceFader fader = scaled.GetComponent<ScaledSpaceFader>();
+                Material sm = ScaledLooks.ScaledMaterial(slot);
+                var sc = new Dictionary<string, object> { { "rendererEnabled", r != null && r.enabled }, { "layer", scaled.layer } };
+                if (fader != null)
+                {
+                    sc["floatName"] = fader.floatName;
+                    sc["fadeStart"] = fader.fadeStart;
+                    sc["fadeEnd"] = fader.fadeEnd;
+                    sc["hqFadeStart"] = fader.highQualityShaderFadeStart;
+                    sc["hqFadeEnd"] = fader.highQualityShaderFadeEnd;
+                    if (sm != null && !string.IsNullOrEmpty(fader.floatName) && sm.HasProperty(fader.floatName)) sc["opacityNow"] = sm.GetFloat(fader.floatName);
+                }
+                if (sm != null)
+                {
+                    sc["shader"] = sm.shader.name;
+                    sc["renderQueue"] = sm.renderQueue;
+                    foreach (string col in new[] { "_Color", "_SpecColor" }) if (sm.HasProperty(col)) sc[col] = V(sm.GetColor(col));
+                    foreach (string f in new[] { "_Shininess", "_rimPower", "_rimBlend", "_Opacity" }) if (sm.HasProperty(f)) sc[f] = sm.GetFloat(f);
+                    foreach (string t in new[] { "_MainTex", "_BumpMap" }) if (sm.HasProperty(t)) sc[t] = TexInfo(sm.GetTexture(t));
+                }
+                d["scaled"] = sc;
+            }
+            var lights = new List<object>();
+            foreach (Light l in UnityEngine.Object.FindObjectsOfType<Light>())
+                if (l.type == LightType.Directional && l.isActiveAndEnabled)
+                    lights.Add(new Dictionary<string, object> { { "name", l.name }, { "intensity", l.intensity }, { "color", V(l.color) }, { "cullingMask", l.cullingMask } });
+            d["lights"] = lights;
+            d["ambient"] = V(RenderSettings.ambientLight);
+            return d;
+        }
+
+        private static object TexInfo(Texture t) =>
+            t == null ? null : (object)new Dictionary<string, object> { { "name", t.name }, { "width", t.width }, { "height", t.height }, { "id", t.GetInstanceID() } };
+
+        private static float[] V(Vector4 v) => new[] { v.x, v.y, v.z, v.w };
+
+        private static float[] V(Color c) => new[] { c.r, c.g, c.b, c.a };
 
         // ------------------------------------------------------------------ noon, tidally locked bodies included
 

@@ -89,6 +89,11 @@ namespace ProceduralGalaxies.Pool
         private sealed class Ours
         {
             public readonly List<Texture2D> Textures = new List<Texture2D>();
+            // The surface maps and whose they are, for the ground's far field (texture plan step 5, FarMaps).
+            public Vbid Id;
+            public Texture2D Color, Normal;
+            // The rim ramp's colour (its u = 0 end), black without a rim.
+            public Color Rim;
         }
 
         private static readonly object Gate = new object();
@@ -233,6 +238,17 @@ namespace ProceduralGalaxies.Pool
         /// </summary>
         internal static int AppliesPerFrame = 1;
 
+        /// <summary>
+        /// Samples per axis and texel of the surface maps (texture plan step 5): 2 box-filters each texel from 2 × 2 samples, so
+        /// a texel is the mean of the ground it covers and the ground shader's far field (<see cref="FarMaps"/>) hands over to
+        /// the same colours; 1 takes the texel's centre, as before. Four times the samples: the everyday maps took 0.3-0.8 s on
+        /// a worker in game before (Mono). Dev: POST /tex/far {subsamples, closeUpSubsamples}.
+        /// </summary>
+        internal static int Subsamples = 2;
+
+        /// <summary>The same for the 4096-wide close-up colour map (0.7-0.9 s in game with one sample a texel).</summary>
+        internal static int CloseUpSubsamples = 2;
+
         private static int running;
         private static readonly Queue<Job> Waiting = new Queue<Job>();
 
@@ -274,7 +290,7 @@ namespace ProceduralGalaxies.Pool
                     else if (!job.Giant)
                     {
                         TerrainField f = job.Field ?? new TerrainField(job.Surface);
-                        job.Result = SurfaceTextures.Build(f, job.Width, normals: !job.CloseUp);
+                        job.Result = SurfaceTextures.Build(f, job.Width, normals: !job.CloseUp, subsamples: job.CloseUp ? CloseUpSubsamples : Subsamples);
                         if (!job.CloseUp && f.Spec.Glows)
                         {
                             job.GlowWidth = Math.Max(512, job.Width / 2);
@@ -453,6 +469,7 @@ namespace ProceduralGalaxies.Pool
                 foreach (var kv in b.Floats) m.SetFloat(kv.Key, kv.Value);
             }
             Free(key);
+            GroundMaterials.FarChanged(slot);
         }
 
         /// <summary>Seconds without texture work after which the builders' reusable scratch is let go (Core <c>Buffers</c>).</summary>
@@ -605,6 +622,9 @@ namespace ProceduralGalaxies.Pool
                 Texture2D normal = Upload(t.Normal, t.Width, t.Height, TextureFormat.DXT5, true, name + "_normal");
                 ours.Textures.Add(color);
                 ours.Textures.Add(normal);
+                ours.Id = job.Id;
+                ours.Color = color;
+                ours.Normal = normal;
                 if (m.HasProperty("_MainTex")) m.SetTexture("_MainTex", color);
                 if (m.HasProperty("_BumpMap")) m.SetTexture("_BumpMap", normal);
                 if (m.HasProperty("_rimBlend"))
@@ -621,11 +641,14 @@ namespace ProceduralGalaxies.Pool
             if (job.Sky != null && m.HasProperty("_rimColorRamp"))
             {
                 // Giants: a rim that matches their bands (dark classes stay dusky); others: the sky colour.
-                Texture2D rim = RimRamp(job.Giant ? GiantLook.RimColor(job.Id, job.Kind, job.TemperatureK) : job.Sky.SkyColor, name);
+                SurfaceColor rimColour = job.Giant ? GiantLook.RimColor(job.Id, job.Kind, job.TemperatureK) : job.Sky.SkyColor;
+                Texture2D rim = RimRamp(rimColour, name);
                 ours.Textures.Add(rim);
+                ours.Rim = new Color((float)rimColour.R, (float)rimColour.G, (float)rimColour.B, 1);
                 m.SetTexture("_rimColorRamp", rim);
             }
             Applied[key] = ours;
+            GroundMaterials.FarChanged(job.Slot);
             double ms = sw.Elapsed.TotalMilliseconds;
             UploadMs += ms;
             LastWorkerMs = job.WorkerMs;
@@ -645,6 +668,8 @@ namespace ProceduralGalaxies.Pool
         private static int closeUpSlot = -1, closeUpPendingSlot = -1;
         private static readonly Dictionary<string, Texture> CloseUpReplaced = new Dictionary<string, Texture>();
         private static readonly List<Texture2D> CloseUpTextures = new List<Texture2D>();
+        /// <summary>The close-up colour map now on <see cref="closeUpSlot"/>'s scaled body, or null (for <see cref="FarMaps"/>).</summary>
+        private static Texture2D closeUpColour;
         private static float nextCloseUpCheck;
 
         /// <summary>Dev: the slot with a close-up colour map now ("PGSlotNN 4096"), or null.</summary>
@@ -743,9 +768,12 @@ namespace ProceduralGalaxies.Pool
             {
                 SurfaceTextureData t = job.Result;
                 size = t.Width + "x" + t.Height;
-                Put("_MainTex", Upload(t.Color, t.Width, t.Height, TextureFormat.DXT5, false, name + "_colorCloseUp"));
+                Texture2D colour = Upload(t.Color, t.Width, t.Height, TextureFormat.DXT5, false, name + "_colorCloseUp");
+                Put("_MainTex", colour);
+                if (CloseUpReplaced.ContainsKey("_MainTex")) closeUpColour = colour;
             }
             closeUpSlot = key;
+            GroundMaterials.FarChanged(job.Slot);
             Log.Info("Looks " + name + ": close-up " + size + " in, built in " + job.WorkerMs.ToString("F0") + " ms (worker), uploaded in " +
                      sw.Elapsed.TotalMilliseconds.ToString("F1") + " ms (main thread)");
         }
@@ -753,17 +781,80 @@ namespace ProceduralGalaxies.Pool
         /// <summary>Takes the close-up out: the replaced textures back (when <paramref name="restore"/>) and ours freed.</summary>
         private static void DropCloseUp(bool restore)
         {
-            if (closeUpSlot >= 0 && restore)
+            PoolSlot was = closeUpSlot >= 0 ? PoolRegistry.Get(closeUpSlot) : null;
+            if (was != null && restore)
             {
-                Material m = MaterialOf(PoolRegistry.Get(closeUpSlot));
+                Material m = MaterialOf(was);
                 if (m != null) foreach (var kv in CloseUpReplaced) m.SetTexture(kv.Key, kv.Value);
-                Log.Info("Looks " + PoolRegistry.Get(closeUpSlot)?.Definition.InternalName + ": close-up out");
+                Log.Info("Looks " + was.Definition.InternalName + ": close-up out");
             }
             foreach (Texture2D t in CloseUpTextures) if (t != null) Destroy(t);
             CloseUpTextures.Clear();
             CloseUpReplaced.Clear();
+            closeUpColour = null;
             closeUpSlot = -1;
             closeUpPendingSlot = -1;
+            if (was != null) GroundMaterials.FarChanged(was); // its ground drew from the close-up just destroyed
+        }
+
+        // ------------------------------------------------------------------ the ground's far field (texture plan step 5)
+
+        /// <summary>
+        /// The colour and normal maps <paramref name="slot"/>'s scaled body shows now (the close-up colour while it is in), for
+        /// the ground shader's far field and hand-over; false until ours for the body the slot shows are applied (a template's
+        /// or the previous body's maps would be the wrong colours). Main thread.
+        /// </summary>
+        internal static bool FarMaps(PoolSlot slot, out Texture2D colour, out Texture2D normal)
+        {
+            colour = normal = null;
+            if (slot == null || slot.IsParked || !Applied.TryGetValue(slot.Definition.Slot, out Ours o)) return false;
+            if (o.Color == null || o.Normal == null || o.Id == null || !o.Id.Equals(slot.CurrentId)) return false;
+            colour = slot.Definition.Slot == closeUpSlot && closeUpColour != null ? closeUpColour : o.Color;
+            normal = o.Normal;
+            return true;
+        }
+
+        /// <summary>
+        /// The rim light <paramref name="slot"/>'s scaled body draws (stock's RimAerial shader: our ramp's colour, the material's
+        /// <c>_rimPower</c> and <c>_rimBlend</c>), for the ground's hand-over; false without one (airless bodies, rim blend 0).
+        /// Main thread.
+        /// </summary>
+        internal static bool Rim(PoolSlot slot, out Color colour, out float power, out float blend)
+        {
+            colour = default;
+            power = blend = 0;
+            if (slot == null || !Applied.TryGetValue(slot.Definition.Slot, out Ours o) || o.Rim.a <= 0) return false;
+            Material m = MaterialOf(slot);
+            if (m == null || !m.HasProperty("_rimBlend") || !m.HasProperty("_rimPower")) return false;
+            colour = o.Rim;
+            power = m.GetFloat("_rimPower");
+            blend = m.GetFloat("_rimBlend");
+            return blend > 0;
+        }
+
+        /// <summary>
+        /// How far <paramref name="slot"/>'s scaled body has faded in: the <c>_Opacity</c> its <c>ScaledSpaceFader</c> writes, 0
+        /// while the fader keeps it hidden (below its fade start it leaves the last value in the material). Main thread.
+        /// </summary>
+        internal static float ScaledFade(PoolSlot slot)
+        {
+            GameObject scaled = slot?.Body?.scaledBody;
+            Renderer r = scaled != null ? scaled.GetComponent<Renderer>() : null;
+            if (r == null || !r.enabled || !scaled.activeInHierarchy) return 0;
+            Material m = r.sharedMaterial;
+            return m != null && m.HasProperty("_Opacity") ? Mathf.Clamp01(m.GetFloat("_Opacity")) : 1;
+        }
+
+        /// <summary>The scaled body's material (the instance its fader drives), for dev readouts.</summary>
+        internal static Material ScaledMaterial(PoolSlot slot) => MaterialOf(slot);
+
+        /// <summary>Dev: builds <paramref name="slot"/>'s surface maps again with the current <see cref="Subsamples"/> (its close-up follows). Main thread.</summary>
+        internal static bool Rebuild(PoolSlot slot, TerrainField field)
+        {
+            KspBodySpec spec = slot != null ? SpecOf(slot.Definition.Slot) : null;
+            if (spec == null || field == null || spec.Id == null || !spec.Id.Equals(slot.CurrentId)) return false;
+            Request(slot, spec, field);
+            return true;
         }
 
         private static Texture2D RampTexture(byte[] rgba, string name)

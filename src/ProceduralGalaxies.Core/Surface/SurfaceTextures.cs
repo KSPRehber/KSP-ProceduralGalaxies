@@ -44,33 +44,47 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>Map width (height is half): 2048 for large bodies, 1024 for small ones (research 16 §3). Taste.</summary>
         public static int WidthFor(double radiusM) => radiusM >= 450_000 ? 2048 : 1024;
 
+        /// <summary>Sea gloss in the colour map's alpha (land: <see cref="LandGloss"/>).</summary>
+        private const byte SeaGloss = 200;
+
+        /// <summary>The land gloss in the colour map's alpha: ice shines a little, rock hardly.</summary>
+        private static byte LandGloss(SurfaceSpec spec) =>
+            (byte)(spec.Kind == Systems.BodyKind.Ice || spec.Kind == Systems.BodyKind.IcyMoon ? 90 : 20);
+
         /// <summary>
         /// The colour map and, with <paramref name="normals"/>, the normal map (<see cref="SurfaceTextureData.Normal"/> is null
         /// without). Close-ups and the galaxy map's globes need only the colour map.
+        /// <para><paramref name="subsamples"/> per axis (texture plan step 5, docs/texture-plan.md): 1 takes each texel at its
+        /// centre, as before; 2 box-filters it from 2 × 2 samples (four times the work), colour averaged in about linear light
+        /// (squares, as <see cref="GroundMap"/> does, so the ground map's coarse levels and these texels agree) and heights
+        /// plainly, so a texel is the mean of the ground it covers instead of whatever its centre hits.</para>
         /// </summary>
-        public static SurfaceTextureData Build(TerrainField field, int width, bool normals = true)
+        public static SurfaceTextureData Build(TerrainField field, int width, bool normals = true, int subsamples = 1)
         {
             if (field == null) throw new ArgumentNullException(nameof(field));
             if (width < 8 || width % 8 != 0) throw new ArgumentOutOfRangeException(nameof(width), "Width must be a multiple of 8.");
-            int w = width, h = width / 2;
+            if (subsamples < 1 || subsamples > 4) throw new ArgumentOutOfRangeException(nameof(subsamples), "1 to 4 samples per axis.");
+            int w = width, h = width / 2, ss = subsamples;
             SurfaceSpec spec = field.Spec;
             double radius = spec.RadiusM;
             bool ocean = spec.HasOcean;
-            byte landGloss = (byte)(spec.Kind == Systems.BodyKind.Ice || spec.Kind == Systems.BodyKind.IcyMoon ? 90 : 20);
+            byte landGloss = LandGloss(spec);
 
-            var sinLat = new double[h];
-            var cosLat = new double[h];
-            for (int j = 0; j < h; j++)
+            // Sample rows and columns: ss per texel, at (k + 0.5) / ss of it (the centre alone for ss = 1).
+            int hs = h * ss, ws = w * ss;
+            var sinLat = new double[hs];
+            var cosLat = new double[hs];
+            for (int j = 0; j < hs; j++)
             {
-                double lat = ((j + 0.5) / h - 0.5) * DetMath.Pi;
+                double lat = ((j + 0.5) / hs - 0.5) * DetMath.Pi;
                 sinLat[j] = DetMath.Sin(lat);
                 cosLat[j] = DetMath.Cos(lat);
             }
-            var sinU = new double[w];
-            var cosU = new double[w];
-            for (int i = 0; i < w; i++)
+            var sinU = new double[ws];
+            var cosU = new double[ws];
+            for (int i = 0; i < ws; i++)
             {
-                double theta = (i + 0.5) / w * DetMath.TwoPi;
+                double theta = (i + 0.5) / ws * DetMath.TwoPi;
                 sinU[i] = DetMath.Sin(theta);
                 cosU[i] = DetMath.Cos(theta);
             }
@@ -82,25 +96,41 @@ namespace ProceduralGalaxies.Core.Surface
             {
                 for (int i = 0; i < w; i++)
                 {
-                    // atan2(x, z) = θ for x = cos(lat) sin θ, z = cos(lat) cos θ.
-                    double x = cosLat[j] * sinU[i], y = sinLat[j], z = cosLat[j] * cosU[i];
-                    SurfaceSample s = field.Sample(x, y, z);
                     int p = j * w + i;
-                    double r = s.R, g = s.G, b = s.B;
-                    byte gloss = landGloss;
-                    if (ocean && s.Height < 0)
+                    if (ss == 1)
                     {
-                        double t = DetMath.Clamp(-s.Height / 600.0, 0, 1);
-                        r = ShallowWater.R + (DeepWater.R - ShallowWater.R) * t;
-                        g = ShallowWater.G + (DeepWater.G - ShallowWater.G) * t;
-                        b = ShallowWater.B + (DeepWater.B - ShallowWater.B) * t;
-                        gloss = 200;
+                        // atan2(x, z) = θ for x = cos(lat) sin θ, z = cos(lat) cos θ.
+                        double x = cosLat[j] * sinU[i], y = sinLat[j], z = cosLat[j] * cosU[i];
+                        Texel(field.Sample(x, y, z), ocean, landGloss, out double r, out double g, out double b, out byte gloss, out double ht);
+                        heights[p] = (float)ht;
+                        rgba[p * 4] = Byte(r);
+                        rgba[p * 4 + 1] = Byte(g);
+                        rgba[p * 4 + 2] = Byte(b);
+                        rgba[p * 4 + 3] = gloss;
+                        continue;
                     }
-                    heights[p] = (float)(ocean && s.Height < 0 ? 0 : s.Height);
-                    rgba[p * 4] = Byte(r);
-                    rgba[p * 4 + 1] = Byte(g);
-                    rgba[p * 4 + 2] = Byte(b);
-                    rgba[p * 4 + 3] = gloss;
+                    double sr = 0, sg = 0, sb = 0, sgl = 0, sh = 0;
+                    for (int bj = 0; bj < ss; bj++)
+                    {
+                        int js = j * ss + bj;
+                        for (int ai = 0; ai < ss; ai++)
+                        {
+                            int iu = i * ss + ai;
+                            double x = cosLat[js] * sinU[iu], y = sinLat[js], z = cosLat[js] * cosU[iu];
+                            Texel(field.Sample(x, y, z), ocean, landGloss, out double r, out double g, out double b, out byte gloss, out double ht);
+                            sr += r * r;
+                            sg += g * g;
+                            sb += b * b;
+                            sgl += gloss;
+                            sh += ht;
+                        }
+                    }
+                    double k = 1.0 / (ss * ss);
+                    heights[p] = (float)(sh * k);
+                    rgba[p * 4] = Byte(DetMath.Sqrt(sr * k));
+                    rgba[p * 4 + 1] = Byte(DetMath.Sqrt(sg * k));
+                    rgba[p * 4 + 2] = Byte(DetMath.Sqrt(sb * k));
+                    rgba[p * 4 + 3] = (byte)(sgl * k + 0.5);
                 }
             });
 
@@ -116,7 +146,8 @@ namespace ProceduralGalaxies.Core.Surface
             double dv = DetMath.Pi * radius / h; // metres per row
             Parallel.For(0, h, j =>
             {
-                double du = DetMath.TwoPi * radius * Math.Max(cosLat[j], 0.02) / w; // metres per column at this latitude
+                double cl = DetMath.Cos(((j + 0.5) / h - 0.5) * DetMath.Pi); // the texel row's centre (equals cosLat[j] when ss = 1)
+                double du = DetMath.TwoPi * radius * Math.Max(cl, 0.02) / w; // metres per column at this latitude
                 int jn = Math.Min(j + 1, h - 1), js = Math.Max(j - 1, 0);
                 double rows = (jn - js) * dv;
                 for (int i = 0; i < w; i++)
@@ -203,6 +234,23 @@ namespace ProceduralGalaxies.Core.Surface
             foreach (byte[] l in levels) { Buffer.BlockCopy(l, 0, all, at, l.Length); at += l.Length; }
             for (int i = 1; i < levels.Count; i++) Buffers.Return(levels[i]); // level 0 is the caller's
             return all;
+        }
+
+        /// <summary>One sample's texel values: the ground's colour, or the water's under the sea; the gloss; the height for the normals (the sea flat).</summary>
+        private static void Texel(SurfaceSample s, bool ocean, byte landGloss, out double r, out double g, out double b, out byte gloss, out double height)
+        {
+            r = s.R;
+            g = s.G;
+            b = s.B;
+            gloss = landGloss;
+            height = s.Height;
+            if (!ocean || s.Height >= 0) return;
+            double t = DetMath.Clamp(-s.Height / 600.0, 0, 1);
+            r = ShallowWater.R + (DeepWater.R - ShallowWater.R) * t;
+            g = ShallowWater.G + (DeepWater.G - ShallowWater.G) * t;
+            b = ShallowWater.B + (DeepWater.B - ShallowWater.B) * t;
+            gloss = SeaGloss;
+            height = 0;
         }
 
         private static byte Byte(double v)

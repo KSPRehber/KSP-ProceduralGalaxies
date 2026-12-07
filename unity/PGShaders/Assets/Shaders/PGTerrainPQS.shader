@@ -17,6 +17,11 @@
 // colour and normal per pixel replace the vertex colour and normal. Step 4: its material weights move rock to the steep
 // family and fines, crust and frost to the band slots the body's look names, and mesa walls take their bed colours from
 // the body's strata table. KSP's fade-out value _PlanetOpacity dithers the terrain away as scaled space takes over.
+// Step 5: the body's scaled-space colour and normal maps (Pool/ScaledLooks.cs, the textures the scaled body shows) give
+// the colour far away where vertices are coarser than their texels and the ground map does not reach, and through the
+// fade the ground turns into exactly what those maps show (colour, normal, no detail layers), and it draws our cloud
+// layer (Pool/CloudLayerScaled.cs, a shell in scaled space only) as the scaled body shows it, so PQS and scaled space
+// meet on one look.
 // Aerial fog under AERIAL_ON, the keyword stock's terrain materials use and Scatterer switches off (research 24 §2.5):
 // stock's inputs (PQSMod_AerialPerspectiveMaterial's globals, PQSMod_MaterialSetDirection's _sunLightDirection in
 // planet axes, the material's _globalDensity and _fogColorRamp); the formula is our approximation, per vertex as stock.
@@ -69,6 +74,26 @@ Shader "ProceduralGalaxies/TerrainPQS"
         _SteepEnd ("Steep full (slope)", Float) = 0.3
         _HeightBlend ("Height blend depth", Float) = 0.25
         _PlanetOpacity ("KSP fade-out amount", Float) = 0
+        _PGFarColour ("The scaled body's colour map (GroundMaterials sets it)", 2D) = "gray" {}
+        _PGFarNormal ("The scaled body's normal map (GroundMaterials sets it)", 2D) = "bump" {}
+        _PGFarOn ("Scaled maps set (GroundMaterials sets it)", Float) = 0
+        _PGFarSize ("Colour map rows, normal map rows, half the circumference (m)", Vector) = (1, 1, 1, 0)
+        _PGFarFromTexels ("Vertex colour gives way to the scaled colour from a pixel this share of its texel...", Float) = 0.08
+        _PGFarFullTexels ("... and is gone at this share", Float) = 0.16
+        _PGHandStart ("The ground starts turning into the scaled look at this fade-out amount...", Float) = 0
+        _PGHandEnd ("... and has turned by this one", Float) = 0.5
+        _PGDitherStart ("The dither starts at this fade-out amount (once the ground has turned into the scaled look)...", Float) = 0.5
+        _PGDitherEnd ("... and has removed every pixel by this one", Float) = 1
+        _PGFadeOverride ("Dev: the dither's amount 0-1 instead of KSP's fade (negative: KSP's)", Float) = -1
+        _PGCloudTex ("Our cloud layer's map (GroundMaterials sets it)", 2D) = "black" {}
+        _PGCloudOn ("Cloud layer set", Float) = 0
+        _PGCloudColour ("Cloud colour, alpha = opacity", Color) = (1, 1, 1, 0)
+        _PGCloudParams ("Deck shading depth, drift, fade, night-side brightness", Vector) = (0, 0, 0, 0.02)
+        _PGCloudShell ("Shell height above the radius (m), map rows", Vector) = (0, 1, 0, 0)
+        _PGCloudStrength ("How much of the cloud layer the ground draws (1: as scaled space)", Float) = 1
+        _PGRim ("The scaled body's rim light: colour x blend, power in alpha (GroundMaterials sets it)", Vector) = (0, 0, 0, 1)
+        _PGRimStrength ("How much of the rim light the ground draws in the hand-over (matched to scaled space in game)", Float) = 1.15
+        _PGScaledFade ("How far the scaled body has faded in (its _Opacity; GroundMaterials sets it)", Float) = 0
         _fogColorRamp ("Fog colour by sun angle", 2D) = "black" {}
         _globalDensity ("Fog density (negative, per metre)", Float) = -0.000005
         _FogStrength ("Fog strength (taste)", Float) = 0.4
@@ -107,6 +132,50 @@ Shader "ProceduralGalaxies/TerrainPQS"
         float4 _PGMapRect[8];   // per level: the texels it holds and may show, [x, z) x [y, w)
         float4 _PGMapLevel[8];  // per level: x texel size in face units, y fade-in 0-1
         float _PGMapSize, _PGMapLevels, _PGMapTexelM0;
+
+        // Texture plan step 5: the body's scaled maps (GroundMaterials sets them from ScaledLooks), equirectangular as the
+        // scaled mesh's UVs: u = atan2(x, z) / 2pi, v = 0.5 + asin(y) / pi; colour (gloss in alpha) and the normal packed
+        // (255, y, y, x) in a frame of east and north. Read through the ground map's shared sampler (no new sampler).
+        UNITY_DECLARE_TEX2D_NOSAMPLER(_PGFarColour);
+        UNITY_DECLARE_TEX2D_NOSAMPLER(_PGFarNormal);
+        float _PGFarOn, _PGFarFromTexels, _PGFarFullTexels, _PGHandStart, _PGHandEnd, _PGDitherStart, _PGDitherEnd, _PGFadeOverride;
+        float4 _PGFarSize;
+        // Our cloud layer (step 5), as CloudLayerScaled's shell draws it: the map in the scaled layout (cover, or a deck's
+        // shading), colour, x deck shading depth, y drift, z the fade it shows with, w night-side brightness.
+        UNITY_DECLARE_TEX2D_NOSAMPLER(_PGCloudTex);
+        float _PGCloudOn, _PGCloudStrength;
+        float4 _PGCloudColour, _PGCloudParams, _PGCloudShell;
+        // The scaled body's rim light (stock's RimAerial shader on the scaled body): colour x blend, power in w (step 5).
+        float4 _PGRim;
+        float _PGRimStrength, _PGScaledFade;
+
+        // One scaled map at (u, v) for a pixel spanning `texels` of its texels: the shared sampler is bilinear on the nearest mip,
+        // so the two mips around the wanted one are blended here (trilinear by hand, only where a pixel spans more than a texel).
+        // v keeps half a texel of its mip off the poles: the sampler repeats, and v must not wrap to the other pole.
+        #define PG_FAR_MIP(tex, u, v, rows, level) UNITY_SAMPLE_TEX2D_SAMPLER_LOD(tex, _linear_repeat, float2(u, clamp(v, exp2(level) * 0.5 / rows, 1 - exp2(level) * 0.5 / rows)), level)
+        #define PG_FAR_SAMPLE(result, tex, u, v, rows, texels) \
+            { \
+                float lod_ = max(0, log2(max(texels, 1e-6))), l0_ = floor(lod_), t_ = lod_ - l0_; \
+                result = PG_FAR_MIP(tex, u, v, rows, l0_); \
+                [branch] if (t_ > 0.01) result = lerp(result, PG_FAR_MIP(tex, u, v, rows, l0_ + 1), t_); \
+            }
+
+        // The scaled maps at planet position p where a pixel covers fp metres: colour and normal (planet axes).
+        void FarAt(float3 p, float fp, out float3 col, out float3 nrm)
+        {
+            float3 d = normalize(p);
+            float u = atan2(d.x, d.z) * 0.15915494, v = 0.5 + asin(clamp(d.y, -1, 1)) * 0.31830989;
+            float4 c, s;
+            PG_FAR_SAMPLE(c, _PGFarColour, u, v, _PGFarSize.x, fp * _PGFarSize.x / _PGFarSize.z);
+            PG_FAR_SAMPLE(s, _PGFarNormal, u, v, _PGFarSize.y, fp * _PGFarSize.y / _PGFarSize.z);
+            col = c.rgb;
+            // x along east (u), y along north (v), as Core's SurfaceTextures builds them.
+            float2 xy = s.ag * 2 - 1;
+            float3 east = float3(d.z, 0, -d.x);
+            east = dot(east, east) > 1e-10 ? normalize(east) : float3(1, 0, 0);
+            float3 north = cross(d, east);
+            nrm = normalize(east * xy.x + north * xy.y + d * sqrt(saturate(1 - dot(xy, xy))));
+        }
 
         // The ground map at planet position p (metres, planet axes) where a pixel covers fp metres: its colour, normal (planet
         // axes) and weights, from the finest level whose texel is not much smaller than the pixel (the arrays have no mips),
@@ -378,7 +447,15 @@ Shader "ProceduralGalaxies/TerrainPQS"
         void surf(Input IN, inout SurfaceOutput o)
         {
             float2 px = IN.screenPos.xy / max(IN.screenPos.w, 1e-6) * _ScreenParams.xy;
-            clip(Bayer(px) - _PlanetOpacity);
+            // KSP's fade-out amount (0 near the ground, 1 once scaled space has taken over). Step 5 splits that range: over its
+            // first half the ground, still opaque, turns into the scaled look (hand, below); over the second it dithers away
+            // between two pictures that are the same, so the dither cannot show. Before step 5 the dither ran over all of it.
+            // The dev override sets the dither alone, so a shot of the ground alone (0) or of scaled space alone (1) still
+            // shows the ground's hand-over at that height.
+            // Without the scaled maps (not built yet, or switched off) the ground cannot turn, and dithers over the whole range.
+            float fadeOut = _PlanetOpacity;
+            float d0 = _PGFarOn > 0.5 ? _PGDitherStart : 0, d1 = _PGFarOn > 0.5 ? _PGDitherEnd : 1;
+            clip(Bayer(px) - (_PGFadeOverride >= 0 ? _PGFadeOverride : saturate((fadeOut - d0) / max(d1 - d0, 1e-4))));
 
             float3 n = normalize(IN.objN);
             // Screen derivatives of the planet coordinate, here in uniform control flow (the samplers below branch).
@@ -398,7 +475,20 @@ Shader "ProceduralGalaxies/TerrainPQS"
             float3 mapN;
             float4 mapW;
             float mapShare = GroundMapAt(IN.planet.xyz, fp, mapCol, mapN, mapW);
-            float3 baseCol = lerp(IN.color.rgb, mapCol.rgb, mapShare);
+
+            // Step 5: the scaled maps. foot: where the vertices are coarser than the colour map's texels (a pixel at least
+            // _PGFarFromTexels of a texel; vertices are 6-17 pixels apart), its filtered colour replaces their point-sampled
+            // one; the ground map, where it is ready, still wins. hand: through KSP's fade the ground becomes the scaled look.
+            float foot = 0, hand = 0;
+            float3 farCol = 0, farN = n;
+            [branch] if (_PGFarOn > 0.5)
+            {
+                // Where the ground map covers the pixel the vertex colour does not show, so foot needs no fetch there.
+                foot = smoothstep(_PGFarFromTexels, _PGFarFullTexels, fp * _PGFarSize.x / _PGFarSize.z) * step(mapShare, 0.999);
+                hand = smoothstep(_PGHandStart, max(_PGHandEnd, _PGHandStart + 1e-4), fadeOut);
+                [branch] if (foot + hand > 0) FarAt(IN.planet.xyz, fp, farCol, farN);
+            }
+            float3 baseCol = lerp(lerp(IN.color.rgb, farCol, foot), mapCol.rgb, mapShare);
             float3 geo = n;
             n = normalize(lerp(n, mapN, mapShare));
             float steep = lerp(IN.planet.w, 1 - dot(normalize(IN.planet.xyz), n), mapShare);
@@ -445,6 +535,10 @@ Shader "ProceduralGalaxies/TerrainPQS"
                 // Only inside mesa fields (strata height 0 elsewhere: canyon walls and slopes keep their own colour).
                 baseCol = lerp(baseCol, bed, saturate(mw.x * 1.5) * saturate(strataM * 0.2) * _StrataStrength);
             }
+            // The hand-over (step 5): toward the scaled colour and normal, the detail and large-scale layers fading with it.
+            baseCol = lerp(baseCol, farCol, hand);
+            n = normalize(lerp(n, farN, hand));
+            float keep = 1 - hand;
 
             float4 ah[4];
             float3 nd[4];
@@ -462,24 +556,58 @@ Shader "ProceduralGalaxies/TerrainPQS"
             float4 hw = max(hb - top, 0) * step(0.001, w);
             hw /= max(hw.x + hw.y + hw.z + hw.w, 1e-5);
 
+            // Step 5: our cloud layer over the ground, as scaled space draws it (alpha-blended, lit by itself), where the view
+            // ray meets its shell; it comes in with the scaled body's own fade, so it never pops in through the dither.
+            float cloudA = 0;
+            float3 cloudCol = 0;
+            [branch] if (_PGCloudOn > 0.5 && _PGCloudParams.z * _PGCloudStrength > 0.001)
+            {
+                float3 p = IN.planet.xyz;
+                float3 dir = normalize(mul((float3x3)unity_WorldToObject, _WorldSpaceCameraPos - IN.worldPos));
+                float rs = _PGFarSize.z * 0.31830989 + _PGCloudShell.x;
+                float b = dot(p, dir), c = dot(p, p) - rs * rs;
+                float3 d = normalize(p + dir * max(-c / max(b + sqrt(max(b * b - c, 0)), 1e-3), 0));
+                float u = atan2(d.x, d.z) * 0.15915494 + _PGCloudParams.y, v = 0.5 + asin(clamp(d.y, -1, 1)) * 0.31830989;
+                float4 cs;
+                PG_FAR_SAMPLE(cs, _PGCloudTex, u, v, _PGCloudShell.y, fp * _PGCloudShell.y / _PGFarSize.z);
+                float3 upW = normalize(mul((float3x3)unity_ObjectToWorld, d));
+                float lit = saturate((dot(upW, normalize(_WorldSpaceLightPos0.xyz)) + 0.12) / 1.12);
+                cloudCol = _PGCloudColour.rgb * (1 - _PGCloudParams.x * (1 - cs.r)) * (_PGCloudParams.w + (1 - _PGCloudParams.w) * lit);
+                float limb = 1 + 0.35 * pow(1 - saturate(dot(upW, normalize(_WorldSpaceCameraPos - IN.worldPos))), 3);
+                cloudA = (_PGCloudParams.x > 0 ? 1 : saturate(cs.r * limb)) * _PGCloudColour.a * saturate(_PGCloudParams.z) * _PGCloudStrength;
+            }
+
             float3 albedo = ah[0].rgb * hw.x + ah[1].rgb * hw.y + ah[2].rgb * hw.z + ah[3].rgb * hw.w;
             float3 offset = nd[0] * hw.x + nd[1] * hw.y + nd[2] * hw.z + nd[3] * hw.w;
 
             // Albedo around neutral 0.5 multiplies the palette; contrast scales the departure; fades out far away. The
             // large-scale layers (each mean 0.5) multiply it in turn.
-            float3 mult = 1 + (albedo / 0.5 - 1) * _Contrast * detail;
+            float3 mult = 1 + (albedo / 0.5 - 1) * _Contrast * detail * keep;
             float kNear = Keep(_MacroTileM, fp);
             float3 macro = 1 + ((mNear.rgb - 0.5) * 0.65 * kNear + (mMid.rgb - 0.5) * 0.9 * Keep(_MacroMidTileM, fp) +
-                                (mFar.rgb - 0.5) * 0.6 * Keep(_MacroFarTileM, fp)) * 2 * _MacroContrast * macroFade;
+                                (mFar.rgb - 0.5) * 0.6 * Keep(_MacroFarTileM, fp)) * 2 * _MacroContrast * macroFade * keep;
             // Two far layers (about 5 and 14 km, axes permuted, neither a multiple of the other) vary the tone over tens of
             // kilometres, where the wrapped layers would repeat every period.
             float3 far = (FarAlbedo(IN.planet.xyz, n, _FarTileM, ppx, ppy) - 0.5) * 0.7 * Keep(_FarTileM, fp) +
                          (FarAlbedo(IN.planet.yzx, n.yzx, _Far2TileM, ppx.yzx, ppy.yzx) - 0.5) * 0.9 * Keep(_Far2TileM, fp);
-            macro *= 1 + far * 2 * _FarContrast;
-            o.Albedo = saturate(baseCol * mult * macro);
+            macro *= 1 + far * 2 * _FarContrast * keep;
+            o.Albedo = saturate(baseCol * mult * macro) * (1 - cloudA);
+            o.Emission = cloudCol * cloudA;
+            // The scaled body's rim light over the ground as it turns into the scaled look (step 5): stronger toward the limb,
+            // by the material's power and blend in the sky colour, fading past the terminator as our ramp does (sky colour at
+            // u = 0 to black at 0.6, read here by the sun's angle), with the scaled body's own fade, under the clouds. The
+            // stock shader's exact rim is not known (compiled only); this form and the strength were matched to it in game on
+            // the desert mesa world near noon (texture plan step 5; the night side is not checked).
+            [branch] if (hand * _PGRimStrength * _PGScaledFade > 0.001 && _PGRim.w > 0)
+            {
+                float3 nW = normalize(mul((float3x3)unity_ObjectToWorld, n));
+                float rimX = 1 - saturate(dot(nW, normalize(_WorldSpaceCameraPos - IN.worldPos)));
+                float ramp = saturate(1 - (0.5 - 0.5 * dot(nW, normalize(_WorldSpaceLightPos0.xyz))) / 0.6);
+                o.Emission += _PGRim.rgb * ramp * pow(rimX, _PGRim.w) * hand * _PGRimStrength * saturate(_PGScaledFade) * (1 - cloudA);
+            }
 
             // Normal: perturb the planet-axes normal, then express it in the tangent frame the vertex stage built.
-            float3 pn = normalize(n + offset * _Grain * detail + mnNear * _MacroGrain * macroFade * kNear);
+            float3 pn = normalize(n + (offset * _Grain * detail + mnNear * _MacroGrain * macroFade * kNear) * keep);
             float3 t = normalize(IN.objT - geo * dot(IN.objT, geo));
             float3 b = cross(geo, t);
             o.Normal = normalize(float3(dot(pn, t), dot(pn, b), dot(pn, geo)));

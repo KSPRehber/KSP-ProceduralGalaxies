@@ -727,6 +727,104 @@ them again.
 - **Test:** a video-like series of shots every 10 km of a climb; scaled view from orbit unchanged in layout.
 - **Risk:** scaled texture build time (4 ×): measure; keep the close-up at one sample a texel if needed.
 
+**Step 5 done (2026-12-07).** Core, plugin and shader, bundles rebuilt; no version. Golden file OK under .NET and Mono,
+`--landform-digest` E1C602E2C5FB1617 on both (unchanged), 738 Core tests pass. Output (kept across reboots) under
+`/home/ayd/Desktop/Procedural Galaxies/test-output/texture/step5/`.
+- **What the jump was [measured]:**
+  - KSP fades the two sides separately. The ground's `_PlanetOpacity` (`PQSMod_CelestialBodyTransform.planetFade`)
+    goes 0 to 1 over 103-227 km on the mesa world, 28-63 km on the crater moon, 61-134 km on Jeivon and 60-132 km on
+    the lava world. The scaled body's `ScaledSpaceFader` takes its `_Opacity` 0 to 1 over 62-206, 17-57, 37-122 and
+    36-120 km. The scaled body draws opaque whatever its `_Opacity` (mesa world at 80 km, `_Opacity` 0.14: as bright as
+    the ground); `_Opacity` fades its rim light (fitted below) and our cloud layer, which copies it.
+  - The colours themselves already agreed: below the ground's fade, ground and scaled space differ by 1-3 of 255 (mean
+    of the lower frame) on all four bodies.
+  - On worlds with air the jump was what only scaled space draws: our cloud layer (`CloudLayerScaled`, a shell in scaled
+    space) and stock's rim light. Through the dither they came in as a screen door with horizontal banding, up to 36 of
+    255 between ground and scaled space on the mesa world and 31 on Jeivon.
+  - On airless worlds the dither mixed sharp ground with the 1-2 km scaled texels, which shows as banding
+    (`climb1/shots/crater-040km-old.png`); the colour gap was 4 of 255 at most.
+  - So the plan's maps-only hand-over was right but small (the first run, `climb1/`: crater gap mean 3.8 to 2.0, the air
+    worlds unchanged). The step grew two parts: the cloud layer and the rim light on the ground, and a split fade.
+- **Changes:**
+  - `SurfaceTextures.Build(..., subsamples)`: 2 box-filters each texel from 2 × 2 samples (colour in about linear light,
+    as `GroundMap`; heights plain; gloss averaged). 1 is bit-identical to before (same digests, `--bench-scaled`). A new
+    test checks that one sample is the centre sample, two are the mean of the four, the mean stays, texel steps drop.
+  - `ScaledLooks`: everyday and close-up maps at 2 × 2 (`Subsamples`, `CloseUpSubsamples`). It tells the ground which maps
+    the scaled body shows now (`FarMaps`: the close-up colour while it is in, nothing until ours for the shown body are
+    applied), its rim (`Rim`: our ramp's colour, the material's `_rimPower`, `_rimBlend`) and its fade (`ScaledFade`,
+    0 while the fader hides it). Applying, freeing and close-ups in or out update the ground at once.
+  - `GroundMaterials.TickFar` (every frame, live spheres only) puts those, and our cloud layer
+    (`CloudOverlay.ForGround`: map, colour, drift, fade, shell height), on the ground material.
+  - Ground shader, through the ground map's shared sampler (no new sampler; three more textures):
+    - far colour: where vertices are coarser than the scaled colour texels (a pixel at least 0.08-0.16 of a texel) and
+      the ground map does not cover the pixel, the filtered scaled colour replaces the vertex colour;
+    - hand-over: over the first half of KSP's fade (`_PlanetOpacity` 0-0.5) the ground, still opaque, turns into the
+      scaled look: its colour and its normal (× 3 relief, as the scaled body), detail and large-scale layers off, the
+      rim light added;
+    - dither: over the second half (0.5-1), between two pictures that match. Without the scaled maps (not built yet,
+      or switched off) it dithers over the whole range, as before;
+    - clouds: our cloud layer drawn over the ground as the shell draws it (same map, colour, drift, lighting, limb), where
+      the view ray meets the shell, with the scaled body's fade, so clouds come in with scaled space at every height;
+    - rim: `_rimBlend` × sky colour × (1 − N·V)^`_rimPower`, faded past the terminator as our ramp is, × the scaled
+      body's fade × 1.15. Stock's rim shader is compiled only; this form was fitted in game on the mesa world near noon
+      (`probe4/`, 160-220 km: without the rim term scaled space was up to 15 of 255 brighter by region, with it at
+      strength 1 within 3.3; only a rim that follows the scaled body's fade gives one strength for all three heights,
+      1.09-1.19).
+  - Dev: `GET/POST /tex/far` (fades, scaled material, lights, switches, subsamples, rebuild), material floats
+    `_PGFadeOverride` (dither only: 0 the ground alone, 1 scaled space alone), `_PGCloudStrength`, `_PGRimStrength`;
+    `GoldenCheck --bench-scaled [samples ...] [--png dir]`; `tools/ingame/texclimb.py` (and `report`),
+    `tools/ingame/texloadtime.py`.
+- **The climb** (`texclimb.py climb2`; save pgland; vessel every 10 km from 10 to 250 km above the step 0 spots,
+  camera 400 m behind looking 60° down; per height in the same seconds the view, the ground alone, scaled space alone,
+  and the same with the far field off; RGB distance of the lower 30 % of the frame, 0-255):
+
+  | Body | Ground fades | Gap ground / scaled, before: max, mean | After: max, mean | Dither texture before / after |
+  |---|---|---|---|---|
+  | Mesa desert (air, clouds) | 103-227 km | 36.1, 29.0 | 1.1, 0.4 | 4.5 / 0.3 |
+  | Crater moon (airless) | 28-63 km | 4.0, 3.8 | 3.3, 2.0 | 0.8 / 0.3 |
+  | Jeivon, ice (air, clouds) | 61-134 km | 31.4, 25.1 | 1.2, 0.5 | 4.4 / 0.3 |
+  | Lava world (airless) | 60-132 km | 1.5, 1.4 | 1.4, 1.3 | 0.6 / 0.3 |
+
+  Gap: what the dither crosses at each height while the ground fades. Dither texture: fine-scale energy (|x − 4 × 4 box
+  blur|) of the view beyond the larger of the two pictures it mixes, the screen door itself. The view's mean changes
+  smoothly in both runs at 10 km spacing (largest second difference in the band 2-5 of 255 either way); on the air
+  worlds the clouds now fade in from where scaled space starts (62 km, 37 km) instead of through the dither from about
+  130 km, so the view brightens steadily over the band instead of dipping and climbing (mesa: 88 to 100 from 60 to 200
+  km; before 88 down to 85 at 120 km, then up to 100). Numbers: `analysis/gaps.txt`, `kinks.txt`, `dither.txt`.
+- **Orbit view unchanged:** the same views (vessel 1.1 radii up, straight down, close-up in) with the maps rebuilt at
+  one sample and at 2 × 2: best alignment at zero shift on all four, correlation 0.98-0.9997 (Jeivon lowest: its clouds
+  drift between the shots), mean brightness within 0.04 of 255 (`orbit-ss1-ss2.png`). Offline crops show what the box
+  filter removes, the bright speckle of point-sampled mesa edges (`preview/sheet-box-filter.png`; texel-to-texel steps
+  on the mesa field −25 %).
+- **Build time [measured]:** in game (Mono, worker, all cores; both runs): everyday 2048 maps 383-483 ms to 845-992 ms,
+  1024 maps 86-144 to 177-236 ms, the 4096 close-up 727-996 to 2 239-3 088 ms. A system load's textures are all in after
+  2.3-2.7 s instead of 1.2-1.7 s (S420.0.0/6 and /31, 6 and 10 jobs; worker time summed 1.3-2.0 to 2.9-4.4 s;
+  `loadtime/`). Desktop Mono 6.12 agrees (`bench/`). Close-ups stay at 2 × 2: they build in the background while the
+  everyday map shows, frames meanwhile p95 9.5-11.8 ms against 8.5-10.3 ms with one sample, the longest 12-61 ms either
+  way (the uploads). `ScaledLooks.CloseUpSubsamples = 1` gives the old 0.7-1.0 s and its speckle back.
+- **Frame time:** within noise with the far field on and off, same second (climb2): landed 400 m view 2.4-4.1 ms
+  either way, 30 km and 150 km 1.9-3.0 ms; GPU estimate within 0.3 ms (largest: mesa 150 km, 1.88 against 1.59 ms,
+  where every ground pixel samples maps, clouds and rim). The landed view changes by 0.1-0.4 of 255 on average (the
+  ground map covers it).
+- **Pictures:** `climb2/report/<body>-climb.png` (rows every 20 km; columns view, before (far field off), ground
+  alone, scaled space alone, ground alone before); `probe3/` (mesa world at 100, 140, 180 km: view, ground, scaled);
+  `climb1/report/` (the maps-only first run); `probe1/40-hand0.png` and `40-hand1.png` (the ground at 40 km without
+  and with the full scaled look: how much detail the scaled maps lack).
+- **Not tested:** the night side and the terminator (the rim's fade past the terminator is a guess); EVE (our clouds
+  are off then and EVE draws its own) and Scatterer (it replaces stock's atmosphere and may change the rim); full-cover
+  deck worlds (the deck is drawn on the ground, its upper streak layer is not); ocean worlds (the scaled water colour
+  lands on the seabed under the ocean during the hand-over); descending (stock's hysteresis) and other latitudes;
+  Vulkan and Metal at run time. The ground's forward pass now reads 18 textures, over OpenGL's 16 on macOS (KSP's macOS
+  default should be Metal: UNVERIFIED). The galaxy map's globes stay at one sample a texel.
+- **For the owner to judge:**
+  - clouds now show on the ground from where scaled space starts fading in (62 km on the mesa world, 37 km on Jeivon),
+    where the old ground had none until about 130 km;
+  - the ground turns into the scaled look (1-2 km texels) over the first half of the fade, on the mesa world 103-165 km:
+    small detail goes earlier than the dither took it, without the screen door (`_PGHandEnd` and `_PGDitherStart` move
+    it; `dith01` in climb2 is the old full-range dither with the new look);
+  - close-ups at 2 × 2 (2.2-3.1 s on a worker) or one sample (0.7-1.0 s, speckle);
+  - the rim strength 1.15.
+
 ### Step 6 (only if needed): geometry band-limiting below max level
 - **Changes:** `PGTerrainMod` filters heights for levels below max − 1, keeps max and max − 1 exact (so colliders and
   `GetSurfaceHeight` never move and the max / max − 1 border needs no pinning), stores the coarser height for border

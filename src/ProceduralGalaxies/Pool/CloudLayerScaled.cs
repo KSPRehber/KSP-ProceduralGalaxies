@@ -205,6 +205,29 @@ namespace ProceduralGalaxies.Pool
             LateUpdate();
         }
 
+        /// <summary>
+        /// What the ground needs to draw this layer itself while it hands over to scaled space (texture plan step 5): the map
+        /// (cover, or a deck's shading), the colour (alpha = opacity), x = the deck's shading depth (0 for a cover layer), y = the
+        /// drift (u offset), z = the fade it shows with now (0 while hidden), w = the night-side brightness; and the shell's height
+        /// above the body's radius in metres (the ground samples the map where its view ray meets the shell). False when gone.
+        /// Main thread.
+        /// </summary>
+        internal bool ForGround(out Texture map, out Color colour, out Vector4 parms, out float shellHeightM)
+        {
+            map = cover;
+            colour = default;
+            parms = default;
+            shellHeightM = 0;
+            if (material == null || cover == null || shell == null || body == null || body.scaledBody == null) return false;
+            colour = material.GetColor("_PGColor");
+            parms = new Vector4(material.GetFloat("_PGShade"), material.GetFloat("_PGDrift"), Shown ? Opacity : 0, material.GetFloat("_PGNight"));
+            // The shell's radius in scaled space, then in metres (scaled space is 1 / ScaleFactor of local space).
+            // M1-VERIFY: lossyScale x ScaledSpace.ScaleFactor turns a scaled body's mesh units into metres for our slots.
+            double radiusM = shell.bounds.extents.x * body.scaledBody.transform.lossyScale.x * ScaledSpace.ScaleFactor;
+            shellHeightM = (float)System.Math.Max(0, radiusM - body.Radius);
+            return true;
+        }
+
         private void LateUpdate()
         {
             if (parent == null || own == null || material == null) return;

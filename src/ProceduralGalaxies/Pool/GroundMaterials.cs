@@ -41,6 +41,15 @@ namespace ProceduralGalaxies.Pool
         /// <summary>Dev switch: false keeps the donor everywhere (for comparisons).</summary>
         internal static bool Enabled = true;
 
+        /// <summary>Dev switch for the far field (texture plan step 5): false leaves the ground without the scaled maps, as before.</summary>
+        internal static bool FarEnabled = true;
+
+        private static readonly int FarColourId = Shader.PropertyToID("_PGFarColour"), FarNormalId = Shader.PropertyToID("_PGFarNormal"),
+            FarOnId = Shader.PropertyToID("_PGFarOn"), FarSizeId = Shader.PropertyToID("_PGFarSize"), CloudOnId = Shader.PropertyToID("_PGCloudOn"),
+            CloudTexId = Shader.PropertyToID("_PGCloudTex"), CloudColourId = Shader.PropertyToID("_PGCloudColour"),
+            CloudParamsId = Shader.PropertyToID("_PGCloudParams"), CloudShellId = Shader.PropertyToID("_PGCloudShell"),
+            RimId = Shader.PropertyToID("_PGRim"), ScaledFadeId = Shader.PropertyToID("_PGScaledFade");
+
         internal static bool Available => Enabled && ShaderLibrary.Get(ShaderName) != null;
 
         internal static int LoadedFamilies
@@ -217,6 +226,73 @@ namespace ProceduralGalaxies.Pool
             });
         }
 
+        // ------------------------------------------------------------------ far field (texture plan step 5)
+
+        /// <summary>
+        /// Every frame: each live PQS with our ground shader gets what its scaled body shows: the colour and normal maps
+        /// (<see cref="ScaledLooks.FarMaps"/>) and our own cloud layer with its drift and fade (<see cref="CloudOverlay.ForGround"/>),
+        /// so far away and through KSP's fade to scaled space the ground draws the same picture. Only active spheres (the
+        /// others draw nothing); a material made since (re-skin, Terrain Detail change) is caught here. Main thread.
+        /// </summary>
+        internal static void TickFar()
+        {
+            if (!HighLogic.LoadedSceneIsFlight) return;
+            IReadOnlyList<PoolSlot> slots = PoolRegistry.Slots;
+            for (int i = 0; i < slots.Count; i++)
+            {
+                PoolSlot slot = slots[i];
+                PQS pqs = slot.IsParked ? null : slot.Body?.pqsController;
+                if (pqs != null && pqs.isActive) SetFar(slot, pqs.surfaceMaterial);
+            }
+        }
+
+        /// <summary>
+        /// <paramref name="slot"/>'s scaled maps changed (applied, close-up in or out, freed): its ground follows at once, before
+        /// a destroyed texture can be drawn; also the quality fields the live material is cloned from. Main thread.
+        /// </summary>
+        internal static void FarChanged(PoolSlot slot)
+        {
+            PQS pqs = slot?.Body != null ? slot.Body.pqsController : null;
+            if (pqs == null) return;
+            Material live = pqs.surfaceMaterial;
+            SetFar(slot, live);
+            if (pqs.highQualitySurfaceMaterial != live) SetFar(slot, pqs.highQualitySurfaceMaterial);
+            if (pqs.ultraQualitySurfaceMaterial != live && pqs.ultraQualitySurfaceMaterial != pqs.highQualitySurfaceMaterial)
+                SetFar(slot, pqs.ultraQualitySurfaceMaterial);
+        }
+
+        private static void SetFar(PoolSlot slot, Material m)
+        {
+            if (m == null || m.shader == null || m.shader.name != ShaderName) return;
+            Texture2D colour = null, normal = null;
+            bool on = FarEnabled && ScaledLooks.FarMaps(slot, out colour, out normal);
+            if (!on) colour = normal = null;
+            m.SetTexture(FarColourId, colour);
+            m.SetTexture(FarNormalId, normal);
+            m.SetFloat(FarOnId, on ? 1 : 0);
+            // Rows of each map and half the circumference: a texel is pi R / rows metres from north to south.
+            m.SetVector(FarSizeId, new Vector4(colour != null ? colour.height : 1, normal != null ? normal.height : 1, (float)(Math.PI * slot.Body.Radius), 0));
+            // The scaled body's rim light (stock's shader draws it on the scaled body only): colour x blend, power in alpha.
+            Color rc = default;
+            float rp = 0, rb = 0;
+            bool rim = on && ScaledLooks.Rim(slot, out rc, out rp, out rb);
+            m.SetVector(RimId, rim ? new Vector4(rc.r * rb, rc.g * rb, rc.b * rb, rp) : Vector4.zero);
+            m.SetFloat(ScaledFadeId, on ? ScaledLooks.ScaledFade(slot) : 0);
+            // Our cloud layer (only scaled space draws it): the ground shows it as the scaled body would, with its fade.
+            CloudOverlay clouds = on ? CloudLayerScaled.Of(slot) : null;
+            Texture map = null;
+            Color cc = default;
+            Vector4 parms = default;
+            float shellM = 0;
+            bool cloudsOn = clouds != null && clouds.ForGround(out map, out cc, out parms, out shellM) && map != null;
+            m.SetFloat(CloudOnId, cloudsOn ? 1 : 0);
+            if (!cloudsOn) return;
+            m.SetTexture(CloudTexId, map);
+            m.SetColor(CloudColourId, cc);
+            m.SetVector(CloudParamsId, parms);
+            m.SetVector(CloudShellId, new Vector4(shellM, map.height, 0, 0));
+        }
+
         private static string CacheDirectory() =>
             Path.Combine(KSPUtil.ApplicationRootPath, "GameData", "ProceduralGalaxies", "PluginData", "Ground", "v" + GroundTextures.Version);
 
@@ -229,10 +305,14 @@ namespace ProceduralGalaxies.Pool
         }
     }
 
-    /// <summary>Uploads ground textures as they finish (every scene).</summary>
+    /// <summary>Uploads ground textures as they finish, and keeps the live grounds' far field up to date (every scene).</summary>
     [KSPAddon(KSPAddon.Startup.EveryScene, false)]
     public sealed class GroundDriver : MonoBehaviour
     {
-        private void Update() => GroundMaterials.Tick();
+        private void Update()
+        {
+            GroundMaterials.Tick();
+            GroundMaterials.TickFar();
+        }
     }
 }
