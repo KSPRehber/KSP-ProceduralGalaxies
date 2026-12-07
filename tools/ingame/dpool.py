@@ -893,12 +893,12 @@ def load():
         slots0 = slot_rows(st0, 0)
         parked0 = parked_by_system(st0)
         g_name = (groups(st0).get(1) or {}).get("name") or ""
-        notice0 = gmap().get("lastNotice")
 
         for step, star, leaves in (("x", X, G), ("g", G, X)):
             k = key + "." + step
             pre = active()   # the vessel just before this load (a landed one creeps on its own between loads)
             mark = ksp.mark("dpool-" + k)
+            t_load = time.time()
             asked, after_map, took = gmap_load(star)
             st = status()
             errs = errors_since(mark)
@@ -925,7 +925,11 @@ def load():
                         "G parked %s (was %s, + %d)" % (by.get(G, 0), parked0.get(G, 0), len(g1)))
                 notice = after_map.get("lastNotice") or ""
                 count_ok = ("its vessel is parked" in notice) if len(g1) == 1 else ("its %d vessels are parked" % len(g1)) in notice
-                verdict(k + ".notice", notice != notice0 and "left KSP" in notice and g_name.split("^")[0] in notice and count_ok, notice)
+                # New since this load by its age (two loads that park the same vessels give the same text).
+                age = after_map.get("lastNoticeAgeS")
+                fresh = age is not None and age <= time.time() - t_load + 1
+                verdict(k + ".notice", fresh and "left KSP" in notice and g_name.split("^")[0] in notice and count_ok,
+                        "%s (age %s s)" % (notice, None if age is None else round(age, 1)))
             else:
                 verdict(k + ".restored", by.get(G, 0) == 0 and set(group_vessels(1, st)) == g1,
                         "G parked %s; group 1 vessels %d of %d" % (by.get(G, 0), len(set(group_vessels(1, st)) & g1), len(g1)))

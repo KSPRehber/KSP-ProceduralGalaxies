@@ -1762,6 +1762,9 @@ namespace ProceduralGalaxies.GalaxyMap
         {
             GalaxyMapMode m = Instance;
             var d = new Dictionary<string, object> { { "ok", true }, { "open", IsOpen }, { "cannotOpen", CannotOpen() } };
+            // The last load notice is the loader's, not the map's: reported with the map closed too (a load can close it).
+            d["lastNotice"] = Swap.SystemLoader.LastNotice;
+            d["lastNoticeAgeS"] = Swap.SystemLoader.LastNotice != null ? (object)(Time.unscaledTime - Swap.SystemLoader.LastNoticeAt) : null;
             if (m == null || !m.open) return d;
             d["focus"] = m.view.Focus.ToString();
             d["viewWidthLy"] = m.view.ViewWidthLy;
@@ -1803,8 +1806,6 @@ namespace ProceduralGalaxies.GalaxyMap
             d["systemLine"] = m.SystemLine();
             d["systemNote"] = m.SystemNote();
             d["load"] = m.LoadStatus;
-            d["lastNotice"] = Swap.SystemLoader.LastNotice;
-            d["lastNoticeAgeS"] = Swap.SystemLoader.LastNotice != null ? (object)(Time.unscaledTime - Swap.SystemLoader.LastNoticeAt) : null;
             d["here"] = Pool.WhereYouAre.System()?.ToString();
             d["hereGroup"] = Pool.WhereYouAre.Group();
             d["routeFrom"] = m.routeFrom?.ToString();
