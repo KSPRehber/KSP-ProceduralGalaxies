@@ -253,6 +253,15 @@ refuses it.
 
 **Before step 7** (career):
 
+**Owner, 2026-12-07:** "science is universal for now, commnet is regular. Players can send a crewed station along to
+relay itself for probe control." So O11: no per-body science keying (subjects stay keyed by the slot's body name);
+O15: stock CommNet, no relay at foreign stars (control there comes from crew or a probe control point the player brings).
+O12, after an explanation (each slot's World Firsts would otherwise pay once across all systems): "per system", so the
+`Progress/<PGSlotNN>` records travel with their system (step 7, after probe P0.6 confirms stock's handling). O13 and O14
+keep their recommendations (shared crew XP in v1; home-only contracts with the time-skip warning). Consequence of O11 as
+answered: science subjects are named after the slot, so results already taken on one slot's planet are worth little on
+the same slot's planet in another system.
+
 | # | Question | Recommendation |
 |---|---|---|
 | O11 | Science per generated body (00-SUMMARY C3b): the opt-in `GetExperimentSubject` patch that keys subjects by VBID | A new-game setting, off by default (it breaks mods that parse subject IDs against `body.name`, Kerbalism among them). Changing it mid-save would orphan subjects. |
