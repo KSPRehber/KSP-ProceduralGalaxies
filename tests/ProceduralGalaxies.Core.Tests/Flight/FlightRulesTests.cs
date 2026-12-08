@@ -63,6 +63,70 @@ namespace ProceduralGalaxies.Core.Tests.Flight
             Assert.True(Double3.Distance(again.RelativeVelocityMps, carried.RelativeVelocityMps) <= 1e-9);
         }
 
+        /// <summary>The root's gravity (the plugin's <c>OriginRoot.Mu</c>) and a star's circular velocity about it, as placed.</summary>
+        private const double RootMu = 1e15;
+
+        private static Double3 Circular(Double3 p)
+        {
+            double r = p.Length;
+            Double3 dir = Double3.Cross(new Double3(0, 0, 1), p / r);
+            return dir / dir.Length * Math.Sqrt(RootMu / r);
+        }
+
+        private static Dictionary<Vbid, Double3> Velocities(IEnumerable<LayoutStar> stars) => stars.ToDictionary(s => s.Id, s => Circular(s.PositionM));
+
+        private static Double3 RelativeVelocity(RootState ship, IReadOnlyList<LayoutStar> stars, IReadOnlyDictionary<Vbid, Double3> vel, Vbid star) =>
+            ship.VelocityMps - vel[star];
+
+        [Fact]
+        public void R12_AShipKeptOnKerbol_SwitchesToItsOwnStar_AndKeepsItsVelocityAgainstIt()
+        {
+            // A ship 5e12 m from L, at rest relative to L. It was captured while L was not shown (group 0 showed another
+            // system), so the only shown star, Kerbol, became its reference.
+            var home = new GalaxyLayout(P, LayoutAnchor.OnStar(HomeId, HomePos));
+            IReadOnlyList<LayoutStar> homeStars = home.Place(Shown());
+            Dictionary<Vbid, Double3> homeVel = Velocities(homeStars);
+            LayoutStar l = homeStars.Single(s => s.Id.Equals(LId));
+            var ship = new RootState(l.PositionM + new Double3(3e12, 4e12, 0), homeVel[LId]);
+            IReadOnlyList<LayoutStar> withoutL = homeStars.Where(s => !s.Id.Equals(LId) && !s.Id.Equals(GId)).ToList();
+            CarriedShip onKerbol = GapCarry.Capture("ship-r12", ship, withoutL, homeVel);
+            Assert.Equal(HomeId, onKerbol.Reference);
+
+            // L is shown again: the record no longer names the ship's nearest star, so it must not be reused.
+            Assert.False(GapCarry.StillReferenced(onKerbol, ship.PositionM, homeStars));
+
+            // The old behaviour: the record reused across a re-anchor on L moves the ship with Kerbol's speed about the root.
+            IReadOnlyList<LayoutStar> lStars = home.Around(LayoutAnchor.OnStar(LId, LPos)).Place(Shown());
+            Dictionary<Vbid, Double3> lVel = Velocities(lStars);
+            RootState stale = GapCarry.Apply(onKerbol, lStars, lVel);
+            double staleError = Double3.Distance(RelativeVelocity(stale, lStars, lVel, LId), RelativeVelocity(ship, homeStars, homeVel, LId));
+            Assert.True(staleError > 15 && staleError < 25, "stale record: " + staleError + " m/s");   // twice the 10 m/s at the anchor
+
+            // The fix: captured again relative to L, the ship keeps its velocity against L through home -> L -> home.
+            CarriedShip onL = GapCarry.Capture("ship-r12", ship, homeStars, homeVel);
+            Assert.Equal(LId, onL.Reference);
+            Assert.True(GapCarry.StillReferenced(onL, ship.PositionM, homeStars));
+            RootState atL = GapCarry.Apply(onL, lStars, lVel);
+            Assert.True(Double3.Distance(RelativeVelocity(atL, lStars, lVel, LId), Double3.Zero) <= 1e-9);
+            Assert.True(GapCarry.StillReferenced(onL, atL.PositionM, lStars));
+            RootState back = GapCarry.Apply(onL, homeStars, homeVel);
+            Assert.True(Double3.Distance(RelativeVelocity(back, homeStars, homeVel, LId), Double3.Zero) <= 1e-9);
+        }
+
+        [Fact]
+        public void R12_AKeptRecord_IsAdvancedInAStraightLine_ToTheTimeOfTheMove()
+        {
+            var c = new CarriedShip("ship-adv", LId, new Double3(1e12, -2e12, 3e9), new Double3(4433.28, -3029.05, 614.73));
+            CarriedShip moved = GapCarry.Advance(c, 21600);
+            Assert.Equal(LId, moved.Reference);
+            Assert.Equal(c.RelativeVelocityMps, moved.RelativeVelocityMps);
+            Assert.Equal(c.RelativePositionM + c.RelativeVelocityMps * 21600, moved.RelativePositionM);
+            Assert.Same(c, GapCarry.Advance(c, 0));
+            // Two steps add up to one: repeated moves accumulate no error beyond the doubles' own.
+            CarriedShip twice = GapCarry.Advance(GapCarry.Advance(c, 10800), 10800);
+            Assert.True(Double3.Distance(twice.RelativePositionM, moved.RelativePositionM) <= 1e-3);
+        }
+
         [Fact]
         public void DeepSpaceShip_BecomesTheAnchor_AndKeepsItsVelocity()
         {
