@@ -31,6 +31,8 @@ namespace ProceduralGalaxies.Rendering
         public SectorGenerator Generator;
         public double QueryMs, SpritesMs, PackMs, LinesMs, FarMs, TotalMs;
         public int VisibleStars;
+        /// <summary>Whether Kerbol was added to this generated sky (FD11; false for home's own sky or when Kerbol is too faint).</summary>
+        public bool HomeShown;
 
         /// <summary>Dark clouds this far out shape the far tier; beyond it they are too small to matter at 2k faces.</summary>
         private const double CloudSearchRadiusLy = 1000;
@@ -62,7 +64,16 @@ namespace ProceduralGalaxies.Rendering
                         sectors.Add(new SectorCoord(c.X + x, c.Y + y, c.Z + z));
             var query = new VisibleStarQuery(gen, new VisibleStarQueryOptions { MaxCacheBytes = 0 });
             VisibleStarList list = query.Run(new VisibleStarRequest(origin, sectors, mapping.LimitingMagnitude, SkySettings.MaxStars), ct);
-            d.VisibleStars = list.Stars.Count;
+            // FD11: Kerbol is not a generated star, so a generated system's sky gets it added where it is (its body is
+            // there too, at its real position). Constellations keep the generated stars only, so their figures don't change.
+            VisibleStarList drawn = list;
+            if (!HomeSystem.IsHome(system))
+            {
+                VisibleStar? home = HomeSystem.SeenFrom(origin, seed, p, mapping.LimitingMagnitude);
+                if (home.HasValue) drawn = list.With(home.Value);
+            }
+            d.VisibleStars = drawn.Stars.Count;
+            d.HomeShown = drawn != list;
             d.QueryMs = sw.Elapsed.TotalMilliseconds;
 
             sw.Restart();
@@ -72,7 +83,7 @@ namespace ProceduralGalaxies.Rendering
             d.SpritesMs = sw.Elapsed.TotalMilliseconds;
 
             sw.Restart();
-            d.Stars = SkyStarPacker.Pack(list, d.Rotation, mapping, sprites, ct);
+            d.Stars = SkyStarPacker.Pack(drawn, d.Rotation, mapping, sprites, ct);
             d.Picker = d.Stars.CreatePicker();
             d.Sprites = nebulae ? SkySpriteMesh.Pack(sprites, d.Rotation) : null;
             d.PackMs = sw.Elapsed.TotalMilliseconds;
