@@ -37,8 +37,10 @@ namespace ProceduralGalaxies.Dev
                 case "POST /skyframe/markers":
                     Markers = Str(body, "on") != "false";
                     SkyFrameMarkers.Ensure();
+                    if (Markers) UI.NavigatorController.Current?.SetOpen(false); // the pictures need the sky clear
                     return new Dictionary<string, object> { { "ok", true }, { "markers", Markers } };
-                case "GET /skyframe/arrival": return Arrival(body);
+                case "GET /skyframe/arrival":
+                case "POST /skyframe/arrival": return Arrival(body);
                 default: return null;
             }
         }
@@ -62,6 +64,14 @@ namespace ProceduralGalaxies.Dev
                     { "star", s.bodyName }, { "system", id.ToString() }, { "inSky", at >= 0 }, { "bodyDir", Vec(bodyDir) },
                     { "distanceM", (s.position - view.position).magnitude },
                 };
+                // Where this sky's frame puts the star whether or not it is bright enough to be drawn: its galactic direction
+                // from the sky's origin, turned by the sky's rotation and cube, as the star mesh is built.
+                var (dx, dy, dz) = data.Origin.DeltaTo(OriginRoot.PositionOf(id), data.Generator.Parameters);
+                Double3 cube = Core.Sky.SkyFrame.ToCube(data.Rotation.Apply(new Double3(dx, dy, dz).Normalized()));
+                Vector3 fw = rot * new Vector3((float)cube.X, (float)cube.Y, (float)cube.Z);
+                double frameDeg = Angle(bodyDir, new Vector3d(fw.x, fw.y, fw.z).normalized);
+                row["frameAngleDeg"] = frameDeg;
+                row["frameAnglePx"] = frameDeg * pxPerDeg;
                 if (at >= 0)
                 {
                     Double3 local = data.Stars.DirectionOf(at);
