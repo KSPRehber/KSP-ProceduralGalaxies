@@ -643,6 +643,17 @@ namespace ProceduralGalaxies.GalaxyMap
         }
 
         /// <summary>
+        /// A star's colour by its kind as well as its temperature (<c>StarColor.For</c>): a
+        /// black hole is black, as its galaxy-map marker shows it, not the colour table's 1 000 K end that its 0 K would give.
+        /// </summary>
+        private static Color StarColorOf(KspStarSpec star)
+        {
+            if (star == null) return StarColorOf(5800);
+            SrgbColor c = StarColor.For(star.Kind, star.TemperatureK);
+            return new Color(c.R, c.G, c.B, 1);
+        }
+
+        /// <summary>
         /// At 4 Hz while the view is narrow: the star the focus is on (home, or the nearest resolved star within 0.3 ly)
         /// gets its system drawn. A generated system is built on the worker; home's comes from KSP's own bodies.
         /// </summary>
@@ -707,6 +718,13 @@ namespace ProceduralGalaxies.GalaxyMap
                     double d = at.DistanceLy(s.Position(i), view.Parameters);
                     if (d < bestD) { bestD = d; best = s.IdOf(i); }
                 }
+                // Black holes are kept apart from the drawn stars (deep-sky B-3), so without this a black hole's system was
+                // never chosen: zooming into one showed nothing and never handed over to KSP's map (owner, 2026-12-08).
+                for (int i = 0; i < s.DarkCount; i++)
+                {
+                    double d = at.DistanceLy(s.DarkPosition(i), view.Parameters);
+                    if (d < bestD) { bestD = d; best = s.DarkIdOf(i); }
+                }
             }
             return best;
         }
@@ -735,12 +753,14 @@ namespace ProceduralGalaxies.GalaxyMap
             for (int i = 0; i < colors.Length; i++)
             {
                 MapSystemBody b = m.Geometry.Bodies[i];
-                colors[i] = b.IsStar && b.Spec?.Star != null ? StarColorOf(b.Spec.Star.TemperatureK)
+                colors[i] = b.IsStar && b.Spec?.Star != null ? StarColorOf(b.Spec.Star)
                           : b.Spec != null ? Pool.BodyReskinner.BodyColor(b.Spec) : Color.grey;
             }
             GalaxyPosition at = GalaxyPosition.Of(worker.Generator.GenerateStar(m.StarId.Sector, m.StarId.StarIndex));
             scene.System?.Dispose();
-            scene.System = new MapSystemView(m.Geometry, m.StarId, false, at, StarColorOf(m.StarTemperatureK), colors, view.Parameters);
+            KspStarSpec primary = m.Spec != null && m.Spec.Bodies.Count > 0 ? m.Spec.Bodies[0].Star : null;
+            Color starColor = primary != null ? StarColorOf(primary) : StarColorOf(m.StarTemperatureK);
+            scene.System = new MapSystemView(m.Geometry, m.StarId, false, at, starColor, colors, view.Parameters);
             for (int i = 0; i < m.Geometry.Bodies.Count; i++) ApplyGeneratedLook(scene.System, i);
             systemTarget = m.StarId;
             systemTargetIsHome = false;
@@ -783,7 +803,7 @@ namespace ProceduralGalaxies.GalaxyMap
             var at = GalaxyPosition.Of(worker.Generator.GenerateStar(star.Sector, star.StarIndex));
             // The star's colour from its temperature, as for any other star (its scaled material's emissive colour is white).
             KspBodySpec starSpec = PoolSpec(root);
-            Color starColor = StarColorOf(starSpec?.Star != null ? starSpec.Star.TemperatureK : 5800);
+            Color starColor = StarColorOf(starSpec?.Star);
             scene.System?.Dispose();
             scene.System = new MapSystemView(geo, star, false, at, starColor, colors, view.Parameters)
             {
