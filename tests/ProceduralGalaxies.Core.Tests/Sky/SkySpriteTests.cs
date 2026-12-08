@@ -216,6 +216,27 @@ namespace ProceduralGalaxies.Core.Tests.Sky
             Assert.All(home.Sprites.Skip(home.AbsorberCount), x => Assert.Equal(SkySpriteBlend.Additive, x.Blend));
         }
 
+        [Fact]
+        public void WithoutGlows_TheSameDarkCloudsDimTheSameWay()
+        {
+            // The in-game sky with nebulae off (SkySettings.Nebulae, owner 2026-12-08) builds with no additive sprites and no
+            // globular clusters; the dark clouds that dim the stars must not change.
+            SkySpriteSet with = HomeSet.Value;
+            SkySpriteSet without = SkySpriteBuilder.Build(Gen, Origin, new SkySpriteOptions(includeGlobularClusters: false, maxAdditive: 0));
+            Assert.True(with.AdditiveCount > 0);
+            Assert.Equal(0, without.AdditiveCount);
+            Assert.Equal(with.AbsorberCount, without.AbsorberCount);
+            Assert.Equal(with.Sprites.Take(with.AbsorberCount).Select(x => x.Source.Address), without.Sprites.Select(x => x.Source.Address));
+            var rng = new Random(7);
+            for (int i = 0; i < 2000; i++)
+            {
+                double z = 2 * rng.NextDouble() - 1, a = 2 * Math.PI * rng.NextDouble(), r = Math.Sqrt(1 - z * z);
+                var dir = new Double3(r * Math.Cos(a), r * Math.Sin(a), z);
+                double d = 10 + 2000 * rng.NextDouble();
+                Assert.Equal(with.Transmission(dir, d), without.Transmission(dir, d));
+            }
+        }
+
         // --- the query ----------------------------------------------------------------------------
 
         [Fact]

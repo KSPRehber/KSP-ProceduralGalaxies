@@ -29,7 +29,8 @@ namespace ProceduralGalaxies.Rendering
     /// <list type="bullet">
     /// <item>Far tier: an inside box with <c>ProceduralGalaxies/SkyFar</c> sampling the baked cubemap by direction. The
     /// stock faces are switched off while it shows, unless <see cref="SkySettings.StockBackground"/>.</item>
-    /// <item>Nebulae and clusters (additive sprites), constellation lines (when enabled) and resolved stars.</item>
+    /// <item>Nebulae and clusters (additive sprites, only with <see cref="SkySettings.Nebulae"/>), constellation lines (when
+    /// enabled) and resolved stars. Turning nebulae on or off rebuilds the skies.</item>
     /// <item>Fade: each frame the stock cube's fade colour is read from a face's property block (stock still writes it
     /// while the face is off) and given to our materials. We never write <c>maxGalaxyColor</c> (DOE does).</item>
     /// <item>Which sky shows: in flight the active vessel's star (M2's scene star); in map view and the Tracking Station
@@ -61,6 +62,8 @@ namespace ProceduralGalaxies.Rendering
             public readonly List<double> UploadFrames = new List<double>();
             public string Failure;
             public bool Pending;
+            /// <summary><see cref="SkySettings.Nebulae"/> when the current build started.</summary>
+            public bool BuiltNebulae;
 
             public View(string label) => Label = label;
 
@@ -131,6 +134,7 @@ namespace ProceduralGalaxies.Rendering
         {
             GalaxyScenario sc = GalaxyScenario.Instance;
             if (!SkySettings.Enabled || sc == null || !sc.IsInitialized || !SceneShowsSky() || !ShadersReady()) return;
+            RebuildIfNebulaeChanged();
             Want(home, HomeSystem.Id(sc.Seed));
             int viewGroup = ViewGroup(ViewStar());
             // First drop the sky of every group that shows another system now (a re-skin, or another save), so the choice
@@ -152,6 +156,23 @@ namespace ProceduralGalaxies.Rendering
             StartNext(sc, viewGroup);
             foreach (View v in All) Advance(v);
             Hover();
+        }
+
+        /// <summary>
+        /// A sky built (or being built) with the other nebulae setting is built again for the same system. Only a dev route
+        /// or a future settings screen changes the setting during a game.
+        /// </summary>
+        private void RebuildIfNebulaeChanged()
+        {
+            bool nebulae = SkySettings.Nebulae;
+            foreach (View v in All)
+            {
+                if (v.Want == null || (v.Data == null && v.Building == null) || v.BuiltNebulae == nebulae) continue;
+                Vbid id = v.Want;
+                Drop(v);
+                Want(v, id);
+                Log.Info("Sky (" + v.Label + "): nebulae " + (nebulae ? "on" : "off") + "; building again for " + id);
+            }
         }
 
         private bool OtherForeignHeld(int group)
@@ -238,13 +259,14 @@ namespace ProceduralGalaxies.Rendering
             CancellationToken ct = v.Cancel.Token;
             ulong seed = sc.Seed;
             int density = sc.DensityPerMille;
+            bool nebulae = v.BuiltNebulae = SkySettings.Nebulae;
             v.Building = Task.Run(() =>
             {
                 var p = new GalaxyParameters(densityPerMille: density);
                 GalaxyPosition origin = HomeSystem.IsHome(id)
                     ? HomeSystem.Position(p)
                     : GalaxyPosition.Of(new SectorGenerator(seed, p).GenerateStar(id.Sector, id.StarIndex));
-                return SkyData.Build(seed, density, id, origin, ct);
+                return SkyData.Build(seed, density, id, origin, nebulae, ct);
             }, ct);
             Log.Info("Sky (" + v.Label + "): building for " + id);
         }
@@ -277,7 +299,7 @@ namespace ProceduralGalaxies.Rendering
             v.UploadFrames.Add(w.Elapsed.TotalMilliseconds);
             if (v.FacesUploaded == 6)
                 Log.Info("Sky (" + v.Label + ") ready for " + v.Want + ": " + v.Data.VisibleStars + " stars (" + v.Data.Stars.StarCount + " drawn), " +
-                         v.Data.Sprites.SpriteCount + " sprites, " + v.Data.Lines.SegmentCount + " lines; built in " + v.Data.TotalMs.ToString("F0") +
+                         (v.Data.Sprites != null ? v.Data.Sprites.SpriteCount + " sprites, " : "no nebulae, ") + v.Data.Lines.SegmentCount + " lines; built in " + v.Data.TotalMs.ToString("F0") +
                          " ms (stars " + v.Data.QueryMs.ToString("F0") + ", sprites " + v.Data.SpritesMs.ToString("F0") + ", pack " +
                          v.Data.PackMs.ToString("F0") + ", far " + v.Data.FarMs.ToString("F0") + "), main thread " + v.UploadMs.ToString("F1") + " ms, at most " +
                          v.UploadMaxMs.ToString("F1") + " ms in one frame (" + string.Join(" ", v.UploadFrames.ConvertAll(x => x.ToString("F1")).ToArray()) + ")");
@@ -297,7 +319,10 @@ namespace ProceduralGalaxies.Rendering
             if (offset != data.Length) Log.Warn("Sky: far face " + face + " holds " + data.Length + " bytes, expected " + offset);
         }
 
-        /// <summary>Upload steps, one per frame: the root and far cubemap, nebulae, constellations, stars, then six faces.</summary>
+        /// <summary>
+        /// Upload steps, one per frame: the root and far cubemap, nebulae (nothing when built without them), constellations,
+        /// stars, then six faces.
+        /// </summary>
         private const int UploadSteps = 4 + 6;
 
         private void UploadStep(View v, int step)
@@ -320,7 +345,7 @@ namespace ProceduralGalaxies.Rendering
                     v.FarGo = Child(v, "Far", Box(), far);
                     return;
                 case 1:
-                    Child(v, "Nebulae", SpriteMesh(d.Sprites), NewMaterial(v, "ProceduralGalaxies/SkySprites"));
+                    if (d.Sprites != null) Child(v, "Nebulae", SpriteMesh(d.Sprites), NewMaterial(v, "ProceduralGalaxies/SkySprites"));
                     return;
                 case 2:
                     v.LinesGo = Child(v, "Constellations", LineMesh(d.Lines), NewMaterial(v, "ProceduralGalaxies/SkyLines"));
@@ -571,6 +596,7 @@ namespace ProceduralGalaxies.Rendering
             var d = new Dictionary<string, object>
             {
                 { "enabled", SkySettings.Enabled }, { "constellations", SkySettings.Constellations }, { "stockBackground", SkySettings.StockBackground },
+                { "nebulae", SkySettings.Nebulae },
                 { "shadersReady", ShadersReady() }, { "shown", Instance?.shown?.Label }, { "stockFacesHidden", Instance?.hiddenFaces.Count ?? 0 },
                 { "fade", Instance != null ? Instance.lastFade.ToString() : null }, { "selected", Selected?.ToString() },
             };
@@ -580,7 +606,7 @@ namespace ProceduralGalaxies.Rendering
                     {
                         { "want", v.Want?.ToString() }, { "pending", v.Pending }, { "building", v.Building != null }, { "ready", v.Ready }, { "faces", v.FacesUploaded },
                         { "failure", v.Failure }, { "stars", v.Data?.Stars?.StarCount }, { "visible", v.Data?.VisibleStars },
-                        { "sprites", v.Data?.Sprites?.SpriteCount }, { "lines", v.Data?.Lines?.SegmentCount }, { "buildMs", v.Data?.TotalMs },
+                        { "nebulae", v.Data?.Nebulae }, { "sprites", v.Data?.Sprites?.SpriteCount }, { "lines", v.Data?.Lines?.SegmentCount }, { "buildMs", v.Data?.TotalMs },
                         { "queryMs", v.Data?.QueryMs }, { "spritesMs", v.Data?.SpritesMs }, { "farMs", v.Data?.FarMs }, { "uploadMs", v.UploadMs }, { "uploadMaxMs", v.UploadMaxMs },
                         { "active", v.Root != null && v.Root.activeInHierarchy },
                     };

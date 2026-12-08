@@ -487,8 +487,10 @@ system (`foreign`) and group 1's (`foreign1`). Each is built on a worker and upl
 `GalaxyCube` on layer 18 so stock's rotation turns it. A group's view is built when the camera needs it, or when no
 other group's view is held, so a preload starts no bake; it is dropped when its group shows another system. Each holds
 16.8 MB of far cubemap. Layers: a baked far-sky cubemap from a model of the disc's star density and dust
-(`FarSkyModel.cs`, `FarSkyBaker.cs`), nebula and cluster sprites, constellation lines (off by default, `PG_SKY`), and
-resolved stars, which can be clicked. One exposure scale (`SkyExposure.cs`) makes a star as bright baked as drawn. It
+(`FarSkyModel.cs`, `FarSkyBaker.cs`), nebula and cluster sprites (off by default since 2026-12-08: to the eye nearly
+all are too faint to see, and their colours are those of long-exposure photos; `PG_SKY { nebulae = true }` turns them
+on), constellation lines (off by default, `PG_SKY`), and resolved stars, which can be clicked. With nebulae off, dark
+clouds still darken the far sky and dim the stars behind them. One exposure scale (`SkyExposure.cs`) makes a star as bright baked as drawn. It
 never writes `maxGalaxyColor` (DOE does). Which view shows: in flight the active vessel's star's; in map view and the
 Tracking Station the camera target's star's; at the Space Center home's. Until a view is ready, the stock background
 shows.

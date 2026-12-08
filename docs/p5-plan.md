@@ -479,7 +479,13 @@ passes under .NET and Mono. No generated output changed.
     - the fade is copied from the stock faces each frame;
     - a hover label (name, class, magnitude, distance) and click selection, which the navigation service takes over in
       step 6.
-  - `Rendering/SkySettings` reads a `PG_SKY` node: enabled, constellations, stock background.
+  - `Rendering/SkySettings` reads a `PG_SKY` node: enabled, constellations, stock background. Since 2026-12-08 also
+    `nebulae`, off by default (owner: only the generated stars): no nebula, remnant or cluster glow is built or drawn,
+    while dark clouds still dim the stars and the far tier; a change rebuilds the skies. In game (2026-12-08, Sky-1,
+    a copy of `pgtravel`, Tracking Station at PG 420.0.-2-300): both skies built with "no nebulae" and no sprites;
+    switched on, they rebuilt in about 4 s with 279 and 284 sprites and the pink glows came back; switched off again,
+    eight views matched the first ones except for the clock; the galaxy map still shows its nebulae; no exceptions
+    (`test-output/sky/nebulae-off-2026-12-08/`).
   - New shaders `SkySprites` (tangent-plane billboards) and `SkyLines`. The bundles are now about 20 KB each.
 - **In game (`tools/ingame/p5step4.py`, `p5step4ground.py`).**
   - **Scenes.** Screenshots show the generated sky in the Tracking Station (home and foreign), in orbit around a
