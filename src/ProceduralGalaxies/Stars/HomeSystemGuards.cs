@@ -59,7 +59,7 @@ namespace ProceduralGalaxies.Stars
         {
             try
             {
-                return body != null && PoolRegistry.IsPoolBody(body);
+                return body != null && (PoolRegistry.IsPoolBody(body) || Experimental.OriginRoot.IsOrigin(body));
             }
             catch (Exception e)
             {

@@ -156,11 +156,15 @@ namespace ProceduralGalaxies.Pool
                 prefabHolder = holder.transform;
             }
 
+            // EXPERIMENT exp-root: with PG_ORIGIN_ROOT=1 a placeholder root takes Kerbol and the ProxyStars as children.
+            PSystemBody origin = Experimental.OriginRoot.Inject(mgr, root, prefabHolder, StockBodyCount + PoolLayout.Slots.Count);
+            PSystemBody starParent = origin ?? root;
+
             var created = new Dictionary<int, PSystemBody>();
             foreach (SlotDefinition def in PoolLayout.Slots)
             {
                 var one = Stopwatch.StartNew();
-                PSystemBody parent = def.ParentSlot < 0 ? root : created[def.ParentSlot];
+                PSystemBody parent = def.ParentSlot < 0 ? starParent : created[def.ParentSlot];
                 PSystemBody template = def.IsStar ? root : def.Role == SlotRole.OceanPlanet ? laythe : def.Role == SlotRole.GiantPlanet ? jool : duna;
                 PSystemBody clone = CloneTemplate(template, def);
                 ConfigureClone(clone, def, parent, ground);
@@ -527,6 +531,7 @@ namespace ProceduralGalaxies.Pool
                     Planetarium.fetch.Sun = root;
                 }
             }
+            Experimental.OriginRoot.AfterSpawn(root);
             CheckScaledSun(root);
             if (Sun.Instance != null && Sun.Instance.sun != null && PoolRegistry.IsPoolBody(Sun.Instance.sun))
                 Log.Error("Pool: Sun.Instance.sun is a pool body.");
@@ -567,8 +572,8 @@ namespace ProceduralGalaxies.Pool
             SlotDefinition def = slot.Definition;
             string n = def.InternalName;
 
-            // Orbit parent as laid out.
-            CelestialBody parent = def.ParentSlot < 0 ? root : PoolRegistry.Get(def.ParentSlot)?.Body;
+            // Orbit parent as laid out (EXPERIMENT exp-root: the ProxyStars orbit the placeholder root when it exists).
+            CelestialBody parent = def.ParentSlot < 0 ? (Experimental.OriginRoot.Body ?? root) : PoolRegistry.Get(def.ParentSlot)?.Body;
             if (b.orbitDriver == null || b.orbit == null)
             {
                 Log.Error("Pool: " + n + " has no orbit after spawn.");

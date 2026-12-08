@@ -20,17 +20,26 @@ namespace ProceduralGalaxies.Pool
 
         private void LateUpdate()
         {
+            // EXPERIMENT exp-root: Kerbol orbits the placeholder root; its line is a placement too.
+            if (Experimental.OriginRoot.Body != null && FlightGlobals.Bodies.Count > 0) Hide(FlightGlobals.Bodies[0], "Kerbol");
             foreach (PoolSlot slot in PoolRegistry.Slots)
             {
                 if (slot.Definition.Role != SlotRole.ProxyStar || slot.IsParked || slot.Body == null) continue;
-                OrbitDriver d = slot.Body.orbitDriver;
+                Hide(slot.Body, slot.Definition.InternalName);
+            }
+        }
+
+        private void Hide(CelestialBody body, string name)
+        {
+            {
+                OrbitDriver d = body.orbitDriver;
                 OrbitRendererBase r = d == null ? null : d.Renderer != null ? d.Renderer : d.GetComponent<OrbitRendererBase>();
-                if (r == null) continue;
+                if (r == null) return;
                 if (r.drawMode != OrbitRendererBase.DrawMode.OFF) r.drawMode = OrbitRendererBase.DrawMode.OFF;
                 if (r.OrbitLine != null && r.OrbitLine.active) r.OrbitLine.active = false;
                 if (logged.Add(r))
                 {
-                    Log.Info("Pool: " + slot.Definition.InternalName + " orbit line around Kerbol kept off in " + HighLogic.LoadedScene + ".");
+                    Log.Info("Pool: " + name + " orbit line kept off in " + HighLogic.LoadedScene + ".");
                 }
             }
         }

@@ -1,0 +1,345 @@
+"""EXPERIMENT exp-root in game (docs/research/29-full-scale-galaxy.md, option c): a placeholder root body (PGOrigin) added
+at startup, with Kerbol and the ProxyStars as its children, and the origin move (POST /origin/move) that re-lays them out
+at a scene change. Needs a build of branch exp-root and KSP started with PG_ORIGIN_ROOT=1, on its own install (Root-1).
+
+Save: pgroot, a fresh copy of pgtravel made by `setup` (L loaded in slot group 0 with its test vessels). Never the
+owner's saves.
+
+Cases:
+  setup   copy pgtravel to pgroot, load it, check the tree (root, Sun, Kerbol's parent and SOI, the patches), name the
+          test vessels (L's orbiting and landed vessels, a home vessel in Kerbin orbit), make a pair of ships in the gap
+          near L's star (P-RootGapA/B, 100 m apart), record reference readings at the default layout
+  ladder  for each distance D (Kerbol to L's star): the layout anchored on Kerbol (L D away from the origin, the control:
+          as with Kerbol as root), then anchored on L (Kerbol D away). Each time: L's orbiting vessel (orbit steady with
+          physics on and after time warp), L's landed vessel (height after the scene load, 10 cm), the gap pair's spacing
+          over 10 s, a map view picture, exceptions
+  ksc     anchored on L with Kerbol at the largest D: the Space Center, a rover launched on the runway, its steadiness
+  reload  anchored on L: save, main menu, load: the layout comes back from the save; L's and the gap vessels as before
+  home    anchored on L at the largest D: a jump home from L (inserted at Kerbol far from the origin), readings; then
+          anchored back on Kerbol: readings again
+  reset   the default layout again
+Results in PG_TEST_OUT (exproot.json, shots/).
+"""
+import json, os, shutil, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.environ.get("PG_TEST_OUT", os.path.join(HERE, "out", "exproot"))
+os.makedirs(OUT + "/shots", exist_ok=True)
+os.environ["PG_TEST_OUT"] = OUT
+sys.path.insert(0, HERE)
+import p4step2 as s2   # noqa: E402
+
+s2.OUT = OUT
+s2.JSON = os.path.join(OUT, "exproot.json")
+s2.R = json.load(open(s2.JSON)) if os.path.exists(s2.JSON) else {}
+log, verdict, record, call, tp, active = s2.log, s2.verdict, s2.record, s2.call, s2.tp, s2.active
+ksp, status, pg = s2.ksp, s2.status, s2.pg
+R = s2.R
+
+SAVE = "pgroot"
+SOURCE = "pgtravel"
+s2.SAVE = SAVE
+GAP_A, GAP_B = "P-RootGapA", "P-RootGapB"
+ROVER = "P-RootRover"
+DISTANCES = [float(x) for x in os.environ.get("EXPROOT_D", "1e16,1e18,1e20,8e20").split(",")]
+DEFAULT_D = 2 ** 0.5 * 1e13   # Kerbol to group 0's star on the default ring
+CASES = [a for a in sys.argv[1:] if not a.startswith("--")]
+
+
+def guard(name=SAVE):
+    st = ksp.state()
+    if st.get("save") in s2.FORBIDDEN:
+        raise SystemExit("Refusing: the loaded save is " + str(st.get("save")) + ".")
+    ksp.guard_save([name])
+
+
+s2.guard = guard
+
+
+def origin():
+    return call("/origin")
+
+
+def saves_dir():
+    return os.path.join(ksp.root, "saves")
+
+
+def vessels():
+    return s2.state().get("vessels", [])
+
+
+def errors_mark():
+    return ksp.mark("exproot")
+
+
+def exceptions_since(mark):
+    errs = s2.errors_since(mark)
+    return [e for e in errs if "Exception" in e or e.startswith("[EXC") or "NaN" in e or "Infinity" in e]
+
+
+def save_now():
+    try:
+        ksp.save("persistent")
+    except Exception as e:
+        print("save failed:", e, flush=True)
+
+
+def move(anchor, d):
+    s2.to_ts(save=True)
+    r = call("/origin/move", {"anchor": str(anchor), "distanceM": d})
+    save_now()
+    return r
+
+
+def star_rows(o):
+    return {s["name"]: s for s in o.get("stars") or []}
+
+
+# ------------------------------------------------------------------ setup
+
+def pick_vessels():
+    rows = vessels()
+    L_star = "PGSlot00"
+    orbit = [v for v in rows if v.get("star") == L_star and v.get("situation") == "ORBITING" and v.get("type") not in ("Debris", "SpaceObject")]
+    landed = [v for v in rows if v.get("star") == L_star and v.get("situation") == "LANDED" and v.get("type") not in ("Debris", "SpaceObject")]
+    home = [v for v in rows if v.get("mainBody") == "Kerbin" and v.get("situation") == "ORBITING" and v.get("type") not in ("Debris", "SpaceObject")]
+    return orbit, landed, home
+
+
+def setup():
+    st = ksp.state()
+    if st.get("save") in s2.FORBIDDEN:
+        raise SystemExit("Refusing: the loaded save is " + str(st.get("save")) + ".")
+    src, dst = os.path.join(saves_dir(), SOURCE), os.path.join(saves_dir(), SAVE)
+    if not os.path.isfile(os.path.join(src, "persistent.sfs")):
+        raise SystemExit("No saves/" + SOURCE)
+    if st.get("gameLoaded"):
+        if st.get("scene") == "FLIGHT":
+            s2.scene("TRACKSTATION", save=False); time.sleep(4)
+        s2.scene("MAINMENU", save=False); time.sleep(4)
+    if os.path.isdir(dst):
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("*.kabbackup-*", "pg-before-trip*", "quicksave*"))
+    mark = errors_mark()
+    ksp.load_save(SAVE, scene="TRACKSTATION"); time.sleep(8)
+    guard()
+    o = origin()
+    stars = star_rows(o)
+    log("setup.origin", o)
+    verdict("setup.exists", o.get("exists") and o.get("patchesOk"), "exists %s patches %s" % (o.get("exists"), o.get("patches")))
+    verdict("setup.tree", o.get("treeRoot") == "PGOrigin" and o.get("planetariumSun") == "Sun" and o.get("sunInstance") == "Sun",
+            "treeRoot %s, Planetarium.Sun %s, Sun.Instance %s" % (o.get("treeRoot"), o.get("planetariumSun"), o.get("sunInstance")))
+    k = stars.get("Sun") or {}
+    verdict("setup.kerbol", k.get("parent") == "PGOrigin" and abs((k.get("soi") or 0) - 4e12) < 1, "parent %s SOI %s" % (k.get("parent"), k.get("soi")))
+    verdict("setup.stars", all(s.get("parent") == "PGOrigin" for n, s in stars.items() if n != "Sun"),
+            {n: s.get("parent") for n, s in stars.items()})
+    orbit, landed, home = pick_vessels()
+    log("setup.vessels", {"orbit": [v["name"] for v in orbit], "landed": [v["name"] for v in landed], "home": [v["name"] for v in home]})
+    if not orbit or not landed or not home:
+        raise SystemExit("pgtravel lacks an L orbiter, an L lander or a Kerbin orbiter")
+    R["names"] = {"orbit": orbit[0]["name"], "landed": landed[0]["name"], "home": home[0]["name"]}
+    s2.save_results()
+    make_gap_pair()
+    # Reference readings at the default layout.
+    R["reference"] = readings("default")
+    s2.save_results()
+    verdict("setup.noExceptions", not exceptions_since(mark), exceptions_since(mark)[:5])
+
+
+def make_gap_pair():
+    """Two rovers launched at the Space Center, put on circular orbits about the origin 5e12 m beyond L's star (outside
+    its SOI), 100 m apart."""
+    for name, mna in ((GAP_A, 0.0), (GAP_B, 100.0 / 1.5e13 * 180 / 3.141592653589793)):
+        pid, where = s2.find(name)
+        if pid is not None:
+            continue
+        s2.launch("Bug-E Buggy", "SPH")
+        tp("rename", {"name": name})
+        t = tp("teleport", {"shape": "circular", "body": "PGOrigin", "radiusM": 1.5e13, "meanAnomalyDeg": mna, "watchS": 5})
+        log("setup.gap." + name, {"message": t.get("message"), "ok": t.get("ok", True), "reason": t.get("reason")})
+        s2.wait_unpacked(30)
+        time.sleep(2)
+        s2.to_ts(save=True)
+
+
+# ------------------------------------------------------------------ readings
+
+def sample_orbit(seconds=10):
+    smas, dists = [], []
+    for _ in range(seconds):
+        a = (origin().get("active") or {})
+        smas.append(a.get("sma"))
+        dists.append(a.get("fromMainBodyM"))
+        time.sleep(1)
+    good = [x for x in smas if isinstance(x, (int, float))]
+    spread = (max(good) - min(good)) / abs(good[0]) if good else None
+    return {"smaFirst": good[0] if good else None, "smaRelSpread": spread, "samples": len(good)}
+
+
+def warp_check():
+    try:
+        ksp.warp(index=5); time.sleep(5); ksp.warp(stop=True); time.sleep(4)
+    except Exception as e:
+        return {"warp": "failed: %s" % e}
+    return {"after": (origin().get("active") or {}).get("sma")}
+
+
+def readings(tag):
+    mark = errors_mark()
+    out = {"tag": tag, "origin": {k: origin().get(k) for k in ("anchor", "layoutId", "last")}}
+    names = R["names"]
+    # L orbiter
+    s2.fly(names["orbit"])
+    a = origin().get("active") or {}
+    out["orbit"] = {"active": {k: a.get(k) for k in ("mainBody", "refBody", "situation", "fromOriginM", "ulpAtOriginM", "fromKerbolM", "ulpAtKerbolM", "distanceToSun", "parts")}}
+    out["orbit"]["sample"] = sample_orbit(8)
+    out["orbit"]["warp"] = warp_check()
+    s2.shot(tag + "-orbit")
+    try:
+        pg("/map", {"on": "true"}); time.sleep(3); s2.shot(tag + "-orbit-map"); pg("/map", {"on": "false"})
+    except Exception as e:
+        out["orbit"]["map"] = "failed: %s" % e
+    # L lander
+    s2.fly(names["landed"])
+    v = s2.calm_landed(60) or {}
+    a = origin().get("active") or {}
+    out["landed"] = {k: a.get(k) for k in ("mainBody", "situation", "altitude", "heightFromTerrain", "srfSpeed", "parts", "fromOriginM", "ulpAtOriginM")}
+    s2.shot(tag + "-landed")
+    # Gap pair
+    s2.fly(GAP_A)
+    gaps = []
+    for _ in range(10):
+        a = origin().get("active") or {}
+        nb = [n for n in a.get("nearby") or [] if n.get("name") == GAP_B]
+        gaps.append(nb[0]["distanceM"] if nb else None)
+        time.sleep(1)
+    a = origin().get("active") or {}
+    good = [g for g in gaps if isinstance(g, (int, float))]
+    out["gap"] = {"distances": good, "spread": (max(good) - min(good)) if good else None, "fromOriginM": a.get("fromOriginM"),
+                  "ulpAtOriginM": a.get("ulpAtOriginM"), "mainBody": a.get("mainBody"), "parts": a.get("parts")}
+    s2.to_ts(save=True)
+    out["exceptions"] = exceptions_since(mark)
+    return out
+
+
+def compare(key, ref, now):
+    """Verdicts for one reading against the reference (the default layout)."""
+    o, r = now.get("orbit", {}), ref.get("orbit", {})
+    sp = (o.get("sample") or {}).get("smaRelSpread")
+    verdict(key + ".orbit", sp is not None and sp < 1e-6 and o.get("active", {}).get("mainBody") == r.get("active", {}).get("mainBody"),
+            "sma spread %s, body %s" % (sp, o.get("active", {}).get("mainBody")))
+    l, rl = now.get("landed", {}), ref.get("landed", {})
+    dh = None
+    if isinstance(l.get("heightFromTerrain"), (int, float)) and isinstance(rl.get("heightFromTerrain"), (int, float)):
+        dh = l["heightFromTerrain"] - rl["heightFromTerrain"]
+    verdict(key + ".landed", l.get("situation") == "LANDED" and dh is not None and abs(dh) < 0.1 and l.get("parts") == rl.get("parts"),
+            "situation %s, height change %s m, parts %s/%s" % (l.get("situation"), dh, l.get("parts"), rl.get("parts")))
+    g = now.get("gap", {})
+    verdict(key + ".gap", g.get("spread") is not None and g["spread"] < 0.05 and g.get("parts") == ref.get("gap", {}).get("parts"),
+            "spacing %s m, spread %s m, from origin %s m" % (g.get("distances", [None])[0], g.get("spread"), g.get("fromOriginM")))
+    verdict(key + ".noExceptions", not now.get("exceptions"), (now.get("exceptions") or [])[:4])
+
+
+def ladder():
+    ref = R.get("reference")
+    if not ref:
+        raise SystemExit("Run setup first.")
+    for d in DISTANCES:
+        dk = "%.0e" % d
+        for anchor in ("kerbol", "0"):
+            key = "ladder.%s.%s" % (dk, "kerbol" if anchor == "kerbol" else "L")
+            r = move(anchor, d)
+            log(key + ".move", {"result": r.get("result"), "reason": r.get("reason"), "stars": r.get("stars")})
+            if r.get("ok") is False and r.get("reason"):
+                verdict(key + ".move", False, r.get("reason"))
+                continue
+            now = readings(key)
+            log(key, now)
+            compare(key, ref, now)
+
+
+def ksc():
+    d = max(DISTANCES)
+    r = move("0", d)
+    log("ksc.move", {"result": r.get("result")})
+    mark = errors_mark()
+    s2.to_sc(save=True); time.sleep(5); s2.shot("ksc-spacecenter")
+    s2.launch("Bug-E Buggy", "SPH")
+    tp("rename", {"name": ROVER})
+    time.sleep(10)
+    v = s2.calm_landed(60) or {}
+    a = origin().get("active") or {}
+    log("ksc.rover", {k: a.get(k) for k in ("mainBody", "situation", "srfSpeed", "heightFromTerrain", "parts", "fromOriginM", "ulpAtOriginM")})
+    s2.shot("ksc-rover")
+    verdict("ksc.rover", a.get("situation") in ("LANDED", "PRELAUNCH") and (a.get("srfSpeed") or 9) < 0.5 and (a.get("parts") or 0) > 1,
+            "situation %s srfSpeed %s parts %s, %s m from the origin" % (a.get("situation"), a.get("srfSpeed"), a.get("parts"), a.get("fromOriginM")))
+    s2.to_sc(save=True)
+    verdict("ksc.noExceptions", not exceptions_since(mark), exceptions_since(mark)[:5])
+
+
+def reload():
+    d = max(DISTANCES)
+    r = move("0", d)
+    before = origin()
+    log("reload.before", {k: before.get(k) for k in ("anchor", "layoutId")})
+    s2.scene("MAINMENU", save=True); time.sleep(5)
+    mark = errors_mark()
+    ksp.load_save(SAVE, scene="TRACKSTATION"); time.sleep(8)
+    guard()
+    after = origin()
+    log("reload.after", {k: after.get(k) for k in ("anchor", "layoutId", "stars")})
+    verdict("reload.layout", after.get("layoutId") == before.get("layoutId") and after.get("anchor") == before.get("anchor"),
+            "before %s/%s after %s/%s" % (before.get("anchor"), before.get("layoutId"), after.get("anchor"), after.get("layoutId")))
+    now = readings("reload")
+    log("reload.readings", now)
+    compare("reload", R["reference"], now)
+
+
+def home():
+    d = max(DISTANCES)
+    move("0", d)
+    names = R["names"]
+    mark = errors_mark()
+    s2.fly(names["orbit"])
+    plan = call("/travel/plan", {"star": "kerbol"})
+    log("home.plan", {k: plan.get(k) for k in ("canStart", "reasons", "kind")})
+    start = call("/travel/start", {})
+    log("home.start", {k: start.get(k) for k in ("ok", "reason", "state", "message")})
+    time.sleep(8)
+    a = origin().get("active") or {}
+    log("home.arrived", {k: a.get(k) for k in ("mainBody", "refBody", "sma", "ecc", "fromOriginM", "ulpAtOriginM", "fromKerbolM", "distanceToSun", "parts")})
+    smp = sample_orbit(8)
+    log("home.sample", smp)
+    verdict("home.arrived", a.get("refBody") == "Sun" and smp.get("smaRelSpread") is not None and smp["smaRelSpread"] < 1e-6,
+            "ref %s, sma spread %s, %s m from the origin" % (a.get("refBody"), smp.get("smaRelSpread"), a.get("fromOriginM")))
+    s2.shot("home-arrived")
+    r = move("kerbol", d)
+    s2.fly(names["orbit"])
+    a = origin().get("active") or {}
+    smp = sample_orbit(8)
+    log("home.reanchored", {"active": {k: a.get(k) for k in ("refBody", "fromOriginM", "ulpAtOriginM")}, "sample": smp})
+    verdict("home.reanchored", a.get("refBody") == "Sun" and smp.get("smaRelSpread") is not None and smp["smaRelSpread"] < 1e-6,
+            "%s m from the origin, sma spread %s" % (a.get("fromOriginM"), smp.get("smaRelSpread")))
+    s2.to_ts(save=True)
+    verdict("home.noExceptions", not exceptions_since(mark), exceptions_since(mark)[:5])
+
+
+def reset():
+    r = move("kerbol", DEFAULT_D)
+    log("reset", {"result": r.get("result")})
+
+
+FUNCS = {"setup": setup, "ladder": ladder, "ksc": ksc, "reload": reload, "home": home, "reset": reset}
+
+if __name__ == "__main__":
+    for c in CASES or ["setup", "ladder", "ksc", "reload", "home", "reset"]:
+        print("==== " + c, flush=True)
+        try:
+            FUNCS[c]()
+        except SystemExit:
+            raise
+        except Exception as e:
+            log(c + ".error", repr(e))
+            verdict(c + ".ran", False, repr(e))
+    v = R.get("verdicts", {})
+    print("PASS %d FAIL %d" % (sum(1 for x in v.values() if x["pass"]), sum(1 for x in v.values() if not x["pass"])), flush=True)
