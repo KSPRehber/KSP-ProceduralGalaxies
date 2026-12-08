@@ -32,10 +32,21 @@ Shader "ProceduralGalaxies/MapVolume"
             float2 ndc : TEXCOORD0;
         };
 
+        // Pass 0 draws into our own target: clip position = screen position (ndc), no flip.
         v2f vert(appdata v)
         {
             v2f o;
             o.pos = float4(v.vertex.xy, 0.5, 1);
+            o.ndc = v.vertex.xy;
+            return o;
+        }
+
+        // Pass 1 draws into the camera's target, which Unity may render flipped (Direct3D into a texture): the same flip as
+        // every other draw (_ProjectionParams.x = -1 then), so ndc stays the logical screen position (+y the top).
+        v2f vertScreen(appdata v)
+        {
+            v2f o;
+            o.pos = float4(v.vertex.x, v.vertex.y * _ProjectionParams.x, 0.5, 1);
             o.ndc = v.vertex.xy;
             return o;
         }
@@ -167,7 +178,7 @@ Shader "ProceduralGalaxies/MapVolume"
             ColorMask RGB
 
             CGPROGRAM
-            #pragma vertex vert
+            #pragma vertex vertScreen
             #pragma fragment frag
             #pragma target 3.0
 

@@ -43,6 +43,8 @@ VIEWS = {
     "faceon": ({"sector": "0,0,0", "width": 130000, "headingDeg": 0, "pitchDeg": 90}, 6),
     "45deg": ({"sector": "0,0,0", "width": 130000, "headingDeg": 0, "pitchDeg": 45}, 6),
     "edgeon": ({"sector": "0,0,0", "width": 130000, "headingDeg": 0, "pitchDeg": 1}, 6),
+    # Off-centre and pitched (owner, 2026-12-08: a vertical mirror shows only here): focused on home, 30 degrees.
+    "offset": ({"home": "true", "width": 100000, "headingDeg": 0, "pitchDeg": 30}, 6),
     # Inside the disc near home, looking along the plane: the camera sits about a view width from home.
     "inside": ({"home": "true", "width": 1500, "headingDeg": 0, "pitchDeg": 3}, 10),
 }
@@ -168,7 +170,7 @@ def views():
     open_map()
     mark = ksp.mark("ds5-views")
     out = {}
-    shots = [(n, None) for n in ("faceon", "45deg", "edgeon")] + [("inside", h) for h in (0, 90, 180, 270)]
+    shots = [(n, None) for n in ("faceon", "45deg", "edgeon", "offset")] + [("inside", h) for h in (0, 90, 180, 270)]
     for name, heading in shots:
         key = name + ("" if heading is None else "-h%d" % heading)
         volume(on=True)
@@ -182,7 +184,12 @@ def views():
         verdict(TAG + ".views." + key + ".pictures", okv and oki, "camera held for both pictures" if okv and oki else "camera moved")
         out[key] = {"viewWidthLy": g.get("viewWidthLy"), "pitchDeg": g.get("pitchDeg"), "headingDeg": g.get("headingDeg"),
                     "holeLy": v.get("holeLy"), "drawn": v.get("drawn")}
-        verdict(TAG + ".views." + key + ".drawn", v.get("drawn") is True, out[key])
+        out[key]["fade"] = v.get("fade")
+        if name == "inside":
+            # Up close the volume fades out with the image's fade (owner, 2026-12-08: too dominant once stars resolve).
+            verdict(TAG + ".views." + key + ".fadedOut", v.get("drawn") is False and (v.get("fade") or 0) < 0.01, out[key])
+        else:
+            verdict(TAG + ".views." + key + ".drawn", v.get("drawn") is True, out[key])
     record(TAG + ".views", json.dumps(out))
     errs = s2.errors_since(mark)
     verdict(TAG + ".views.noExceptions", not s2.exceptions(errs), errs[:5])

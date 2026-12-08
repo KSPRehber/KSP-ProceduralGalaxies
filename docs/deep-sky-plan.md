@@ -252,9 +252,12 @@ are under step 4's "In game". D0.4 ran with step 5 (below). D0.5 has not run.
 
 **D0.4 (2026-12-08, with step 5):** passes. `MapVolume`'s march (a loop with a dynamic bound, 2D reads with explicit mips
 and a 3D texture read inside it) compiles into all three bundles and runs in KSP on Direct3D 11 (Proton) and OpenGL Core
-(`-force-glcore`). The two pictures of each view match: the same image, not flipped (a flipped copy differs 3 to 4 times
-more); the mean difference left, 7 to 19 grey levels, is the per-pixel start dither, whose pixel rows count from the top
-on one API and the bottom on the other. Vulkan was not tried (KSP does not start with it here).
+(`-force-glcore`). A first comparison of the two APIs' pictures against each other missed a vertical mirror on Direct3D 11:
+the owner saw it in an off-centre pitched view, where the volume's bulge sat above the horizon and the map's labels below.
+The check now compares each volume picture with the flat image tier's picture of the same view (the map's own geometry,
+which the labels follow), as taken and mirrored. After the fix the volume matches as taken on both APIs: face-on 4.5
+against 21 mirrored, 45° 11 against 50, off-centre at 30° 13 against 36. Vulkan was not tried (KSP does not start with it
+here).
 
 ### Step 1: the eye look
 - Core: a colour-adaptation function of surface brightness (saturation from 0 below a threshold to 1 above another;
@@ -435,6 +438,14 @@ on one API and the bottom on the other. Vulkan was not tried (KSP does not start
   - From inside the disc near home, the Milky Way band crosses the sky behind the local stars, with the bulge toward the
     centre.
 - **Fallback:** switching the volume off brings the old image back, and on again draws the volume.
+- **Owner's live look, two fixes (2026-12-08):**
+  - **Vertical mirror on Direct3D 11.** The composite pass wrote clip positions directly and missed the vertical flip
+    Unity applies when it renders the camera into a flipped target. Pass 1 now takes `_ProjectionParams.x`, like every
+    other draw; pass 0 (our own target) does not. OpenGL was right before and is unchanged.
+  - **Too dominant and moving up close.** The volume now takes the flat image's fade: full from 10 000 ly wide, nothing
+    below 2 500 ly. Once the stars resolve it is gone (`fade` 0 in `GET /gmap`).
+  - Re-run on Direct3D 11 and OpenGL: 23 checks each pass, the four inside views faded out, no exceptions. Before and after
+    pictures are in `fix-before-after.png`.
 - **GPU cost** (`/gmap/volume-bench`, 960 × 540 target, which is half of 1080p, 64 steps, Direct3D 11):
   - 0.9 ms face-on, 1.0 ms inside, 1.5 ms edge-on, within the 2 ms budget.
   - Face-on scales with the steps: 0.5, 0.9 and 1.7 ms at 32, 64 and 128.

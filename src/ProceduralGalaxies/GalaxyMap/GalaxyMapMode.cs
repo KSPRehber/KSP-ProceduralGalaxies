@@ -1827,7 +1827,7 @@ namespace ProceduralGalaxies.GalaxyMap
                 { "setting", MapSettings.Volume }, { "ready", m.scene.VolumeReady }, { "drawn", m.scene.VolumeDrawn },
                 { "shader", Rendering.ShaderLibrary.IsSupported("ProceduralGalaxies/MapVolume") }, { "steps", MapSettings.VolumeSteps },
                 { "laneDust", MapSettings.VolumeLaneDust }, { "diffuseDust", MapSettings.VolumeDiffuseDust }, { "noise", MapSettings.VolumeNoise }, { "nearExposure", MapSettings.VolumeNearExposure },
-                { "holeLy", m.scene.VolumeHoleLy }, { "graphics", SystemInfo.graphicsDeviceType.ToString() },
+                { "holeLy", m.scene.VolumeHoleLy }, { "fade", m.scene.VolumeFade }, { "graphics", SystemInfo.graphicsDeviceType.ToString() },
             };
             d["chunks"] = m.scene.ChunkCount;
             d["standInBlocks"] = m.scene.CloudBlocks;

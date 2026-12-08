@@ -24,8 +24,8 @@ namespace ProceduralGalaxies.GalaxyMap
         public static bool Handoff { get { EnsureLoaded(); return handoff; } set { handoff = value; } }
 
         /// <summary>
-        /// The galaxy drawn as a ray-marched volume (deep-sky plan step 5). Off, or when the shader is missing: the flat galaxy
-        /// image in five slices, as before.
+        /// The galaxy drawn as a ray-marched volume (deep-sky plan step 5), faded out in close views as the flat image was. Off,
+        /// or when the shader is missing: the flat galaxy image in five slices, as before.
         /// </summary>
         public static bool Volume { get { EnsureLoaded(); return volume; } set { volume = value; } }
 
