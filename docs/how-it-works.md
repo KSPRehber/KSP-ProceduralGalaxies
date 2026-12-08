@@ -350,6 +350,16 @@ Scatterer (`Compat/ScattererAtmo.cs`): `Atmo` nodes in `Compat/Scatterer.cfg` fr
 slot lit by its own group's star (`PGSlot00` or `PGSlot40`) in that star's colour, off in the Tracking Station, no
 oceans yet. Parallax needs Kopernicus, so it cannot run beside this mod.
 
+**Bodies that are not places to go** (owner, 2026-12-08). The invisible root `PGOrigin` and every parked pool slot stay in
+`FlightGlobals.Bodies` (saves reference bodies by index), so lists that offer bodies filter them through
+`Pool/NonTravelBodies.cs`. Parked slots are named "PG unused slot NN" (their `bodyName` stays `PGSlotNN`; a slot that
+shows a system again takes its body's name); the root is "Deep space", which is what a ship orbiting it out in the gap
+shows. The stock cheat menu's Set Orbit and Set Position pickers step past them and refuse one picked before it was
+parked (`StockFixes/CheatMenuBodies.cs`). Optional mods, patched only when installed and left alone on any mismatch:
+Blueshift (`Compat/BlueshiftBodies.cs`: neither star nor planet to it, and a ship orbiting the root reads as interstellar)
+and MechJeb2 (`Compat/MechJebBodies.cs`: its editor TWR body picker lists only places to go, pool slots by their display
+names). Both are GPL: read for behaviour only, nothing copied. Checked by `tools/ingame/hide.py`.
+
 ## 7. Travel and the galaxy map
 
 **The navigator** (`UI/NavigatorController.cs`, `UI/NavigatorHost.cs`; `UI/Framework` is adapted from Boundless Missions
