@@ -117,6 +117,36 @@ namespace ProceduralGalaxies.Core.Flight
             return LayoutAnchor.AtPoint(layout.Anchor.Position, ship.PositionM - GalaxyLayout.AnchorPositionM + layout.Anchor.OffsetM);
         }
 
+        /// <summary>
+        /// Whether a kept record may still be used: its reference star must be the shown star nearest the ship. A ship captured
+        /// while its own star was not shown (relative to the only shown one, often Kerbol) must switch to its own star once that
+        /// is shown again. Otherwise every later re-anchor carries it with the wrong star's speed about the root: a ship near L
+        /// kept on Kerbol gains twice the anchor's circular speed (about 20 m/s) against L on each move between home and L
+        /// (STATUS R12).
+        /// </summary>
+        public static bool StillReferenced(CarriedShip ship, Double3 shipPositionM, IReadOnlyList<LayoutStar> stars)
+        {
+            if (ship == null) throw new ArgumentNullException(nameof(ship));
+            if (ship.Reference == null) return false;
+            LayoutStar? near = Nearest(stars, shipPositionM, out _);
+            return near != null && near.Id.Equals(ship.Reference);
+        }
+
+        /// <summary>
+        /// The record moved on by <paramref name="seconds"/> in a straight line relative to its star (out there no gravity
+        /// matters over a trip: the root pulls with about 1e-11 m/s² at 1e13 m). A kept record is applied this way at the time of
+        /// the move, rather than at its own capture time against the star's new orbit propagated back to it: a star circles the
+        /// root, so the old way put the ship off by about r·θ²/2 for the star's distance r and the angle θ it turns in between
+        /// (hundreds of km over decades near the anchor, STATUS R12).
+        /// </summary>
+        public static CarriedShip Advance(CarriedShip ship, double seconds)
+        {
+            if (ship == null) throw new ArgumentNullException(nameof(ship));
+            if (seconds == 0) return ship;
+            return new CarriedShip(ship.ShipId, ship.Reference, ship.RelativePositionM + ship.RelativeVelocityMps * seconds,
+                ship.RelativeVelocityMps);
+        }
+
         /// <summary>A carried ship's state among <paramref name="stars"/> (a new layout, its reference star placed there).</summary>
         public static RootState Apply(CarriedShip ship, IReadOnlyList<LayoutStar> stars,
             IReadOnlyDictionary<Vbid, Double3>? starVelocities = null)
