@@ -322,6 +322,12 @@ namespace ProceduralGalaxies.Pool
                 prefix: new HarmonyMethod(AccessTools.Method(typeof(OriginRoot), nameof(GetMainBodyPrefix))));
             h.Patch(AccessTools.Method(typeof(FlightState), nameof(FlightState.Load)),
                 prefix: new HarmonyMethod(AccessTools.Method(typeof(OriginRoot), nameof(FlightStateLoadPrefix))));
+            // R8: the Space Center reverses the home body's orbit alone (below).
+            MethodInfo setSpaceCentre = AccessTools.Method(typeof(PSystemSetup), "SetSpaceCentre");
+            if (setSpaceCentre != null)
+                h.Patch(setSpaceCentre, prefix: new HarmonyMethod(AccessTools.Method(typeof(OriginRoot), nameof(FramesBeforeSpaceCentre))),
+                    postfix: new HarmonyMethod(AccessTools.Method(typeof(OriginRoot), nameof(ReverseUpToRoot))));
+            else Log.Error("OriginRoot: PSystemSetup.SetSpaceCentre not found; the Space Center's body frame is not completed.");
             int fixedUpdate = Count("Planetarium.FixedUpdate"), update = Count("Planetarium.UpdateCBs"), rotating = Count("Planetarium.FrameIsRotating"),
                 solar = Count("CelestialBody.CBUpdate");
             PatchesOk = fixedUpdate >= 1 && update >= 1 && rotating >= 1 && solar == 1 && inSoi != null;
@@ -330,6 +336,62 @@ namespace ProceduralGalaxies.Pool
         }
 
         private static int Count(string key) => replaced.TryGetValue(key, out int n) ? n : 0;
+
+        /// <summary>
+        /// R8, the crash itself: a Space Center loaded straight from the main menu crashed natively in Unity's directional
+        /// shadow culling (<c>CullDirectionalShadows</c>, 5 of 5 on Fly-2, and on Root-1 too with a fresh save). The KSC
+        /// camera's pivot is a stock <c>SurfaceObject</c> on Kerbin that, three frames after the scene starts, reads its
+        /// latitude, longitude and altitude through <c>CelestialBody.GetLatLonAlt</c>, which maps the offset through the
+        /// body's <c>BodyFrame</c>. With the root, no body update had run before the Space Center: at spawn the update starts
+        /// from the root before its children are attached, and the main menu's planetarium is paused. Kerbin's BodyFrame was
+        /// still all zeros, and SetSpaceCentre gives Kerbin inverse rotation, under which <c>CBUpdate</c> updates
+        /// <c>Planetarium.Zup</c> instead of the BodyFrame. So the pivot read altitude -600 km (lat 0, lon 0), was put at
+        /// Kerbin's centre, the camera's height from <c>PQS.GetSurfaceHeight</c> of a zero direction was NaN, every camera
+        /// went to NaN two frames later, and the shadow culling read through garbage indices. A Space Center reached
+        /// through the Tracking Station did not crash because the Tracking Station's own updates had filled the frames.
+        /// This runs one ordinary update of every body (from the root) just before the setup, so each BodyFrame and place
+        /// is current. M1-VERIFY: stock relies on an earlier update having set the home body's BodyFrame (decompile 1.12.5:
+        /// CelestialBody.CBUpdate sets BodyFrame only when <c>!inverseRotation</c>; SurfaceObject.Start reads it).
+        /// </summary>
+        public static void FramesBeforeSpaceCentre()
+        {
+            if (Body == null || Planetarium.fetch == null) return;
+            try
+            {
+                Planetarium.fetch.UpdateCBs();
+                CelestialBody home = FlightGlobals.GetHomeBody();
+                bool ok = home != null && home.BodyFrame.X.sqrMagnitude > 0.5;
+                (ok ? (Action<string>)Log.Info : Log.Warn)("OriginRoot: Space Center: bodies updated before the setup (R8); home frame " + (ok ? "set" : "STILL EMPTY") + ".");
+            }
+            catch (Exception e)
+            {
+                Log.Error("OriginRoot: the body update before the Space Center failed: " + e);
+            }
+        }
+
+        /// <summary>
+        /// R8: stock's Space Center setup (<c>PSystemSetup.SetSpaceCentre</c>) clears every orbit's reverse flag and sets it on
+        /// the home body's orbit alone, because Kerbol, its parent, used to be the root and had no orbit. With the root above
+        /// Kerbol, Kerbin stayed reversed while Kerbol did not: <c>Planetarium.FindRootBody</c> stops at the first child that is
+        /// not reversed, so the update started at the root and never reached Kerbin's branch. Kerbin and its moons kept stale
+        /// places: the root sat on Kerbin and Kerbol 1e13 m from Kerbin instead of 1.4e10 m (the crash itself is
+        /// <see cref="FramesBeforeSpaceCentre"/>). This completes the chain up to the root, as stock's own
+        /// <c>OrbitPhysicsManager.SetReverseOrbit</c> does in flight.
+        /// M1-VERIFY: SetSpaceCentre is the only place that sets <c>orbitDriver.reverse</c> directly (decompile 1.12.5:
+        /// PSystemSetup; flight goes through OrbitPhysicsManager.SetDominantBody, which walks up every parent with an orbit).
+        /// </summary>
+        public static void ReverseUpToRoot()
+        {
+            if (Body == null || FlightGlobals.Bodies == null) return;
+            int set = 0;
+            foreach (CelestialBody b in FlightGlobals.Bodies)
+            {
+                if (b == null || b.orbitDriver == null || !b.orbitDriver.reverse) continue;
+                for (CelestialBody p = b.referenceBody; p != null && p != Body && p.orbitDriver != null; p = p.referenceBody)
+                    if (!p.orbitDriver.reverse) { p.orbitDriver.reverse = true; set++; }
+            }
+            if (set > 0) Log.Info("OriginRoot: Space Center: reversed " + set + " parent orbit(s) up to the root (R8).");
+        }
 
         private static IEnumerable<CodeInstruction> SunToRootTranspiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
