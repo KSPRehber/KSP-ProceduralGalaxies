@@ -90,6 +90,7 @@ namespace ProceduralGalaxies.Dev
                         Double3 want = layout.PositionM(OriginRoot.PositionOf(id));
                         row["wantFromRootM"] = want.Length;
                         row["offTargetM"] = (at - new Vector3d(want.X, want.Y, want.Z)).magnitude;
+                        row["driftAllowanceM"] = OriginRoot.DriftAllowanceM(s, ut);
                     }
                 }
                 stars.Add(row);

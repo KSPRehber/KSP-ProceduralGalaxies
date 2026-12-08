@@ -129,8 +129,10 @@ def vessels():
 
 def placed_ok(key, o):
     rows = [s for s in o.get("stars") or [] if s.get("system")]
-    bad = [(s["name"], s.get("offTargetM")) for s in rows if not isinstance(s.get("offTargetM"), (int, float)) or s["offTargetM"] > 1.0]
-    verdict(key + ".placed", rows and not bad, {s["name"]: (s.get("system"), s.get("fromRootM"), s.get("offTargetM")) for s in rows} if not bad else bad)
+    bad = [(s["name"], s.get("offTargetM"), s.get("driftAllowanceM")) for s in rows
+           if not isinstance(s.get("offTargetM"), (int, float)) or s["offTargetM"] > (s.get("driftAllowanceM") or 1.0)]
+    verdict(key + ".placed", rows and not bad,
+            {s["name"]: (s.get("system"), s.get("fromRootM"), s.get("offTargetM"), s.get("driftAllowanceM")) for s in rows} if not bad else bad)
 
 
 # ------------------------------------------------------------------ setup
@@ -436,19 +438,52 @@ def reload():
     verdict("reload.noExceptions", not exceptions_since(m), exceptions_since(m)[:4])
 
 
+# Two drifters written into pgflymigrate in the old layout (Kerbol the root, L's star 1e13 m out at mean anomaly 0, epoch 0):
+# one 6e12 m beyond L's old place (outside its 4e12 m SOI), one 5e12 m from Kerbol on the far side.
+DRIFTERS = {"P4T-p013": ({"SMA": "16000000000000", "MNA": "0"}, "PGSlot00", 6e12),
+            "P4T2-trav": ({"SMA": "5000000000000", "MNA": "3.141592653589793"}, "Sun", 5e12)}
+
+
+def plant_drifters(path):
+    import re
+    t = open(path).read()
+    done = []
+    for name, (vals, _, _) in DRIFTERS.items():
+        i = t.find("\n\t\t\tname = " + name + "\n")
+        if i < 0:
+            continue
+        j = t.find("ORBIT\n", i)
+        k = t.find("}", j)
+        block = t[j:k]
+        new = block
+        for key, v in dict({"REF": "0", "ECC": "0", "INC": "0", "LPE": "0", "LAN": "0", "EPH": "0"}, **vals).items():
+            new = re.sub(r"(\n\t*%s = )\S+" % key, lambda mm: mm.group(1) + v, new)
+        t = t[:j] + new + t[k:]
+        done.append(name)
+    open(path, "w").write(t)
+    return done
+
+
 def migrate():
     m = mark()
     st = ksp.state()
     if st.get("gameLoaded"):
         s2.scene("MAINMENU", save=st.get("scene") != "FLIGHT"); time.sleep(4)
+    planted = plant_drifters(os.path.join(saves_dir(), "pgflymigrate", "persistent.sfs"))
+    log("migrate.planted", planted)
     load("pgflymigrate")
     o = origin()
     log("migrate.origin", {k: o.get(k) for k in ("anchorText", "migrated", "last", "gap")})
     placed_ok("migrate", o)
-    gap = o.get("gap") or []
-    far = [(g["name"], g.get("nearestStar"), g.get("nearestStarM")) for g in gap if not (isinstance(g.get("nearestStarM"), (int, float)) and g["nearestStarM"] < 4e13)]
-    verdict("migrate.driftersByTheirStar", not far, {"inGap": [(g["name"], g.get("nearestStar"), g.get("nearestStarM")) for g in gap], "far": far})
-    verdict("migrate.count", o.get("migrated") == len(gap), "migrated %s, in the gap now %d" % (o.get("migrated"), len(gap)))
+    gap = {g["name"]: g for g in o.get("gap") or []}
+    rows = {}
+    for name in planted:
+        want_star, want_d = DRIFTERS[name][1], DRIFTERS[name][2]
+        g = gap.get(name) or {}
+        rows[name] = (g.get("nearestStar"), g.get("nearestStarM"), want_star, want_d)
+    ok = planted and all(r[0] == r[2] and isinstance(r[1], (int, float)) and abs(r[1] - r[3]) < 0.05 * r[3] for r in rows.values())
+    verdict("migrate.driftersByTheirStar", ok, rows)
+    verdict("migrate.count", o.get("migrated") == len(planted), "migrated %s, planted %d" % (o.get("migrated"), len(planted)))
     _, _, home = pick_vessels()
     verdict("migrate.homeVessels", len(home) > 0, [v["name"] for v in home][:6])
     verdict("migrate.noExceptions", not exceptions_since(m), exceptions_since(m)[:4])

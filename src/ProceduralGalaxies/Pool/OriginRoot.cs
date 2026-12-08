@@ -53,9 +53,6 @@ namespace ProceduralGalaxies.Pool
         /// <summary>Hidden star slots (a group showing nothing) wait this far beyond the anchor, one step apart per group.</summary>
         private const double ParkingM = 1e17;
 
-        /// <summary>A star is re-placed when its target differs from where it is by more than this.</summary>
-        private const double PlaceToleranceM = 1.0;
-
         internal static CelestialBody Body { get; private set; }
 
         internal static PSystemBody Prefab { get; private set; }
@@ -109,7 +106,7 @@ namespace ProceduralGalaxies.Pool
 
         internal static LayoutAnchor HomeAnchorOrNull() => Context() ? HomeAnchor : null;
 
-        internal static LayoutAnchor AnchorOnStar(Vbid star) => LayoutAnchor.OnStar(star, PositionOf(star));
+        internal static LayoutAnchor AnchorOnStar(Vbid star) => star != null && Context() ? LayoutAnchor.OnStar(star, PositionOf(star)) : null;
 
         internal static GalaxyLayout Layout(LayoutAnchor anchor) => new GalaxyLayout(galaxy, anchor ?? HomeAnchor);
 
@@ -381,10 +378,13 @@ namespace ProceduralGalaxies.Pool
             {
                 GameScenes scene = HighLogic.LoadedScene;
                 Game game = scene == GameScenes.FLIGHT && FlightDriver.FlightStateCache != null ? FlightDriver.FlightStateCache : HighLogic.CurrentGame;
-                ApplyLayoutOf(game, __instance.protoVessels);
+                // The clock is not the save's yet (Planetarium keeps the previous game's UT until the scene starts): place
+                // everything at the flight state's own time, or the stars drift by their slow orbits' speed times the gap.
+                double ut = __instance.universalTime;
+                ApplyLayoutOf(game, __instance.protoVessels, ut);
                 if (scene == GameScenes.SPACECENTER || scene == GameScenes.EDITOR)
                 {
-                    MoveTo(HomeAnchor, __instance.protoVessels, scene + " load");
+                    MoveTo(HomeAnchor, __instance.protoVessels, scene + " load", ut);
                     return;
                 }
                 if (scene != GameScenes.FLIGHT) return;
@@ -398,11 +398,11 @@ namespace ProceduralGalaxies.Pool
                     if (idx >= 0 && idx < __instance.protoVessels.Count)
                     {
                         ProtoVessel pv = __instance.protoVessels[idx];
-                        anchor = AnchorForSnapshot(pv.orbitSnapShot, out string how) ?? CurrentAnchor;
+                        anchor = AnchorForSnapshot(pv.orbitSnapShot, out string how, ut) ?? CurrentAnchor;
                         Log.Info("OriginRoot: flight start: vessel " + idx + " '" + pv.vesselName + "' (" + FlightDriver.StartupBehaviour + "): " + how);
                     }
                 }
-                MoveTo(anchor, __instance.protoVessels, "flight start");
+                MoveTo(anchor, __instance.protoVessels, "flight start", ut);
             }
             catch (Exception e)
             {
@@ -490,10 +490,23 @@ namespace ProceduralGalaxies.Pool
             return V(GalaxyLayout.AnchorPositionM) + new Vector3d(0, 0, ParkingM * (1 + g));
         }
 
+        private static readonly Dictionary<CelestialBody, double> placedUt = new Dictionary<CelestialBody, double>();
+
         private static void PlaceStar(CelestialBody s, Vector3d pos, double ut)
         {
             s.orbit.UpdateFromFixedVectors(pos, Circular(pos), Body, ut);
             s.orbitDriver.updateFromParameters();
+            placedUt[s] = ut;
+        }
+
+        /// <summary>
+        /// How far a star may have moved from its target by its slow orbit about the root since it was placed (its speed
+        /// times the time since, plus a metre): a star within it is where its layout put it.
+        /// </summary>
+        internal static double DriftAllowanceM(CelestialBody s, double ut)
+        {
+            if (s?.orbit == null || !placedUt.TryGetValue(s, out double at)) return 1.0;
+            return ReadVel(s.orbit, ut).magnitude * Math.Abs(ut - at) * 1.001 + 1.0;
         }
 
         /// <summary>The shown stars as Core layout stars, at their live positions (for capturing gap ships).</summary>
@@ -540,7 +553,7 @@ namespace ProceduralGalaxies.Pool
         /// already. Only while no vessel is loaded (a scene start, the Tracking Station). Gap ships, live or in
         /// <paramref name="protos"/>, keep their offset and velocity relative to their nearest star.
         /// </summary>
-        internal static string MoveTo(LayoutAnchor anchor, List<ProtoVessel> protos, string why)
+        internal static string MoveTo(LayoutAnchor anchor, List<ProtoVessel> protos, string why, double? ut = null)
         {
             if (Body == null || anchor == null || !Context()) return null;
             if (anchor.Equals(Anchor)) return null;
@@ -549,7 +562,7 @@ namespace ProceduralGalaxies.Pool
                 Log.Warn("OriginRoot: " + why + ": not moved to " + anchor + ": " + FlightGlobals.VesselsLoaded.Count + " vessel(s) loaded.");
                 return null;
             }
-            string r = Relayout(anchor, protos, null);
+            string r = Relayout(anchor, protos, null, ut);
             Log.Info("OriginRoot: rule (" + why + "): " + r);
             return r;
         }
@@ -558,9 +571,9 @@ namespace ProceduralGalaxies.Pool
         /// Lays every star out about <paramref name="anchor"/> and carries the gap ships. <paramref name="anchorShip"/>: an
         /// FD18 re-anchor on that ship (it and the ships nearer to it than to a star keep their place relative to it).
         /// </summary>
-        internal static string Relayout(LayoutAnchor anchor, List<ProtoVessel> protos, Vessel anchorShip)
+        internal static string Relayout(LayoutAnchor anchor, List<ProtoVessel> protos, Vessel anchorShip, double? atUt = null)
         {
-            double ut = Planetarium.GetUniversalTime();
+            double ut = atUt ?? Planetarium.GetUniversalTime();
             var oldVel = new Dictionary<Vbid, Double3>();
             List<LayoutStar> oldStars = LiveStars(ut, oldVel);
             if (oldStars.Count == 0) return "No shown star.";
@@ -629,8 +642,8 @@ namespace ProceduralGalaxies.Pool
 
         /// <summary>
         /// The anchor's stars re-placed for the current anchor: after a group shows another system (FD16), so the new star
-        /// sits at its real place. Stars already within <see cref="PlaceToleranceM"/> of their target are left alone, so this
-        /// is safe in flight while the anchor does not change.
+        /// sits at its real place. Stars within <see cref="DriftAllowanceM"/> of their target (where their slow orbit has taken
+        /// them since they were placed) are left alone, so this is safe in flight while the anchor does not change.
         /// </summary>
         internal static void PlaceAll(string why)
         {
@@ -642,7 +655,7 @@ namespace ProceduralGalaxies.Pool
             {
                 if (s.orbit == null) continue;
                 Vector3d target = TargetOf(s, layout);
-                if ((ReadPos(s.orbit, ut) - target).magnitude <= PlaceToleranceM) continue;
+                if ((ReadPos(s.orbit, ut) - target).magnitude <= DriftAllowanceM(s, ut)) continue;
                 PlaceStar(s, target, ut);
                 moved.Add(s.bodyName + " " + F(target.magnitude) + " m");
             }
@@ -655,7 +668,7 @@ namespace ProceduralGalaxies.Pool
         /// The anchor for a vessel from its saved orbit: its star's system; for a ship in the gap the nearest shown star, or
         /// the ship itself (FD18) when it is farther than <see cref="FlightConstants.DeepSpaceReanchorM"/> from that star.
         /// </summary>
-        internal static LayoutAnchor AnchorForSnapshot(OrbitSnapshot snap, out string how)
+        internal static LayoutAnchor AnchorForSnapshot(OrbitSnapshot snap, out string how, double? atUt = null)
         {
             how = "no orbit";
             if (snap == null || !Context()) return null;
@@ -669,7 +682,7 @@ namespace ProceduralGalaxies.Pool
                 how = "in " + (star != null ? star.bodyName : "?") + "'s system";
                 return id != null ? AnchorOnStar(id) : null;
             }
-            double ut = Planetarium.GetUniversalTime();
+            double ut = atUt ?? Planetarium.GetUniversalTime();
             Orbit o = SnapshotOrbit(snap, Body);
             var ship = new RootState(D(ReadPos(o, ut)), D(ReadVel(o, ut)));
             var vel = new Dictionary<Vbid, Double3>();
@@ -712,14 +725,15 @@ namespace ProceduralGalaxies.Pool
         internal static void OnScenarioLoad(ConfigNode scenarioNode)
         {
             if (Body == null || HighLogic.CurrentGame == null || ReferenceEquals(HighLogic.CurrentGame, appliedFor)) return;
-            ApplyLayout(HighLogic.CurrentGame, scenarioNode, HighLogic.CurrentGame.flightState?.protoVessels);
+            FlightState fs = HighLogic.CurrentGame.flightState;
+            ApplyLayout(HighLogic.CurrentGame, scenarioNode, fs?.protoVessels, fs != null ? fs.universalTime : Planetarium.GetUniversalTime());
         }
 
         /// <summary>A game's own saved layout, if it is not the live one yet (a load, F9, a scene's first FlightState.Load).</summary>
-        internal static void ApplyLayoutOf(Game game, List<ProtoVessel> protos)
+        internal static void ApplyLayoutOf(Game game, List<ProtoVessel> protos, double ut)
         {
             if (Body == null || game == null || ReferenceEquals(game, appliedFor)) return;
-            ApplyLayout(game, ReadGameNode(game), protos);
+            ApplyLayout(game, ReadGameNode(game), protos, ut);
         }
 
         /// <summary>The GalaxyScenario node of a game being loaded (before the scenario runs); sets the galaxy context.</summary>
@@ -743,7 +757,7 @@ namespace ProceduralGalaxies.Pool
             return null;
         }
 
-        private static void ApplyLayout(Game game, ConfigNode scenarioNode, List<ProtoVessel> protos)
+        private static void ApplyLayout(Game game, ConfigNode scenarioNode, List<ProtoVessel> protos, double ut)
         {
             appliedFor = game;
             if (!Context()) return;
@@ -755,13 +769,13 @@ namespace ProceduralGalaxies.Pool
             {
                 // FD14: a save made before the root. Stars to their real places about home; old drifters re-placed by their star.
                 Anchor = null;
-                LastMigrated = Migrate(protos);
-                Relayout(HomeAnchor, null, null);
+                LastMigrated = Migrate(protos, ut);
+                Relayout(HomeAnchor, null, null, ut);
                 Log.Info("OriginRoot: save made before the root: migrated (" + LastMigrated + " ship(s) in the gap re-placed).");
                 return;
             }
             Anchor = null;
-            Relayout(anchor ?? HomeAnchor, null, null);
+            Relayout(anchor ?? HomeAnchor, null, null, ut);
             Log.Info("OriginRoot: the save's layout applied: " + Anchor);
         }
 
@@ -771,11 +785,10 @@ namespace ProceduralGalaxies.Pool
         /// keep their offset and velocity relative to the nearest of those old places, and are written about the root with
         /// the stars at their real places about home. Ships inside a star's SOI keep their star-relative orbits.
         /// </summary>
-        private static int Migrate(List<ProtoVessel> protos)
+        private static int Migrate(List<ProtoVessel> protos, double ut)
         {
             if (protos == null) return 0;
             CelestialBody kerbol = FlightGlobals.Bodies[0];
-            double ut = Planetarium.GetUniversalTime();
             var oldPos = new Dictionary<CelestialBody, Vector3d> { { kerbol, Vector3d.zero } };
             var oldVel = new Dictionary<CelestialBody, Vector3d> { { kerbol, Vector3d.zero } };
             foreach (CelestialBody s in Stars())
@@ -861,7 +874,7 @@ namespace ProceduralGalaxies.Pool
         /// <summary>FD17 and R3: in the Tracking Station the root moves to the focused system (no vessel is loaded there).</summary>
         private void OnTarget(MapObject target)
         {
-            if (OriginRoot.Body == null || target == null || HighLogic.LoadedScene != GameScenes.TRACKSTATION) return;
+            if (OriginRoot.Body == null || target == null || HighLogic.LoadedScene != GameScenes.TRACKSTATION || OriginRoot.HomeAnchorOrNull() == null) return;
             CelestialBody body = target.celestialBody != null ? target.celestialBody : target.vessel != null ? target.vessel.mainBody : null;
             if (body == null) return;
             LayoutAnchor anchor;
