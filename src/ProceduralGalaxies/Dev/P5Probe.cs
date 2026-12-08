@@ -40,6 +40,8 @@ namespace ProceduralGalaxies.Dev
                     if (Str(body, "enabled") != null) Rendering.SkySettings.Enabled = Str(body, "enabled") == "true";
                     if (Str(body, "constellations") != null) Rendering.SkySettings.Constellations = Str(body, "constellations") == "true";
                     if (Str(body, "stockBackground") != null) Rendering.SkySettings.StockBackground = Str(body, "stockBackground") == "true";
+                    // The renderer builds every sky again on its next frame when this changes.
+                    if (Str(body, "nebulae") != null) Rendering.SkySettings.Nebulae = Str(body, "nebulae") == "true";
                     return Rendering.SkyRenderer.Status();
                 case "POST /p5/planetarium-camera":
                     PlanetariumCamera pc = PlanetariumCamera.fetch;

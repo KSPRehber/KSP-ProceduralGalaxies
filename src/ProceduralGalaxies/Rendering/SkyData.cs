@@ -12,8 +12,8 @@ namespace ProceduralGalaxies.Rendering
 {
     /// <summary>
     /// Everything one system's sky needs, built on a worker from Core alone (docs/p5-plan.md step 4): the resolved stars,
-    /// the nebula and cluster sprites, the constellation lines and the baked far tier. No Unity object is touched here;
-    /// <see cref="SkyRenderer"/> uploads the result on the main thread.
+    /// the nebula and cluster sprites (only with <see cref="SkySettings.Nebulae"/>), the constellation lines and the baked
+    /// far tier. No Unity object is touched here; <see cref="SkyRenderer"/> uploads the result on the main thread.
     /// </summary>
     internal sealed class SkyData
     {
@@ -22,7 +22,10 @@ namespace ProceduralGalaxies.Rendering
         public SkyRotation Rotation;
         public SkyStarMesh Stars;
         public AngularPicker Picker;
+        /// <summary>The glowing sprites to draw; null when built without nebulae.</summary>
         public SkySpriteMesh Sprites;
+        /// <summary>Whether this sky was built with nebula and cluster glows (<see cref="SkySettings.Nebulae"/> at the build).</summary>
+        public bool Nebulae;
         public SkyConstellationLines Lines;
         public FarSkyBake Far;
         public SectorGenerator Generator;
@@ -32,13 +35,21 @@ namespace ProceduralGalaxies.Rendering
         /// <summary>Dark clouds this far out shape the far tier; beyond it they are too small to matter at 2k faces.</summary>
         private const double CloudSearchRadiusLy = 1000;
 
-        public static SkyData Build(ulong seed, int densityPerMille, Vbid system, GalaxyPosition origin, CancellationToken ct)
+        /// <summary>Glows off: no additive sprites, no globular clusters. The dark clouds are chosen as with glows on.</summary>
+        private static readonly SkySpriteOptions DarkCloudsOnly = new SkySpriteOptions(includeGlobularClusters: false, maxAdditive: 0);
+
+        /// <summary>
+        /// Builds the sky of <paramref name="system"/>. With <paramref name="nebulae"/> false no glowing sprite is measured or
+        /// packed; the dark nebulae are still collected, because the star packer dims the stars behind them, so the stars
+        /// look the same either way.
+        /// </summary>
+        public static SkyData Build(ulong seed, int densityPerMille, Vbid system, GalaxyPosition origin, bool nebulae, CancellationToken ct)
         {
             var total = Stopwatch.StartNew();
             var p = new GalaxyParameters(densityPerMille: densityPerMille);
             var gen = new SectorGenerator(seed, p);
             var deep = new DeepSkyGenerator(seed, p);
-            var d = new SkyData { System = system, Origin = origin, Rotation = SkyFrame.ForSystem(system), Generator = gen };
+            var d = new SkyData { System = system, Origin = origin, Rotation = SkyFrame.ForSystem(system), Generator = gen, Nebulae = nebulae };
             SpriteMapping mapping = SpriteMapping.Default;
 
             var sw = Stopwatch.StartNew();
@@ -55,13 +66,15 @@ namespace ProceduralGalaxies.Rendering
             d.QueryMs = sw.Elapsed.TotalMilliseconds;
 
             sw.Restart();
-            SkySpriteSet sprites = SkySpriteBuilder.Build(deep, origin, cancellation: ct);
+            // The absorbing (dark) sprites are kept and sorted on their own, so dropping the additive ones leaves the same
+            // dark clouds: stars are dimmed identically with glows on or off.
+            SkySpriteSet sprites = SkySpriteBuilder.Build(deep, origin, nebulae ? null : DarkCloudsOnly, cancellation: ct);
             d.SpritesMs = sw.Elapsed.TotalMilliseconds;
 
             sw.Restart();
             d.Stars = SkyStarPacker.Pack(list, d.Rotation, mapping, sprites, ct);
             d.Picker = d.Stars.CreatePicker();
-            d.Sprites = SkySpriteMesh.Pack(sprites, d.Rotation);
+            d.Sprites = nebulae ? SkySpriteMesh.Pack(sprites, d.Rotation) : null;
             d.PackMs = sw.Elapsed.TotalMilliseconds;
 
             sw.Restart();
