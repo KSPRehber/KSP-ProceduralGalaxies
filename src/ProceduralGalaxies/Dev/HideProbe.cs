@@ -33,6 +33,9 @@ namespace ProceduralGalaxies.Dev
                 case "GET /hide": return State();
                 case "POST /hide/cheat": return Cheat(body);
                 case "POST /hide/set-orbit": return SetOrbitTo(body);
+                case "POST /hide/blueshift":
+                    BlueshiftBodies.Enabled = Str(body, "enabled") != "false";
+                    return new Dictionary<string, object> { { "ok", true }, { "enabled", BlueshiftBodies.Enabled } };
                 default: return null;
             }
         }
@@ -53,7 +56,7 @@ namespace ProceduralGalaxies.Dev
                 { "nonTravel", non }, { "cheatReachable", reach },
                 { "slots", Slots() },
                 { "blueshift", Blueshift() },
-                { "mechjeb", new Dictionary<string, object> { { "present", MechJebBodies.Present }, { "patched", MechJebBodies.Patched }, { "failure", MechJebBodies.Failure }, { "lastShown", MechJebBodies.LastShown } } },
+                { "mechjeb", new Dictionary<string, object> { { "present", MechJebBodies.Present }, { "patched", MechJebBodies.Patched }, { "failure", MechJebBodies.Failure }, { "lastShown", MechJebBodies.LastShown }, { "preview", MechJebBodies.Present ? MechJebBodies.Preview() : null } } },
             };
         }
 
@@ -68,7 +71,7 @@ namespace ProceduralGalaxies.Dev
 
         private static Dictionary<string, object> Blueshift()
         {
-            var d = new Dictionary<string, object> { { "present", BlueshiftBodies.Present }, { "patched", BlueshiftBodies.Patched }, { "failure", BlueshiftBodies.Failure } };
+            var d = new Dictionary<string, object> { { "present", BlueshiftBodies.Present }, { "patched", BlueshiftBodies.Patched }, { "enabled", BlueshiftBodies.Enabled }, { "failure", BlueshiftBodies.Failure } };
             if (BlueshiftBodies.ScenarioType == null) return d;
             UnityEngine.Object scenario = UnityEngine.Object.FindObjectOfType(BlueshiftBodies.ScenarioType);
             d["scenario"] = scenario != null;
@@ -99,7 +102,7 @@ namespace ProceduralGalaxies.Dev
             string screen = Str(body, "screen") ?? "orbit";
             int dir = (int)Num(body, "dir", 1);
             int clicks = Math.Max(1, Math.Min(400, (int)Num(body, "clicks", 1)));
-            if (!Open(out string why)) return Refuse(why);
+            if (!Open(screen == "orbit" ? "Set Orbit" : "Set Position", out string why)) return Refuse(why);
             var shown = new List<object>();
             if (screen == "orbit")
             {
@@ -131,7 +134,7 @@ namespace ProceduralGalaxies.Dev
         {
             string want = Str(body, "body");
             if (string.IsNullOrEmpty(want)) return Refuse("body required");
-            if (!Open(out string why)) return Refuse(why);
+            if (!Open("Set Orbit", out string why)) return Refuse(why);
             SetOrbit s = UnityEngine.Object.FindObjectOfType<SetOrbit>();
             if (s == null) return Refuse("Set Orbit screen not found");
             int n = FlightGlobals.Bodies?.Count ?? 0;
@@ -145,24 +148,24 @@ namespace ProceduralGalaxies.Dev
             return new Dictionary<string, object> { { "ok", true }, { "body", want }, { "sma", sma }, { "error", s.errorText != null ? s.errorText.text : null } };
         }
 
-        private static bool Open(out string why)
+        /// <summary>Opens the debug screen on the Cheats sub-tab <paramref name="tab"/> ("Set Orbit" or "Set Position").</summary>
+        private static bool Open(string tab, out string why)
         {
             why = null;
-            if (UnityEngine.Object.FindObjectOfType<SetOrbit>() != null) return true;
+            bool orbit = tab == "Set Orbit";
+            if (orbit ? UnityEngine.Object.FindObjectOfType<SetOrbit>() != null : UnityEngine.Object.FindObjectOfType<SetPosition>() != null) return true;
             if (DebugScreenSpawner.Instance == null) { why = "no debug screen in this scene"; return false; }
             DebugScreenSpawner.ShowDebugScreen();
-            // The tab's name comes from the prefab; try the screens whose name or label mentions cheats.
             var names = new List<string>();
             AddDebugScreens reg = Traverse.Create(DebugScreenSpawner.Instance).Field("debugScreens").GetValue<AddDebugScreens>();
             if (reg != null)
                 foreach (AddDebugScreens.ScreenWrapper w in reg.screens)
                 {
                     names.Add(w.parentName + "/" + w.name);
-                    if ((w.name + " " + w.text).IndexOf("cheat", StringComparison.OrdinalIgnoreCase) >= 0) DebugScreenSpawner.ShowTab(w.name);
+                    if (w.parentName == "Cheats" && w.name == tab) DebugScreenSpawner.ShowTab(w.name);
                 }
-            if (UnityEngine.Object.FindObjectOfType<SetOrbit>() == null) DebugScreenSpawner.ShowTab("Cheats");
-            if (UnityEngine.Object.FindObjectOfType<SetOrbit>() != null) return true;
-            why = "Cheats screen not found; screens: " + string.Join(", ", names.ToArray());
+            // The tab's content is built and shown on a later frame: the caller asks again.
+            why = "opening the Cheats tab; call again (screens: " + string.Join(", ", names.ToArray()) + ")";
             return false;
         }
 

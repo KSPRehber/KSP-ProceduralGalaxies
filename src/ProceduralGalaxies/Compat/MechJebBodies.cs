@@ -88,6 +88,37 @@ namespace ProceduralGalaxies.Compat
         private static string[] shown = new string[0];
         private static int builtFrame = -1;
 
+        /// <summary>The picker's rows for <paramref name="entries"/> (one name per body, as MechJeb builds them): body indices and names.</summary>
+        internal static void Build(string[] entries)
+        {
+            List<CelestialBody> bodies = FlightGlobals.Bodies;
+            Index.Clear();
+            Names.Clear();
+            if (bodies == null || entries == null) return;
+            for (int i = 0; i < bodies.Count && i < entries.Length; i++)
+            {
+                CelestialBody b = bodies[i];
+                if (b == null || NonTravelBodies.Is(b)) continue;
+                Index.Add(i);
+                Names.Add(PoolRegistry.Find(b) != null ? b.displayName.LocalizeRemoveGender() : entries[i]);
+            }
+            if (shown.Length != Names.Count) shown = new string[Names.Count];
+            Names.CopyTo(shown);
+            LastShown = Names.Count;
+        }
+
+        /// <summary>For the dev route: what the picker would list now, built as <see cref="TravelBox"/> builds it.</summary>
+        internal static List<string> Preview()
+        {
+            List<CelestialBody> bodies = FlightGlobals.Bodies;
+            if (bodies == null) return new List<string>();
+            var entries = new string[bodies.Count];
+            for (int i = 0; i < bodies.Count; i++) entries[i] = bodies[i] != null ? bodies[i].GetName() : "";
+            Build(entries);
+            builtFrame = -1;
+            return new List<string>(Names);
+        }
+
         /// <summary>Same signature as MechJeb's <c>ComboBox.Box</c>; <paramref name="selectedItem"/> and the result are body indices.</summary>
         public static int TravelBox(int selectedItem, string[] entries, object caller, bool expandWidth)
         {
@@ -96,18 +127,7 @@ namespace ProceduralGalaxies.Compat
             if (builtFrame != Time.frameCount)
             {
                 builtFrame = Time.frameCount;
-                Index.Clear();
-                Names.Clear();
-                for (int i = 0; i < bodies.Count; i++)
-                {
-                    CelestialBody b = bodies[i];
-                    if (b == null || NonTravelBodies.Is(b)) continue;
-                    Index.Add(i);
-                    Names.Add(PoolRegistry.Find(b) != null ? b.displayName.LocalizeRemoveGender() : entries[i]);
-                }
-                if (shown.Length != Names.Count) shown = new string[Names.Count];
-                Names.CopyTo(shown);
-                LastShown = Names.Count;
+                Build(entries);
             }
             if (Index.Count == 0) return original(selectedItem, entries, caller, expandWidth);
             int at = Index.IndexOf(selectedItem);

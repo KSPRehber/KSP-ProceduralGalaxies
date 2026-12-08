@@ -27,6 +27,8 @@ namespace ProceduralGalaxies.Compat
         internal static bool Patched { get; private set; }
         internal static string Failure { get; private set; }
         internal static Type ScenarioType { get; private set; }
+        /// <summary>Dev switch (POST /hide/blueshift): off lets Blueshift see every body again from the next scene.</summary>
+        internal static bool Enabled = true;
 
         private void Start()
         {
@@ -59,12 +61,12 @@ namespace ProceduralGalaxies.Compat
 
         private static void IsAStarPostfix(CelestialBody body, ref bool __result)
         {
-            if (__result && NonTravelBodies.Is(body)) __result = false;
+            if (Enabled && __result && NonTravelBodies.Is(body)) __result = false;
         }
 
         private static void BlackListPostfix(CelestialBody body, ref bool __result)
         {
-            if (!__result && NonTravelBodies.Is(body)) __result = true;
+            if (Enabled && !__result && NonTravelBodies.Is(body)) __result = true;
         }
     }
 }

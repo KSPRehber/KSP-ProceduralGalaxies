@@ -1081,7 +1081,7 @@ namespace ProceduralGalaxies.Pool
             bool was = r.OrbitLine != null && r.OrbitLine.active;
             if (was) r.OrbitLine.active = false;
             try { DrawNodes?.Invoke(r, null); }
-            catch (Exception e) { Log.Warn("Pool: hiding map icons of " + r.name + " threw: " + e.Message); }
+            catch (Exception e) { Log.Warn("Pool: hiding map icons of " + r.name + " threw: " + (e.InnerException ?? e)); }
             return was;
         }
 
