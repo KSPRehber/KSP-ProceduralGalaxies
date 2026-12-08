@@ -450,6 +450,9 @@ namespace ProceduralGalaxies.Pool
             RecomputeMapLimits();
             FarColliderGuard.Rebuild();
             slot.CurrentId = null;
+            // Say what it is in any list that still shows it (bodyName stays PGSlotNN, C3); Apply puts the shown body's name back.
+            b.bodyDisplayName = NonTravelBodies.UnusedName(slot.Definition);
+            b.bodyAdjectiveDisplayName = b.bodyDisplayName;
             phase.Mark("final");
             Log.Info("Pool: " + phase);
         }
