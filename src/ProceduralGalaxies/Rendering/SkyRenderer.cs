@@ -521,8 +521,21 @@ namespace ProceduralGalaxies.Rendering
             return g.maxGalaxyColor;
         }
 
+        /// <summary>
+        /// Dev (flying step 3): the shown sky's data and its root's world rotation (cube-local directions to world, the same
+        /// turn <see cref="PickAt"/> undoes), or false when no sky is shown and ready.
+        /// </summary>
+        internal static bool TryShown(out SkyData data, out Quaternion rotation, out string label)
+        {
+            View v = Instance?.shown;
+            data = v?.Data;
+            rotation = v?.Root != null ? v.Root.transform.rotation : Quaternion.identity;
+            label = v?.Label;
+            return v != null && v.Ready && v.Root != null && v.Root.activeInHierarchy;
+        }
+
         /// <summary>The star whose system the camera shows.</summary>
-        private static CelestialBody ViewStar()
+        internal static CelestialBody ViewStar()
         {
             if (HighLogic.LoadedSceneIsFlight && !MapView.MapIsEnabled) return ActiveStar.ForScene();
             if (HighLogic.LoadedScene == GameScenes.SPACECENTER) return ActiveStar.Kerbol;
