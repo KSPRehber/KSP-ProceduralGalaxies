@@ -29,7 +29,10 @@ namespace ProceduralGalaxies.Dev
         {
             var s = UnityEngine.Object.FindObjectOfType<ScenarioDiscoverableObjects>();
             if (s == null) return Refuse("No ScenarioDiscoverableObjects in this scene.");
+            // The spawner creates live vessels in this scene (step 0 counted FlightGlobals.Vessels); the flight state's
+            // proto list only follows at the next save, so look at both.
             var before = new HashSet<Guid>();
+            foreach (Vessel v in FlightGlobals.Vessels) if (v != null) before.Add(v.id);
             foreach (ProtoVessel pv in HighLogic.CurrentGame.flightState.protoVessels) before.Add(pv.vesselID);
             string kind = Str(body, "kind") ?? "asteroid";
             try
@@ -42,15 +45,16 @@ namespace ProceduralGalaxies.Dev
                 return Refuse(kind + " spawn threw " + e.GetType().Name + ": " + e.Message);
             }
             var added = new List<object>();
-            foreach (ProtoVessel pv in HighLogic.CurrentGame.flightState.protoVessels)
-                if (!before.Contains(pv.vesselID))
+            var seen = new HashSet<Guid>();
+            foreach (Vessel v in FlightGlobals.Vessels)
+                if (v != null && !before.Contains(v.id) && seen.Add(v.id))
                     added.Add(new Dictionary<string, object>
                     {
-                        { "name", pv.vesselName }, { "type", pv.vesselType.ToString() },
-                        { "ref", pv.orbitSnapShot != null && pv.orbitSnapShot.ReferenceBodyIndex >= 0 && pv.orbitSnapShot.ReferenceBodyIndex < FlightGlobals.Bodies.Count
-                            ? FlightGlobals.Bodies[pv.orbitSnapShot.ReferenceBodyIndex].bodyName : null },
-                        { "sma", pv.orbitSnapShot?.semiMajorAxis },
+                        { "name", v.vesselName }, { "type", v.vesselType.ToString() }, { "ref", v.orbit?.referenceBody?.bodyName }, { "sma", v.orbit?.semiMajorAxis },
                     });
+            foreach (ProtoVessel pv in HighLogic.CurrentGame.flightState.protoVessels)
+                if (!before.Contains(pv.vesselID) && seen.Add(pv.vesselID))
+                    added.Add(new Dictionary<string, object> { { "name", pv.vesselName }, { "type", pv.vesselType.ToString() }, { "sma", pv.orbitSnapShot?.semiMajorAxis } });
             return new Dictionary<string, object> { { "ok", true }, { "kind", kind }, { "added", added } };
         }
 
