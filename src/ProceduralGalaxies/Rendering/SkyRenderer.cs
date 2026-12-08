@@ -9,6 +9,7 @@ using ProceduralGalaxies.Core.Imaging;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Orbits;
 using ProceduralGalaxies.Core.Sky;
+using ProceduralGalaxies.Core.Systems;
 using ProceduralGalaxies.Pool;
 using ProceduralGalaxies.Stars;
 using UnityEngine;
@@ -263,9 +264,12 @@ namespace ProceduralGalaxies.Rendering
             v.Building = Task.Run(() =>
             {
                 var p = new GalaxyParameters(densityPerMille: density);
+                // PREVIEW (preview-central-bh): home and the galactic centre through the shared lookup.
+                var gen = new SectorGenerator(seed, p);
                 GalaxyPosition origin = HomeSystem.IsHome(id)
                     ? HomeSystem.Position(p)
-                    : GalaxyPosition.Of(new SectorGenerator(seed, p).GenerateStar(id.Sector, id.StarIndex));
+                    : GalaxyObjects.TryPosition(gen, id, out GalaxyPosition special) ? special
+                    : GalaxyPosition.Of(gen.GenerateStar(id.Sector, id.StarIndex));
                 return SkyData.Build(seed, density, id, origin, nebulae, ct);
             }, ct);
             Log.Info("Sky (" + v.Label + "): building for " + id);

@@ -703,10 +703,15 @@ namespace ProceduralGalaxies.Pool
             double hill = spec.HillSphereM;
             if (slot.Definition.Role == SlotRole.ProxyStar)
             {
-                if (!(soi > 0) || soi > PoolLayout.ProxySphereOfInfluenceM)
+                // PREVIEW (preview-central-bh): the galactic centre keeps its larger SOI, never more than 0.4 x the
+                // ProxyStar distance (so it cannot reach Kerbol; launch with PG_PROXY_DISTANCE=1e15).
+                double cap = Core.Systems.GalacticCentre.IsCentre(spec.Id)
+                    ? Math.Max(PoolLayout.ProxySphereOfInfluenceM, Math.Min(Core.Systems.GalacticCentre.SphereOfInfluenceM, 0.4 * PoolLayout.ProxyDistanceM))
+                    : PoolLayout.ProxySphereOfInfluenceM;
+                if (!(soi > 0) || soi > cap)
                 {
-                    Log.Warn("Pool: ProxyStar SOI " + F(soi) + " clamped to " + F(PoolLayout.ProxySphereOfInfluenceM) + ".");
-                    soi = PoolLayout.ProxySphereOfInfluenceM;
+                    Log.Warn("Pool: ProxyStar SOI " + F(soi) + " clamped to " + F(cap) + ".");
+                    soi = cap;
                 }
             }
             if (double.IsInfinity(hill) || double.IsNaN(hill) || hill <= 0)

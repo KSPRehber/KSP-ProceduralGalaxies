@@ -611,7 +611,7 @@ namespace ProceduralGalaxies.GalaxyMap
             routeFrom = from;
             if (to == null || from == null) { scene.SetRoute(null, null); return; }
             GalaxyPosition a = PositionOf(from);
-            GalaxyPosition b = GalaxyPosition.Of(worker.Generator.GenerateStar(to.Sector, to.StarIndex));
+            GalaxyPosition b = StarPosition(to);
             scene.SetRoute(a, b);
         }
 
@@ -695,6 +695,18 @@ namespace ProceduralGalaxies.GalaxyMap
         {
             Vbid best = null;
             double bestD = withinLy;
+            // PREVIEW (preview-central-bh): the galactic centre is in no sector's photometry; when KSP shows it, it is a
+            // candidate like any star, so its system view is built from KSP's bodies and zooming in hands back to KSP's map.
+            GalaxyScenario gsc = GalaxyScenario.Instance;
+            if (gsc != null && gsc.IsInitialized)
+            {
+                Vbid centre = Core.Systems.GalacticCentre.Id(gsc.Seed);
+                if (IsLoaded(centre))
+                {
+                    double d = at.DistanceLy(Core.Systems.GalacticCentre.Position(), view.Parameters);
+                    if (d < bestD) { bestD = d; best = centre; }
+                }
+            }
             foreach (SectorPhotometry s in resolved)
             {
                 var (cx, cy, cz) = at.DeltaTo(new GalaxyPosition(s.Sector, 0, 0, 0), view.Parameters);
@@ -738,7 +750,7 @@ namespace ProceduralGalaxies.GalaxyMap
                 colors[i] = b.IsStar && b.Spec?.Star != null ? StarColorOf(b.Spec.Star.TemperatureK)
                           : b.Spec != null ? Pool.BodyReskinner.BodyColor(b.Spec) : Color.grey;
             }
-            GalaxyPosition at = GalaxyPosition.Of(worker.Generator.GenerateStar(m.StarId.Sector, m.StarId.StarIndex));
+            GalaxyPosition at = StarPosition(m.StarId);
             scene.System?.Dispose();
             scene.System = new MapSystemView(m.Geometry, m.StarId, false, at, StarColorOf(m.StarTemperatureK), colors, view.Parameters);
             for (int i = 0; i < m.Geometry.Bodies.Count; i++) ApplyGeneratedLook(scene.System, i);
@@ -780,7 +792,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (root == null) return false;
             MapSystemGeometry geo = KspSystem(root, SkyFrame.ForSystem(star), b => Pool.PoolRegistry.Find(b) is Pool.PoolSlot s && !s.IsParked,
                 b => Pool.PoolRegistry.Find(b) is Pool.PoolSlot s ? sc.SlotVbid(s.Definition.Slot) : null, out Color[] colors, out List<CelestialBody> bodies);
-            var at = GalaxyPosition.Of(worker.Generator.GenerateStar(star.Sector, star.StarIndex));
+            var at = StarPosition(star);
             // The star's colour from its temperature, as for any other star (its scaled material's emissive colour is white).
             KspBodySpec starSpec = PoolSpec(root);
             Color starColor = StarColorOf(starSpec?.Star != null ? starSpec.Star.TemperatureK : 5800);
@@ -889,7 +901,7 @@ namespace ProceduralGalaxies.GalaxyMap
                     if (kv.Value <= 0 || !Vbid.TryParse(kv.Key, out Vbid id)) continue;
                     GalaxyPosition at;
                     if (HomeSystem.IsHome(id)) at = HomeSystem.Position(view.Parameters);
-                    else if (id.StarIndex < worker.Generator.StarCount(id.Sector)) at = GalaxyPosition.Of(worker.Generator.GenerateStar(id.Sector, id.StarIndex));
+                    else if (Core.Systems.GalaxyObjects.TryPosition(worker.Generator, id, out GalaxyPosition known)) at = known;
                     else continue;
                     countLabels.Add((Core.Tracking.TrackingText.VesselCount(kv.Value), at, CountColor));
                 }
@@ -979,7 +991,11 @@ namespace ProceduralGalaxies.GalaxyMap
             view.FlyTo(to, widthLy);
         }
 
-        private GalaxyPosition StarPosition(Vbid star) => GalaxyPosition.Of(worker.Generator.GenerateStar(star.Sector, star.StarIndex));
+        // PREVIEW (preview-central-bh): generated stars, home and the galactic centre through the shared lookup; a VBID the
+        // galaxy does not hold falls back to the sector's generator as before.
+        private GalaxyPosition StarPosition(Vbid star) =>
+            Core.Systems.GalaxyObjects.TryPosition(worker.Generator, star, out GalaxyPosition at) ? at
+            : GalaxyPosition.Of(worker.Generator.GenerateStar(star.Sector, star.StarIndex));
 
         /// <summary>Builds a star's system in the background (on selection), so a later double-click knows its scale.</summary>
         private void Prefetch(Vbid star)
@@ -1767,7 +1783,7 @@ namespace ProceduralGalaxies.GalaxyMap
 
         /// <summary>A star's position (home's for home or null).</summary>
         internal GalaxyPosition PositionOf(Vbid star) =>
-            star == null || HomeSystem.IsHome(star) ? HomeSystem.Position(view.Parameters) : GalaxyPosition.Of(worker.Generator.GenerateStar(star.Sector, star.StarIndex));
+            star == null || HomeSystem.IsHome(star) ? HomeSystem.Position(view.Parameters) : StarPosition(star);
 
         internal StarRecordInfo Describe(Vbid id)
         {

@@ -100,6 +100,14 @@ namespace ProceduralGalaxies.Swap
         public static MaterializeSpec Regenerate(Vbid star, int densityPerMille, int surfaceVersion = Core.Surface.SurfaceGenerator.Version)
         {
             var parameters = new GalaxyParameters(densityPerMille: densityPerMille);
+            // PREVIEW (preview-central-bh): the galactic centre resolves through GalaxyObjects with its own pool limits.
+            if (GalacticCentre.IsCentre(star))
+            {
+                var sectors = new SectorGenerator(star.Seed, parameters);
+                if (!GalaxyObjects.TrySystem(sectors, new SystemGenerator(parameters), new RegionMap(star.Seed, parameters), star, out StarSystemData centre) || centre == null)
+                    throw new InvalidOperationException("No system for the galactic centre " + star);
+                return new KspMapper(ScaleProfile.Stock, GalaxyObjects.PoolFor(star, Pool.PoolLayout.Limits), surfaceVersion: surfaceVersion).Map(centre);
+            }
             StarRecord record = new SectorGenerator(star.Seed, parameters).GenerateStar(star.Sector, star.StarIndex);
             return new KspMapper(ScaleProfile.Stock, Pool.PoolLayout.Limits, surfaceVersion: surfaceVersion).Map(new SystemGenerator(parameters).Generate(record));
         }
