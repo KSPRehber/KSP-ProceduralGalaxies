@@ -71,6 +71,7 @@ may run at once: near stock, windowed, about 2048×1080 pixels in total. Check a
 | `Root-1` | `exp-root` worktree | Moving-root experiment |
 | `Looks-Singularity` | `deep-sky-blackholes` worktree | Black holes, with Singularity 0.994 |
 | `Sky-1` | `sky-nebulae-off` worktree | Sky checks |
+| `BH-View` | a frozen build of `deep-sky-blackholes` 27fccae (worktree in the session scratchpad) | Owner previews of black holes, 1280×720 |
 | `Looks-EVE`, `Looks-Scatterer`, `Looks-Volumetric` | the main checkout | Visual mod checks (looks phase) |
 
 Saves `pgtest` and `pgrings` are the owner's: tests never touch them.
