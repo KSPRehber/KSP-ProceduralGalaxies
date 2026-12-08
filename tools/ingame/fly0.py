@@ -104,35 +104,49 @@ def shot(name):
 
 def target():
     load(SAVE)
-    fly(ORBITER); time.sleep(6)
+    # A crewed ship: a probe core's SAS may lack Target hold (fly1: P4T-L-orbit could not set it).
+    roster = s2.tp("roster").get("crew", [])
+    pilots = [c["name"] for c in roster if c.get("status") == "Available" and c.get("type") == "Crew" and c.get("trait") == "Pilot"]
+    if not pilots:
+        s2.tp("hire", {"count": 1, "trait": "Pilot"})
+        roster = s2.tp("roster").get("crew", [])
+        pilots = [c["name"] for c in roster if c.get("status") == "Available" and c.get("type") == "Crew" and c.get("trait") == "Pilot"]
+    log("target.pilot", {"name": pilots[:1], "row": [c for c in roster if pilots and c.get("name") == pilots[0]]})
+    s2.launch(craft="Kerbal X", facility="VAB", crew=pilots[:1])
+    s2.kerbin_orbit(150_000); time.sleep(4)
+    av = s2.status()["activeVessel"]
+    name, pid = av["name"], av["pid"]
+    log("target.vessel", {"name": name, "pid": pid})
+    time.sleep(6)
     m = mark()
     r = call("/fly/target", {"body": "0", "x": 3e16, "y": 0, "z": 1e15})
     log("target.set", r)
-    verdict("target.stockHolds", bool(r.get("stockTarget")) and "Empty point" in str(r.get("stockTarget")), r.get("stockTarget"))
-    verdict("target.vesselHolds", bool(r.get("vesselTarget")) and "Empty point" in str(r.get("vesselTarget")), r.get("vesselTarget"))
+    verdict("target.stockHolds", "Empty point" in str(r.get("stockTarget")), r.get("stockTarget"))
+    verdict("target.vesselHolds", "Empty point" in str(r.get("vesselTarget")), r.get("vesselTarget"))
     shot("target-flight-navball")
+    s = call("/fly/sas", {"mode": "Target"})
+    time.sleep(3)
     s = call("/fly/sas", {"mode": "Target"})
     log("target.sas", s)
     angles = []
-    for _ in range(10):
+    for _ in range(12):
         time.sleep(3)
         angles.append(call("/fly/sas", method="GET").get("angleToTargetDeg"))
     log("target.sasAngles", angles)
     good = [a for a in angles if isinstance(a, (int, float))]
-    verdict("target.sasHolds", bool(s.get("set")) and bool(good) and good[-1] < 5, "set %s angles %s" % (s.get("set"), [round(a, 1) for a in good]))
+    verdict("target.sasHolds", bool(s.get("set")) and bool(good) and good[-1] < 5,
+            "canSet %s set %s angles %s" % (s.get("canSet"), s.get("set"), [round(a, 1) for a in good]))
+    shot("target-flight-pointed")
     call("/map", {"on": "true"}); time.sleep(4)
     shot("target-map")
     call("/map", {"on": "false"}); time.sleep(2)
     verdict("target.noErrors", not errors(m), errors(m)[:5])
-    ksp.quicksave(); time.sleep(3)
-    try:
-        log("target.quickload", ksp.quickload(scene="FLIGHT"))
-    except Exception as e:
-        log("target.quickload", repr(e))
-    time.sleep(12)
+    # Persistence: save, leave flight, fly the ship again.
+    s2.scene("SPACECENTER", save=True); time.sleep(5)
+    ksp.fly_vessel(pid); time.sleep(8)
     after = call("/fly/target", method="GET")
-    log("target.afterQuickload", after)
-    verdict("target.survivesQuickload", "Empty point" in str(after.get("vesselTarget") or ""), after.get("vesselTarget"))
+    log("target.afterReturn", after)
+    verdict("target.survivesSceneChange", "Empty point" in str(after.get("vesselTarget") or ""), after.get("vesselTarget"))
     s2.save_results()
 
 
@@ -155,7 +169,7 @@ def career():
             r = call("/fly/spawn", {"kind": kind})
             log("career.%s.%s" % (where, kind), r)
             verdict("career.%s.%s" % (where, kind), r.get("ok") and bool(r.get("added")), r.get("added") or r.get("reason"))
-        s = call("/fly/sentinel")
+        s = call("/fly/sentinel", {})
         log("career.%s.sentinel" % where, s)
         verdict("career.%s.sentinel" % where, s.get("ok") and s.get("threw") == 0 and s.get("checked", 0) > 0,
                 "checked %s threw %s" % (s.get("checked"), s.get("threw")))
