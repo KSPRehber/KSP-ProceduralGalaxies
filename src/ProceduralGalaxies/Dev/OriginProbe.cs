@@ -103,6 +103,8 @@ namespace ProceduralGalaxies.Dev
                         {
                             { "name", v.vesselName }, { "pid", v.id.ToString("N") }, { "fromRootM", OriginRoot.ReadPos(v.orbit, ut).magnitude },
                             { "sunBody", Stars.ActiveStar.ForVessel(v)?.bodyName },
+                            { "nearestStar", OriginRoot.NearestShownStar(v.GetWorldPos3D())?.bodyName },
+                            { "nearestStarM", NearestM(v.GetWorldPos3D()) },
                         });
             d["gap"] = gap;
             Vessel a = FlightGlobals.ActiveVessel;
@@ -230,6 +232,12 @@ namespace ProceduralGalaxies.Dev
                 rows.Add(row);
             }
             return new Dictionary<string, object> { { "ok", true }, { "anchor", OriginRoot.Anchor.ToString() }, { "cube", cube != null }, { "stars", rows } };
+        }
+
+        private static double NearestM(Vector3d w)
+        {
+            CelestialBody s = OriginRoot.NearestShownStar(w);
+            return s != null ? (s.position - w).magnitude : double.NaN;
         }
 
         private static double Angle(Vector3d a, Vector3d b) => Math.Acos(Math.Max(-1, Math.Min(1, Vector3d.Dot(a, b)))) * 180 / Math.PI;
