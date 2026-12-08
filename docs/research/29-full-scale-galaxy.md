@@ -306,3 +306,118 @@ nearest stars.
 - SDF and KGS: https://spacedock.info/mod/4585/SDF%20(Space%20Distance%20Fix) (owner pointer, read 2026-12-08).
 - Infinite Discoveries galaxy mode, Kcalbeloh: research 09 §3.8.
 - Decompile counts: `grep` over the `exp-root` agent's ILSpy output of `Assembly-CSharp.dll` (1.12.5).
+
+## Experiment: moving the root (exp-root, 2026-12-08)
+
+Branch `exp-root` (from `p4-travel` 241565c), install `Root-1` (a reflink copy of Almost-Stock, its mod linked to the
+branch's build), save `pgroot` (a copy of `pgtravel`), script `tools/ingame/exproot.py`, results and pictures in
+`test-output/fullscale/root-2026-12-08/run1/`. Everything here is behind `PG_ORIGIN_ROOT=1`; without it the branch
+behaves as `p4-travel`.
+
+### What was built (option c)
+- **A placeholder root, `PGOrigin`**, cloned from Kerbol's prefab at startup and made the prefab root. It is appended
+  as body 97, after the pool, so no index changes and `pgtravel` loaded unchanged. Saves made with it hold ships
+  around body 97 and need it. Its mass is small (mu 1e15 m³/s², radius 1 km, hidden), so orbits about it are frozen:
+  about 2e5 KSP years at 1e13 m.
+- **Kerbol and both ProxyStars are its children**, on one ring of radius 1e13 m. `Planetarium.fetch.Sun` stays Kerbol,
+  so the 150 contract, Sentinel and comet uses still read Kerbol as "the Sun".
+- **The origin move** (`POST /origin/move {anchor, distanceM}`, Tracking Station only) re-lays out the root's
+  children:
+  - the anchor star goes 1e13 m from the root;
+  - Kerbol and group 0's star are set D apart along their current direction;
+  - ships orbiting the root keep their offset and velocity relative to their nearest star.
+
+  The layout is saved with the game (`OriginLayoutScenario`) and applied again on load, only when it differs.
+
+### Root assumptions found (decompile of the Almost-Stock 1.12.5 Assembly-CSharp)
+- **Structural, broken when the root is not `Planetarium.fetch.Sun`; four places, all patched:**
+  - `Planetarium.FixedUpdate` and `UpdateCBs` start `FindRootBody` from `Sun`. From Kerbol, the root's other children
+    and their systems would never be updated.
+  - `Planetarium.FrameIsRotating` walks the tree from `Sun`.
+  - `CelestialBody.CBUpdate`'s solar-day walk loops `while (body.referenceBody != Planetarium.fetch.Sun)` and exits
+    only on null. From Kerbol itself, or any body outside Kerbol's subtree, it never ends, because the root is its own
+    parent. Patched to stop at the body's own star or at the root.
+  - `FlightGlobals.getMainBody(Vector3d)` searches SOIs from `bodies[0]`, so a position in a generated system would
+    resolve to Kerbol.
+- **Reset after spawn:**
+  - `PSystemManager.SpawnBody` points `Planetarium.fetch.Sun`, `Sun.sun` and `SunFlare.sun` at the root.
+  - `CelestialBody.Start` recomputes Kerbol's SOI from its new orbit: 1.7e14 m, which swallows both stars. It is
+    re-asserted to 4e12 m.
+- **Generic, working with any root:**
+  - the reverse chain (`OrbitPhysicsManager.SetReverseOrbit` walks drivers until a body has none);
+  - `Planetarium.UpdateCBsRecursive`;
+  - `CelestialBody.referenceBody` (a body with no driver is its own parent);
+  - patched conics' SOI exit to `referenceBody.referenceBody`.
+- **Not exercised** (the test save is sandbox):
+  - `SentinelUtilities.cs:499` steps `referenceBody.orbit.referenceBody` and would hit a null orbit at the root, for
+    orbits around non-home bodies;
+  - `FlightGlobals.GetMidSystemPlanet` reads `Bodies[i].orbit` for every body;
+  - contracts, comets and Sentinel with a career save.
+- **Our code:** five touch points:
+  - `PoolInjector` (the stars' parent at prefab time and at fix-up);
+  - the map zoom limit;
+  - the orbit-line hider (Kerbol's placement orbit);
+  - the home guards (the origin excluded like a pool body).
+
+### Results
+Distance ladder. D is the distance from Kerbol to L's star. "On L" means the origin moved to L, with Kerbol D away.
+"Control" means the layout stays anchored on Kerbol with L D away from the root, which is what Kerbol-as-root gives.
+The gap pair was placed 100 m apart before each reading.
+
+| D | L orbiter, SMA spread over 8 s (both layouts) | L lander, height change (both) | Gap pair on L | Gap pair, control | Control exceptions |
+|---|---|---|---|---|---|
+| 1e16 m | ≤ 2e-11 | ≤ 1.6 cm, 70/70 parts | 99.99 m, ±0.04 mm | 91.9 m | stock time formatter overflow, 2,274 times in about 10 s |
+| 1e18 m | ≤ 2e-11 | ≤ 1.6 cm | 100.01 m, ±0.02 mm | 1,267 m, ±0.29 m | the same |
+| 1e20 m | ≤ 2e-11 | ≤ 1.6 cm | 100.05 m, ±0.02 mm | 5.6 m, ±58 m; in the first run the other ship broke into 4 pieces | and `TransferMath` |
+| 8e20 m | ≤ 2e-11 | ≤ 1.7 cm | 100.10 m, ±0.1 mm | 51.8 m, ±132 m | and `TransferMath` |
+
+- **Space Center with Kerbin 8e20 m from the root** (131 km double spacing there):
+  - a rover launched on the runway sat still with its brakes on: 0.005 m/s, height steady to 0.1 mm, 26 parts;
+  - no exceptions.
+- **In-flight map view at L** is smooth even in the control (pictures `ladder.8e+20.*-orbit-map.png`).
+- **Main-menu reload:** the layout came back from the save, and L's vessels and the gap pair were as before.
+- **Failures:**
+  1. **Jump home with the origin on L and Kerbol 8e20 m away froze KSP.** The in-scene insert finished and saved, then
+     the main thread never returned (about 300% CPU, no log output). The last line is `PreciseFloatingOrigin`
+     correcting the origin by 3.4e13 m, about half of Unity's float spacing at 8e20 m.
+     - The same jump with Kerbol 1e16 m away worked: a correction of 3.1e8 m, and the game stayed responsive.
+     - Loading the save from after the frozen jump, moving the origin to Kerbol first and then flying the ship was
+       clean: 1e13 m from the root, SMA spread 2e-14, no exceptions.
+     - The cause is not pinned, since there is no stack. Candidates:
+       - float world offsets at 8e20 m;
+       - stock's patched conics on the escape patch about the near-massless root, with eccentricity about 1e13.
+  2. **Tracking Station or map focused on a system far from the root draws orbit lines in about 100 km stair steps.**
+     The owner's screenshot showed Kerbin with the root 8e20 m away. Nothing re-anchors there: stock's reverse chain is
+     flight-only.
+  3. **Orbits about the near-massless root far from it** have periods around 1e17 s or more. Stock's time formatter
+     then overflows every frame (`KSPUtil.PrintTime` → `Math.Abs(int)`), and the transfer planner throws
+     (`TransferMath`). This came from the control layouts.
+  4. **Two ships near each other far from the root** (the control): the non-active one jitters by tens of metres, and
+     at 1e20 m it broke apart.
+
+### Verdict
+- **In-system play does not need a moved root.** Orbit, landing, the Space Center and the flight map are clean 8e20 m
+  from the root, because stock re-anchors on the dominant body. The scene-start placement error expected in §3 was not
+  seen: landers moved at most 1.7 cm at every distance, in both layouts.
+- **What moving the root does fix:**
+  - ships near each other in the gap near a far star: exact, against metres to kilometres of error and a breakup;
+  - the Tracking Station and map view of the player's system;
+  - the formatter and transfer exceptions, by keeping the player's region near the root.
+- **Real scale for the whole galaxy is reachable at the coordinate level** (8e20 m tested), at this cost:
+  - one appended body and a save rule;
+  - four stock patches and the spawn resets;
+  - five touch points in our code;
+  - a saved layout.
+- **Plus rules the experiment showed:**
+  - The origin moves only at a scene change.
+  - Anything that takes the player to a far system must move it first: trips, map and Tracking Station focus, loads,
+    the Space Center. An in-scene jump of 8e20 m froze the game; one of 1e16 m did not. Cross-system trips beyond
+    about 1e16 m must take the reload path with an origin move.
+  - The root's mass must keep periods of things orbiting it within stock's formatter, or those orbits must stay near
+    the root.
+- **Still open:**
+  - the freeze's cause;
+  - the float-threshold paths of §1 that measure to home. Not hit here, because our ActiveStar points the sun at the
+    local star.
+  - a career save (contracts, comets, Sentinel with a non-Kerbol root);
+  - a ship flying the gap far from the root under warp.
