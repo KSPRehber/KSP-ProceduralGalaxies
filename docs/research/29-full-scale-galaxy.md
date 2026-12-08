@@ -421,3 +421,92 @@ The gap pair was placed 100 m apart before each reading.
     local star.
   - a career save (contracts, comets, Sentinel with a non-Kerbol root);
   - a ship flying the gap far from the root under warp.
+
+## Experiment: precision patches, Kerbol as root (exp-far-precision, 2026-12-08)
+Branch `exp-far-precision` (fa90ddf), install `Far-1`, script `tools/ingame/farsweep.py`. Results and pictures:
+`test-output/fullscale/far-precision-2026-12-08/` (run2: 1e13 and 1e16 m; run4: 1e17 m near the system; run3, run6–run8:
+SOI entries and the 1e17 m gap with the fixes). Kerbol stayed the root. Each distance relaunched KSP with
+`PG_PROXY_DISTANCE` (cap widened to 1e21 m on the branch) and used a fresh copy of `farbase`: pgtravel with the rover
+moved to flat ground on PGSlot03, because on PGSlot01 it slid with its brakes on and stock refused to save. The sweep
+stopped at 1e17 m on the coordinator's call; `exp-root` covers 1e18 m and beyond.
+
+### Results
+
+| | 1e13 m (today) | 1e16 m (1 ly) | 1e17 m (10.6 ly) |
+|---|---|---|---|
+| Landed rover: largest frame-to-frame jump (second difference, 500 frames) | 3.8e-5 m | 2.5e-6 m | 2.0e-6 m |
+| Landed rover moved by F9 / a Tracking Station round trip / a reload from disk | 8.4 / 5.1 / 9.6 cm | 4.1 / 7.6 / 8.6 cm | 7.3 / 7.3 / 5.4 cm |
+| Height above the terrain after settling | 0.838 m | 0.844 m | 0.838 m |
+| 487 km orbit: jitter; a mate 100 m behind, relative jitter | 0.64 mm; 8e-6 m | 0.64 mm; 6e-6 m | 0.64 mm; 5e-6 m |
+| Orbit after warp, F9 and a reload | unchanged (sma within 2e-7) | unchanged | unchanged |
+| Ship in the gap: largest frame-to-frame jump | 1 mm | 5e-8 m | 16 m (10–12 of 500 frames) |
+| Gap: orbit size spread over 10 s | 9e-13 | 1e-11 | 3–4e-7 |
+| Gap: mate asked 100 m behind, after placing / warp / reload | 100 / 100 / 100 m | 84 / 69 / 80 m | 93–125 / 80 / 138–172 m |
+| Gap: relative jitter of the two ships while both are in physics | 5e-6 m | 3e-6 m | 3–5e-6 m |
+| Gap: part temperature; solar flux | 128 K; 2.5e-3 | 128 K; 2.5e-9 | 128–190 K; 2.5e-11 |
+| SOI entry at 100,000× (100 km/s, aimed 0.3 SOI off centre) | entered in 22 s | froze; 21 s with fix 1 | froze; 14 s with fix 1 |
+| Exceptions | stock patched-conic ones only (below) | none with fix 1 | date OverflowException every frame; none with fix 2 |
+
+- Near a generated system nothing changed between 1e13 and 1e17 m: the limit for landed vessels, orbits, scene starts,
+  F9, reloads, warp and the flight map (`run4/shots/1e17-orbit-map.png`) is not reached by 1e17 m.
+- In the gap the distance shows as one double spacing (16 m at 1e17 m) each time positions are rebuilt from
+  Kerbol-relative orbits: going on or off rails, warp, a reload, a scene start, and an occasional single-frame jump of
+  that size. Two ships next to each other move tens of metres apart through a warp or a reload. While both are in physics
+  their relative motion is exact. Docking in the gap far from Kerbol is unreliable past about 1e16 m.
+
+### E3: the scene-start order
+The active vessel's body chain is reversed before any vessel unpacks. Stock's `FlightGlobals.setActiveVessel` calls
+`OrbitPhysicsManager.CheckReferenceFrame` (`acs/FlightGlobals.cs:2686-2687`), which calls `setDominantBody` and
+`SetReverseOrbit` up the chain (`acs/OrbitPhysicsManager.cs:568-600, 842-860`). Every run logged the chain as
+`PGSlot03< PGSlot00< Sun#` (reversed) at our flight addon's `Start`, with `FlightGlobals.ready` still false, and the rover
+unpacked at physics frame 82. `OrbitPhysicsManager.Start` alone would not reverse it (it only copies `currentMainBody`,
+`:155`), but `setActiveVessel` has already done it. So landed placement is body-relative at any distance, as measured:
+the 4–10 cm moves are the same at 1e13 and 1e17 m (wheels settling). The branch has an optional anchor
+(`StockFixes/FarAnchor.cs`, `PG_FAR_ANCHOR=1`); it is not needed and was off in every run.
+
+### E2: stock code measuring far distances in single precision (decompile)
+- `acs/FlightIntegrator.cs:1336` `vessel.distanceToSun`, a float magnitude: Infinity past 1.84e19 m from the sun body.
+  Nothing in stock reads it (mods may). Measured finite at 1e17 m (1.0e17).
+- `acs/AeroGUI.cs:502`: a float `sqrMagnitude` in the debug aero window; display only.
+- `acs/Vessel.cs:7828, 7853` (load and unload ranges), `acs/FlightGlobals.cs:4331`, `acs/physicalObject.cs:146`,
+  `acs/PQSCity.cs:527`, `acs/PQSCity2.cs`: Infinity there means "far away", which is the right answer.
+- Solar flux (`acs/FlightIntegrator.cs:1845-1909`) and body flux (`acs/CelestialBody.cs:2036`) work in doubles in scaled
+  space: no overflow at galactic distances.
+- Our code: no float distance to a far body (`Pool/ScaledLooks.cs:733` works in scaled units; it would overflow only
+  past 1e23 m).
+- Not run at 2e19 m (the sweep stopped at 1e17 m).
+
+### What broke, and the two fixes
+1. **The game froze on a fast SOI entry, from 1e16 m.** Stock's Maneuver Planner app (`ManeuverTool` →
+   `TransferTypeSimple.UpdateTopData` → `TransferMath.CalculateStartEndXferTimes` → `TransferMath.AlignmentTime`) passed
+   -2.7e13 rad to `UtilMath.ClampRadians`, which subtracts 2π in a loop (`acs/UtilMath.cs:248-276`). At that size each
+   subtraction rounds away, so the loop never ends. In the log, "CheckEncounter: failed to find any intercepts at all"
+   repeats, then "setting new dominant body", then nothing; the bridge answers 504 "Game is busy". At 1e13 m the same call
+   gives -2.9e9 rad: about 4.6e8 turns of the loop, a stall rather than a freeze.
+   **Fix 1, `StockFixes/ClampRadiansLoop.cs`:** for angles of 1e6 rad or more, `ClampRadians` and `ClampRadiansPI` use a
+   remainder, with stock's ranges; Infinity gives NaN. It logs the first five with their caller, which is how the path
+   above was found. With it, SOI entries at 1e16 and 1e17 m pass. `exp-root`'s in-scene freeze (R1, a Jump home from
+   8e20 m, cause not pinned) may be the same loop; UNVERIFIED.
+2. **OverflowException every frame at 1e17 m.** `KSPUtil.DefaultDateTimeFormatter.get_date_from_UT` casts years to an
+   int and takes `Mathf.Abs` (`acs/KSPUtil.cs:695-708`). Past about 2e16 s the cast gives int.MinValue and Abs throws; the
+   Maneuver Planner prints transfer times that long. **Fix 2, `StockFixes/DateOverflow.cs`,** clamps the time to what the
+   year counter holds. With it, run8 at 1e17 m had no exceptions. This is likely the formatter exception `exp-root` saw
+   from 1e18 m with the root at Kerbol; UNVERIFIED.
+3. **Stock limits seen at every distance, 1e13 m included, not fixed:**
+   - A ship falling straight at a star's centre, with no angular momentum, gets a NaN orbit and is deleted ("had a NaN
+     Orbit and was removed").
+   - A near-straight hyperbola about Kerbol (any fast ship in the gap) makes the patched-conic solver fail every frame:
+     `Orbit.GetDTforTrueAnomaly` returns NaN, then a NullReferenceException in `PatchedConics._CalculatePatch` and
+     "CheckEncounter: failed to find any intercepts". Deep circular Kerbol orbits gave the same exception at 1e13 m
+     (not seen at 1e16–1e17 m). The SOI entry still happens through stock's on-rails position check ("On-Rails SOI
+     Transition"), and warp then drops straight from 100,000× to 1×; stock's 50× slow-down before an SOI did not happen
+     at 1e16 or 1e17 m.
+   - One terrain exception (`PQ.GetRightmostCornerPQ` in `PQS.UpdateEdges`) after a 1e16 m SOI entry, once, like S-1.
+
+### Verdict
+- **A to-scale zone of about 1e17 m (10 ly) works with Kerbol as the root,** with fixes 1 and 2, for everything near a
+  system. The exception is close formations in the gap: ships there jump and drift by one double spacing (16 m at
+  1e17 m) whenever positions are rebuilt.
+- Fix 1 matters for any layout with far stars: without it a fast ship entering a star's SOI froze the game at 1e16 m.
+  Fix 2 matters from about 1e17 m.
+- Not tested here: 1e18 m and beyond, the 2e19 m float threshold, a career save at range.
