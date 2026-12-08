@@ -450,6 +450,9 @@ namespace ProceduralGalaxies.Pool
             RecomputeMapLimits();
             FarColliderGuard.Rebuild();
             slot.CurrentId = null;
+            // Say what it is in any list that still shows it (bodyName stays PGSlotNN, C3); Apply puts the shown body's name back.
+            b.bodyDisplayName = NonTravelBodies.UnusedName(slot.Definition);
+            b.bodyAdjectiveDisplayName = b.bodyDisplayName;
             phase.Mark("final");
             Log.Info("Pool: " + phase);
         }
@@ -1078,7 +1081,7 @@ namespace ProceduralGalaxies.Pool
             bool was = r.OrbitLine != null && r.OrbitLine.active;
             if (was) r.OrbitLine.active = false;
             try { DrawNodes?.Invoke(r, null); }
-            catch (Exception e) { Log.Warn("Pool: hiding map icons of " + r.name + " threw: " + e.Message); }
+            catch (Exception e) { Log.Warn("Pool: hiding map icons of " + r.name + " threw: " + (e.InnerException ?? e)); }
             return was;
         }
 
