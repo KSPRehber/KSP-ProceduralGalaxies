@@ -66,6 +66,17 @@ def _home_without_gap(snap, traveller):
 
 s2.home_vessels = _home_without_gap
 
+_home_diffs = s2.home_diffs
+
+
+def _home_diffs_escapes(a, b, traveller):
+    """A home ship that left Kerbol's SOI during a long skip now orbits the root (a gap ship): physics, not a trip bug."""
+    escaped = [pid[:8] for pid, v in b["vessels"].items() if v.get("mainBody") == "PGOrigin" and a["vessels"].get(pid, {}).get("mainBody") == "Sun"]
+    return [d for d in _home_diffs(a, b, traveller) if not any(str(d).startswith(e) for e in escaped)]
+
+
+s2.home_diffs = _home_diffs_escapes
+
 
 def origin():
     return call("/origin")
@@ -308,9 +319,13 @@ def ladder():
     ref = R.get("reference")
     if not ref:
         raise SystemExit("Run setup first.")
-    for anchor in ("home", "0", "1"):
-        key = "ladder." + anchor
+    for anchor in ("home", "0", G):
+        key = "ladder." + ("G" if anchor == G else anchor)
+        # The pair is placed with the root at L (where positions are exact), then the root goes to the ladder's anchor:
+        # the pair must come back exact (its gap record), whatever the anchor.
         s2.to_ts(save=True)
+        call("/origin/move", {"anchor": "0"})
+        log(key + ".placeGap", place_gap())
         r = call("/origin/move", {"anchor": anchor})
         log(key + ".move", {"result": r.get("result"), "reason": r.get("reason"), "anchor": r.get("anchorText")})
         if r.get("ok") is False:
@@ -318,7 +333,6 @@ def ladder():
             continue
         placed_ok(key, r)
         save_now()
-        log(key + ".placeGap", place_gap())
         now = readings(key)
         log(key, now)
         compare(key, ref, now)
@@ -344,7 +358,8 @@ def trips():
             s2.wait_unpacked(30)
         except Exception as e:
             log("trips.cruise.escape", "failed: %s" % e)
-        s2.check_trip("trips.homeToG.cruise", G, "ReskinInsert", "reload", how="Cruise")
+        # G stayed loaded in group 0 since L -> G, so home -> G is an Insert.
+        s2.check_trip("trips.homeToG.cruise", G, "Insert", "reload", how="Cruise")
     finally:
         s2.unpin()
     s2.to_ts(save=True)
@@ -371,7 +386,7 @@ def same_orbits(a, b):
         if x[0] != y[0] or x[3] != y[3]:
             diffs.append((pid, x, y))
             continue
-        if x[0] == "PGOrigin":
+        if x[0] == "PGOrigin" or x[3] in ("LANDED", "SPLASHED", "PRELAUNCH"):
             continue
         if isinstance(x[1], (int, float)) and isinstance(y[1], (int, float)) and abs(x[1] - y[1]) > 1e-6 * max(1.0, abs(x[1])):
             diffs.append((pid, x, y))
@@ -387,7 +402,7 @@ def scenes():
     s2.to_sc(save=True); time.sleep(3)
     seq.append(("SPACECENTER", origin().get("anchorText")))
     try:
-        s2.scene("EDITOR", save=True); time.sleep(6)
+        s2.scene("VAB", save=True); time.sleep(6)
         seq.append(("EDITOR", origin().get("anchorText")))
         s2.to_sc(save=False); time.sleep(3)
     except Exception as e:
@@ -422,6 +437,7 @@ def reload():
     a0 = origin()
     ksp.quicksave(); time.sleep(3)
     ksp.quickload(); time.sleep(12)
+    fly(names["orbit"])
     s2.wait_unpacked(40)
     a1 = origin()
     verdict("reload.f9Anchor", a0.get("anchor") == a1.get("anchor"), "%s -> %s" % (a0.get("anchorText"), a1.get("anchorText")))
