@@ -393,8 +393,23 @@ def same_orbits(a, b):
     return diffs
 
 
-def scenes():
+def ensure_L():
+    """scenes and reload read L in slot group 0 (PGSlot01, P4T-L-orbit): trips leave G there, so load L back first."""
     ensure()
+    if s2.current() == L:
+        return
+    s2.to_ts(save=True)
+    s2.pin_group0()
+    try:
+        r, took = s2.gmap_load(L)
+        log("ensureL", {"took": took, "current": s2.current()})
+    finally:
+        s2.unpin()
+    s2.to_ts(save=True)
+
+
+def scenes():
+    ensure_L()
     s2.to_ts(save=True)
     base = rel_orbits()
     m = mark()
@@ -430,7 +445,7 @@ def scenes():
 
 
 def reload():
-    ensure()
+    ensure_L()
     names = R["names"]
     m = mark()
     fly(names["orbit"])
@@ -530,6 +545,28 @@ def career():
     pool = [x for x in refs if x >= 17]
     verdict("career.contractsHome", not pool, "body refs %s; pool or root: %s" % (sorted(set(refs)), pool))
     verdict("career.noExceptions", not exceptions_since(m), exceptions_since(m)[:6])
+    # R5: stock's asteroid and comet spawner and Sentinel's body walk, with the root at home (Space Center) and moved to L
+    # (Tracking Station focus on L's planet). SMAs beyond Eeloo hit stock's unbounded list read before SentinelRootWalk.
+    for where in ("home", "L"):
+        m2 = mark()
+        if where == "home":
+            s2.to_sc(save=True); time.sleep(4)
+        else:
+            s2.to_ts(save=True); time.sleep(3)
+            pg("/map-camera", {"body": "PGSlot01", "distanceRadii": 8}); time.sleep(4)
+        o = origin()
+        log("career.%s.anchor" % where, o.get("anchorText"))
+        for kind in ("asteroid", "comet"):
+            r = call("/career/spawn", {"kind": kind})
+            log("career.%s.%s" % (where, kind), r)
+            verdict("career.%s.%s" % (where, kind), r.get("ok") and bool(r.get("added")), r.get("added") or r.get("reason"))
+        snt = call("/career/sentinel", {"smas": "1e10,5e10,1e11,1.5e11,2e11,1e12,3e12,1e13"})
+        log("career.%s.sentinel" % where, snt)
+        verdict("career.%s.sentinel" % where, snt.get("ok") and snt.get("threw") == 0 and snt.get("checked", 0) >= 8,
+                "checked %s SMAs, %s vessels, threw %s" % (snt.get("checked"), snt.get("vessels"), snt.get("threw")))
+        time.sleep(8)
+        verdict("career.%s.noExceptions" % where, not exceptions_since(m2), exceptions_since(m2)[:5])
+    save_now()
     s2.scene("MAINMENU", save=True); time.sleep(4)
 
 

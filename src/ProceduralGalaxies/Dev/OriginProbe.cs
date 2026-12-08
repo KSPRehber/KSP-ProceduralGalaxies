@@ -60,6 +60,12 @@ namespace ProceduralGalaxies.Dev
             d["treeRoot"] = OriginRoot.TreeRoot(p)?.bodyName;
             d["sunInstance"] = Sun.Instance != null && Sun.Instance.sun != null ? Sun.Instance.sun.bodyName : null;
             d["bodies"] = FlightGlobals.Bodies.Count;
+            d["orbitRenderers"] = new Dictionary<string, object>
+            {
+                { "waiting", StockFixes.OrbitRendererDeferredStart.Waiting },
+                { "deferred", StockFixes.OrbitRendererDeferredStart.DeferredTotal },
+                { "started", StockFixes.OrbitRendererDeferredStart.RunTotal },
+            };
             CelestialBody origin = OriginRoot.Body;
             if (origin != null)
                 d["origin"] = new Dictionary<string, object>
@@ -100,13 +106,28 @@ namespace ProceduralGalaxies.Dev
             if (origin != null)
                 foreach (Vessel v in FlightGlobals.Vessels)
                     if (v != null && v.orbit != null && v.orbit.referenceBody == origin)
-                        gap.Add(new Dictionary<string, object>
+                    {
+                        CelestialBody near = OriginRoot.NearestShownStar(v.GetWorldPos3D());
+                        var row = new Dictionary<string, object>
                         {
                             { "name", v.vesselName }, { "pid", v.id.ToString("N") }, { "fromRootM", OriginRoot.ReadPos(v.orbit, ut).magnitude },
                             { "sunBody", Stars.ActiveStar.ForVessel(v)?.bodyName },
-                            { "nearestStar", OriginRoot.NearestShownStar(v.GetWorldPos3D())?.bodyName },
+                            { "nearestStar", near?.bodyName },
                             { "nearestStarM", NearestM(v.GetWorldPos3D()) },
-                        });
+                        };
+                        // The gap carry keeps a ship's place and velocity relative to its star (FD17/FD18): the tests compare
+                        // these across root moves (both orbits are about the root, so their differences are star-relative).
+                        if (near != null && near.orbit != null && near.referenceBody == origin)
+                        {
+                            Vector3d rp = OriginRoot.ReadPos(v.orbit, ut) - OriginRoot.ReadPos(near.orbit, ut);
+                            Vector3d rv = OriginRoot.ReadVel(v.orbit, ut) - OriginRoot.ReadVel(near.orbit, ut);
+                            row["relStar"] = OriginRoot.IdOf(near)?.ToString() ?? near.bodyName;
+                            row["relUt"] = ut;
+                            row["relPos"] = new[] { rp.x, rp.y, rp.z };
+                            row["relVel"] = new[] { rv.x, rv.y, rv.z };
+                        }
+                        gap.Add(row);
+                    }
             d["gap"] = gap;
             Vessel a = FlightGlobals.ActiveVessel;
             if (a != null && HighLogic.LoadedSceneIsFlight)
