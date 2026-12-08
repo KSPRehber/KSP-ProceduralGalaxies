@@ -419,9 +419,10 @@ install copy (up to three KSPs at once, windowed, about 2048×1080 pixels in tot
 - **R8, fixed (462d697):** a Space Center loaded straight from the main menu crashed natively in Unity's directional
   shadow culling (`CullDirectionalShadows`, from UnityPlayer's public symbols), on `Fly-2` and on `Root-1` alike with a
   fresh save (Root-1 had passed only because its saves had been opened in the Tracking Station first; Blueshift was not
-  the difference). Cause: with the root, no body update had run before the Space Center (at spawn the update starts from
-  the root before its children are attached, and the main menu's planetarium is paused), so Kerbin's `BodyFrame` was all
-  zeros, and the Space Center gives Kerbin inverse rotation, under which `CBUpdate` never sets it. The KSC camera's pivot
+  the difference). Cause: with the root, no body update had reached Kerbin before the Space Center: Kerbin's orbit is
+  reversed at spawn but Kerbol's was not, so `Planetarium.FindRootBody` stopped at the root and stock's one startup update
+  skipped Kerbin's branch (found by the Fable agent's verification, a246a51; the first reading, "before its children are
+  attached", was wrong), and the main menu's planetarium is paused. So Kerbin's `BodyFrame` was all zeros, and the Space Center gives Kerbin inverse rotation, under which `CBUpdate` never sets it. The KSC camera's pivot
   (a stock `SurfaceObject`) read altitude -600 km through that frame, was put at Kerbin's centre, the camera's height from
   `PQS.GetSurfaceHeight` of a zero direction was NaN, both cameras went NaN, and the shadow culling read garbage. Fix:
   one ordinary update of every body just before `PSystemSetup.SetSpaceCentre`, and after it Kerbin's parents reversed up
@@ -439,6 +440,28 @@ install copy (up to three KSPs at once, windowed, about 2048×1080 pixels in tot
   Results in `test-output/flying/step2-2026-12-08/r8/`.
 - **Placement tolerance:** a star stays within its slow drift about the root since it was placed plus about 1e-15 of its
   distance (1.3 km for L's star 1.3e18 m out): what an orbit can hold that far out.
+- **Finishing step 2 (2026-12-08, `Fly-2`, Blueshift-free; results in `test-output/flying/step2-2026-12-08/finish/`):**
+  - **R8 at its source** (a246a51, cherry-picked as 5a9a6dc): `AfterSpawn` completes the reversed chain at spawn, so stock's
+    own startup update reaches Kerbin; 462d697's Space Center prefix stays as a second line of defence.
+  - **R10** (6444a86, `StockFixes/OrbitRendererDeferredStart`): a pool body hidden before its orbit renderer ever started
+    started it at the Space Center after a save switch, where `MapView.OrbitLinesMaterial` is null; stock `MakeLine` threw and
+    left the renderer half built. The Start now waits for a scene with a map view (17 deferred, all 17 started in the Tracking
+    Station). Blueshift was not the cause.
+  - **F-3 once** (d3d0bed, `StockFixes/PatchWithoutReferenceBody`): a `_CalculatePatch` NullReferenceException on a Jump home,
+    a patch solved before the traveller's orbit had its body; such a patch now ends as final. Not seen again; the guard has
+    not fired yet.
+  - **Checks written before the root, updated** (6444a86): `p4step2.check_trip` expects reload trips with the root (FD19);
+    home ships that leave Kerbol's SOI are gap ships, compared by a new `gapCarried` check (place and velocity relative to
+    their star, moved on in a straight line; dev route `/origin` gap rows carry `relPos`/`relVel`); `fly2` loads L back
+    into group 0 before `scenes` and `reload`. A career probe (`Dev/CareerProbe.cs`, ce890ba) runs stock's spawner and
+    Sentinel's walk in `fly2`'s career case.
+  - **Results with all of it:** the Space Center straight from the main menu 6/6 (sandbox and career, three each); `fly2.py`
+    all cases 124 pass (round 2; its 5 failures were F-3 once and the spawn probe counting the wrong list, both fixed; round 3
+    `copy setup trips career` 94/0: asteroids and comets spawn with the root at home and at L, Sentinel's walk throws for no
+    SMA, beyond Eeloo included); `p4step2.py trips` 75/0; `p4exit.py setup pick round` 158/0 (landed vessels as before);
+    the gap pair carried across home → L, G → home and the 270-year cruise; Core 800 tests, golden unchanged.
+  - Once, in round 1's setup, L's old lander exploded on unpacking right after L's close-up terrain finished building; it
+    did not repeat in rounds 2 and 3 (within 8 mm at every anchor). Recorded, not chased.
 
 
 ### Step 3: one sky frame (on the sky branch)
