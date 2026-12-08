@@ -510,3 +510,43 @@ the 4–10 cm moves are the same at 1e13 and 1e17 m (wheels settling). The branc
 - Fix 1 matters for any layout with far stars: without it a fast ship entering a star's SOI froze the game at 1e16 m.
   Fix 2 matters from about 1e17 m.
 - Not tested here: 1e18 m and beyond, the 2e19 m float threshold, a career save at range.
+
+### Fixes after the first run (exp-root, 2026-12-08; STATUS rows R1–R7)
+- **R2, the rule:** the root moves to the player's system before vessels are built there. The cases:
+  - **Flight start:** a prefix on `FlightState.Load` uses the arriving vessel's star, or home for a new launch, or the
+    nearest star for a ship in the gap.
+  - **The Space Center and the editors:** home, when they are requested and again at their own game load.
+  - **The Tracking Station:** its focus (`onPlanetariumTargetChanged`).
+
+  Ships in the gap are carried, whether they are live vessels or still in the flight state. Checked: focus on Kerbin
+  moves the root home and focus on L's planet moves it back; the Space Center is home; flying L's lander anchors on L.
+  `onLevelWasLoaded` was too late for both flight and the Space Center, because both build their vessels first.
+- **Found on the way:** the Space Center built Kerbin's ships while Kerbol was still 8e20 m from the root. Float
+  positions put them outside Kerbol's SOI, and they came out orbiting the root on hyperbolas carrying Kerbin's speed:
+  10 ships in `pgroot` (P4T2-home's saved REF went from 1 to 97). Fixed by the Space Center rule above, checked on a fresh copy
+  through Tracking Station → Space Center → Tracking Station and a flight at L.
+- **R1, the freeze:** the cause is stock `UtilMath.ClampRadians`, which subtracts 2π in a loop. It was fed about
+  -2.7e13 rad by the Maneuver Planner (`TransferMath.AlignmentTime`), as the exp-far agent found. Its
+  `StockFixes/ClampRadiansLoop.cs` and `DateOverflow.cs` were cherry-picked.
+  - With them, the forced in-scene jump of 8e20 m (`PG_ORIGIN_INSCENE=1`) stays responsive. But the ship lands 8e20 m
+    from the root (131 km spacing), and Kerbin's terrain threw a `NullReferenceException` in
+    `PQ.GetRightmostCornerPQ`.
+  - So with the moving root every trip takes the reload path, and the root moves at flight start. The jump home from L
+    with Kerbol 8e20 m away then arrives 1e13 m from the root, SMA spread 1e-13, no exceptions.
+- **R3:** falls out of R2. With the root moved to the focused system, Kerbin's orbit lines are smooth in the Tracking
+  Station (`rule-ts-kerbin.png`).
+- **R4:** mu stays 1e15 m³/s²:
+  - gap gravity is about 1e-11 m/s² at 1e13 m;
+  - the layout is frozen;
+  - a ship escaping a star becomes a hyperbola of eccentricity about 1e5 about the root, with no trouble in the tests.
+
+  The time display is fixed by `DateOverflow`: 2e16 s and up print as 2,147,483,646 years instead of throwing every
+  frame. With R2 the player's ship stays within about 1e14 m of the root, where periods print normally.
+- **R5, a career copy** (`pgrootcareer` from `pgcareer`): the Space Center moved the root home. 30 days there gave
+  5 contracts naming neither a pool body nor the root; the home guards were clean; no exceptions. Not exercised:
+  comets, asteroids (none in the save, none spawned) and Sentinel.
+- **R6:** a flight that starts on a ship in the gap anchors on its nearest star. The ship beside L, 8e20 m from the
+  root, flew 1.5e13 m from it, and 100,000× warp near the root stayed steady (SMA change 5e-11). Not built: a ship
+  crossing between distant stars drifts from the root within one flight and would need a re-anchor by reload along the
+  way.
+- **R7:** unchanged. It was not hit, because ActiveStar points the sun at the local star.
