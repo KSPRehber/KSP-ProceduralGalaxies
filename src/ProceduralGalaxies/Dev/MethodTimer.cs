@@ -109,17 +109,31 @@ namespace ProceduralGalaxies.Dev
             return new Dictionary<string, object> { { "ok", true }, { "patched", Methods.Count }, { "skipped", skipped }, { "patchMs", patchMs }, { "assemblies", assembliesUsed } };
         }
 
-        /// <summary>GET /dormant: whether dormant groups are on, each group's state, components switched off. POST {enabled}.</summary>
+        /// <summary>
+        /// GET /dormant: whether dormant groups are on, each group's state, components switched off, scaled renderers hidden
+        /// (R13) and where each asleep body's scaled object is. POST {enabled, hideRenderers}.
+        /// </summary>
         private static object Dormant(string method, IDictionary<string, object> body)
         {
             if (method == "POST")
             {
                 string e = Str(body, "enabled");
                 if (e != null) Pool.DormantGroups.Enabled = e == "true" || e == "1";
+                string h = Str(body, "hideRenderers");
+                if (h != null)
+                {
+                    Pool.DormantGroups.HideRenderers = h == "true" || h == "1";
+                    Pool.DormantGroups.WakeAll(); // sleeps again next frame with the new setting
+                }
             }
             var groups = new List<object>();
             for (int g = 0; g < Pool.PoolRegistry.GroupCount; g++) groups.Add(Pool.DormantGroups.IsDormant(g));
-            return new Dictionary<string, object> { { "ok", true }, { "enabled", Pool.DormantGroups.Enabled }, { "dormant", groups }, { "asleep", Pool.DormantGroups.AsleepCount } };
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "enabled", Pool.DormantGroups.Enabled }, { "hideRenderers", Pool.DormantGroups.HideRenderers },
+                { "dormant", groups }, { "asleep", Pool.DormantGroups.AsleepCount }, { "hidden", Pool.DormantGroups.HiddenCount },
+                { "frozen", Pool.DormantGroups.FrozenReport() },
+            };
         }
 
         private static void Reset()
