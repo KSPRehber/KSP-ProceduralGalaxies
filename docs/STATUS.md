@@ -15,13 +15,14 @@ Design lives in the plan docs; results live in the results docs; this file only 
 | Looks phase, double pool, textures steps 0–5 | `docs/looks-plan.md`, `docs/double-pool-plan.md`, `docs/texture-plan.md` | Texture steps 6–7 not built |
 | P4 (travel: Jump, Cruise, Travel tab, helpers, career records per system) | `docs/p4-plan.md`, `docs/p4-results.md` | Merged 2026-12-08 (PR #5). Open items: P4-1 to P4-3 below |
 | Sky without nebula glows by default | `docs/p5-plan.md` (`PG_SKY`) | Merged 2026-12-08 (PR #6) |
+| Black holes: black look, Singularity lensing (optional), close-orbit saves, map camera, galaxy-map markers | `docs/deep-sky-plan.md` steps 0 and 4 | Merged 2026-12-08 (PR #9) |
+| Stock fixes: endless `ClampRadians` loop, date overflow | `docs/flying-plan.md` step 0a | Merged 2026-12-08 (PR #8) |
 
 ## Active workstreams
 | Workstream | Branch | Plan or research | KSP install | State |
 |---|---|---|---|---|
 | Moving root (real-scale galaxy) | `exp-root` | `docs/research/29-full-scale-galaxy.md` ("Experiment: moving the root") | `Root-1` | Prototype works out to 8e20 m when the root follows the player (behind `PG_ORIGIN_ROOT=1`). Fixing R1–R7 below. |
 | Precision patches, Kerbol as root | `exp-far-precision` (fa90ddf) | research 29 ("Experiment: precision patches, Kerbol as root") | `Far-1` | Done. With Kerbol as root, everything near a system (landed, orbit, scene starts, F9, reload, warp, SOI entry) is the same at 1e17 m (10 ly) as at 1e13 m; ships in the gap jump and drift by one double spacing (16 m at 1e17 m). The "busy game" at 1e16 m was a freeze in stock's `UtilMath.ClampRadians` (fix F-1). |
-| Black holes (deep-sky steps 0 and 4) | `deep-sky-blackholes` | `docs/deep-sky-plan.md` | `Looks-Singularity` | Done, not merged (27fccae, pushed): black holes are black (were a small red ball), no flare; Singularity lensing attached and removed at runtime, sky copy re-captured; 35/35 in game, Core 773. Open: B-1 to B-4. |
 | Flying between stars at real scale | `real-scale` (from main); probes on `exp-root` | `docs/flying-plan.md` (accepted 2026-12-08, RQ1–RQ6 as recommended) | `Root-1` (now with Blueshift 1.19.1) | Step 0 done: 0a stock fixes in PR #8 (CI green, round regression 151/0); 0b probes: empty-point target works live but not across scenes (set it again at flight start, own map marker), Blueshift reads our stars (its drop-out is 2.4e9 m from L's star, inside our SOI: the mod stops drives), career spawners fine with the root, nothing non-finite at 2e19 m, 30 c paths error-free, throttle: leave ×100 000 about 1e14 m out at 30 c. Next: step 1 (Core). |
 | Deep sky, other steps | not started | `docs/deep-sky-plan.md` (accepted) | — | Eye look, 3D nebulae, nebula regions, volumetric galaxy map, wormhole looks, central black hole (step 8). |
 
