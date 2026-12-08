@@ -245,6 +245,16 @@ namespace ProceduralGalaxies.Pool
                 return;
             }
             Keep(kerbol, "spawn");
+            // R8, at its source: Kerbin's orbit is reversed already when the bodies spawn (stock's own state for a tree
+            // rooted at Kerbol), and stock's one body update before the main menu (PSystemSetup.SetupSystem, a few frames
+            // after this) starts where Planetarium.FindRootBody ends. With Kerbol not reversed under the root, that update
+            // started at the root and skipped Kerbin's branch: Kerbin, Mun and Minmus reached the main menu with empty
+            // BodyFrames (Fly-3, Dev/R8Probe after that update: "empty [Kerbin,Mun,Minmus] reversed [Kerbin]").
+            // Completing the chain here lets stock's update reach them as it always did, whatever scene comes first;
+            // FramesBeforeSpaceCentre stays as the second line of defence for the Space Center.
+            // M1-VERIFY: Kerbin's OrbitDriver.reverse is true at OnPSystemReady, and SetupSystem's UpdateCBs runs after it
+            // (decompile 1.12.5: PSystemSetup.SetupSystem yields three frames before the update).
+            CompleteReverse("spawn");
             Log.Info("OriginRoot: live root " + Body.bodyName + " index " + Body.flightGlobalsIndex + "; Kerbol orbits " +
                      (kerbol.referenceBody != null ? kerbol.referenceBody.bodyName : "null") + "; root of tree " + TreeRoot(Planetarium.fetch)?.bodyName);
         }
@@ -342,9 +352,10 @@ namespace ProceduralGalaxies.Pool
         /// shadow culling (<c>CullDirectionalShadows</c>, 5 of 5 on Fly-2, and on Root-1 too with a fresh save). The KSC
         /// camera's pivot is a stock <c>SurfaceObject</c> on Kerbin that, three frames after the scene starts, reads its
         /// latitude, longitude and altitude through <c>CelestialBody.GetLatLonAlt</c>, which maps the offset through the
-        /// body's <c>BodyFrame</c>. With the root, no body update had run before the Space Center: at spawn the update starts
-        /// from the root before its children are attached, and the main menu's planetarium is paused. Kerbin's BodyFrame was
-        /// still all zeros, and SetSpaceCentre gives Kerbin inverse rotation, under which <c>CBUpdate</c> updates
+        /// body's <c>BodyFrame</c>. With the root, no body update had reached Kerbin before the Space Center: the one at
+        /// startup started from the root and skipped Kerbin's branch, whose orbit is reversed at spawn while Kerbol's was not
+        /// (see <see cref="AfterSpawn"/>, which now completes that chain), and the main menu's planetarium is paused.
+        /// Kerbin's BodyFrame was still all zeros, and SetSpaceCentre gives Kerbin inverse rotation, under which <c>CBUpdate</c> updates
         /// <c>Planetarium.Zup</c> instead of the BodyFrame. So the pivot read altitude -600 km (lat 0, lon 0), was put at
         /// Kerbin's centre, the camera's height from <c>PQS.GetSurfaceHeight</c> of a zero direction was NaN, every camera
         /// went to NaN two frames later, and the shadow culling read through garbage indices. A Space Center reached
@@ -380,7 +391,10 @@ namespace ProceduralGalaxies.Pool
         /// M1-VERIFY: SetSpaceCentre is the only place that sets <c>orbitDriver.reverse</c> directly (decompile 1.12.5:
         /// PSystemSetup; flight goes through OrbitPhysicsManager.SetDominantBody, which walks up every parent with an orbit).
         /// </summary>
-        public static void ReverseUpToRoot()
+        public static void ReverseUpToRoot() => CompleteReverse("Space Center");
+
+        /// <summary>Sets <c>reverse</c> on every parent orbit between a reversed body and the root.</summary>
+        private static void CompleteReverse(string when)
         {
             if (Body == null || FlightGlobals.Bodies == null) return;
             int set = 0;
@@ -390,7 +404,7 @@ namespace ProceduralGalaxies.Pool
                 for (CelestialBody p = b.referenceBody; p != null && p != Body && p.orbitDriver != null; p = p.referenceBody)
                     if (!p.orbitDriver.reverse) { p.orbitDriver.reverse = true; set++; }
             }
-            if (set > 0) Log.Info("OriginRoot: Space Center: reversed " + set + " parent orbit(s) up to the root (R8).");
+            if (set > 0) Log.Info("OriginRoot: " + when + ": reversed " + set + " parent orbit(s) up to the root (R8).");
         }
 
         private static IEnumerable<CodeInstruction> SunToRootTranspiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
