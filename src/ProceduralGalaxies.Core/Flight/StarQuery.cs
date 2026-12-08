@@ -91,7 +91,7 @@ namespace ProceduralGalaxies.Core.Flight
         private static long SectorFloor(long sector, double localLy, double s) => sector + (long)Math.Floor(localLy / s);
 
         /// <summary>Squared distance (ly²) from a position to the nearest point of a sector.</summary>
-        internal static double NearestPointDistanceSq(GalaxyPosition centre, SectorCoord sector, GalaxyParameters p)
+        public static double NearestPointDistanceSq(GalaxyPosition centre, SectorCoord sector, GalaxyParameters p)
         {
             double s = p.SectorSizeLy;
             double ax = (sector.X - centre.Sector.X) * s - centre.LocalXLy;
@@ -102,7 +102,7 @@ namespace ProceduralGalaxies.Core.Flight
         }
 
         /// <summary>Squared distance (ly²) from a position to the farthest corner of a sector.</summary>
-        internal static double FarthestPointDistanceSq(GalaxyPosition centre, SectorCoord sector, GalaxyParameters p)
+        public static double FarthestPointDistanceSq(GalaxyPosition centre, SectorCoord sector, GalaxyParameters p)
         {
             double s = p.SectorSizeLy;
             double ax = (sector.X - centre.Sector.X) * s - centre.LocalXLy;
