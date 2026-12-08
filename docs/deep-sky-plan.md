@@ -217,7 +217,7 @@ Each has a recommended default; all are settings or constants, easy to change.
 | # | Question | Recommendation |
 |---|---|---|
 | Q1 | Default sky look: eye (faint, colour fades in dim light) or photo (long-exposure colours)? | Eye. Photo as a setting. |
-| Q2 | Nebulae in the sky by default once they are 3D and eye-bright? | Off until you have seen step 2's images, then decide. The switch exists already. |
+| Q2 | Nebulae in the sky by default once they are 3D and eye-bright? | Off until you have seen step 2's images, then decide. The switch exists already. Owner, 2026-12-08, after the in-game off/on/off comparison of today's flat glows: "better without the nebulae". |
 | Q3 | Black holes: accretion discs? | None by default (realistic: isolated black holes do not glow). A "show discs" setting with a dim, generated disc. |
 | Q4 | Black hole size: physical (lensing visible within a few thousand km) or enlarged so it shows from the planets? | Physical. |
 | Q5 | Do nebulae change gameplay (science, resources, sensor noise)? | Not in this plan: label and sky only. |
