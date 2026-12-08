@@ -9,6 +9,7 @@ Cases:
   setup   copy pgtravel to pgroot, load it, check the tree (root, Sun, Kerbol's parent and SOI, the patches), name the
           test vessels (L's orbiting and landed vessels, a home vessel in Kerbin orbit), make a pair of ships in the gap
           near L's star (P-RootGapA/B, 100 m apart), record reference readings at the default layout
+  ref     reference readings at the default layout (after reset)
   ladder  for each distance D (Kerbol to L's star): the layout anchored on Kerbol (L D away from the origin, the control:
           as with Kerbol as root), then anchored on L (Kerbol D away). Each time: L's orbiting vessel (orbit steady with
           physics on and after time warp), L's landed vessel (height after the scene load, 10 cm), the gap pair's spacing
@@ -42,6 +43,7 @@ s2.SAVE = SAVE
 GAP_A, GAP_B = "P-RootGapA", "P-RootGapB"
 ROVER = "P-RootRover"
 DISTANCES = [float(x) for x in os.environ.get("EXPROOT_D", "1e16,1e18,1e20,8e20").split(",")]
+ANCHORS = os.environ.get("EXPROOT_ANCHORS", "kerbol,0").split(",")
 DEFAULT_D = 2 ** 0.5 * 1e13   # Kerbol to group 0's star on the default ring
 CASES = [a for a in sys.argv[1:] if not a.startswith("--")]
 
@@ -60,6 +62,16 @@ def origin():
     return call("/origin")
 
 
+def ensure():
+    """The test save loaded (after a relaunch the game is at the main menu)."""
+    st = ksp.state()
+    if st.get("save") in s2.FORBIDDEN:
+        raise SystemExit("Refusing: the loaded save is " + str(st.get("save")) + ".")
+    if not st.get("gameLoaded") or st.get("save") != SAVE:
+        ksp.load_save(SAVE, scene="TRACKSTATION"); time.sleep(8)
+    guard()
+
+
 def saves_dir():
     return os.path.join(ksp.root, "saves")
 
@@ -75,6 +87,16 @@ def errors_mark():
 def exceptions_since(mark):
     errs = s2.errors_since(mark)
     return [e for e in errs if "Exception" in e or e.startswith("[EXC") or "NaN" in e or "Infinity" in e]
+
+
+def fly(name):
+    for attempt in range(3):
+        try:
+            return s2.fly(name)
+        except Exception as e:
+            print("fly %s failed (%s); retrying" % (name, e), flush=True)
+            time.sleep(10)
+    return s2.fly(name)
 
 
 def save_now():
@@ -137,13 +159,20 @@ def setup():
     log("setup.vessels", {"orbit": [v["name"] for v in orbit], "landed": [v["name"] for v in landed], "home": [v["name"] for v in home]})
     if not orbit or not landed or not home:
         raise SystemExit("pgtravel lacks an L orbiter, an L lander or a Kerbin orbiter")
-    R["names"] = {"orbit": orbit[0]["name"], "landed": landed[0]["name"], "home": home[0]["name"]}
+    def prefer(rows, name):
+        return name if any(v["name"] == name for v in rows) else rows[0]["name"]
+    R["names"] = {"orbit": prefer(orbit, "P4T-L-orbit"), "landed": prefer(landed, "P4T-L-lander"), "home": prefer(home, "P4T2-home")}
     s2.save_results()
     make_gap_pair()
-    # Reference readings at the default layout.
-    R["reference"] = readings("default")
-    s2.save_results()
     verdict("setup.noExceptions", not exceptions_since(mark), exceptions_since(mark)[:5])
+
+
+def ref():
+    """Reference readings at the default layout."""
+    ensure()
+    reset()
+    R["reference"] = readings("default")
+    log("reference", R["reference"])
 
 
 def make_gap_pair():
@@ -189,7 +218,7 @@ def readings(tag):
     out = {"tag": tag, "origin": {k: origin().get(k) for k in ("anchor", "layoutId", "last")}}
     names = R["names"]
     # L orbiter
-    s2.fly(names["orbit"])
+    fly(names["orbit"])
     a = origin().get("active") or {}
     out["orbit"] = {"active": {k: a.get(k) for k in ("mainBody", "refBody", "situation", "fromOriginM", "ulpAtOriginM", "fromKerbolM", "ulpAtKerbolM", "distanceToSun", "parts")}}
     out["orbit"]["sample"] = sample_orbit(8)
@@ -200,13 +229,18 @@ def readings(tag):
     except Exception as e:
         out["orbit"]["map"] = "failed: %s" % e
     # L lander
-    s2.fly(names["landed"])
+    fly(names["landed"])
     v = s2.calm_landed(60) or {}
+    try:
+        ksp.group("brakes", True)
+    except Exception as e:
+        print("brakes:", e, flush=True)
+    time.sleep(2)
     a = origin().get("active") or {}
     out["landed"] = {k: a.get(k) for k in ("mainBody", "situation", "altitude", "heightFromTerrain", "srfSpeed", "parts", "fromOriginM", "ulpAtOriginM")}
     s2.shot(tag + "-landed")
     # Gap pair
-    s2.fly(GAP_A)
+    fly(GAP_A)
     gaps = []
     for _ in range(10):
         a = origin().get("active") or {}
@@ -235,30 +269,37 @@ def compare(key, ref, now):
     verdict(key + ".landed", l.get("situation") == "LANDED" and dh is not None and abs(dh) < 0.1 and l.get("parts") == rl.get("parts"),
             "situation %s, height change %s m, parts %s/%s" % (l.get("situation"), dh, l.get("parts"), rl.get("parts")))
     g = now.get("gap", {})
-    verdict(key + ".gap", g.get("spread") is not None and g["spread"] < 0.05 and g.get("parts") == ref.get("gap", {}).get("parts"),
-            "spacing %s m, spread %s m, from origin %s m" % (g.get("distances", [None])[0], g.get("spread"), g.get("fromOriginM")))
+    first = (g.get("distances") or [None])[0]
+    verdict(key + ".gap", g.get("spread") is not None and g["spread"] < 0.05 and first is not None and abs(first - 100) < 1
+            and g.get("parts") == ref.get("gap", {}).get("parts"),
+            "spacing %s m (placed 100 m), spread %s m, from origin %s m" % (first, g.get("spread"), g.get("fromOriginM")))
     verdict(key + ".noExceptions", not now.get("exceptions"), (now.get("exceptions") or [])[:4])
 
 
 def ladder():
+    ensure()
     ref = R.get("reference")
     if not ref:
         raise SystemExit("Run setup first.")
     for d in DISTANCES:
         dk = "%.0e" % d
-        for anchor in ("kerbol", "0"):
+        for anchor in ANCHORS:
             key = "ladder.%s.%s" % (dk, "kerbol" if anchor == "kerbol" else "L")
             r = move(anchor, d)
             log(key + ".move", {"result": r.get("result"), "reason": r.get("reason"), "stars": r.get("stars")})
             if r.get("ok") is False and r.get("reason"):
                 verdict(key + ".move", False, r.get("reason"))
                 continue
+            gp = call("/origin/place-gap", {"names": GAP_A + "," + GAP_B, "star": "0", "offsetM": 5e12, "spacingM": 100})
+            save_now()
+            log(key + ".placeGap", gp.get("placed") or gp.get("reason"))
             now = readings(key)
             log(key, now)
             compare(key, ref, now)
 
 
 def ksc():
+    ensure()
     d = max(DISTANCES)
     r = move("0", d)
     log("ksc.move", {"result": r.get("result")})
@@ -266,18 +307,30 @@ def ksc():
     s2.to_sc(save=True); time.sleep(5); s2.shot("ksc-spacecenter")
     s2.launch("Bug-E Buggy", "SPH")
     tp("rename", {"name": ROVER})
+    try:
+        ksp.group("brakes", True)
+    except Exception as e:
+        print("brakes:", e, flush=True)
     time.sleep(10)
-    v = s2.calm_landed(60) or {}
+    samples = []
+    for _ in range(5):
+        a = origin().get("active") or {}
+        samples.append((a.get("srfSpeed"), a.get("heightFromTerrain")))
+        time.sleep(2)
+    log("ksc.samples", samples)
     a = origin().get("active") or {}
     log("ksc.rover", {k: a.get(k) for k in ("mainBody", "situation", "srfSpeed", "heightFromTerrain", "parts", "fromOriginM", "ulpAtOriginM")})
     s2.shot("ksc-rover")
-    verdict("ksc.rover", a.get("situation") in ("LANDED", "PRELAUNCH") and (a.get("srfSpeed") or 9) < 0.5 and (a.get("parts") or 0) > 1,
+    hs = [h for _, h in samples if isinstance(h, (int, float))]
+    verdict("ksc.rover", a.get("situation") in ("LANDED", "PRELAUNCH") and (a.get("srfSpeed") or 9) < 0.05 and (a.get("parts") or 0) > 1
+            and hs and max(hs) - min(hs) < 0.01,
             "situation %s srfSpeed %s parts %s, %s m from the origin" % (a.get("situation"), a.get("srfSpeed"), a.get("parts"), a.get("fromOriginM")))
     s2.to_sc(save=True)
     verdict("ksc.noExceptions", not exceptions_since(mark), exceptions_since(mark)[:5])
 
 
 def reload():
+    ensure()
     d = max(DISTANCES)
     r = move("0", d)
     before = origin()
@@ -296,11 +349,12 @@ def reload():
 
 
 def home():
+    ensure()
     d = max(DISTANCES)
     move("0", d)
     names = R["names"]
     mark = errors_mark()
-    s2.fly(names["orbit"])
+    fly(names["orbit"])
     plan = call("/travel/plan", {"star": "kerbol"})
     log("home.plan", {k: plan.get(k) for k in ("canStart", "reasons", "kind")})
     start = call("/travel/start", {})
@@ -314,7 +368,7 @@ def home():
             "ref %s, sma spread %s, %s m from the origin" % (a.get("refBody"), smp.get("smaRelSpread"), a.get("fromOriginM")))
     s2.shot("home-arrived")
     r = move("kerbol", d)
-    s2.fly(names["orbit"])
+    fly(names["orbit"])
     a = origin().get("active") or {}
     smp = sample_orbit(8)
     log("home.reanchored", {"active": {k: a.get(k) for k in ("refBody", "fromOriginM", "ulpAtOriginM")}, "sample": smp})
@@ -325,14 +379,15 @@ def home():
 
 
 def reset():
+    ensure()
     r = move("kerbol", DEFAULT_D)
     log("reset", {"result": r.get("result")})
 
 
-FUNCS = {"setup": setup, "ladder": ladder, "ksc": ksc, "reload": reload, "home": home, "reset": reset}
+FUNCS = {"setup": setup, "ref": ref, "ladder": ladder, "ksc": ksc, "reload": reload, "home": home, "reset": reset}
 
 if __name__ == "__main__":
-    for c in CASES or ["setup", "ladder", "ksc", "reload", "home", "reset"]:
+    for c in CASES or ["setup", "ref", "ladder", "ksc", "reload", "home", "reset"]:
         print("==== " + c, flush=True)
         try:
             FUNCS[c]()

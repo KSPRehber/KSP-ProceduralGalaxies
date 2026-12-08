@@ -24,6 +24,7 @@ namespace ProceduralGalaxies.Dev
             {
                 case "GET /origin": return State();
                 case "POST /origin/move": return Move(body);
+                case "POST /origin/place-gap": return PlaceGap(body);
                 default: return null;
             }
         }
@@ -141,6 +142,40 @@ namespace ProceduralGalaxies.Dev
             d["ok"] = result == OriginRoot.Last;
             d["result"] = result;
             return d;
+        }
+
+        /// <summary>
+        /// POST /origin/place-gap {names: "A,B", star: 0 | 1 | kerbol, offsetM, spacingM}: the named vessels (orbiting the
+        /// origin) put offsetM beyond the star (away from the origin), spacingM apart, moving with the star (Tracking Station).
+        /// </summary>
+        private static Dictionary<string, object> PlaceGap(IDictionary<string, object> body)
+        {
+            string why = OriginRoot.WhyNotMove();
+            if (why != null) return Refuse(why);
+            string starText = Str(body, "star") ?? "0";
+            CelestialBody star = starText == "kerbol" ? FlightGlobals.Bodies[0]
+                : int.TryParse(starText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int g) ? PoolRegistry.ProxyOf(g)?.Body : null;
+            if (star == null || star.orbit == null) return Refuse("No star '" + starText + "' orbiting the origin.");
+            double offset = Num(body, "offsetM", 5e12), spacing = Num(body, "spacingM", 100);
+            double ut = Planetarium.GetUniversalTime();
+            Vector3d sp = star.orbit.getRelativePositionAtUT(ut);
+            Vector3d sv = star.orbit.getOrbitalVelocityAtUT(ut);
+            Vector3d out1 = sp.normalized;
+            Vector3d side = Vector3d.Cross(new Vector3d(0, 0, 1), out1).normalized;
+            var placed = new List<object>();
+            int i = 0;
+            foreach (string name in (Str(body, "names") ?? "").Split(','))
+            {
+                Vessel v = FlightGlobals.Vessels.Find(x => x != null && x.vesselName == name.Trim());
+                if (v == null || v.orbit == null) { placed.Add(name + ": not found"); continue; }
+                Vector3d pos = sp + out1 * offset + side * (spacing * i);
+                v.orbit.UpdateFromStateVectors(pos, sv, OriginRoot.Body, ut);
+                if (v.orbitDriver != null) v.orbitDriver.updateFromParameters();
+                if (v.protoVessel != null) v.protoVessel.orbitSnapShot = new OrbitSnapshot(v.orbit);
+                placed.Add(new Dictionary<string, object> { { "name", v.vesselName }, { "fromOriginM", pos.magnitude }, { "ref", v.orbit.referenceBody.bodyName } });
+                i++;
+            }
+            return new Dictionary<string, object> { { "ok", true }, { "placed", placed } };
         }
 
         private static double Ulp(double x)

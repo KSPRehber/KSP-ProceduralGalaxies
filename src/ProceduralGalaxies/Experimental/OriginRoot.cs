@@ -436,7 +436,7 @@ namespace ProceduralGalaxies.Experimental
         }
 
         /// <summary>A circular velocity about the origin for a body at <paramref name="pos"/> (zup frame).</summary>
-        private static Vector3d Circular(Vector3d pos)
+        internal static Vector3d Circular(Vector3d pos)
         {
             double r = pos.magnitude;
             if (!(r > 0)) return Vector3d.zero;
