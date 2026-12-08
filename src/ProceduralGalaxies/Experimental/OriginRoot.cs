@@ -347,6 +347,8 @@ namespace ProceduralGalaxies.Experimental
                     {
                         int body = __instance.protoVessels[idx].orbitSnapShot.ReferenceBodyIndex;
                         CelestialBody star = body >= 0 && body < FlightGlobals.Bodies.Count ? StarFor(FlightGlobals.Bodies[body]) : null;
+                        // A ship in the gap (orbiting the root): the star nearest to it, so it flies near the root (R6).
+                        if (star == null && body == Body.flightGlobalsIndex) star = NearestStar(__instance.protoVessels[idx].orbitSnapShot);
                         anchor = star ?? AnchorBody;
                     }
                 }
@@ -408,6 +410,26 @@ namespace ProceduralGalaxies.Experimental
             string r = Relayout(anchor, null, protos);
             Log.Warn("OriginRoot: rule (" + why + "): " + r);
             return r;
+        }
+
+        /// <summary>The star nearest to a ship orbiting the root, from its saved orbit.</summary>
+        internal static CelestialBody NearestStar(OrbitSnapshot snap)
+        {
+            if (Body == null || snap == null) return null;
+            double ut = Planetarium.GetUniversalTime();
+            Orbit o = snap.Load();
+            o.referenceBody = Body;
+            o.Init();
+            Vector3d p = o.getRelativePositionAtUT(ut);
+            CelestialBody near = null;
+            double best = double.PositiveInfinity;
+            foreach (CelestialBody s in Stars())
+            {
+                if (s.orbit == null) continue;
+                double d = (p - s.orbit.getRelativePositionAtUT(ut)).magnitude;
+                if (d < best) { best = d; near = s; }
+            }
+            return near;
         }
 
         /// <summary>The star of a body (the body itself for a star), or null for the root itself.</summary>

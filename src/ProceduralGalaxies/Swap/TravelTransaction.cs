@@ -283,7 +283,8 @@ namespace ProceduralGalaxies.Swap
             reloadPath = route.Reskins && (route.ReplacesOrigin || ReskinByReload);
             // EXPERIMENT exp-root (R1, R2): with the moving root every trip reloads flight, so the root moves to the
             // destination before the traveller is built there (an in-scene jump of 8e20 m froze KSP).
-            if (Experimental.OriginRoot.Body != null) reloadPath = true;
+            // PG_ORIGIN_INSCENE=1 keeps the in-scene path, to test it (R1).
+            if (Experimental.OriginRoot.Body != null && Environment.GetEnvironmentVariable("PG_ORIGIN_INSCENE") != "1") reloadPath = true;
             committed = false;
             reloadGame = null;
             reloadIndex = -1;

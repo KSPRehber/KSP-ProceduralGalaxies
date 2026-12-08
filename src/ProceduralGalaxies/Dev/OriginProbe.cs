@@ -25,6 +25,7 @@ namespace ProceduralGalaxies.Dev
                 case "GET /origin": return State();
                 case "POST /origin/move": return Move(body);
                 case "POST /origin/place-gap": return PlaceGap(body);
+                case "GET /origin/printtime": return PrintTimes();
                 default: return null;
             }
         }
@@ -176,6 +177,18 @@ namespace ProceduralGalaxies.Dev
                 i++;
             }
             return new Dictionary<string, object> { { "ok", true }, { "placed", placed } };
+        }
+
+        /// <summary>R4: stock's date formatter on long times (2e16 s and up overflowed it before DateOverflow).</summary>
+        private static Dictionary<string, object> PrintTimes()
+        {
+            var d = new Dictionary<string, object>();
+            foreach (double t in new[] { 1e12, 2e16, 1e18, 1e22 })
+            {
+                try { d[t.ToString("G3", CultureInfo.InvariantCulture)] = KSPUtil.PrintTime(t, 3, false); }
+                catch (Exception e) { d[t.ToString("G3", CultureInfo.InvariantCulture)] = "threw " + e.GetType().Name; }
+            }
+            return d;
         }
 
         private static double Ulp(double x)
