@@ -102,8 +102,15 @@ namespace ProceduralGalaxies.Stars
             // middle of a red star (owner, 2026-12-05).
             if (SunFlare.Instance.sunFlare != null)
                 SunFlare.Instance.sunFlare.color = Color.Lerp(Color.white, new Color(c.R / max, c.G / max, c.B / max), FlareTint);
-            SunFlare.Instance.brightnessMultiplier = kerbolFlareMultiplier * (spec.Kind == StarKind.BrownDwarf ? BrownDwarfFlare : 1f);
+            SunFlare.Instance.brightnessMultiplier = kerbolFlareMultiplier * FlareFactor(spec.Kind);
         }
+
+        /// <summary>
+        /// The flare's strength for a kind of star: dim for brown dwarfs, none for a black hole (deep-sky plan step 4: it gives
+        /// no light; its 0 K temperature made a small red flare that showed where the black hole was).
+        /// </summary>
+        private static float FlareFactor(StarKind kind) =>
+            kind == StarKind.BlackHole ? 0f : kind == StarKind.BrownDwarf ? BrownDwarfFlare : 1f;
 
         /// <summary>
         /// The lens flare alone for <paramref name="star"/>, for the Tracking Station and map view (where <see cref="Apply"/>
@@ -127,7 +134,7 @@ namespace ProceduralGalaxies.Stars
             SrgbColor c = StarColor.FromTemperature(spec.TemperatureK);
             float max = Mathf.Max(c.R, Mathf.Max(c.G, c.B), 1e-3f);
             SunFlare.Instance.AU = kerbolFlareAU * Math.Sqrt(Math.Max(spec.LuminosityW, 1e-30) / kerbolL);
-            SunFlare.Instance.brightnessMultiplier = kerbolFlareMultiplier * (spec.Kind == StarKind.BrownDwarf ? BrownDwarfFlare : 1f);
+            SunFlare.Instance.brightnessMultiplier = kerbolFlareMultiplier * FlareFactor(spec.Kind);
             if (SunFlare.Instance.sunFlare != null)
                 SunFlare.Instance.sunFlare.color = Color.Lerp(Color.white, new Color(c.R / max, c.G / max, c.B / max), FlareTint);
         }

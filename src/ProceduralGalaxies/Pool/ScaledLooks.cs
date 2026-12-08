@@ -362,7 +362,7 @@ namespace ProceduralGalaxies.Pool
         /// (^<see cref="DiskTintPower"/>: the template is already orange, and the full ratio turned a 3 900 K star salmon-red)
         /// and the coronas strengthened (^<see cref="CoronaTintPower"/>: their texture is pale yellow and drawn additively, so
         /// the plain ratio left them yellow-white around a red disk; owner, 2026-12-05). Coronas dim for brown dwarfs and
-        /// vanish for stellar remnants. Main thread.
+        /// vanish for stellar remnants; a black hole's disk is black. Main thread.
         /// </summary>
         internal static void RecolorStar(PoolSlot slot, KspBodySpec spec)
         {
@@ -403,8 +403,10 @@ namespace ProceduralGalaxies.Pool
             Color disk = Pow(ratio, DiskTintPower), halo = Pow(ratio, CoronaTintPower);
             // Brown dwarfs barely glow in visible light: their disk dims with temperature, to about a sixth at 700 K and
             // full brightness by 2 500 K (owner, 2026-12-05: a 744 K brown dwarf looked like a bright red sun).
-            float glow = spec.Star.Kind == StarKind.BrownDwarf
-                ? Mathf.Clamp((float)((spec.Star.TemperatureK - 400) / 2100), 0.15f, 1f) : 1f;
+            // A black hole gives no light (deep-sky plan step 4): its temperature is 0 K, which the colour table clamped to
+            // its 1 000 K end, so it used to show as a small glowing red disk. Its disk is black now, its coronas off.
+            float glow = spec.Star.Kind == StarKind.BlackHole && !ProbeOldBlackHoleLook ? 0f
+                : spec.Star.Kind == StarKind.BrownDwarf ? Mathf.Clamp((float)((spec.Star.TemperatureK - 400) / 2100), 0.15f, 1f) : 1f;
             if (m != null)
                 foreach (var kv in b.Surface) m.SetColor(kv.Key, Normalise(kv.Value * disk, kv.Value.a) * new Color(glow, glow, glow, 1));
             float corona;
@@ -428,7 +430,15 @@ namespace ProceduralGalaxies.Pool
                 mesh.colors32 = cols;
             }
             Log.Info("Looks " + slot.Definition.InternalName + ": star coloured for " + spec.Star.TemperatureK.ToString("F0") + " K (" + spec.Star.Kind + ")");
+            // With Singularity installed, a black hole also gets its lensing (or loses it when the slot shows another star).
+            Compat.SingularityBlackHoles.Set(slot, spec);
         }
+
+        /// <summary>
+        /// Dev (deep-sky probe D0.6): colour black holes as before the step 4 fix, a disk at the colour table's 1 000 K end,
+        /// for a before/after picture. Always false in play.
+        /// </summary>
+        internal static bool ProbeOldBlackHoleLook;
 
         /// <summary>How strongly the disk and the coronas follow the star's colour (exponents on the colour ratio; taste).</summary>
         private const float DiskTintPower = 0.6f, CoronaTintPower = 2f;
@@ -453,6 +463,7 @@ namespace ProceduralGalaxies.Pool
             CloudLayerScaled.Remove(slot);
             Compat.EveClouds.Remove(slot);
             Compat.ScattererAtmo.Remove(slot);
+            Compat.SingularityBlackHoles.Remove(slot);
             Material m = MaterialOf(slot);
             if (StarBaselines.TryGetValue(key, out StarBaseline sb))
             {

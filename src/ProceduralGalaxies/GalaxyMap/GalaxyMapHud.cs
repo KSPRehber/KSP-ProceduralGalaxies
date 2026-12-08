@@ -39,6 +39,11 @@ namespace ProceduralGalaxies.GalaxyMap
         private const float IconSize = 18;
         private readonly System.Collections.Generic.List<Image> icons = new System.Collections.Generic.List<Image>();
         private El iconRoot;
+        /// <summary>Black-hole markers (deep-sky plan B-3): a dark disc in a faint ring.</summary>
+        internal const int MaxDarkMarkers = 48;
+        private const float DarkMarkerSize = 12;
+        private readonly System.Collections.Generic.List<Image> darkMarkers = new System.Collections.Generic.List<Image>();
+        private El darkRoot;
         private static Sprite stockBodyIcon;
         private static bool stockIconSearched;
 
@@ -90,6 +95,50 @@ namespace ProceduralGalaxies.GalaxyMap
                 if (!icon.gameObject.activeSelf) icon.gameObject.SetActive(true);
             }
             for (int i = used; i < icons.Count; i++) if (icons[i].gameObject.activeSelf) icons[i].gameObject.SetActive(false);
+        }
+
+        /// <summary>
+        /// Black holes at their projected positions: a dark disc in a faint violet ring, so the ring reads as something
+        /// that is there but gives no light; the rest of the pool hides. Under the other icons and labels.
+        /// </summary>
+        // UI-VERIFY: 12 px dark disc with a faint ring reads as "dark object here" over the star field and the bright core.
+        private void PlaceDarkMarkers(System.Collections.Generic.List<MapDarkMarker> list, float k)
+        {
+            if (darkRoot == null)
+            {
+                darkRoot = UIF.Node(new El(root), "BlackHoles").IgnoreLayout().Raycast(false);
+                darkRoot.Rt.anchorMin = darkRoot.Rt.anchorMax = darkRoot.Rt.pivot = Vector2.zero;
+                darkRoot.Rt.SetAsFirstSibling();
+            }
+            int used = 0;
+            if (list != null)
+                foreach (MapDarkMarker m in list)
+                {
+                    if (used >= MaxDarkMarkers) break;
+                    if (used == darkMarkers.Count)
+                    {
+                        El e = UIF.Node(darkRoot, "BlackHole").IgnoreLayout().Raycast(false);
+                        e.Rt.anchorMin = e.Rt.anchorMax = Vector2.zero;
+                        e.Rt.pivot = new Vector2(0.5f, 0.5f);
+                        e.Rt.sizeDelta = new Vector2(DarkMarkerSize, DarkMarkerSize);
+                        Image img = e.Go.AddComponent<Image>();
+                        img.raycastTarget = false;
+                        Sprites.Bind(img, Sprites.Circle(new Color(0.01f, 0.01f, 0.02f, 0.92f), (int)DarkMarkerSize, new Color(0.62f, 0.52f, 0.78f, 0.85f), 1));
+                        darkMarkers.Add(img);
+                    }
+                    Image marker = darkMarkers[used++];
+                    marker.rectTransform.anchoredPosition = new Vector2((float)(m.XPx / k), (float)(m.YPx / k));
+                    if (!marker.gameObject.activeSelf) marker.gameObject.SetActive(true);
+                }
+            for (int i = used; i < darkMarkers.Count; i++) if (darkMarkers[i].gameObject.activeSelf) darkMarkers[i].gameObject.SetActive(false);
+        }
+
+        /// <summary>Dev: how many black-hole markers are on screen.</summary>
+        internal int DarkMarkersShown()
+        {
+            int n = 0;
+            foreach (Image i in darkMarkers) if (i.gameObject.activeSelf) n++;
+            return n;
         }
 
         private void SyncToggles()
@@ -305,9 +354,11 @@ namespace ProceduralGalaxies.GalaxyMap
         /// <summary>Moves the markers and the hover label to their screen positions (after the camera moved).</summary>
         public void Place(MapCameraSnapshot cam, System.Collections.Generic.List<(string text, GalaxyPosition at, Color color)> labelList,
             System.Collections.Generic.List<(GalaxyPosition at, Color color)> iconList,
-            System.Collections.Generic.List<(string text, GalaxyPosition at, Color color)> countList = null)
+            System.Collections.Generic.List<(string text, GalaxyPosition at, Color color)> countList = null,
+            System.Collections.Generic.List<MapDarkMarker> darkList = null)
         {
             float k = canvas.scaleFactor > 0 ? canvas.scaleFactor : 1;
+            PlaceDarkMarkers(darkList, k);
             PlaceIcons(cam, iconList, k);
             PlaceLabels(cam, labelList, k);
             // UI-VERIFY: a vessel count sits just under its star, clear of the ring labels beside it.
