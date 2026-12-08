@@ -1,680 +1,441 @@
-# Flying plan: flying between stars
+# Flying plan: flying between stars at real scale
 
-> **Status (2026-12-08): accepted by the owner** (F3, F4, F6–F10 and W1–W7 as recommended below). **F1 superseded the
-> same day:** the accepted squeeze curve was centred on home, and far from home it put neighbouring stars' spots closer
-> together than their SOIs, so flights between neighbours failed beyond about 40–140 ly from home. FD3 now centres the
-> curve on a layout centre that follows the player (FD15). The owner accepted the new rule (option 4 of "Why a moving
-> centre") the same day, with F2 and F5 as recommended; star density stays realistic (see F1). Nothing built. Written from research 28 (`docs/research/
-> 28-flying-between-stars.md`), research 09 and 25, `docs/p4-plan.md` (P4 steps 1–7 built, step 8 running),
-> `docs/double-pool-plan.md`, and the code on `p4-travel` at 241565c.
+> **Status (2026-12-08): rewritten for real scale; accepted by the owner (RQ1–RQ6 as recommended).** The owner chose real light-year distances
+> between stars, with planetary systems kept at KSP size, through a root that moves with the player ("exactly what I
+> want", 2026-12-08). The first version of this plan squeezed the galaxy into 1e15 m around a moving layout centre; its
+> squeeze decisions are superseded (listed under "Superseded"). Still accepted from the first version: F3, F4, F6–F8,
+> F10 and W1–W7, and O19d. New owner questions: RQ1–RQ6. Nothing built here yet; the root exists as an experiment on
+> branch `exp-root` (research 29). Written from research 28 and 29 (both experiments and "Fixes after the first run"),
+> branches `exp-root` (5f0a3e7) and `exp-far-precision` (fa90ddf), `docs/STATUS.md`, `docs/p4-plan.md` and the code on
+> `main` (ca4fef3).
 >
 > **Owner direction (2026-12-08):**
-> - Ships fly across the gap to loaded and unloaded stars, with maneuver-node help.
-> - Flying and warp drives become the main way to travel.
+> - Ships fly between stars, loaded or not; warp drives become the main way to travel.
+> - Distances between stars are real; planetary systems stay at KSP size.
 > - Cruise and Jump stay as they are for now, and are re-themed later as wormholes and anomalies.
+> - Later, not now: when Real Solar System is installed, scale generated systems up to real size too.
 
-Today a generated system's star sits about 1e13 m from Kerbol on a fixed orbit, and a ship can already fly there. This
-plan makes that a real way to travel:
-- every star gets its own spot in Kerbol's space;
-- a ship can aim at any star, loaded or not, and the system loads before the ship gets there;
-- the Travel tab plans the burns;
-- warp drives from other mods carry ships to far stars.
+Today a generated system's star sits 1e13 m from Kerbol on a fixed orbit. This plan puts every loaded star where it
+really is: its real galactic position, light-years from Kerbol, kept precise by moving KSP's root to wherever the player
+is. A ship can then aim at any star, by drive, and the star loads before it arrives.
 
 **Exit** (step 6):
-- home → a near star by rocket, flown with the helper's nodes;
-- home → a far star by warp drive (Blueshift);
-- a generated star → another, unloaded one, by drive. The destination loads on approach.
-- a ship whose destination is unloaded while it is on its way still arrives at the right star;
-- ships that drift out of a system stay near their star;
-- a save and reload in the gap, and an old save migrated;
-- far from home: a drive flight to a star 1,000 ly out, then on to its nearest neighbour after the layout re-centres;
-- no exceptions; P4's tests still pass.
+- home → a near star (about 4 ly) and → a far star (1,000 ly) by warp drive (Blueshift), the destination unloaded at
+  departure and loaded on approach;
+- a generated star → another generated star by drive, both far from home;
+- a ship that stops in deep space between stars, a second ship docking with it there;
+- Jump and Cruise between real-scale stars (P4's trips, now by reload with the root moved first);
+- the Space Center, the Tracking Station and a main-menu reload with the player 26,900 ly from home;
+- a career save: contracts, comets, Sentinel with the root;
+- an old save (fixed 1e13 m spots) migrated;
+- no exceptions; P4's exit tests still pass.
 
-Stock references (`acs/Type.cs:line`) are to the decompile research 28 used. Anything not confirmed in code or in game
-is marked UNVERIFIED.
+Stock references (`acs/Type.cs:line`) are to the decompile research 28 and 29 used. Anything not confirmed in code or in
+game is marked UNVERIFIED.
 
 ## Decided
-
-- **O19d (owner, 2026-12-08):** crossing the gap by flying is allowed.
-  - There is no notice.
-  - Only the flight time goes on the clock: nothing is added for the real light-years.
-- **Main way to travel (owner, 2026-12-08):**
-  - flying, with rockets for near stars and warp drives for the rest;
-  - help with maneuver nodes for both;
-  - unloaded stars reachable;
-  - warp drive support is core work here, not P4's optional step 9.
-- **Cruise and Jump** keep working unchanged until the wormhole and anomaly design (section "Wormholes and anomalies").
+- **O19d (owner, 2026-12-08):** crossing the gap by flying is allowed, with no notice. Only the flight time goes on the
+  clock.
+- **Real scale (owner, 2026-12-08):** stars at their real galactic positions; planetary systems at KSP size (Kerbin stays
+  600 km, generated systems mapped as `KspMapper` maps them today).
+- **The moving root (research 29, option c):** a placeholder root body, `PGOrigin`, added at startup, with Kerbol and the
+  pool stars as its children. Chosen over keeping Kerbol as root because it keeps ships in the gap exact at any distance
+  (100.0 m pairs held to ±0.1 mm at 8e20 m, against 6–132 m drift and a breakup with Kerbol as root).
+- **Warp drives are core work** (P4's optional step 9 moves here as step 5).
+- **Cruise and Jump** keep working until the wormhole and anomaly design (W1–W7, accepted).
+- Accepted earlier and still standing: F3 (one sky frame), F4 (automatic approach load), F6 (Travel tab order, now
+  "Drive" first), F7 (a drive does not change Cruise's speed), F8 (a drive costs only its own resources), F10 (old
+  saves migrate on load).
 
 ## Words used
-
-- **The gap:** Kerbol's space outside every loaded star's sphere of influence (SOI). A ship there orbits Kerbol.
-- **Spot:** where a system's star sits in Kerbol's space. One per system for a given layout centre, not per group or
-  per trip.
-- **Layout centre:** the star the squeeze curve is centred on. It starts at home and follows the player (FD15).
-- **Squeeze curve:** how a star's real distance from the layout centre becomes its spot's distance from the centre's
-  spot.
-- **Linear zone:** the part of the curve near the layout centre where real distances are kept to scale (1e14 m across
-  in KSP).
-- **Re-centring:** moving the layout centre. Every spot is computed again; ships in the gap move with the spot they are
-  heading for.
-- **Approach radius:** the distance from a spot at which an unloaded star is loaded for a ship coming in (default
-  2 × the star's SOI).
-- **Approach guard:** the code that slows time warp and loads the star when the active ship nears the approach radius.
-- **Flight record:** what the mod keeps about a ship flying to a star: the ship, the star, and the planned arrival.
-- **Kept group:** a slot group whose star a recorded ship is flying to. Loading another system there warns first.
-- **Drifter:** a ship that left a generated star's SOI on its own and now orbits Kerbol near that star's spot (P4 step
-  3's open item).
+- **Root:** `PGOrigin`, the body at the top of KSP's body tree. Near-massless (mu 1e15 m³/s²), radius 1 km, hidden.
+  `Planetarium.fetch.Sun` stays Kerbol, so stock's ~150 "the Sun" uses still mean Kerbol.
+- **Anchor:** what the layout is centred on: a star (the player's system) or, in deep space, a point (FD18). The anchor
+  sits 1e13 m from the root (`OriginRoot.RingRadiusM`), where positions are exact to about 2 mm.
+- **Layout:** where the root's children sit: Kerbol and each loaded group's star, at their real galactic offsets from the
+  anchor. Saved with the game.
+- **Moving the root:** laying the root's children out again around a new anchor. Only at a scene change (FD17).
+- **The gap:** space outside every loaded star's sphere of influence (SOI). A ship there orbits the root.
+- **Star position:** where a star really is, relative to the anchor, in KSP's frame (FD16). Replaces the first plan's
+  "spot".
+- **Approach radius:** the distance from an unloaded star's position at which it loads for an arriving ship.
+- **Approach guard:** the code that throttles time warp, disengages a drive, and loads the star on approach.
+- **Flight record:** the ship, the star it is flying to, and the planned arrival.
+- **Kept group:** a slot group whose star a recorded ship is flying to.
+- **Drifter:** a ship that left a generated star's SOI on its own.
 - **Drive:** a warp drive from another mod (Blueshift, KSP Interstellar Extended, USI), supported by reflection.
 
 ## The player's view
+**By drive (the main way):**
+1. Pick a star as the destination (`Navigation.SetDestination`, `Navigation.cs:61`).
+2. The Travel tab's "Drive" card shows:
+   - the distance in light-years;
+   - the arrival time at the drive's current and top speed, in game time and in real time at full warp;
+   - whether the star is loaded, and the heading.
+3. "Point at target" turns the ship toward the star (a stock target if it is loaded, the star-position target if not,
+   FD11 and probe F0.9).
+4. The player engages the drive and time-warps. Nothing else happens until the approach.
+5. On approach the guard lowers time warp step by step, disengages the drive, and, if the star is not loaded, loads it
+   with a short reload (2–4 s). The ship arrives at the edge of the star's SOI, then flies stock: encounter, and "Plan
+   capture" (P4 step 6) for the capture node.
 
-**By rocket, to a near star:**
-1. Pick a star as the destination (as today, `Navigation.SetDestination`, `Navigation.cs:61`).
-2. The Travel tab's new "Fly there" section shows:
-   - the spot's distance;
-   - a few departure speeds, each with its Δv, its game time and its real time at full warp;
-   - whether the star is loaded.
-3. If a slot group is free (no vessels to park), the star loads at once and becomes a normal stock target. Otherwise
-   the tab offers "Load now" (naming what leaves KSP), or flying to the spot without loading.
-4. "Plan transfer" adds stock nodes: the escape from where the ship is, then the burn onto the path to the star.
-5. The player flies the burns and time-warps.
-   - Out in the gap, "Plan correction" adds a small node.
-   - Near the star, time warp slows; if the star was unloaded it loads now.
-   - Stock shows the encounter, and "Plan capture" (built in P4 step 6) adds the capture node.
-6. The clock shows the flight time: about 100–500 game years for the nearest stars, 1.4–14 real hours at full warp.
+**Times at real scale** (research 29 §1.3; real time at 100,000× warp):
 
-**By drive, anywhere:**
-- The tab's "Drive" card shows:
-  - the heading to the star or its spot;
-  - the distance;
-  - the arrival time at the drive's speed;
-  - where to drop out.
-- The drive mod does the flying. At the star's SOI edge the mod stops the drive and time warp. Stock then takes over
-  as for a rocket.
-- A drive at light speed takes about 1.5 game days to a neighbouring star and at most about 72 to the farthest star,
-  0.3–16 real seconds at full warp.
-- Far from where the layout is centred, planning a flight first re-centres it: a reload of 2–4 s, as P4's trips with a
-  reload take. Nothing else changes for the player.
+| Distance | At 1 c | At 30 c (Blueshift's default top) | At 1,000 c |
+|---|---|---|---|
+| 3.5 ly (a typical nearest star) | 1.1e8 s game, 18 min real | 3.7e6 s, 37 s | 1.1e5 s, 1 s |
+| 100 ly | 3.2e9 s, 8.8 h | 1.1e8 s, 18 min | 3.2e6 s, 32 s |
+| 1,000 ly | 3.2e10 s, 3.7 days | 1.1e9 s, 2.9 h | 3.2e7 s, 5.3 min |
+| 26,900 ly (the galactic centre) | 8.5e11 s, 98 days | 2.8e10 s, 3.3 days | 8.5e8 s, 2.4 h |
 
-**Cruise and Jump** stay in the tab below "Fly there", unchanged, until they are re-themed.
+A KSP year is 9.2e6 s, so 1.1e8 s is about 12 KSP years and 3.7e6 s about 171 KSP days. Rockets cannot reach another
+star: 3.5 ly at 10 km/s is 3.3e12 s, past the 1e12 s UT limit (research 09 §7, 26).
+
+**Without a drive** (RQ2): Jump and Cruise stay in the tab below "Drive", as P4 built them. Inside a system, P4's
+departure and capture helpers are unchanged.
+
+**What changes for the player elsewhere:**
+- Every trip, and every scene change that takes the player to another system (Space Center from far away, flight, the
+  Tracking Station focusing another system), first moves the root: a reload of 2–4 s where a trip used to take 1 s in
+  scene (FD19).
+- The sky: with FD10, Kerbol and the other loaded stars sit where the sky draws them, at their real directions.
 
 ## Where this starts
+- **P4** (on `main`): the trip transaction (insert and re-skin trips, the reload path), the gate, the Travel tab and
+  confirm window, the departure and capture helpers, planet targeting, progress records per system, the vessel ledger.
+- **Double pool** (on `main`): two slot groups, each with its own star (`PGSlot00`, `PGSlot40`); in-flight loads
+  (`Swap/SystemLoader.cs`, `Swap/SplitLoad.cs`); dormant groups.
+- **`exp-root`** (experiment, behind `PG_ORIGIN_ROOT=1`; research 29 "Experiment: moving the root" and "Fixes after the
+  first run"):
+  - `Experimental/OriginRoot.cs`: `PGOrigin` cloned from Kerbol's prefab and appended as body 97 (no index changes);
+    Kerbol and both ProxyStars as its children; four stock patches (`Planetarium.FixedUpdate`/`UpdateCBs`,
+    `FrameIsRotating`, `CelestialBody.CBUpdate`'s solar-day walk, `FlightGlobals.getMainBody`); the spawn resets (Sun,
+    Sun.sun, SunFlare.sun back to Kerbol; Kerbol's SOI back to 4e12 m); the layout saved by `OriginLayoutScenario`.
+  - The R2 rule as built: the root moves before vessels are built: at flight start (a prefix on `FlightState.Load`:
+    the arriving vessel's star, home for a launch, the nearest star for a gap ship), for the Space Center and editors
+    (home), and on Tracking Station focus. Gap ships are carried.
+  - Every trip takes the reload path when the root exists (`TravelTransaction.cs:287`).
+  - Tested to 8e20 m: orbits (SMA spread ≤ 2e-11), landers (≤ 1.7 cm), gap pairs (±0.1 mm), Space Center, main-menu
+    reload, a career copy's contracts.
+- **`exp-far-precision`** (experiment): two stock fixes needed by any layout with far stars, and one at today's 1e13 m:
+  - `StockFixes/ClampRadiansLoop.cs`: stock's `UtilMath.ClampRadians` subtracts 2π in a loop; the Maneuver Planner
+    feeds it -2.7e13 rad at 1e16 m (a freeze) and -2.9e9 rad at 1e13 m (a stall of about 4.6e8 turns, on `main` today);
+  - `StockFixes/DateOverflow.cs`: the date formatter throws every frame past about 2e16 s.
+- **Sky frames:** each system's sky has its own random orientation (`SkyFrame.ForSystem`, `SkyFrame.cs:82-95`); home's is
+  a 60.2° tilt. Travel aiming uses the destination's frame (`TripPlanner.cs:260`, `:329`).
 
-- **P4** (built, `p4-travel`):
-  - the travel transaction, insert and re-skin trips;
-  - the gate;
-  - the Travel tab and the confirm window;
-  - the departure and capture helpers (`Travel/DepartureBurn.cs`, `Swap/ManeuverHelpers`);
-  - planet targeting (`Travel/ArrivalTargeting.cs`);
-  - progress records per system;
-  - the vessel ledger.
-- **Double pool** (built):
-  - two slot groups, each with its own star (`PGSlot00`, `PGSlot40`);
-  - loads in flight while the active vessel is in Kerbol's frame (`Swap/SystemLoader.cs`), split over frames
-    (`Swap/SplitLoad.cs`);
-  - a sticky group per system (`GalaxyScenario.LastGroupOf`, `GalaxyScenario.cs:170`);
-  - dormant groups (`Pool/DormantGroups.cs`).
-- **Hidden slots** leave their parent's `orbitingBodies` (`BodyReskinner.cs:1096`), so patched conics never see an
-  empty group's star.
-- **The fixed layout:** both stars on one circular, uninclined Kerbol orbit at `ProxyDistanceM` = 1e13 m, opposite
-  each other (`PoolInjector.cs:296-298`, `PoolLayout.cs:22-49`). The SOI is `min(4e12, 0.4 D)` (`PoolLayout.cs:49`).
-  The mapper drops any orbit whose apoapsis plus SOI exceeds 0.9 × 4e12 m (`KspMapper.cs:168`).
-- **Sky frames:** each system has its own random galactic orientation (`SkyFrame.ForSystem`, `SkyFrame.cs:82-95`);
-  home's is a fixed 60.2° tilt (`:79`). Travel aiming uses the destination's frame (`TripPlanner.cs:260`, `:329`).
-- **Research 28** settles the stock questions on paper:
-  - scaled space keeps its own origin, so map view stays precise near the camera;
-  - physics near a body does not depend on the gap;
-  - stock's encounter search covers 1e13–1e16 m;
-  - time warp drops to 50× before a predicted SOI change.
-
-  Its eight probes become step 0.
+## Superseded (first version, squeezed layout)
+| Was | Why it goes |
+|---|---|
+| FD1 one spot per system from a saved squeeze layout | Stars sit at real positions relative to the anchor (FD16). |
+| FD2 spots drift on Kerbol orbits | The root is near-massless, so its children's orbits are frozen (period about 2e5 KSP years at 1e13 m, far longer at light-years). Stars sit still relative to each other. |
+| FD3 the squeeze curve; F1 | No squeeze: real distances. |
+| FD4 `D_max`; F2 | No cap: research 29 tested 8e20 m, the galaxy's far edge from home. |
+| FD5's `0.4 × spot distance` clamp | Stars are light-years apart; only the mapper's 4e12 m rule remains (FD20). |
+| FD6 separation and "Hop"; F5 | Two stars' SOIs (4e12 m) never meet at real spacing (nearest neighbours 1.2–3.5 ly, 1e16 m and more). A check stays for safety, with no hop. |
+| FD15 the moving layout centre | Replaced by the moving root (FD17): the same idea one level down, with exact coordinates and no squeeze. |
+| Step 3 rocket transfers (Lambert, "Fly there") | Rockets cannot reach another star at real scale. In-system helpers stay as P4 built them. |
+| F9 long rocket coasts | Rockets do not cross; drive flights are minutes to days. |
 
 ## Decisions (proposals)
+Numbers FD7–FD14 keep their first-version meaning (adjusted where noted); FD16 onward are new.
 
-1. **FD1. One spot per system, from the saved layout.** A spot is a point on a circular Kerbol orbit. Every spot
-   follows from the layout centre (a star), the layout's epoch and the curve version, which are saved together
-   (`LAYOUT`). Nothing is pinned per star.
-   - Why fixed between re-centrings: ships heading for an unloaded star, and drifters, always have one place that will
-     hold their star (research 28 §2.3).
-   - Why saved as one layout: a later change to the curve cannot move a star under ships aimed at it (the save keeps
-     its curve version), and a re-centring moves every spot by one rule (FD15).
-2. **FD2. Stars move on their orbits, and that is accepted.** A KSP body must orbit something, so a spot drifts:
-   - 342 m/s and 18° per 1,000 years at 1e13 m;
-   - 108 m/s and 0.57° per 1,000 years at 1e14 m;
-   - 56 m/s and 0.08° per 1,000 years at 3.7e14 m.
+1. **FD7. Unloaded destinations load early or on approach.**
+   - When the player points at a star and a group is free, it loads at once (no vessels to park).
+   - Otherwise it loads when the active ship reaches the approach radius: 10 × the star's SOI (4e13 m for 4e12 m), so
+     the reload finishes well before the SOI. Confirm only when the load parks vessels (F4).
+   - Never while the active ship is inside the SOI of the star being replaced.
+2. **FD8. Flight records, not reservations.** Loading another system into a kept group warns ("Kerbal X is flying to
+   Ilos. If Ilos leaves KSP now, it loads again when Kerbal X gets near.") and is not refused. Real positions never move,
+   so the ship cannot arrive at the wrong star.
+3. **FD9. Only the active ship triggers loads.** Background ships pass an unloaded star's position as empty space. When
+   the player switches to one, the guard checks it.
+4. **FD10. One sky frame for every system** (F3, accepted). Star positions are laid out in home's frame (`SkyFrame.Home`).
+   Every system's sky uses the same frame, so Kerbol and the other loaded stars sit where the sky draws them. No generated
+   output changes; every sky's orientation and the incoming direction of Jump and Cruise arrivals change.
+5. **FD11. Loaded stars and targets drawn where they are.** At real positions and with FD10, a loaded star's body lies on
+   its galactic direction from the player, so the sky point and the body agree by construction. What remains: the
+   target marker for an unloaded star's position (probe F0.9), and a check that the sky's point and the body coincide
+   (step 3).
+6. **FD12. Drives stop at the destination's SOI edge.** The guard disengages the drive and drops warp to 1× before the
+   SOI (FD22's throttle). Blueshift's own drop-out does not fire there (its star zone is smaller than our SOI, research
+   28 §4.3), and its zones are computed per scene.
+7. **FD13. Drives off for the mod's own actions:** Jump, Cruise, root moves, in-flight loads and the approach load. A
+   gate row "Warp drive off"; the guard disengages first.
+8. **FD14. Old saves migrate on load** (F10).
+   - The root is added; Kerbol and each loaded group's star become its children at their real offsets from the anchor
+     (the active vessel's system, else home).
+   - Vessels inside a star's SOI keep their star-relative orbits and move with it (landed ones too).
+   - Ships in the gap (old drifters near the 1e13 m spots) keep their offset and velocity relative to their nearest star.
+   - Recorded by a `placementVersion` in `GalaxyScenario`.
+9. **FD16. Stars at real positions.** A star's position is its galactic position minus the anchor's, turned into KSP's
+   frame by home's rotation, in metres (9.4607e15 m per ly). The anchor star sits at `(0, RingRadiusM, 0)` about the
+   root; every other child sits at anchor + offset, on a circular orbit about the root that is frozen in practice.
+   Positions come from Core (`GalaxyLayout`), in doubles, from the same galactic positions the navigator and sky use.
+10. **FD17. The root follows the player** (R2, as built on `exp-root`). The root moves before vessels are built in the
+    destination scene:
+    - flight start: the active vessel's star; home for a new launch; for a ship in the gap, FD18;
+    - Space Center and editors: home;
+    - Tracking Station: the focused system, so its orbit lines are smooth (R3);
+    - a load from the main menu: wherever the active vessel is.
 
-   Everything that aims (the helper, the approach guard) uses the spot's position at the arrival time. Each
-   re-centring puts every spot back on its direction at the new epoch.
-3. **FD3. Squeeze curve, centred on the layout centre (owner question F1; replaces the home-centred curve the owner
-   accepted first).** A star's spot is the centre's spot plus `F(d)` along the star's real direction from the centre,
-   where d is its real distance from the centre:
-   - **Linear zone:** `F(d) = k · d` out to `R_lin` = 1e14 m. The scale k follows the star density at the centre:
-     `k = 2.5e12 m/ly × (n / n_home)^(1/3)`, never below 2.5e12. That is 2.5e12 m/ly at home (a 40 ly zone, as first
-     accepted) and 7.2e12 m/ly at the galactic centre (0.096 stars per cubic light-year against home's 0.004, a 13.9 ly
-     zone). Either way a typical nearest neighbour (3.5 ly at home, 1.2 ly at the centre) sits about 8.7e12 m away, and
-     the zone holds about 1,100 stars.
-   - **Beyond:** `F(d) = R_lin · (d / d_lin)^p`, rising to `C` = `D_max` / 2 at 120,000 ly (the most any star can be from
-     any centre: stars reach 60,000 ly from the galactic centre, `GalaxyParameters.cs:40`). p is 0.20 for a centre at
-     home.
-   - **Kerbol stays at KSP's origin.** The centre's spot is placed so that home lands where the curve puts it:
-     `spot(centre) = −F(d_home) · u`, with u home's direction from the centre. With the centre at home this is the
-     original curve.
-   - **Floor:** no spot closer than 1e13 m to Kerbol (pushed out along its direction from Kerbol).
-
-   Directions from the centre are exact; between stars inside the linear zone, directions and distances are to scale
-   (the floor bends stars within 4 ly of home; with the centre elsewhere it also pushes home's squeezed neighbours
-   out to 1e13 m, which matters only once the centre is back near home, when they are to scale again).
-4. **FD4. `D_max` = 1e15 m if probes F0.1 and F0.3 pass, else 1e14 m.** Research 28: 1e14 m is tested (M2), and
-   1e15 m keeps scene-start placement within about 6 cm. The curve stops at `D_max` / 2, so with the centre anywhere
-   and a star on the far side of it no spot is farther than `D_max` from Kerbol. With the 1e14 m fallback, `R_lin`
-   drops to 2.5e13 m (10 ly at home) and the curve stops at 5e13 m.
-5. **FD5. SOI per loaded system:**
-   - `min(4e12, max(1.5e12, 1.5 × E))`, where E is the system's extent (the largest apoapsis plus that body's SOI, as
-     the mapper computes it);
-   - never above 0.4 × the spot's distance from Kerbol.
-
-   The mapper's 4e12 m rule stays as it is, so no system maps differently (no `KspMapper.Version` bump). Cruise and Jump
-   radii are checked against each system's SOI: `R_exit` becomes `min(1e12, 0.8 × SOI)`, `R_entry` stays 2e11 m.
-6. **FD6. Two loaded stars must keep apart.** Each star's SOI must be under 0.4 × the distance between the two spots.
-   - If the check fails only because both stars are far from the layout centre (squeezed), the load re-centres first
-     (FD15) and checks again.
-   - Otherwise the load goes into the other star's group (replacing it), or is refused with the reason ("Ilos and Varn
-     are too close to be in KSP together").
-   - **Too close to fly between (owner question F5):** when the destination's spot lies inside the departure star's
-     SOI even after re-centring, the ship cannot leave one SOI before reaching the other. The Travel tab offers "Hop"
-     instead: P4's trip transaction (a re-skin trip), with the time the ship would take to fly the real distance at the
-     linear scale (by drive if one is fitted, else at 10 km/s).
-7. **FD7. Unloaded destinations load early or on approach.**
-   - When the player plans a route and a group is free, the star loads at once.
-   - Otherwise it loads when the active ship reaches the approach radius. The confirm appears only when the load would
-     park vessels.
-   - Never while the active ship is inside the radius of the spot of the star being loaded or replaced.
-8. **FD8. Flight records, not reservations.** A load into a kept group is never refused; it warns.
-   - The warning: "Kerbal X is flying to Ilos. If Ilos leaves KSP now, it loads again when Kerbal X gets near."
-   - With fixed spots the ship can no longer arrive at the wrong star; the cost of ignoring the warning is only a later
-     reload.
-9. **FD9. Only the active ship triggers loads.**
-   - Ships in the background pass through an unloaded star's spot as empty space, which is physically what it is in
-     KSP.
-   - When the player switches to such a ship, the approach guard checks it.
-10. **FD10. One sky frame for every system (owner question F3; needed for flying to look right).**
-    - **The problem:** spots are placed in home's frame, while each system's sky is turned by its own random rotation
-      (`SkyFrame.ForSystem`).
-    - **The effect:** seen from a generated system, Kerbol's body and every other star's body sit where that system's
-      sky does not show them. A drive pilot aiming at a star in the sky would fly the wrong way.
-    - **The fix:** every system uses home's frame. This changes no generated output (`SkyFrame.cs:68-69`), but every
-      sky's orientation and the incoming direction of Cruise and Jump arrivals change.
-    - **The trade-off:** every system's ecliptic then sits at 60.2° to the galactic plane, as home's does.
-11. **FD11. Loaded stars and the destination's spot are drawn where they are.** Their sky points are drawn at the
-    body's (or the spot's) direction from the camera, not at the galactic direction, which only matches from home.
-    Probe F0.7 measures how large the gap is first.
-12. **FD12. Drives stop at the star's SOI edge.**
-    - The mod stops time warp and asks the drive to disengage on `onVesselSOIChanged` into a pool star.
-    - Blueshift's own rule does not fire there, because its star zone is smaller than our SOI (research 28 §4.3).
-    - If probe F0.8 shows Blueshift's `LAST_PLANET` override covers the SOI, use that instead.
-13. **FD13. Drives off for the mod's own actions:** Jump, Cruise, in-flight loads and the approach load.
-    - Jump and Cruise: a gate row "Warp drive off" (P4 step 9 point 2). Blueshift's locked cruise is stored in the orbit,
-      and KSPIE re-applies its saved warp vector after we rewrite an orbit.
-    - Loads: the approach guard disengages the drive first.
-14. **FD14. Old saves migrate on load.**
-    - They get a layout centred at home.
-    - Each loaded group's star moves to its system's spot. Vessels in its SOI keep their star-relative orbits and move
-      with it.
-    - Ships in the gap stay where they are.
-    - A `placementVersion` in `GalaxyScenario` records it. The slot layout does not change (no `PoolLayout.Version`
-      bump).
-15. **FD15. The layout centre follows the player (owner question F1).**
-    - **When:** the active ship's star (in the gap: its flight record's destination, or else its nearest spot) is more
-      than half the linear zone from the centre (20 ly at home's density), or a load fails FD6 only because of the
-      squeeze. The new centre is that star.
-    - **Where it runs:** only at a scene change, never in the middle of a flight scene. If the player is in flight, it
-      runs as a reload, the way P4's re-skin trips reload (save, edit, `StartAndFocusVessel`; 2.3–2.6 s for the flight
-      load in P4 step 2). "Plan transfer", the drive card and the approach load start it when they need it.
-    - **What moves:**
-      - every spot (computed again from the new centre and epoch);
-      - each loaded group's star, set to its new spot at apply, with every vessel in its SOI, landed ones included
-        (their orbits and positions are relative to the star and its bodies);
-      - each ship in the gap: its position and velocity relative to the spot it is heading for (its flight record), or
-        else to its nearest spot, are kept, so its arrival is unchanged. The active ship is moved the same way, in the
-        save before the reload.
-    - **What does not move:** Kerbol, its planets and every vessel within 1e12 m of Kerbol (the home region counts as
-      a spot that never moves); parked vessels (stored relative to their own bodies).
-    - **Saved:** `LAYOUT { centre epoch curve k }` in `GalaxyScenario`. F9 to a save from before a re-centring brings
-      back that layout together with the vessels as they were then.
-    - **Drives:** disengaged first (FD13).
-    - **The sky** does not move. FD10 and FD11 do not depend on the layout: FD11 draws loaded stars where their bodies
-      are, which near the centre is also their true direction.
-
-## Star spots
-
-**Distances and times with the layout centred at home (the default, FD3).** Near home this is the curve the owner
-first accepted; beyond the linear zone it now stops at `D_max` / 2.
-
-| Real distance from the centre | Spot distance | Rocket, 10 km/s from Kerbol | Rocket, 20 km/s | Drive at 1 c |
-|---|---|---|---|---|
-| 4 ly or less | 1e13 m (floor) | 108 y, 2.8 h | 54 y, 1.4 h | 1.5 KSP days, 0.3 s |
-| 10 ly | 2.5e13 m | 271 y, 7 h | 136 y, 3.5 h | 3.9 days, 0.8 s |
-| 20 ly | 5e13 m | 542 y, 14 h | 271 y, 7 h | 7.7 days, 1.7 s |
-| 40 ly (edge of the linear zone) | 1e14 m | 1,086 y, 28 h | 543 y, 14 h | 15 days, 3.3 s |
-| 400 ly | 1.6e14 m | drive only | drive only | 25 days, 5.3 s |
-| 1,000 ly | 1.9e14 m | drive only | drive only | 29 days, 6.4 s |
-| 4,000 ly | 2.5e14 m | drive only | drive only | 39 days, 8.4 s |
-| galactic centre (26,900 ly) | 3.7e14 m | drive only | drive only | 57 days, 12 s |
-| farthest star (86,900 ly) | 4.7e14 m | drive only | drive only | 72 days, 16 s |
-
-- **How to read the table:**
-  - Game times are KSP years (9,203,545 s) or KSP days (21,600 s).
-  - Real times are at 100,000× warp.
-  - Rocket times are from research 28 §4.1. The 2.5e13 m and 5e13 m rows are scaled linearly from it, which holds
-    because the coast is nearly straight beyond 1e13 m.
-  - Δv from an 80 km Kerbin orbit is 5.6 km/s for 10 km/s and 12.7 km/s for 20 km/s.
-  - Beyond 40 ly the curve is `1e14 m × (d / 40 ly)^0.20`, reaching 5e14 m at 120,000 ly.
-- **Blueshift** reaches 30 c with full capacity (research 28 §4.3), which divides the drive column by up to 30.
-- **How many stars lie within 10 or 40 ly** depends on the seed and density: step 1 counts them (UNVERIFIED; at
-  realistic density about 15 within 10 ly, and about 1,100 in the 40 ly linear zone).
-- **The clock:** a 1,086-year coast is 1e10 s, 1 % of the UT limit (`TravelSettings.cs:32`). Research 26: the clock
-  stays accurate to 2.3e-5 up to 3.4e10 s.
-
-**With the centre elsewhere (FD15).** Neighbours stay about as far apart in KSP as they are near home, because the
-linear scale follows the density:
-
-| Layout centre | Star density | k | Linear zone | Typical nearest neighbour | Kerbol from the centre's spot |
-|---|---|---|---|---|---|
-| home | 0.004 /ly³ | 2.5e12 m/ly | 40 ly | 3.5 ly, 8.7e12 m | 0 |
-| a star 1,000 ly from home | about home's | about 2.5e12 m/ly | about 40 ly | 3.5 ly, 8.7e12 m | 1.9e14 m |
-| the galactic centre | 0.096 /ly³ | 7.2e12 m/ly | 13.9 ly | 1.2 ly, 8.7e12 m | 3.8e14 m |
-
-A rocket in the linear zone reaches about the same number of stars anywhere; at the galactic centre 10 ly is 7.2e13 m
-(about 780 years at 10 km/s).
-
-**The spot.**
-- **Direction:** the star's galactic direction from the layout centre, turned into KSP's frame by home's rotation
-  (`SkyFrame.Home`, the same rotation home's sky uses; with FD10 every system uses it).
-- **Distance:** `F(d)` from the curve, added to the centre's spot (FD3); then the 1e13 m floor from Kerbol.
-- **Orbit:** circular about Kerbol in the plane holding the spot and KSP's z axis (or any fixed rule). Its mean anomaly
-  at the layout epoch puts the star on its place at that moment.
-- **Saved:** `LAYOUT { centre epoch curve k }` in `GalaxyScenario`, doubles as bit patterns, as `Traveller.ToValues`
-  writes them. Spots are not saved one by one: they follow from the layout.
-- **Placing it:** at each apply of a system, the group's ProxyStar orbit is set to the spot (`Orbit.SetOrbit`), then
-  `CBUpdate`, then the children (`BodyReskinner.cs:375`, `ReinitChildOrbits`).
-- **When a group empties:** the star is hidden, as today; it is out of `orbitingBodies`, so where it sits does not
-  matter.
-
-**Separation (FD6).** Two stars must be at least 3.75e12 m apart with the usual 1.5e12 m SOI (more for wide systems), about
-1.5 ly at home's scale; with the density-scaled k the share of stars whose nearest neighbour is closer than that is the
-same everywhere: about 5 % for the usual SOI, more for wide systems (a Poisson estimate at the typical spacing; step 1
-counts it, UNVERIFIED). Those pairs get the hop (FD6, F5).
-
-**Why a moving centre (compared 2026-12-08).** With the home-centred curve first accepted, the curve's tail squeezes
-sideways distances: one light-year is about 2.6e11 m at 1,000 ly from home and 2.6e10 m at the galactic centre (radially
-7.9e10 and 7.9e9 m). Typical neighbours (3.5 ly) then sit 9e11 m apart at 1,000 ly, inside each other's SOI, so FD6
-refused flights between neighbours beyond about 40 ly (neighbours lying toward or away from home) to 140 ly (lying sideways) from home, for the usual 1.5e12 m SOI, and the central black hole could not be loaded
-with any star within about 4,800 ly of it. Options considered:
-
-| Option | Near home | 1,000 ly out | Near the galactic centre | Main cost |
-|---|---|---|---|---|
-| Home-centred curve (first accepted) | neighbours 8.7e12 m | 9e11 m: refused | 3e10 m: refused | Far travel does not work. |
-| 1. Moving centre, moved only when no ship is in the gap | 8.7e12 m | 8.7e12 m after re-centring | 3e12 m at home's scale (8.7e12 m with option 4's scale) | A rocket coasting for centuries near home blocks re-centring everywhere for that long. |
-| 2. Home-centred, with a linear bubble around the player | 8.7e12 m | 8.7e12 m inside the bubble | as 1 | Seams: at 1,000 ly the home curve puts on the order of a million other stars' spots inside the bubble's 1e14 m, so they must be pushed out; that is option 1 with extra rules. |
-| 3. Fixed spots near home; far destinations placed from the departure star when planned | 8.7e12 m | 8.7e12 m | as 1 | Research 28 §2.3's reasons still hold: positions depend on the route taken, two chains can overlap, and the chain drifts: 286 hops of 3.5 ly put the ship 2.5e15 m out, past `D_max`, so it needs re-centring anyway. |
-| 4. (Recommended) Option 1, with ships in the gap carried along and k following the density | 8.7e12 m | 8.7e12 m | 8.7e12 m | Every gap ship's orbit is rewritten at a re-centring (in the save, at a scene change); a ship's distances to stars other than its target change. |
-
-What a ship in the gap sees under option 4: nothing during a flight scene (re-centring happens only at scene changes).
-After one, its offset and velocity relative to its target spot are as before, so its arrival is unchanged; only the
-other stars around it are placed again. A drifter stays beside the star it left. A ship passing near a star that is
-loaded in the other group after a re-centring could be captured by it; the approach guard warns when a carried ship's
-path crosses a loaded star's SOI (UNVERIFIED how often; step 4 tests one).
+    Gap ships (live or in the flight state) keep their offset and velocity relative to their nearest star. Kerbol, its
+    planets and every parked vessel are never touched beyond the shift.
+11. **FD18. In deep space the anchor is the ship** (RQ3). A ship that stops in the gap far from every star (more than
+    1e16 m from the root, where positions coarsen to 2 m) is re-anchored on itself at the next scene change: the layout
+    is shifted so the ship sits 1e13 m from the root. When the player drops out of warp there, the tab offers
+    "Re-anchor here" (a 2–4 s reload), and does it automatically before a second vessel is undocked or switched to
+    nearby. That keeps docking and formations exact in deep space (2 mm), which Kerbol-as-root lost past 1e16 m.
+12. **FD19. Every trip by reload.** With the root, insert trips (home ↔ L) also take the reload path, so the root moves
+    to the destination before the ship is built (built on `exp-root`; an in-scene jump of 8e20 m left Kerbin's terrain
+    throwing). Cost: about 3–4 s per trip instead of about 1 s.
+13. **FD20. SOI sizes.** Each star keeps the mapper's 4e12 m SOI (no `KspMapper.Version` bump). Kerbol's SOI is
+    re-asserted to 4e12 m after spawn (stock recomputes 1.7e14 m from its orbit about the root). The central black hole
+    keeps its 5e13 m exception (deep-sky plan, C questions). A safety check refuses loading two stars whose SOIs would
+    meet, with the reason; at real spacing it should never fire (step 1 counts it).
+14. **FD21. The sun body in the gap** (R7). Stock's `vessel.distanceToSun` is a float magnitude that turns to Infinity
+    past 1.84e19 m from the sun body (`acs/FlightIntegrator.cs:1336`). In a system, `ActiveStar` makes the local star the
+    sun body. In the gap it falls back to Kerbol, which can be 1e20 m away. Change: in the gap the sun body is the
+    nearest loaded star (or the destination's, once loaded). Nothing in stock reads `distanceToSun` (research 29 E2),
+    but mods may.
+15. **FD22. The approach guard throttles warp by distance and speed.** At 30 c a ship covers 9e9 m/s; at 100,000× and a
+    0.02 s frame that is 1.8e13 m per frame, four SOIs. The guard keeps each frame's step under a tenth of the distance
+    left to the approach radius: `rate ≤ (d − r_approach) / (10 · v · Δt)`, lowering stock's warp rate as the ship
+    closes. The last stretch costs a few real seconds (UNVERIFIED; step 4 measures it). Stock's own 50× slow-down
+    before an SOI does not happen for these near-straight paths (research 29, `exp-far-precision` finding 3), so the
+    guard is required, not a nicety.
+16. **FD23. Stock fixes ship first.** `ClampRadiansLoop` and `DateOverflow` go to `main` on their own, before anything
+    else here: the first fixes a stall on `main` today at 1e13 m.
+17. **FD24. Real scale only** (RQ1). No squeezed layout as an option: one layout to test. Saves made with the root need
+    it, like pool bodies.
 
 ## Code that changes
-
-From research 28 §2.1, with this plan's choices:
-
 | Where | Change |
 |---|---|
-| `Core/Flight/` (new) | `SpotCurve` (the density scale k), `SpotLayout` (centre, epoch, curve; `SpotOf(star)`, `PositionAt(ut)`, and the inverse: a Kerbol-frame position back to a galactic one), `Recentre` (the new layout and each gap ship's carried state), SOI and separation rules, `SpotQuery` (which spots lie near a point: inverse curve → galactic region → sectors), `Lambert`, `TransferPlanner`, `ApproachRules`. No Unity or KSP references. |
-| `Pool/PoolInjector.cs:296-301`, `:680-722` | The placeholder orbit stays at injection. `KeepOnFirstStarOrbit` and `LogStarSeparation` become a check against the layout's spots. |
-| `Pool/PoolLayout.cs:43-49`, `:81-94` | The SOI comes from the placement, not from one constant. The `PG_PROXY_DISTANCE` test override is widened to 1e17 m for the probes. |
-| `Pool/BodyReskinner.cs:699-718` (`ApplySoi`), `:375`, `:1356-1386` | Per-system SOI; set the star's orbit to the spot before its children; map limits follow the active ship while it is in the gap. |
-| `Pool/DormantGroups.cs` | Also wake a group whose star the active ship's patches encounter. |
-| `GalaxyScenario.cs` | `LAYOUT`, `FLIGHT` records, `placementVersion`; migration (FD14). |
-| `Swap/SystemLoader.cs`, `Swap/SplitLoad.cs`, `Swap/InFlightReskin.cs` | Separation rule (FD6); refuse a load near the active ship (FD7); the kept-group warning (FD8); drives off (FD13). |
-| `Swap/ManeuverHelpers.cs`, `UI/Panels/TravelPanel.cs` | "Fly there" and "Drive" cards; "Plan transfer", "Plan correction"; "Load now". |
-| `Flight/` (new plugin folder) | `SpotPlacer`, `LayoutRecentre` (FD15: the reload that moves the centre, rewriting gap ships in the save), `ApproachGuard`, `FlightRecords`, `SpotTarget` (a stock target for an unloaded spot, if probe F0.9 passes), `Drives/` (one adapter per drive mod). |
-| `Core/Sky/SkyFrame.cs`, `Rendering/SkyRenderer.cs` | FD10 (one frame) and FD11 (loaded stars drawn where they are). Shared with the sky work: see "Order, branches and worktrees". |
-| `Core/Travel/TravelSettings.cs:195-206`, `TripPlanner`, `ExitDetector` | Radii against each system's SOI (FD5). |
-| `Dev/FlightProbe.cs` (new) | `/fly/...` routes, chained from `AgentBridgeHost` like `TravelProbe`. |
+| `StockFixes/ClampRadiansLoop.cs`, `StockFixes/DateOverflow.cs` | From `exp-far-precision` to `main` (FD23). |
+| `Experimental/OriginRoot.cs` → `Pool/OriginRoot.cs` | From experiment to product: always on (FD24), no environment switch; anchors on a star or a point (FD18); the layout in `GalaxyScenario` (`LAYOUT { anchor anchorKind offset... }`) instead of `OriginLayoutScenario`. |
+| `Pool/PoolInjector.cs`, `Pool/PoolLayout.cs` | The root appended after the pool; the stars' parent; `PoolLayout.Version` 4 (the body list gains one body); the `PG_PROXY_DISTANCE` override removed. |
+| `Pool/BodyReskinner.cs` | A star's orbit set to its real position at apply (FD16), before its children; SOI as FD20. |
+| `Core/Flight/` (new) | `GalaxyLayout` (real positions from an anchor, in KSP's frame; carried gap-ship states; the inverse), `ApproachRules` (approach radius, the warp throttle of FD22), `DriveMath` (arrival times, drop-out point), `StarQuery` (unloaded stars near a point). No Unity or KSP references. |
+| `Flight/` (new plugin folder) | `ApproachGuard`, `FlightRecords`, `StarTarget` (a stock target for an unloaded star's position, if F0.9 passes), `Drives/` (one adapter per drive mod). |
+| `Stars/ActiveStar.cs` | The sun body in the gap (FD21). |
+| `Swap/TravelTransaction.cs`, `Swap/TripCheck.cs`, `Core/Travel/TripKind.cs` | Every trip by reload (FD19); a gap ship's origin is its nearest star's system; the gate row "Warp drive off". |
+| `Swap/SystemLoader.cs`, `Swap/InFlightReskin.cs` | Stars placed at their real positions on in-flight loads; the kept-group warning (FD8); drives off (FD13). |
+| `Core/Sky/SkyFrame.cs`, `Rendering/SkyRenderer.cs` | FD10, FD11 (on the sky branch, see "Order"). |
+| `UI/Panels/TravelPanel.cs` | "Drive" card first; "Re-anchor here" (FD18); Jump and Cruise below. |
+| `Stars/HomeSystemGuards.cs`, a Sentinel patch | The root excluded like a pool body; Sentinel's walk up `referenceBody.orbit.referenceBody` stopped at the root (`acs/SentinelMission/SentinelUtilities.cs:499`, R5). |
+| `Dev/FlightProbe.cs` (new), `Dev/OriginProbe.cs` | `/fly/...` routes; the origin routes kept for tests. |
 
 ## Steps
+Each step ends with a commit and its own checks. Core work is tested with `dotnet test`. In-game work uses its own
+install copy (up to three KSPs at once, windowed, about 2048×1080 pixels in total; `docs/STATUS.md`), on copies of
+`pgtravel` and `pgcareer` (`pgfly`, `pgflycareer`), never the owner's saves.
 
-Each step ends with a commit and its own checks. Core work is tested with `dotnet test`. In-game work uses the
-Almost-Stock instance and the bridge, on copies of `pgtravel` (`pgfly`, `pgflycareer`), never the owner's saves. Drives
-use a fresh test install per mod ("Travel-Blueshift" first).
-
-### Step 0: probes
-Research 28 §5's probes, plus one:
-- **F0.1** distance sweep 2: 1e13, 1e14 and 1e15 m, then 1e16 m and 1 ly;
-- **F0.2** life in the gap;
-- **F0.3** encounters at range;
-- **F0.4** moving a loaded star;
-- **F0.5** load on approach, outside and inside the SOI;
-- **F0.6** departures;
-- **F0.7** sky consistency;
-- **F0.8** Blueshift;
-- **F0.9 (new) a target for an empty spot.** A custom `ITargetable` carrying the spot's orbit, set with
-  `FlightGlobals.fetch.SetVesselTarget`.
-  - Measure: the navball target marker, SAS target hold, the map's target and closest-approach markers, and a save and
-    reload.
-  - Pass: all four work, or the plan falls back to loading the star at planning time and to our own map marker.
-- **Dev routes:**
-  - `POST /fly/probe/place {group, direction, distance}` moves a loaded star;
-  - `GET /fly/probe/camera` dumps the clip planes;
-  - `POST /fly/probe/target {spot}` sets the spot target.
-- **Test:** `tools/ingame/fly0.py sweep gap encounter move approach depart sky blueshift target`.
-- **Owner decisions after step 0:** `D_max` (FD4), and whether the SOI grows with distance to ease aiming (F0.3).
+### Step 0: stock fixes and the remaining probes
+- **0a. Ship FD23:** `ClampRadiansLoop.cs` and `DateOverflow.cs` to `main` as their own pull request, with a test that
+  calls `UtilMath.ClampRadians(-2.9e9)` in game and returns at once. Regression: `p4exit.py round`.
+- **0b. Probes** (`tools/ingame/fly0.py`), on `exp-root`'s build:
+  - **F0.8 Blueshift at real scale:** a ship at 30 c across 3.5 ly and 100 ly; where its own drop-out fires; whether its
+    zones go stale after a root move or an in-flight load; a save with the drive engaged and with a locked course.
+  - **F0.9 a target for an empty position:** a custom `ITargetable` carrying the star's position; the navball marker,
+    SAS target hold, the map markers, a save and reload. Fallback: load the star at planning time and our own map
+    marker.
+  - **R5 career:** comets, asteroids and Sentinel with the root (a career copy with a Sentinel contract and a spawned
+    comet).
+  - **R7:** a ship in the gap 2e19 m from Kerbol with `ActiveStar` falling back to Kerbol: what reads Infinity.
+  - **Straight drive paths:** stock's patched-conic exceptions on near-straight hyperbolas about the root
+    (`PatchedConics._CalculatePatch`, research 29 finding 3) at drive speeds; whether they cost frame time.
+  - **The warp throttle:** how far out a 30 c ship must start dropping warp to stop at 4e13 m, and the real time it
+    costs.
+- **Owner decisions after step 0:** none expected; F0.9's fallback if it fails.
 
 **Built:** not yet. **In game:** not yet.
 
-### Step 1: Core: spots, the curve and the rules
-- `SpotCurve` with the default of FD3, its parameters versioned, and the density scale k from the galaxy model's
-  density at the centre star. `SpotLayout`: the spots from a centre and an epoch, `PositionAt(ut)`, and the inverse (a
-  Kerbol-frame position back to a galactic one).
-- `Recentre` (FD15): the new layout, and for each gap ship the state carried with its target or nearest spot, with the
-  home region left alone.
-- SOI per system (FD5) from a `MaterializeSpec`; the separation check (FD6), telling a squeeze failure (re-centring
-  fixes it) from a true too-close pair (the hop).
-- `SpotQuery`: spots within a radius of a Kerbol-frame position at a UT (inverse curve, then a galactic region, then
-  sectors).
-- A `GoldenCheck` sub-command `spots` that reports, for a seed and for three layout centres (home, a star 1,000 ly out,
-  the galactic centre):
-  - k, the linear zone in ly, and how many stars lie within 10 ly, the linear zone and 400 ly;
-  - how many nearest-neighbour pairs break the separation rule (the hop's share, F5);
-  - the spot of the test systems L and G, and the farthest spot from Kerbol (must stay within `D_max`).
+### Step 1: Core: positions, the layout and the rules
+- `GalaxyLayout`: a star's position from an anchor (star or point) in KSP's frame (FD16, FD18); the layout for a set of
+  shown systems; carried gap-ship states for a re-anchor; the inverse (a KSP position back to a galactic one).
+- `ApproachRules`: approach radius (FD7), the warp throttle (FD22). `DriveMath`: arrival times, the drop-out point.
+- `StarQuery`: stars within a radius of a position (galactic region, then sectors).
+- The SOI safety check (FD20).
+- A `GoldenCheck` sub-command `layout`: for a seed and three anchors (home, a star 1,000 ly out, the galactic centre),
+  the distances of L, G, the central black hole and the farthest star; nearest-neighbour distances; how many pairs fail
+  FD20 (expected zero).
 - **Tests:**
-  - the curve is monotonic, continuous at the knee, floor and cap;
-  - with the centre at home, the spots equal the home-centred curve inside 40 ly;
-  - Kerbol sits at the origin for any centre, and no spot is farther than `D_max`;
-  - a spot sits on its direction at the layout epoch; drift matches the circular speed;
-  - the inverse map returns the star's galactic position;
-  - re-centring keeps each carried ship's offset and velocity relative to its target spot exactly, and moves nothing
-    within 1e12 m of Kerbol;
-  - the query finds every spot it should, against a brute-force scan;
+  - positions match the galactic positions to the double step at 8e20 m;
+  - the anchor sits at `RingRadiusM`; Kerbol's position equals home's galactic offset;
+  - a re-anchor keeps each gap ship's offset and velocity relative to its nearest star (or itself, FD18) exactly;
+  - the throttle keeps every frame's step under a tenth of the distance left, for 1 c to 1,000 c;
+  - the query finds every star it should, against a brute-force scan;
   - the layout round-trips bit-exactly.
 
 **Built:** not yet.
 
-### Step 2: stars at their spots
-- At every apply, the group's star moves to its spot; the SOI per system; the separation and near-the-ship rules in the
-  loaders; map limits; dormant groups wake for an encounter.
-- The layout saved; old saves migrated with the centre at home (FD14).
-- **Re-centring (FD15):** `LayoutRecentre` as a reload: save, compute the new layout, rewrite every gap ship's orbit in
-  the save (the active one too), reload with `StartAndFocusVessel`; the loaded stars take their new spots at apply.
-- FD10 and FD11 if the owner agrees (the sky part may move to the sky branch; see "Order").
-- **In game (`fly2.py`):**
-  - L and G load at their spots (position against Core to the double step);
-  - vessels landed and in orbit in L move with it (landed height within 10 cm, orbits unchanged relative to the star);
-  - a too-close pair is refused with its reason;
-  - re-centring by a dev route from home to a star 1,000 ly out and to the galactic centre: Kerbol and its vessels
-    unmoved, L's vessels move with L, a gap ship's offset to its target exact, the reload under 4 s;
-  - save and reload, F9 (also to a save from before a re-centring) and a main-menu reload keep every star at its spot;
-  - a copy of `pgtravel` migrates: its drifters stay put, and L's vessels move with L;
-  - P4's `p4step2.py trips` and `p4exit.py round` still pass.
+### Step 2: the root in the product
+- Port `exp-root` onto a `real-scale` branch: `Pool/OriginRoot.cs` always on, `PoolLayout.Version` 4, the layout in
+  `GalaxyScenario`, stars at real positions at every apply (FD16), the R2 rule (FD17), trips by reload (FD19), SOI (FD20),
+  the sun body in the gap (FD21), the Sentinel patch (R5), migration (FD14).
+- **In game (`fly2.py`, on its own install copy):**
+  - exp-root's distance ladder, now with real positions: L and G at their galactic offsets; orbit, lander (within
+    10 cm), a gap pair (within 1 mm);
+  - Jump and Cruise home → L → G → home (P4's `check_trip`, by reload): same vessel, right REF, orbit equal to the plan;
+  - the Space Center, the editors, the Tracking Station focus on home, L and G: no stair-step lines, no ship moved;
+  - a main-menu reload and F9 with the player far from home;
+  - a career copy: contracts, Sentinel, a comet; no pool body or root named; no exceptions;
+  - `pgtravel` migrated: L's vessels move with L, drifters stay by their star, home untouched;
+  - `p4exit.py round` and `p4step2.py trips`.
 
 **Built:** not yet. **In game:** not yet.
 
-### Step 3: rocket transfers
-- **Core:**
-  - `Lambert`: a single-revolution solver about Kerbol, written from the published method (universal variables), with
-    tests against textbook cases.
-  - `TransferPlanner`:
-    - the departure state (planet orbit → its star → Kerbol, chaining `DepartureBurns`);
-    - the Kerbol-frame arc to the spot's position at arrival;
-    - the ejection burn;
-    - the arrival state at the star;
-    - presets by departure speed (5, 10 and 20 km/s from Kerbol);
-    - game and real time;
-    - the UT budget.
-  - A correction burn from the ship's state to the spot at arrival.
-- **Plugin:**
-  - "Fly there" card: distance, presets, "Plan transfer" (nodes as P4's helpers make them), "Plan correction", the
-    arrival date, and warnings ("Solar panels give almost nothing out here"; "No link to KSC beyond 1e13 m").
-  - The spot target (F0.9) for unloaded stars; a stock target for loaded ones.
-- **In game (`fly3.py`):**
-  - From an 80 km Kerbin orbit to a loaded star at its spot: stock's prediction after the nodes enters the star's SOI.
-    The coast is flown by warp (or a dev route that propagates). Capture at the star.
-  - From a planet of L to Kerbol's frame and on to G.
-  - A correction after an aim error of half the SOI.
+### Step 3: one sky frame (on the sky branch)
+- FD10: every system's sky turned by home's frame. FD11: a check that each loaded star's sky point lies on its body,
+  from home, from L and from G.
+- **In game (`fly3.py`):** the angle between each loaded star's sky point and its body, from three systems (expected
+  under a pixel); Jump and Cruise arrival directions.
 
 **Built:** not yet. **In game:** not yet.
 
 ### Step 4: unloaded destinations
-- **Flight records:** written by "Plan transfer" and by the drive card; cleared on arrival or by the player.
-- **Load at planning time** when a group is free (FD7); "Load now" otherwise. Both re-centre first when FD15 asks
-  for it.
-- **The hop** (FD6, if the owner accepts F5): for a destination whose spot lies inside the departure star's SOI after
-  re-centring, the "Fly there" card offers "Hop", which runs P4's re-skin trip with the flight's time.
-- **Carried ships near a loaded star:** after a re-centring, a gap ship whose path now crosses a loaded star's SOI is
-  named in a warning.
-- **Kept-group warning** in the galaxy map's load, the Tracking Station and the Travel tab (FD8).
-- **Approach guard:**
-  - every few seconds for the active ship, every frame inside 10 × the approach radius;
-  - lowers time warp so the approach radius is reached at a rate the split load can serve;
-  - disengages a drive;
-  - runs the load (confirm only when it parks vessels);
-  - hands over to stock's SOI clamp.
-- **Overshoot** (the ship already inside the SOI radius when the star appears): convert its orbit to the star's frame,
-  with the method probe F0.5 shows works.
-- **Drifters:** the Tracking Station's list shows "Near Ilos" for Kerbol-frame vessels within 2 × the SOI of a spot.
-- **In game (`fly4.py`):**
-  - home → unloaded G by rocket: the approach guard slows the warp, G loads, stock's encounter appears, capture;
-  - G loaded into the kept group's place mid-flight: the warning names the ship; G loads again on approach;
-  - the overshoot case;
-  - a drifter listed;
-  - save and reload mid-coast;
-  - far from home: a drive flight from home to a star 1,000 ly out, then to its nearest neighbour (the planning
-    re-centres first, the flight works);
-  - a rocket coasting from home to a near star while the layout re-centres far away and back: it still arrives;
-  - a too-close pair: "Hop" offered and completed.
+- Flight records (written by "Point at target" and the drive card; cleared on arrival).
+- Load at planning time when a group is free; "Load now" otherwise (FD7).
+- The kept-group warning in the galaxy map's load, the Tracking Station and the Travel tab (FD8).
+- The approach guard: FD22's throttle, the drive disengaged, the load and root move by reload, the hand-over to stock's
+  SOI entry. Overshoot (already inside the SOI when the star appears): the ship's orbit converted to the star's frame.
+- "Re-anchor here" and the automatic re-anchor (FD18).
+- Drifters listed as "Near Ilos" in the Tracking Station.
+- **In game (`fly4.py`):** home → unloaded G (about 4 ly) with a dev route that moves the ship at drive speed (until
+  step 5): the guard throttles, G loads, the ship arrives at the SOI edge; G replaced mid-flight: the warning names the
+  ship and G loads again on approach; the overshoot case; a stop in deep space, re-anchor, a second ship docks; a save
+  and reload mid-flight.
 
 **Built:** not yet. **In game:** not yet.
 
 ### Step 5: warp drives
-- **Detection** at the main menu by type name (`Blueshift.WBIWarpEngine`, then `FNPlugin.Propulsion.AlcubierreDrive`
-  and `WarpEngine.USI_ModuleWarpEngine`). Soft: no reference, no copied code, each adapter off after its first
-  reflection failure, logged once (P4 step 9 point 1).
-- **The adapter reads:**
-  - whether the drive is fitted and engaged;
-  - its speed in c;
-  - its top speed;
-  - whether the course is locked.
-
-  Which fields hold these is UNVERIFIED per mod.
-- **Drive card:**
-  - "Point at target" (the stock or spot target);
-  - distance;
-  - arrival time at the current and top speed;
-  - the drop-out point.
-- **The stop at the SOI edge** (FD12); the gate row and the disengage before loads (FD13).
-- **Blueshift's zones** are computed once per scene. After an in-flight load, refresh them by reflection if a method
-  exists, or accept stale zones until the next scene (F0.8 decides).
-- **Saving while engaged:** a save and reload with the drive on and with the course locked keeps the ship. If it does
-  not, refuse saving through the mod's actions while engaged.
-- **Order:** Blueshift (5a), then KSP Interstellar Extended (5b), then USI (5c). Each sub-step has its own test install.
-- **In game (`fly5.py`, on Travel-Blueshift):**
-  - LKO → a star at 1e14 m with a locked course at 100,000×: stops at the SOI edge, warp at 1×;
-  - star → unloaded star: approach load with the drive engaged;
-  - save and reload while engaged;
-  - a Jump refused with the drive on, and allowed after "Disengage".
+- **Detection** at the main menu by type name (`Blueshift.WBIWarpEngine`, then `FNPlugin.Propulsion.AlcubierreDrive`,
+  `WarpEngine.USI_ModuleWarpEngine`). Soft: no reference, no copied code, each adapter off after its first reflection
+  failure, logged once.
+- **The adapter reads** whether the drive is fitted and engaged, its speed and top speed in c, whether the course is
+  locked; it can disengage. Which fields hold these is UNVERIFIED per mod.
+- **Drive card:** "Point at target", distance, arrival time at the current and top speed (game and real), the drop-out
+  point, and the stop at the SOI edge (FD12).
+- **Gate row and disengage** before Jump, Cruise, loads and root moves (FD13).
+- **Blueshift's zones** after a root move or a load: refreshed by reflection if a method exists, else stale until the
+  next scene (F0.8 decides).
+- **Saving while engaged:** a save and reload with the drive on keeps the ship; if not, the mod's actions refuse while
+  engaged.
+- **Order:** Blueshift (5a), KSP Interstellar Extended (5b), USI (5c), each on its own install copy
+  ("Travel-Blueshift" first).
+- **In game (`fly5.py`):** LKO → a star 3.5 ly away and one 100 ly away at 30 c: stops at the SOI edge, warp 1×;
+  star → unloaded star with the drive engaged; a save and reload while engaged; a Jump refused with the drive on and
+  allowed after "Disengage".
 
 **Built:** not yet. **In game:** not yet.
 
 ### Step 6: exit tests
 `tools/ingame/flyexit.py`, results in `docs/flying-results.md`.
-- **The exit list** at the top.
-- **Career:** a rocket flight to a near star in `pgflycareer`. World Firsts per system work as in P4 step 7, and the
-  crossing pays the star's flyby record.
-- **Repetition:** 10 approach loads in one flight scene (memory as P4 step 8 measures it).
-- **Budgets:**
-  - the approach guard costs nothing per frame when no spot is near;
-  - a `SpotQuery` call under 1 ms on the main thread, or on a worker;
-  - the Travel tab costs nothing per frame when nothing changes.
-- **Regression:** `p4exit.py`, `p4step2.py trips`, `p5step7c.py`, `dpool.py load map`.
+- The exit list at the top.
+- **Career:** a drive flight to a near star in `pgflycareer`: World Firsts per system as in P4 step 7, the star's flyby
+  record, contracts and Sentinel clean.
+- **Repetition:** 10 approach loads and 10 root moves in one session (memory as P4 step 8 measures it).
+- **Budgets:** the guard costs nothing per frame when no star is near; a root move under 4 s; the Travel tab costs
+  nothing per frame when nothing changes.
+- **Regression:** `p4exit.py`, `p4step2.py trips`, `dpool.py load map`, `dsstep4.py` (black holes at real positions).
 
 **Built:** not yet. **In game:** not yet.
 
-## Wormholes and anomalies
+### Later: Real Solar System
+When RSS is installed, generated systems should be mapped at real size too (an Earth twin as big as Earth, orbits in AU).
+What it needs, none of it now:
+- **Kopernicus coexistence.** RSS is a Kopernicus pack; the mod refuses Kopernicus today
+  (`Compatibility.cs`, "Kopernicus replaces the planetary system that ProceduralGalaxies builds on"). Our injector
+  extends the prefab Kopernicus rebuilds, and the root (`PGOrigin`) would sit above a Kopernicus-built Kerbol (Sun).
+- **A mapping scale** in `KspMapper`: real radii and orbits instead of Kerbal ones, per save, detected from RSS's
+  presence at the main menu. Generated output changes only in mapping (a mapping mode, not a `GeneratorVersion` bump).
+- **SOI and pool limits:** real systems reach 4.5e12 m (Neptune) and more, so the 4e12 m SOI rule grows (to about
+  1e14 m), which real spacing allows.
+- **Time warp limits, terrain scale and the surface generator** for planets ten times larger.
 
-Later, after this plan and the deep-sky plan's visuals. The trip machinery (`TravelTransaction`) stays underneath; what
-is new is objects in the world and rules for using them. These questions decide the design; the defaults are
-recommendations.
+### Later: wormholes and anomalies
+Unchanged from the first version and accepted (W1–W7): a wormhole is a body in a new slot role (a `PoolLayout.Version`
+bump after this plan's v4), seeded and rare, in fixed two-way pairs, used by flying in and confirming; Jump becomes the
+wormhole trip; Cruise moves behind a setting.
 
-| # | Question | Recommendation |
+| # | Question | Accepted |
 |---|---|---|
-| W1 | What a wormhole is in KSP | A body in a new slot role (one per group). Singularity draws by body name, and a body gives an SOI to fly into. It needs a `PoolLayout.Version` bump (layout v4, appended slots). A vessel-like object avoids the bump but cannot carry Singularity's look. |
-| W2 | Where they appear | Seeded per system, rare: about 1 in 20 systems has one, orbiting its star outside the planets. Home gets one too, which needs a home body added (the same layout bump). |
-| W3 | Pairing | Fixed, two-way pairs drawn from the seed, any distance apart. The galaxy map shows known pairs once visited. This replaces today's Jump to anywhere. |
-| W4 | How a ship uses one | Fly into its SOI below a set speed and confirm. That runs the Jump transaction to the paired system, arriving outside the other end. |
-| W5 | What it costs | Time (today's jump day) and the Δv to reach it. No resource in v1. |
-| W6 | Anomalies | Rarer one-way objects (a "rift"), seeded, that send a ship to a random system nearby and are gone after use. Or none in v1. |
-| W7 | Cruise | Kept behind a setting ("Allow cruise", off by default), since flying covers the same ground. Or retired. |
+| W1 | What a wormhole is in KSP | A body in a new slot role (one per group). |
+| W2 | Where they appear | Seeded per system, about 1 in 20; home gets one. |
+| W3 | Pairing | Fixed two-way pairs from the seed, any distance apart. |
+| W4 | How a ship uses one | Fly into its SOI below a set speed and confirm; runs the Jump transaction. |
+| W5 | Cost | Time (a jump day) and the Δv to reach it. |
+| W6 | Anomalies | Rare one-way rifts, or none in v1. |
+| W7 | Cruise | Behind a setting, off by default. |
 
 ## Shared with the deep-sky plan
+- **Black holes** (its step 4, built on `deep-sky-blackholes`): Singularity is attached when a black-hole system loads
+  and removed when it unloads. Its sky copy is re-captured on a sky change; with FD17 it must also be re-captured after
+  a root move, since the sky does not change but the black hole's surroundings may. Its open B-1 (no saving in close
+  orbits) and B-2 (the map camera cannot get close) are its own.
+- **The central black hole** (its step 8) sits at its real position, 26,900 ly from home (2.5e20 m). The first
+  version's constraints (`D_max` at least 3.4e14 m, no star within 49 ly loadable with it, the hop) no longer apply:
+  with real spacing its 5e13 m SOI meets no neighbour. A drive at 30 c reaches it in 3.3 real days at full warp, so its
+  guaranteed wormhole (C6) matters more.
+- **The sky:** FD10 and FD11 change `SkyFrame` and `SkyRenderer`, built on the sky branch so one branch owns the
+  renderer.
+- **Nebula regions:** a star inside a nebula is reached like any star. A destination with no star is not supported.
+- **Wormhole looks** (its step 6) attach to W1's body as step 4 attaches to a black-hole star.
 
-`docs/deep-sky-plan.md` provides (checked against it, 2026-12-08):
-- **Singularity support** for black-hole stars (its step 4): lensing at true size, no accretion disc unless its Q3
-  setting is on. It is also the look of wormholes (its step 6), using Singularity's `wormholeTarget` pairs, which are
-  visual only; since the far mouth is usually in a system that is not loaded, the near mouth shows the destination's
-  sky. Singularity can be attached to and removed from a body at runtime by reflection (read from its code; untested,
-  its probe D0.1), so W1's wormhole body can take the look when its system loads. If W1 ends up hosting mouths on pool
-  slots, its step 6 attaches to them the same way.
-- **The sky's drawing of stars and nebulae.** FD10 (one frame for every system) and FD11 (loaded stars and the
-  destination drawn where they are) change the same renderer. They are built on the sky branch (see "Order"); the
-  deep-sky plan's sky is built from each system's galaxy position, so FD10 changes only the frame it is turned by.
-- **Nebula regions,** if it makes them destinations: this plan's spots and flight work for a star inside a nebula as
-  for any star. A destination with no star is not supported here.
-- **The central black hole** (deep-sky plan, "Central black hole", owner 2026-12-08). It needs from this plan:
-  - an ordinary spot from the layout: 3.7e14 m from Kerbol with the layout centred at home (57 KSP days at 1 c, 12 s
-    at full warp), 3.8e14 m when the layout is centred on it;
-  - an FD5 exception: a 5e13 m SOI, never above 0.4 × its spot distance. That needs its spot at least 1.25e14 m out,
-    so `D_max` of at least about 3.4e14 m. With the 1e14 m fallback its spot is about 4.5e13 m, its SOI clamps to
-    1.8e13 m, and S2's orbit (apoapsis 2.56e13 m) no longer fits;
-  - FD6 applied to it: with the layout centred there (k = 7.2e12 m/ly), its 5e13 m SOI needs 1.25e14 m of separation,
-    which the curve reaches at about 49 ly. A star within about 49 ly of the black hole cannot be loaded with it;
-    flights from there use the hop (F5). Farther stars fly in normally;
-  - a guaranteed wormhole pair if W3 replaces Jump (its question C6).
-
-  It also found that the first, home-centred curve put neighbouring far stars' spots closer together than their SOIs
-  (one light-year about 2.6e10 m sideways near the centre's distance), so FD6 refused most flights between neighbours
-  far from home and the centre could not be loaded with any star within about 4,800 ly. FD3's moving centre (FD15)
-  settles this; see "Star spots", "Why a moving centre".
-
-This plan provides the deep-sky plan:
-- spots (where a wormhole's system or a black hole sits in Kerbol's space);
-- flight records;
-- the approach load.
-
-## Order, branches and worktrees
-
-1. **P4 step 8** finishes (running now), then `p4-travel` merges into `main` with the owner's confirmation.
-2. **`flying` branch from `main`.** Step 0 needs KSP, after step 8.
-3. **Core work can start before the merge** in its own worktree: step 1, and step 3's Lambert solver and transfer
-   planner. It adds a new `Core/Flight/` folder that nothing else touches.
-4. **The sky work** (`sky-nebulae-off`, then the deep-sky plan) runs in its own worktree. Shared files, each merged by
-   hand when both change them:
-   - `Rendering/SkyRenderer.cs` and `Core/Sky/SkyFrame.cs` (FD10, FD11);
-   - `AgentBridgeHost.cs`'s dispatch chain (both add dev routes);
-   - `GalaxyScenario.cs` (this plan adds nodes);
-   - `GalaxyMap/` if the deep-sky plan's volumetric map shows ships.
-
-   Recommendation: the nebula branch merges first, and FD10 and FD11 are built on the sky branch, so one branch owns
-   the renderer.
-5. **One KSP at a time.**
-   - The Almost-Stock `GameData/ProceduralGalaxies` is a symlink to the main checkout's `GameData`. A worktree build
-     goes into that worktree's own `GameData` and is not seen by KSP.
-   - To test a worktree in game: take the KSP lock, close KSP, point the symlink at the worktree's `GameData`, and test.
-     Then point it back and write in the lock file which branch was deployed.
-   - Builds and Core tests run in parallel; in-game runs take turns.
+## Order, branches and installs
+1. **0a now:** the two stock fixes as their own pull request to `main` (FD23).
+2. **`real-scale` branch from `main`:** steps 1 and 2, porting `exp-root`. Step 1 (Core) needs no KSP and can start at
+   once in a worktree.
+3. **Step 0b's probes** run on `exp-root`'s build (install `Root-1`) and a Blueshift install, in parallel with step 1.
+4. **Step 3** on the sky branch (`deep-sky-*`), after step 2 merges.
+5. **Steps 4–6** on `real-scale` after step 2.
+6. **Installs:** each workstream has its own copy (`Root-1` for steps 0b and 2, `Travel-Blueshift` for step 5); up to
+   three KSPs at once, windowed, about 2048×1080 pixels in total; a KSP is checked by its folder (`/proc/<pid>/cwd`), and
+   each install has its own lock.
 
 ## Test strategy
-
-- **Core** (`dotnet test`, .NET and Mono):
-  - the curve, the layout and re-centring, SOI and separation rules, the spot query (against brute force);
-  - Lambert (textbook cases, and agreement with propagation to 1 m over 1e13 m);
-  - the transfer planner (departure chains against P4's `DepartureBurns`), the correction burn, the approach rules.
-- **In game:** one script per step (`fly0.py` … `fly5.py`, `flyexit.py`) in the style of `p4step2.py`: a results JSON
-  and screenshots in `test-output/flying/<step>-<date>/`, dev routes from `Dev/FlightProbe.cs`.
-- **Each flight check reads:**
-  - the ship's frame and REF;
-  - its distance to the spot against Core;
-  - the patches stock predicts;
-  - the time-warp rate at the SOI;
-  - the group loads;
-  - the ledger;
-  - exceptions and PQS restarts in `KSP.log`.
-- **Long coasts** are flown at 100,000×. A dev route that propagates the ship on rails to a UT stands in for the
-  hours-long ones; one real-time coast at 1e13 m (about 2.8 hours) runs once, unattended.
-- **Not automatable:** flying burns by hand (the owner's playtest); docking in the gap.
-- KSP is never built into while it runs. The owner is asked before a running instance is restarted.
+- **Core** (`dotnet test`, .NET and Mono): the layout, positions at 8e20 m, re-anchoring, the approach rules and warp
+  throttle, drive times, the star query (against brute force), the layout's save format.
+- **In game:** one script per step (`fly0.py` … `fly5.py`, `flyexit.py`) in the style of `p4step2.py` and
+  `exproot.py`: a results JSON and pictures in `test-output/flying/<step>-<date>/`, dev routes from
+  `Dev/FlightProbe.cs` and `Dev/OriginProbe.cs`.
+- **Each flight check reads:** the ship's REF and frame; its distance to the star against Core; the root's anchor and
+  the layout; warp rates on approach; group loads; the ledger; exceptions and PQS restarts in `KSP.log`.
+- **Long flights:** at 100,000× with the drive, or a dev route that moves the ship at drive speed when no drive mod is
+  installed.
+- **Not automatable:** flying a drive by hand (the owner's playtest); docking in deep space by hand.
+- KSP is never built into while it runs; the owner is asked before a running instance they use is restarted.
 
 ## Owner questions
-
+Owner (2026-12-08): RQ1–RQ6 accepted as recommended.
 | # | Question | Recommendation |
 |---|---|---|
-| F1 | Squeeze curve (FD3, FD15) | **Superseded 2026-12-08; the new rule below accepted by the owner the same day.** Owner asked whether stars should be generated further apart to make travel harder: no, the generator's density already matches the real solar neighbourhood (about 0.0045 stars/ly³ at home, nearest neighbour about 3.5 ly; Proxima is 4.2 ly), and with density scaling the KSP gap between neighbours stays about 8.7e12 m whatever the real spacing. Difficulty is tuned by that gap (a setting, up to the 1e14 m to-scale limit), drives and the hop cost, after step 3 is flown. The owner first accepted 2.5e12 m/ly to 40 ly, floor 1e13 m, squeezed beyond, centred on home; far from home that refuses flights between neighbours. Now recommended: the same curve centred on a layout centre that follows the player (re-centred at a scene change, ships in the gap carried with their target), with the linear scale growing with the local star density (2.5e12 m/ly at home, 7.2e12 at the galactic centre), so neighbours are about 8.7e12 m apart anywhere. Rockets still reach stars within about 20 ly of home (up to 14 real hours at 10 km/s); drives everything (at most 72 KSP days at 1 c). |
-| F2 | `D_max` (FD4) | **Changed 2026-12-08 with F1; accepted by the owner.** 1e15 m if probes F0.1 and F0.3 pass, else 1e14 m, as accepted; the curve now stops at `D_max` / 2 so that no spot passes `D_max` wherever the centre is. The central black hole needs at least about 3.4e14 m. |
-| F3 | One sky frame for every system (FD10) | Yes. Without it, from any generated system the stars' bodies are not where the sky shows them. Every system's ecliptic then sits at 60.2° to the galaxy, as home's does. |
-| F4 | Load on approach (FD7) | Automatic; a confirm only when it parks vessels. |
-| F5 | Too-close pairs (FD6) | **Changed 2026-12-08 with F1; accepted by the owner.** A pair too close only because both are far from the centre re-centres instead. A true too-close pair (about 5 % of stars' nearest neighbours with the usual SOI; step 1 counts it) is refused loading together with the reason, and the Travel tab offers "Hop": P4's re-skin trip with the time the flight would take. |
-| F6 | The Travel tab | "Fly there" and "Drive" come first; Cruise and Jump below until re-themed. |
-| F7 | Drives and Cruise (P4's O19b) | A drive does not change Cruise's speed: with a drive, you fly. |
-| F8 | A drive's cost (P4's O19c) | Only the drive mod's own resources, burned while flying. Nothing extra per light-year. |
-| F9 | Long rocket coasts and the clock | Show the arrival date and the share of the UT limit; warn past 1e11 s. Do not refuse. |
-| F10 | Old saves (FD14) | Migrate on load: loaded stars move to their spots, with their vessels. |
-| W1–W7 | Wormholes and anomalies | See that section. They can wait until after step 6. |
-
-## Later: past the distance limit (owner, 2026-12-08)
-The squeeze exists because KSP stores positions as metres from Kerbol, the root of its body tree, and they coarsen with
-distance (about 12 cm at 1e15 m, 2 m at one light-year, tens of km at the galactic centre). The owner wants to know
-whether the whole galaxy can be flown at its real scale. Three ways, cheapest first:
-1. **Patch where precision is lost.** Research 28 found the far-from-Kerbol errors in three places (where vessels are
-   placed at scene start, ships parked in the gap, stock code reading far float positions), not in physics near a ship,
-   which stock re-anchors on the nearest body. Small patches like `StockFixes/FarVesselPressure.cs` might push the
-   usable limit to 1e16 m or beyond. It cannot reach the whole galaxy: at 1e21 m the spacing is about 130 km.
-2. **A root that moves.** Either the current system's star becomes the root at a scene change, or a placeholder root
-   is added at startup (Infinite Discoveries' galaxy mode makes Kerbol orbit a new root through Kopernicus, research 09
-   §3.8) and moved by rewriting its children's orbits. Stock assumes the root is Kerbol at index 0 in many places (sun
-   light, home, KSC, R&D, comets, the reverse chain, mods such as USI's drive), and vessel saves reference bodies by
-   index. No mod is known to change the root at runtime. This is the only way to the whole galaxy at real scale.
-3. **Keep the squeeze** and tune the gap (F1).
-
-At real scale only drives and wormholes cross between stars (rockets would take about 100 000 years to the nearest), and
-the clock becomes realistic (3.5 game years for 3.5 ly at light speed). The squeezed layout would stay as a setting.
-
-**Status:** research and experiments started 2026-12-08, in parallel with this plan, each on its own install copy (the
-owner allows up to three KSPs at once). Findings go to `docs/research/29-full-scale-galaxy.md`. Nothing here changes
-the steps above until the experiments report.
+| RQ1 | Keep the squeezed layout as an option? (FD24) | No: real scale only. One layout to test and support. |
+| RQ2 | How does a player without a drive mod reach other stars? | Jump and Cruise stay as they are until wormholes replace them. Our own simple drive part could come later if wanted. |
+| RQ3 | Re-anchor on the ship in deep space? (FD18) | Yes: offered on dropping out of warp more than 1e16 m from the root, and automatic before a second vessel comes near. |
+| RQ4 | Where drives stop (FD12, FD22) | At the destination's SOI edge, with the guard lowering warp from far out. |
+| RQ5 | Trips take 3–4 s by reload instead of about 1 s in scene (FD19) | Accept. |
+| RQ6 | SOI sizes (FD20) | Keep the mapper's 4e12 m (no remap); the central black hole keeps 5e13 m. |
+| F3, F4, F6–F8, F10, W1–W7 | — | Accepted earlier; still standing as adjusted above. |
 
 ## Not in this plan
-
-- Swapping a system in flight near the active ship (the split load stays the only in-flight load, and only away from
-  the spot).
+- Swapping a system in flight near the active ship (loads near a star stay reloads).
 - More than two generated systems in KSP at once.
-- More than one layout centre at a time (activity far from the centre is squeezed until the player goes there).
 - Ships in the background triggering loads (FD9).
-- A destination with no star (deep space, a nebula's middle).
-- Relativity, fuel per light-year, crew needs over centuries.
+- A destination with no star (deep space, a nebula's middle); stopping in deep space is supported (FD18), aiming at it
+  is not.
+- Rockets between stars; relativity; fuel per light-year; crew needs over long flights.
 - Showing ships in flight on the galaxy map (open since P5).
+- Real Solar System scaling (a later step above).
 - The visuals of black holes, nebulae, wormholes and the volumetric galaxy map (the deep-sky plan).
 
 ## For the other docs, later
-
-- **`docs/p4-plan.md`:**
-  - step 9 (warp drives) moves here as step 5;
-  - O19a–c are answered by F7 and F8, and O19d is decided ("allowed, no notice, flight time only");
-  - step 3's open item on escaped vessels points to "Drifters" here.
-- **`docs/how-it-works.md`:**
-  - travel gains "flying between stars": spots, the squeeze curve and its moving centre, approach loads, drives;
-  - the "Not built" list and the pending decisions take F1–F10 and W1–W7;
-  - the known limits gain "background ships do not trigger loads" and the spot drift.
-- **`docs/HANDOFF.md`:**
-  - the phase table gains this plan after P4;
-  - travel's numbers gain the curve and `D_max` once decided.
+- **`docs/p4-plan.md`:** step 9 (warp drives) moves here as step 5; O19a–c answered by F7 and F8; O19d decided; step 3's
+  escaped-vessel item points to "Drifters" here.
+- **`docs/deep-sky-plan.md`:** the central black hole section's `D_max`, 49 ly and hop constraints are superseded
+  (see "Shared with the deep-sky plan"); its distance becomes 2.5e20 m.
+- **`docs/how-it-works.md`:** travel gains real-scale flying: the root, real positions, the R2 rule, approach loads,
+  drives; known limits gain "background ships do not trigger loads".
+- **`docs/HANDOFF.md`:** the phase table gains this plan after P4.
+- **`docs/STATUS.md`:** the workstream row points at this plan's steps; R1–R7 map to FD17, FD19, FD20, FD21 and step 0b.
