@@ -262,6 +262,8 @@ namespace ProceduralGalaxies.Experimental
             inSoi = inSoiMethod != null ? AccessTools.MethodDelegate<Func<Vector3d, CelestialBody, CelestialBody>>(inSoiMethod) : null;
             h.Patch(AccessTools.Method(typeof(FlightGlobals), nameof(FlightGlobals.getMainBody), new[] { typeof(Vector3d) }),
                 prefix: new HarmonyMethod(AccessTools.Method(typeof(OriginRoot), nameof(GetMainBodyPrefix))));
+            h.Patch(AccessTools.Method(typeof(FlightState), nameof(FlightState.Load)),
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(OriginRoot), nameof(FlightStateLoadPrefix))));
             int fixedUpdate = Count("Planetarium.FixedUpdate"), update = Count("Planetarium.UpdateCBs"), rotating = Count("Planetarium.FrameIsRotating"),
                 solar = Count("CelestialBody.CBUpdate");
             PatchesOk = fixedUpdate >= 1 && update >= 1 && rotating >= 1 && solar == 1 && inSoi != null;
@@ -316,6 +318,38 @@ namespace ProceduralGalaxies.Experimental
             return list;
         }
 
+        /// <summary>
+        /// R2 in flight: before the flight state's vessels are built, the root moves to the system of the vessel that will
+        /// be active (home for a new launch). The game's own layout is applied first when it is not live yet.
+        /// </summary>
+        private static void FlightStateLoadPrefix(FlightState __instance)
+        {
+            if (Body == null || HighLogic.LoadedScene != GameScenes.FLIGHT) return;
+            try
+            {
+                ApplyLayoutOf(FlightDriver.FlightStateCache);
+                CelestialBody anchor = FlightGlobals.Bodies[0];
+                bool launch = FlightDriver.StartupBehaviour == FlightDriver.StartupBehaviours.NEW_FROM_FILE ||
+                              FlightDriver.StartupBehaviour == FlightDriver.StartupBehaviours.NEW_FROM_CRAFT_NODE;
+                if (!launch)
+                {
+                    int idx = FlightDriver.FocusVesselAfterLoad >= 0 && FlightDriver.FocusVesselAfterLoad < __instance.protoVessels.Count
+                        ? FlightDriver.FocusVesselAfterLoad : __instance.activeVesselIdx;
+                    if (idx >= 0 && idx < __instance.protoVessels.Count)
+                    {
+                        int body = __instance.protoVessels[idx].orbitSnapShot.ReferenceBodyIndex;
+                        CelestialBody star = body >= 0 && body < FlightGlobals.Bodies.Count ? StarFor(FlightGlobals.Bodies[body]) : null;
+                        anchor = star ?? AnchorBody;
+                    }
+                }
+                MoveTo(anchor, __instance.protoVessels, "flight start");
+            }
+            catch (Exception e)
+            {
+                Log.Error("OriginRoot: rule at flight start failed: " + e);
+            }
+        }
+
         private static bool GetMainBodyPrefix(Vector3d refPos, ref CelestialBody __result)
         {
             if (Body == null || inSoi == null) return true;
@@ -337,11 +371,46 @@ namespace ProceduralGalaxies.Experimental
             return list;
         }
 
-        /// <summary>Why a move cannot run now, or null.</summary>
+        /// <summary>Why a move cannot run now from the dev route, or null.</summary>
         internal static string WhyNotMove()
         {
             if (Body == null) return "The origin experiment is off (set PG_ORIGIN_ROOT=1 before KSP starts).";
             if (HighLogic.LoadedScene != GameScenes.TRACKSTATION) return "Moves run in the Tracking Station only.";
+            return null;
+        }
+
+        /// <summary>The star the layout is anchored on now (Kerbol for the default layout).</summary>
+        internal static CelestialBody AnchorBody =>
+            Body == null ? null : Stars().Find(s => s.bodyName == Anchor) ?? FlightGlobals.Bodies[0];
+
+        /// <summary>
+        /// R2: the root moves to <paramref name="anchor"/>'s system, keeping every distance between stars (a shift only),
+        /// unless it is anchored there already. Only while no vessel is loaded (a scene start, the Tracking Station).
+        /// <paramref name="protos"/>: a flight state whose ships in the gap are rewritten too (before they become vessels).
+        /// </summary>
+        internal static string MoveTo(CelestialBody anchor, List<ProtoVessel> protos, string why)
+        {
+            if (Body == null || anchor == null) return null;
+            if (anchor == AnchorBody) return null;
+            if (FlightGlobals.VesselsLoaded != null && FlightGlobals.VesselsLoaded.Count > 0)
+            {
+                Log.Warn("OriginRoot: " + why + ": not moved to " + anchor.bodyName + ": " + FlightGlobals.VesselsLoaded.Count + " vessel(s) loaded.");
+                return null;
+            }
+            string r = Relayout(anchor, null, protos);
+            Log.Warn("OriginRoot: rule (" + why + "): " + r);
+            return r;
+        }
+
+        /// <summary>The star of a body (the body itself for a star), or null for the root itself.</summary>
+        internal static CelestialBody StarFor(CelestialBody b)
+        {
+            for (int i = 0; b != null && i < 64; i++)
+            {
+                if (b == Body) return null;
+                if (b.isStar) return b;
+                b = b.referenceBody;
+            }
             return null;
         }
 
@@ -356,6 +425,11 @@ namespace ProceduralGalaxies.Experimental
         {
             string why = WhyNotMove();
             if (why != null) return why;
+            return Relayout(anchor, distanceM, HighLogic.CurrentGame?.flightState?.protoVessels);
+        }
+
+        private static string Relayout(CelestialBody anchor, double? distanceM, List<ProtoVessel> protos)
+        {
             CelestialBody kerbol = FlightGlobals.Bodies[0];
             PoolSlot s0 = PoolRegistry.ProxyOf(0);
             CelestialBody star0 = s0?.Body;
@@ -413,6 +487,33 @@ namespace ProceduralGalaxies.Experimental
                 ships++;
             }
 
+            // Ships in the gap that are not vessels yet (a flight state about to load): their snapshots.
+            int protoShips = 0;
+            if (protos != null)
+            {
+                var live = new HashSet<Guid>();
+                foreach (var m in shipMoves) live.Add(m.Key.id);
+                foreach (ProtoVessel pv in protos)
+                {
+                    if (pv == null || pv.orbitSnapShot == null || pv.orbitSnapShot.ReferenceBodyIndex != Body.flightGlobalsIndex || live.Contains(pv.vesselID)) continue;
+                    Orbit o = pv.orbitSnapShot.Load();
+                    o.referenceBody = Body;
+                    o.Init();
+                    Vector3d p = o.getRelativePositionAtUT(ut);
+                    Vector3d vel = o.getOrbitalVelocityAtUT(ut);
+                    CelestialBody near = null;
+                    double best = double.PositiveInfinity;
+                    foreach (CelestialBody s in stars)
+                    {
+                        double d = (p - oldPos[s]).magnitude;
+                        if (d < best) { best = d; near = s; }
+                    }
+                    o.UpdateFromStateVectors(newPos[near] + (p - oldPos[near]), Circular(newPos[near]) + (vel - oldVel[near]), Body, ut);
+                    pv.orbitSnapShot = new OrbitSnapshot(o);
+                    protoShips++;
+                }
+            }
+
             foreach (CelestialBody s in stars)
             {
                 s.orbit.UpdateFromStateVectors(newPos[s], Circular(newPos[s]), Body, ut);
@@ -430,7 +531,7 @@ namespace ProceduralGalaxies.Experimental
             Anchor = anchor.bodyName;
             LayoutId = Guid.NewGuid().ToString("N");
             Last = "anchor " + Anchor + (distanceM.HasValue ? ", Kerbol to " + star0.bodyName + " " + F(distanceM.Value) + " m" : "") + ", " + ships +
-                   " ship(s) in the gap carried; " + string.Join("; ", lines.ToArray());
+                   " ship(s) in the gap carried (and " + protoShips + " in a flight state); " + string.Join("; ", lines.ToArray());
             Log.Warn("OriginRoot: move: " + Last);
             return Last;
         }
@@ -471,12 +572,14 @@ namespace ProceduralGalaxies.Experimental
         /// <summary>The game whose layout is live: scene changes keep the Game object, a load (F9, main menu) makes a new one.</summary>
         private static Game appliedFor;
 
-        internal static void LoadLayout(ConfigNode node)
+        internal static void LoadLayout(ConfigNode node) => LoadLayoutFor(HighLogic.CurrentGame, node);
+
+        private static void LoadLayoutFor(Game game, ConfigNode node)
         {
             if (Body == null) return;
             // A scene change within one game: the layout is already live (a move since the last save must not be undone).
-            if (HighLogic.CurrentGame != null && ReferenceEquals(HighLogic.CurrentGame, appliedFor)) return;
-            appliedFor = HighLogic.CurrentGame;
+            if (game != null && ReferenceEquals(game, appliedFor)) return;
+            appliedFor = game;
             string id = node != null ? node.GetValue("layoutId") : null;
             if (id == null) id = "default";
             if (id == LayoutId) return;
@@ -496,6 +599,17 @@ namespace ProceduralGalaxies.Experimental
             Anchor = node != null ? node.GetValue("anchor") ?? "default" : "default";
             LayoutId = id;
             Log.Warn("OriginRoot: layout " + id + " applied (" + (applied > 0 ? applied + " bodies from the save" : "default") + ").");
+        }
+
+        /// <summary>A game's own saved layout, if it is not the live one yet (a load straight into flight, F9).</summary>
+        internal static void ApplyLayoutOf(Game game)
+        {
+            if (Body == null || game == null || ReferenceEquals(game, appliedFor)) return;
+            ConfigNode node = null;
+            if (game.scenarios != null)
+                foreach (ProtoScenarioModule m in game.scenarios)
+                    if (m != null && m.moduleName == nameof(OriginLayoutScenario)) node = m.GetData();
+            LoadLayoutFor(game, node);
         }
 
         /// <summary>Kerbol at mean anomaly pi/2 on the ring, each ProxyStar at its PoolLayout phase.</summary>
@@ -536,12 +650,36 @@ namespace ProceduralGalaxies.Experimental
         private void Awake()
         {
             DontDestroyOnLoad(gameObject);
-            if (OriginRoot.Enabled) GameEvents.onLevelWasLoadedGUIReady.Add(OnScene);
+            if (!OriginRoot.Enabled) return;
+            GameEvents.onLevelWasLoadedGUIReady.Add(OnScene);
+            GameEvents.onLevelWasLoaded.Add(OnLevel);
+            GameEvents.onPlanetariumTargetChanged.Add(OnTarget);
         }
 
         private void OnDestroy()
         {
             GameEvents.onLevelWasLoadedGUIReady.Remove(OnScene);
+            GameEvents.onLevelWasLoaded.Remove(OnLevel);
+            GameEvents.onPlanetariumTargetChanged.Remove(OnTarget);
+        }
+
+        /// <summary>R2: the Space Center and the editors are home; the Tracking Station follows its focus.</summary>
+        private void OnLevel(GameScenes scene)
+        {
+            if (OriginRoot.Body == null || FlightGlobals.Bodies == null || FlightGlobals.Bodies.Count == 0) return;
+            if (scene == GameScenes.SPACECENTER || scene == GameScenes.EDITOR)
+                OriginRoot.MoveTo(FlightGlobals.Bodies[0], HighLogic.CurrentGame?.flightState?.protoVessels, scene.ToString());
+            else if (scene == GameScenes.TRACKSTATION && PlanetariumCamera.fetch != null)
+                OnTarget(PlanetariumCamera.fetch.target);
+        }
+
+        /// <summary>R2 and R3: in the Tracking Station the root moves to the focused system (no vessel is loaded there).</summary>
+        private void OnTarget(MapObject target)
+        {
+            if (OriginRoot.Body == null || target == null || HighLogic.LoadedScene != GameScenes.TRACKSTATION) return;
+            CelestialBody body = target.celestialBody != null ? target.celestialBody : target.vessel != null ? target.vessel.mainBody : null;
+            CelestialBody star = OriginRoot.StarFor(body);
+            if (star != null) OriginRoot.MoveTo(star, HighLogic.CurrentGame?.flightState?.protoVessels, "Tracking Station focus " + body.bodyName);
         }
 
         private void OnScene(GameScenes scene)
