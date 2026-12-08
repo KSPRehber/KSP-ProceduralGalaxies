@@ -384,7 +384,82 @@ def reset():
     log("reset", {"result": r.get("result")})
 
 
-FUNCS = {"setup": setup, "ref": ref, "ladder": ladder, "ksc": ksc, "reload": reload, "home": home, "reset": reset}
+def anchor_now():
+    return origin().get("anchor")
+
+
+def focus(body):
+    r = call("/map-camera", {"body": body, "distanceRadii": 40})
+    time.sleep(3)
+    return r
+
+
+def rule():
+    """R1-R3: the root follows the player. Kerbol 8e20 m from L's star throughout."""
+    ensure()
+    D = 8e20
+    s2.to_ts(save=True)
+    focus("PGSlot01")
+    r = call("/origin/move", {"anchor": "0", "distanceM": D})
+    save_now()
+    log("rule.start", {"anchor": anchor_now(), "result": r.get("result")})
+    mark = errors_mark()
+    # Tracking Station focus (R2, R3): Kerbin moves the root home, L's planet moves it back.
+    focus("Kerbin")
+    a_home = anchor_now()
+    s2.shot("rule-ts-kerbin")
+    focus("PGSlot01")
+    a_l = anchor_now()
+    s2.shot("rule-ts-L")
+    verdict("rule.tsFocus", a_home == "Sun" and a_l == "PGSlot00", "Kerbin focus -> %s, L focus -> %s" % (a_home, a_l))
+    # Space Center (R2): home.
+    s2.to_sc(save=True)
+    time.sleep(3)
+    a_sc = anchor_now()
+    verdict("rule.spaceCenter", a_sc == "Sun", "anchor %s" % a_sc)
+    # Flight start (R2): flying a vessel at L moves the root to L before it loads.
+    s2.to_ts(save=True)
+    fly(R["names"]["landed"])
+    a = origin().get("active") or {}
+    verdict("rule.flightL", anchor_now() == "PGSlot00" and (a.get("fromOriginM") or 1e30) < 1e14,
+            "anchor %s, %s m from the origin" % (anchor_now(), a.get("fromOriginM")))
+    try:
+        ksp.group("brakes", True)
+    except Exception:
+        pass
+    # The jump home (R1): an L orbiter, by the reload path.
+    s2.to_ts(save=False)
+    orbiters = [v["name"] for v in vessels() if v.get("star") == "PGSlot00" and v.get("situation") == "ORBITING"
+                and v.get("type") not in ("Debris", "SpaceObject") and v["name"] not in (GAP_A, GAP_B)]
+    log("rule.orbiters", orbiters)
+    fly(orbiters[0])
+    s2.clear_nodes()
+    plan = call("/travel/plan", {"star": "kerbol"})
+    start = call("/travel/start", {})
+    log("rule.jump.start", {k: start.get(k) for k in ("ok", "reason", "state", "message")})
+    ok, a = False, {}
+    for _ in range(24):
+        time.sleep(5)
+        try:
+            a = origin().get("active") or {}
+            st = call("/travel").get("last") or {}
+            if st.get("state") in ("arrived", "failed", "recovered") and a.get("refBody"):
+                ok = True
+                break
+        except Exception as ex:
+            print("waiting:", ex, flush=True)
+    log("rule.jump.arrived", {"state": (call("/travel").get("last") or {}).get("state"),
+                              "active": {k: a.get(k) for k in ("name", "refBody", "fromOriginM", "ulpAtOriginM", "sma", "ecc")}, "anchor": anchor_now()})
+    smp = sample_orbit(8)
+    verdict("rule.jumpHome", ok and a.get("refBody") == "Sun" and anchor_now() == "Sun" and smp.get("smaRelSpread") is not None
+            and smp["smaRelSpread"] < 1e-6, "state ok %s, ref %s, anchor %s, %s m from the origin, sma spread %s" %
+            (ok, a.get("refBody"), anchor_now(), a.get("fromOriginM"), smp.get("smaRelSpread")))
+    s2.shot("rule-jump-home")
+    s2.to_ts(save=True)
+    verdict("rule.noExceptions", not exceptions_since(mark), exceptions_since(mark)[:5])
+
+
+FUNCS = {"setup": setup, "ref": ref, "rule": rule, "ladder": ladder, "ksc": ksc, "reload": reload, "home": home, "reset": reset}
 
 if __name__ == "__main__":
     for c in CASES or ["setup", "ref", "ladder", "ksc", "reload", "home", "reset"]:

@@ -324,7 +324,15 @@ namespace ProceduralGalaxies.Experimental
         /// </summary>
         private static void FlightStateLoadPrefix(FlightState __instance)
         {
-            if (Body == null || HighLogic.LoadedScene != GameScenes.FLIGHT) return;
+            if (Body == null) return;
+            // The Space Center and the editors build every vessel when they load the game: home must be the anchor first,
+            // or ships orbiting Kerbin are built 8e20 m from the root and float positions put them outside Kerbol's SOI.
+            if (HighLogic.LoadedScene == GameScenes.SPACECENTER || HighLogic.LoadedScene == GameScenes.EDITOR)
+            {
+                MoveTo(FlightGlobals.Bodies[0], __instance.protoVessels, HighLogic.LoadedScene + " load");
+                return;
+            }
+            if (HighLogic.LoadedScene != GameScenes.FLIGHT) return;
             try
             {
                 ApplyLayoutOf(FlightDriver.FlightStateCache);
@@ -654,6 +662,15 @@ namespace ProceduralGalaxies.Experimental
             GameEvents.onLevelWasLoadedGUIReady.Add(OnScene);
             GameEvents.onLevelWasLoaded.Add(OnLevel);
             GameEvents.onPlanetariumTargetChanged.Add(OnTarget);
+            GameEvents.onGameSceneLoadRequested.Add(OnRequested);
+        }
+
+        /// <summary>R2: going to the Space Center or an editor, home becomes the anchor before the scene loads (when no vessel is loaded).</summary>
+        private void OnRequested(GameScenes scene)
+        {
+            if (OriginRoot.Body == null || FlightGlobals.Bodies == null || FlightGlobals.Bodies.Count == 0) return;
+            if (scene == GameScenes.SPACECENTER || scene == GameScenes.EDITOR)
+                OriginRoot.MoveTo(FlightGlobals.Bodies[0], HighLogic.CurrentGame?.flightState?.protoVessels, "going to " + scene);
         }
 
         private void OnDestroy()
@@ -661,6 +678,7 @@ namespace ProceduralGalaxies.Experimental
             GameEvents.onLevelWasLoadedGUIReady.Remove(OnScene);
             GameEvents.onLevelWasLoaded.Remove(OnLevel);
             GameEvents.onPlanetariumTargetChanged.Remove(OnTarget);
+            GameEvents.onGameSceneLoadRequested.Remove(OnRequested);
         }
 
         /// <summary>R2: the Space Center and the editors are home; the Tracking Station follows its focus.</summary>
