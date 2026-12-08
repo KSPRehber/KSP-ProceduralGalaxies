@@ -416,12 +416,17 @@ install copy (up to three KSPs at once, windowed, about 2048×1080 pixels in tot
 - **Career** (`pgflycareer`): the Space Center anchors home; contracts name no pool body or root. On `Root-1` 612–748
   stock `OrbitRendererBase.MakeLine` errors came from Blueshift's space anomalies spawning at the Space Center (no map
   view there).
-- **Open, blocking (STATUS R8):** on `Fly-2` (a Blueshift-free copy of Almost-Stock, made for the career case and the
-  `p4exit.py round` / `p4step2.py trips` regressions) every Space Center load with a root build crashed natively
-  (UnityPlayer access violation), career and sandbox saves alike: 5 of 5, before and after stripping the root's scaled
-  clone, with and without ModuleManager, with the anchor 1e13 m or 1e10 m from the root. The main build loads the same
-  saves there fine, and on `Root-1` the root build loaded them into the Space Center without a crash. Not found yet;
-  the regressions did not run.
+- **R8, fixed (462d697):** a Space Center loaded straight from the main menu crashed natively in Unity's directional
+  shadow culling (`CullDirectionalShadows`, from UnityPlayer's public symbols), on `Fly-2` and on `Root-1` alike with a
+  fresh save (Root-1 had passed only because its saves had been opened in the Tracking Station first; Blueshift was not
+  the difference). Cause: with the root, no body update had run before the Space Center (at spawn the update starts from
+  the root before its children are attached, and the main menu's planetarium is paused), so Kerbin's `BodyFrame` was all
+  zeros, and the Space Center gives Kerbin inverse rotation, under which `CBUpdate` never sets it. The KSC camera's pivot
+  (a stock `SurfaceObject`) read altitude -600 km through that frame, was put at Kerbin's centre, the camera's height from
+  `PQS.GetSurfaceHeight` of a zero direction was NaN, both cameras went NaN, and the shadow culling read garbage. Fix:
+  one ordinary update of every body just before `PSystemSetup.SetSpaceCentre`, and after it Kerbin's parents reversed up
+  to the root (stock reversed Kerbin alone, so Kerbol sat 1e13 m from Kerbin in the Space Center). The pivot now reads
+  lat -0.112, lon -74.635, alt 107 m. Found with a dev-only per-frame probe (kept in `test-output/.../r8/`).
 - **Placement tolerance:** a star stays within its slow drift about the root since it was placed plus about 1e-15 of its
   distance (1.3 km for L's star 1.3e18 m out): what an orbit can hold that far out.
 
