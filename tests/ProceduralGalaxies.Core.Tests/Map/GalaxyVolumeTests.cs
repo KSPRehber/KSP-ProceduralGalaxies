@@ -163,8 +163,10 @@ namespace ProceduralGalaxies.Core.Tests.Map
             foreach (var view in views)
             {
                 sw.Restart();
+                bool inside = view.name == "inside-home";
+                var hole = inside ? (hx, hy, 20.0, view.near) : (0.0, 0.0, 0.0, 0.0);
                 byte[] rgb = GalaxyVolumeRenderer.Render(v, GalaxyVolumeLook.Default, noise, 32, view.eye, view.right, view.up, view.fwd,
-                    view.name == "inside-home" ? tanH * 1.6 : tanH, view.name == "inside-home" ? tanV * 1.6 : tanV, w, h, view.near);
+                    inside ? tanH * 1.6 : tanH, inside ? tanV * 1.6 : tanV, w, h, 0, hole);
                 var rgba = new byte[4 * w * h];
                 for (int i = 0; i < w * h; i++)
                 {

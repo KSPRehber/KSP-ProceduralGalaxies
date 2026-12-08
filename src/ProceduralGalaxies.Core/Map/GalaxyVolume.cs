@@ -105,6 +105,36 @@ namespace ProceduralGalaxies.Core.Map
         /// <summary>The young layer as IEEE half floats.</summary>
         public ushort[] YoungHalves() => HalfFloat.Pack(Young);
 
+        /// <summary>
+        /// A layer's full mip chain as half floats, level 0 first, each level a 2 × 2 box filter of the one above (4 values
+        /// per texel). For <c>SetPixelData(level, mip)</c> on an RGBAHalf texture.
+        /// </summary>
+        public static ushort[][] HalfMips(float[] layer, int size)
+        {
+            if (layer == null) throw new ArgumentNullException(nameof(layer));
+            if (layer.Length != 4 * size * size) throw new ArgumentException("Layer size does not match.", nameof(layer));
+            int levels = 1;
+            for (int n = size; n > 1; n >>= 1) levels++;
+            var mips = new ushort[levels][];
+            float[] src = layer;
+            int s = size;
+            for (int l = 0; l < levels; l++)
+            {
+                mips[l] = HalfFloat.Pack(src);
+                if (s == 1) break;
+                int m = s / 2;
+                var dst = new float[4 * m * m];
+                for (int y = 0; y < m; y++)
+                    for (int x = 0; x < m; x++)
+                        for (int c = 0; c < 4; c++)
+                            dst[4 * (y * m + x) + c] = 0.25f * (src[4 * (2 * y * s + 2 * x) + c] + src[4 * (2 * y * s + 2 * x + 1) + c] +
+                                                                src[4 * ((2 * y + 1) * s + 2 * x) + c] + src[4 * ((2 * y + 1) * s + 2 * x + 1) + c]);
+                src = dst;
+                s = m;
+            }
+            return mips;
+        }
+
         /// <summary>Bilinear sample of a layer at galactocentric (x, y) (clamped to the edge; zero outside the disc's square).</summary>
         public void Sample(float[] layer, double x, double y, out double r, out double g, out double b, out double a)
         {
@@ -303,10 +333,20 @@ namespace ProceduralGalaxies.Core.Map
         /// <summary>
         /// Linear light along a ray from galactocentric <paramref name="ox"/>, <paramref name="oy"/>, <paramref name="oz"/>
         /// in unit direction (<paramref name="dx"/>, <paramref name="dy"/>, <paramref name="dz"/>), starting
-        /// <paramref name="nearLy"/> out. <paramref name="noise"/> (size³ bytes) may be null.
+        /// <paramref name="nearLy"/> out. <paramref name="noise"/> (size³ bytes) may be null. No hole.
         /// </summary>
         public static void Trace(GalaxyVolumeData v, GalaxyVolumeLook look, byte[]? noise, int noiseSize, double ox, double oy, double oz,
-            double dx, double dy, double dz, double nearLy, double jitter, out double r, out double g, out double b)
+            double dx, double dy, double dz, double nearLy, double jitter, out double r, out double g, out double b) =>
+            Trace(v, look, noise, noiseSize, ox, oy, oz, dx, dy, dz, nearLy, jitter, (0, 0, 0, 0), out r, out g, out b);
+
+        /// <summary>
+        /// As the other overload, with a hole: inside the sphere at galactocentric <paramref name="hole"/> (radius
+        /// <c>hole.r</c>; 0 for none) the light fades out over its outer 30 %, since the map's own stars and stand-ins draw that
+        /// region. Dust stays, so near dust still dims the far light.
+        /// </summary>
+        public static void Trace(GalaxyVolumeData v, GalaxyVolumeLook look, byte[]? noise, int noiseSize, double ox, double oy, double oz,
+            double dx, double dy, double dz, double nearLy, double jitter, (double x, double y, double z, double r) hole,
+            out double r, out double g, out double b)
         {
             r = g = b = 0;
             if (!Segment(v, ox, oy, oz, dx, dy, dz, nearLy, out double t0, out double t1)) return;
@@ -323,7 +363,8 @@ namespace ProceduralGalaxies.Core.Map
                 v.Sample(v.Young, x, y, out double yr, out double yg, out double yb, out double kappa0);
                 double hy = v.YoungHeightLy, hd = v.DustHeightLy;
                 double ez = v.DiscProfile(rr, z), ey = Math.Exp(-az / hy) / (2 * hy), ed = Math.Exp(-az / hd);
-                double jr = lr * ez + yr * ey, jg = lg * ez + yg * ey, jb = lb * ez + yb * ey;
+                double keep = HoleWeight(x - hole.x, y - hole.y, z - hole.z, hole.r);
+                double jr = (lr * ez + yr * ey) * keep, jg = (lg * ez + yg * ey) * keep, jb = (lb * ez + yb * ey) * keep;
                 double nf = 1;
                 if (noise != null && look.NoiseAmount > 0)
                     nf = 1 + look.NoiseAmount * (2 * Noise(noise, noiseSize, x / look.NoiseScaleLy, y / look.NoiseScaleLy, z / look.NoiseScaleLy) - 1);
@@ -335,6 +376,17 @@ namespace ProceduralGalaxies.Core.Map
                 Step(ref g, ref tg, jg, kg, dt);
                 Step(ref b, ref tb, jb, kb, dt);
             }
+        }
+
+        /// <summary>0 inside 70 % of the hole's radius, 1 outside it, smoothstep between (1 everywhere for radius 0).</summary>
+        public static double HoleWeight(double dx, double dy, double dz, double radius)
+        {
+            if (!(radius > 0)) return 1;
+            double d = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            double t = (d - 0.7 * radius) / (0.3 * radius);
+            if (t <= 0) return 0;
+            if (t >= 1) return 1;
+            return t * t * (3 - 2 * t);
         }
 
         /// <summary>Lane optical depth per light-year at z = 0 for a lane fraction d and channel factor k: the column τ = −ln(1 − k·d) over 2·h_d.</summary>
@@ -467,7 +519,14 @@ namespace ProceduralGalaxies.Core.Map
         /// </summary>
         public static byte[] Render(GalaxyVolumeData v, GalaxyVolumeLook look, byte[]? noise, int noiseSize, (double x, double y, double z) eye,
             (double x, double y, double z) right, (double x, double y, double z) up, (double x, double y, double z) forward,
-            double tanHalfH, double tanHalfV, int width, int height, double nearLy, int maxDegreeOfParallelism = -1)
+            double tanHalfH, double tanHalfV, int width, int height, double nearLy, int maxDegreeOfParallelism = -1) =>
+            Render(v, look, noise, noiseSize, eye, right, up, forward, tanHalfH, tanHalfV, width, height, nearLy, (0, 0, 0, 0), maxDegreeOfParallelism);
+
+        /// <summary><see cref="Render(GalaxyVolumeData, GalaxyVolumeLook, byte[], int, ValueTuple{double, double, double}, ValueTuple{double, double, double}, ValueTuple{double, double, double}, ValueTuple{double, double, double}, double, double, int, int, double, int)"/> with a hole (galactocentric centre and radius).</summary>
+        public static byte[] Render(GalaxyVolumeData v, GalaxyVolumeLook look, byte[]? noise, int noiseSize, (double x, double y, double z) eye,
+            (double x, double y, double z) right, (double x, double y, double z) up, (double x, double y, double z) forward,
+            double tanHalfH, double tanHalfV, int width, int height, double nearLy, (double x, double y, double z, double r) hole,
+            int maxDegreeOfParallelism = -1)
         {
             var rgb = new byte[3 * width * height];
             var options = new ParallelOptions { MaxDegreeOfParallelism = maxDegreeOfParallelism };
@@ -481,7 +540,7 @@ namespace ProceduralGalaxies.Core.Map
                     double dy = forward.y + nx * tanHalfH * right.y + ny * tanHalfV * up.y;
                     double dz = forward.z + nx * tanHalfH * right.z + ny * tanHalfV * up.z;
                     double len = Math.Sqrt(dx * dx + dy * dy + dz * dz);
-                    Trace(v, look, noise, noiseSize, eye.x, eye.y, eye.z, dx / len, dy / len, dz / len, nearLy, 0.5,
+                    Trace(v, look, noise, noiseSize, eye.x, eye.y, eye.z, dx / len, dy / len, dz / len, nearLy, 0.5, hole,
                         out double r, out double g, out double b);
                     ToneMap(r, g, b, out double er, out double eg, out double eb);
                     int o = 3 * (row * width + col);

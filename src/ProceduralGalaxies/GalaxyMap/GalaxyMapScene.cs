@@ -71,6 +71,19 @@ namespace ProceduralGalaxies.GalaxyMap
         public int ChunkCount => stars.Count;
         public long StarCount;
         public bool ImageReady => imageTex != null;
+        public bool VolumeReady => volDisc != null;
+
+        // The volumetric galaxy (deep-sky plan step 5).
+        private Texture2D volDisc, volYoung;
+        private Texture3D volNoise;
+        private Material volMat;
+        private Mesh volTriangle;
+        private VolumeMessage volume;
+        private static readonly int VolRtId = Shader.PropertyToID("_PGVolRT");
+        /// <summary>Whether the last recorded frame drew the volume (false: the flat image, or nothing).</summary>
+        public bool VolumeDrawn { get; private set; }
+        /// <summary>The hole radius used in the last recorded frame, ly (0: none).</summary>
+        public double VolumeHoleLy { get; private set; }
         public int PendingUploads => uploads.Count;
 
         public GalaxyMapScene(GalaxyParameters parameters)
@@ -93,6 +106,8 @@ namespace ProceduralGalaxies.GalaxyMap
             planetMat = NewMaterial("ProceduralGalaxies/MapPlanet");
             // Rings are optional: an older bundle without the shader just leaves them out.
             if (ShaderLibrary.IsSupported("ProceduralGalaxies/MapRing")) ringMat = NewMaterial("ProceduralGalaxies/MapRing");
+            // The volume is optional too: without the shader (an older bundle, or an API it does not run on) the image draws.
+            if (ShaderLibrary.IsSupported("ProceduralGalaxies/MapVolume")) volMat = NewMaterial("ProceduralGalaxies/MapVolume");
             foreach (MapLayer l in new[] { MapLayer.DeepSky })
             {
                 layers[l] = new List<Batch>();
@@ -327,6 +342,100 @@ namespace ProceduralGalaxies.GalaxyMap
             return mesh;
         }
 
+        /// <summary>Uploads the volume's layers and noise (once; about 22 MB of textures with their mips).</summary>
+        public void SetVolume(VolumeMessage v)
+        {
+            if (volDisc != null || v == null || volMat == null) return;
+            var sw = Stopwatch.StartNew();
+            volDisc = HalfTexture("PG galaxy volume: disc", v.DiscMips, v.Size);
+            volYoung = HalfTexture("PG galaxy volume: young", v.YoungMips, v.Size);
+            int n = VolumeMessage.NoiseSize;
+            volNoise = new Texture3D(n, n, n, TextureFormat.R8, false)
+            {
+                name = "PG galaxy volume: noise", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear,
+            };
+            volNoise.SetPixelData(v.Noise, 0);
+            volNoise.Apply(false, true);
+            owned.Add(volNoise);
+            volMat.SetTexture("_PGVolDisc", volDisc);
+            volMat.SetTexture("_PGVolYoung", volYoung);
+            volMat.SetTexture("_PGNoise", volNoise);
+            volume = v;
+            volTriangle = new Mesh { name = "PG galaxy volume triangle" };
+            volTriangle.vertices = new[] { new Vector3(-1, -1, 0), new Vector3(3, -1, 0), new Vector3(-1, 3, 0) };
+            volTriangle.triangles = new[] { 0, 1, 2 };
+            volTriangle.bounds = Huge;
+            volTriangle.UploadMeshData(true);
+            owned.Add(volTriangle);
+            Log.Info("Galaxy map: volume uploaded in " + sw.Elapsed.TotalMilliseconds.ToString("F1") + " ms (" + v.Size + " texels, " +
+                     v.DiscMips.Length + " mips)");
+        }
+
+        private Texture2D HalfTexture(string name, ushort[][] mips, int size)
+        {
+            var t = new Texture2D(size, size, TextureFormat.RGBAHalf, true, true)
+            {
+                name = name, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear,
+            };
+            for (int mip = 0; mip < Math.Min(mips.Length, t.mipmapCount); mip++) t.SetPixelData(mips[mip], mip);
+            t.Apply(false, true);
+            owned.Add(t);
+            return t;
+        }
+
+        /// <summary>
+        /// The hole the volume leaves around the focus for the map's own stars and stand-ins (deep-sky plan step 5): at least
+        /// 3 000 ly (inside the disc the local disc would otherwise wash out the sky) or the stand-ins' reach, shrinking to
+        /// none for whole-galaxy views (12 000 to 30 000 ly wide).
+        /// </summary>
+        internal static double VolumeHoleRadiusLy(double viewWidthLy, Fades f)
+        {
+            double r = 3000;
+            if (f.Coarse > 0.01) r = Math.Max(r, Math.Min(Math.Max(0.8 * viewWidthLy, 2048), 4096));
+            if (f.Fine > 0.01) r = Math.Max(r, Math.Min(Math.Max(viewWidthLy, 512), 1536));
+            double t = Math.Max(0, Math.Min(1, (viewWidthLy - 12000) / (30000 - 12000)));
+            return r * (1 - t * t * (3 - 2 * t));
+        }
+
+        private void RecordVolume(CommandBuffer cb, MapCameraSnapshot cam, double viewWidthLy, Fades f)
+        {
+            VolumeMessage v = volume;
+            var (ex, ey, ez) = cam.Eye.Galactocentric(parameters);
+            var (fx, fy, fz) = cam.Focus.Galactocentric(parameters);
+            double hole = VolumeHoleRadiusLy(viewWidthLy, f);
+            VolumeHoleLy = hole;
+            block.Clear();
+            block.SetVector("_PGEye", new Vector4((float)ex, (float)ey, (float)ez, 0));
+            block.SetVector("_PGRight", new Vector4((float)(cam.Right.x * cam.TanHalfHorizontal), (float)(cam.Right.y * cam.TanHalfHorizontal),
+                (float)(cam.Right.z * cam.TanHalfHorizontal), 0));
+            block.SetVector("_PGUp", new Vector4((float)(cam.Up.x * cam.TanHalfVertical), (float)(cam.Up.y * cam.TanHalfVertical),
+                (float)(cam.Up.z * cam.TanHalfVertical), 0));
+            block.SetVector("_PGFwd", new Vector4((float)cam.Forward.x, (float)cam.Forward.y, (float)cam.Forward.z, 0));
+            block.SetVector("_PGShape", new Vector4((float)v.HalfWidthLy, (float)v.DiscHeightLy, (float)v.YoungHeightLy, (float)v.DustHeightLy));
+            block.SetVector("_PGBulge", new Vector4((float)v.BulgeRadiusLy, (float)v.BulgeHeightLy, (float)v.BulgeShare, (float)v.SlabHalfHeightLy));
+            block.SetVector("_PGLook", new Vector4(MapSettings.VolumeSteps, (float)MapSettings.VolumeLaneDust, (float)MapSettings.VolumeDiffuseDust,
+                (float)MapSettings.VolumeNoise));
+            block.SetVector("_PGLook2", new Vector4(4000, 0, (float)(2 * v.HalfWidthLy / v.Size), v.DiscMips.Length - 1));
+            block.SetVector("_PGHole", new Vector4((float)fx, (float)fy, (float)fz, (float)hole));
+            float[] k = GalaxyVolumeData.LaneReddening;
+            block.SetVector("_PGRedden", new Vector4(k[0], k[1], k[2], 0));
+            double beta = GalaxyImageBaker.StretchSoftening;
+            block.SetVector("_PGTone", new Vector4((float)(1 / beta), (float)(1 / Asinh(GalaxyImageBaker.StretchSaturation / beta)),
+                (float)GalaxyImageBaker.ShoulderKnee, (float)GalaxyImageBaker.ColourSaturation));
+            block.SetFloat("_PGFade", 1);
+            // Half resolution, linear light; then upsampled, tone-mapped and added to the camera's target.
+            cb.GetTemporaryRT(VolRtId, -2, -2, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            cb.SetRenderTarget(VolRtId);
+            cb.ClearRenderTarget(false, true, Color.clear);
+            cb.DrawMesh(volTriangle, Matrix4x4.identity, volMat, 0, 0, block);
+            cb.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
+            cb.SetGlobalTexture(VolRtId, VolRtId);
+            cb.DrawMesh(volTriangle, Matrix4x4.identity, volMat, 0, 1, block);
+            cb.ReleaseTemporaryRT(VolRtId);
+        }
+
+        private static double Asinh(double x) => Math.Log(x + Math.Sqrt(x * x + 1));
+
         private static void Destroy(UnityEngine.Object o)
         {
             if (o != null) UnityEngine.Object.Destroy(o);
@@ -366,10 +475,13 @@ namespace ProceduralGalaxies.GalaxyMap
         public static float StarLimit(double distanceLy, double exposure) =>
             (float)(Math.Max(6.5, 6.5 + 5 * Math.Log10(Math.Max(distanceLy, 1e-3) / 10)) + exposure);
 
-        public void Record(CommandBuffer cb, MapCameraSnapshot cam, Fades f, double exposure)
+        public void Record(CommandBuffer cb, MapCameraSnapshot cam, Fades f, double exposure, double viewWidthLy)
         {
             cb.Clear();
-            if (imageQuad != null && f.Image > 0.001f)
+            VolumeDrawn = volMat != null && volume != null && volTriangle != null && MapSettings.Volume;
+            if (VolumeDrawn) RecordVolume(cb, cam, viewWidthLy, f);
+            else VolumeHoleLy = 0;
+            if (!VolumeDrawn && imageQuad != null && f.Image > 0.001f)
                 for (int i = 0; i < SliceHeights.Length; i++)
                 {
                     block.Clear();

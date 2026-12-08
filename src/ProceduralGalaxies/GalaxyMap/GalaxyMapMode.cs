@@ -142,8 +142,9 @@ namespace ProceduralGalaxies.GalaxyMap
                 workerDensity = sc.DensityPerMille;
                 view = null;
                 cachedImage = null;
+                cachedVolume = null;
             }
-            worker = new MapWorker(sc.Seed, p, cachedImage);
+            worker = new MapWorker(sc.Seed, p, cachedImage, cachedVolume);
             scene = new GalaxyMapScene(p);
             scene.SetGlobulars(GlobularMesh(worker));
             if (view == null)
@@ -228,14 +229,17 @@ namespace ProceduralGalaxies.GalaxyMap
             // image bytes stay with it, so reopening does not bake again.
             worker?.Dispose();
             GalaxyImageData image = worker?.Image;
+            VolumeMessage volume = worker?.Volume;
             worker = null;
             cachedImage = image ?? cachedImage;
+            cachedVolume = volume ?? cachedVolume;
             if (returnToMapView && leftMapView && HighLogic.LoadedSceneIsFlight) MapView.EnterMapView();
             leftMapView = false;
             Log.Info("Galaxy map: closed");
         }
 
         private static GalaxyImageData cachedImage;
+        private static VolumeMessage cachedVolume;
 
         internal static ControlTypes LockMask(GameScenes scene)
         {
@@ -301,6 +305,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (ReturnToStockMapIfZoomedIn()) return;
 
             if (!scene.ImageReady && worker.Image != null) scene.SetImage(worker.Image);
+            if (!scene.VolumeReady && worker.Volume != null) scene.SetVolume(worker.Volume);
             while (worker.Results.TryDequeue(out object m))
             {
                 if (m is SystemMessage sm) OnSystem(sm);
@@ -348,7 +353,7 @@ namespace ProceduralGalaxies.GalaxyMap
             cam.nearClipPlane = (float)(s.NearLy * k);
             cam.farClipPlane = cam.nearClipPlane * 1e6f;
             scene.System?.Advance(Planetarium.GetUniversalTime());
-            scene.Record(commands, s, GalaxyMapScene.Fades.For(view.ViewWidthLy), Exposure);
+            scene.Record(commands, s, GalaxyMapScene.Fades.For(view.ViewWidthLy), Exposure, view.ViewWidthLy);
             hud.Place(s, Labels(), Icons(s), VesselCountLabels(), DarkMarkers(s));
         }
 
@@ -1813,6 +1818,13 @@ namespace ProceduralGalaxies.GalaxyMap
             d["closeUp"] = m.CloseUpStatus;
             d["flying"] = m.view.IsFlying;
             d["imageReady"] = m.scene.ImageReady;
+            d["volume"] = new Dictionary<string, object>
+            {
+                { "setting", MapSettings.Volume }, { "ready", m.scene.VolumeReady }, { "drawn", m.scene.VolumeDrawn },
+                { "shader", Rendering.ShaderLibrary.IsSupported("ProceduralGalaxies/MapVolume") }, { "steps", MapSettings.VolumeSteps },
+                { "laneDust", MapSettings.VolumeLaneDust }, { "diffuseDust", MapSettings.VolumeDiffuseDust }, { "noise", MapSettings.VolumeNoise },
+                { "holeLy", m.scene.VolumeHoleLy }, { "graphics", SystemInfo.graphicsDeviceType.ToString() },
+            };
             d["chunks"] = m.scene.ChunkCount;
             d["standInBlocks"] = m.scene.CloudBlocks;
             d["stars"] = m.scene.StarCount;

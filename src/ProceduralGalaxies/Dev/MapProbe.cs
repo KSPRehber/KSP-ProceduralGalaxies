@@ -62,8 +62,20 @@ namespace ProceduralGalaxies.Dev
                 case "GET /gmap/system-check": return SystemCheck();
                 case "POST /gmap/handoff": return Handoff(body);
                 case "GET /gmap/forward": return ForwardNow();
+                case "POST /gmap/volume": return Volume(body);
                 default: return null;
             }
+        }
+
+        /// <summary>POST /gmap/volume {on, steps, lane, diffuse, noise}: the volumetric map's settings (deep-sky plan step 5).</summary>
+        private static object Volume(IDictionary<string, object> body)
+        {
+            if (Str(body, "on") != null) MapSettings.Volume = Str(body, "on") == "true";
+            if (Str(body, "steps") != null) MapSettings.VolumeSteps = (int)Num(body, "steps", 64);
+            if (Str(body, "lane") != null) MapSettings.VolumeLaneDust = Num(body, "lane", 1);
+            if (Str(body, "diffuse") != null) MapSettings.VolumeDiffuseDust = Num(body, "diffuse", 0.5);
+            if (Str(body, "noise") != null) MapSettings.VolumeNoise = Num(body, "noise", 0.35);
+            return GalaxyMapMode.Status();
         }
 
         private static object Action(IDictionary<string, object> body)
