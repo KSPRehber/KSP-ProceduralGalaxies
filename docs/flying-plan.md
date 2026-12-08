@@ -249,7 +249,65 @@ install copy (up to three KSPs at once, windowed, about 2048×1080 pixels in tot
     costs.
 - **Owner decisions after step 0:** none expected; F0.9's fallback if it fails.
 
-**Built:** not yet. **In game:** not yet.
+**Built (2026-12-08).**
+- **0a:** branch `stock-fixes-far` (c79ca1c), PR #8: `StockFixes/ClampRadiansLoop.cs` and `StockFixes/DateOverflow.cs`
+  from `exp-far-precision`, and `Dev/StockFixProbe.cs` (`POST /stockfix/check`). Both fixes are applied by the existing
+  `PatchAll` in `Bootstrap.cs`; nothing else needed registering.
+- **0b:** on `exp-root` (6d5b298, 5df88b2): `Dev/FlyProbe.cs` (`/fly/target`, `/fly/sas`, `/fly/state`, `/fly/sample`,
+  `/fly/warp`, `/fly/spawn`, `/fly/sentinel`, `/fly/heat`, `/fly/blueshift`, an `EmptyTarget` ITargetable) and
+  `tools/ingame/fly0.py`. Root-1 now also holds Blueshift 1.19.1 (with FireflyAPI and ModuleManager 4.2.1), in that
+  copy only.
+
+**In game (2026-12-08; results in `test-output/flying/step0-2026-12-08/`).**
+- **0a** (own copy Fly-1, this build): `ClampRadians(-2.9e9)` returns in 1.2 ms and `ClampRadiansPI` in 0.3 ms
+  (0.2 ms at -1e18 rad); `PrintDate` and `PrintDateCompact` at 3e16 s and 1e19 s print year 2147483647 instead of
+  throwing. Regression `p4exit.py setup pick round`: 151 pass, 0 fail. Core tests 771 pass; CI green on PR #8.
+- **F0.9 an empty point as a target** (exp-root, root anchored at home; a crewed Kerbal X in a 150 km Kerbin orbit, the
+  point 3e16 m from L's star):
+  - stock holds it as the vessel's target, and the navball shows the target marker;
+  - SAS Target hold works: the ship turned from 133° to 8° in 36 s and was still closing. Set right after a teleport,
+    the mode was accepted but the ship did not turn (the first try): set it once the vessel is settled;
+  - stock's map view draws no marker for it, so our own map marker is needed;
+  - it does not survive a scene change (gone after the Space Center and back): stock saves no custom target, so the
+    flight record must set it again at every flight start (step 4). Loading the star at planning time is not needed.
+  - no errors.
+- **F0.8 Blueshift 1.19.1** (loads with the mod and the root, no errors). Read from its scenario by reflection:
+  - it counts six bodies as stars: Kerbol, `PGSlot00`, the parked or hidden star slots `PGSlot02`, `PGSlot40` and
+    `PGSlot42`, and the placeholder root `PGOrigin`;
+  - its "solar SOI" (the edge of interstellar space) is the star's last planet's orbit × 1.1: Kerbol 1.25e11 m, L's star
+    2.43e9 m (last planet `PGSlot03`), hidden slots 1.44e11 m, `PGOrigin` 5.5e5 m. These are radii about each body, so a
+    root move does not make them stale; a new system loaded into a group in the same scene would (its last planet);
+  - its verdicts: a ship in orbit at L is "Planetary"; 2e13 m and 5e15 m from L's star it is "Interstellar".
+  - So Blueshift would only drop out of interstellar warp 2.4e9 m from L's star, far inside our 4e12 m SOI: FD12 (the
+    mod stops the drive at the SOI edge) stands. The root and the hidden star slots should be kept out of its star list
+    (step 5), or a ship passing a hidden slot's position reads "Interplanetary".
+  - Not done: a warp flight with Blueshift parts. The release has no example craft, and authoring one through the
+    bridge was out of scope here; step 5 flies one.
+- **R5 career** (`pgflycareer`, root at home, then anchored on L with Kerbol 1e18 m away): stock's spawner made an
+  asteroid and a comet both times (orbiting Kerbol), contracts and the Space Center were clean. Sentinel's body walk
+  (`SentinelUtilities.FindInnerAndOuterBodies`, `SentinelCanScan`) worked for every vessel orbiting Kerbol except one
+  comet beyond Eeloo, where stock's own function indexes past its list (ArgumentOutOfRangeException). Stock does the same
+  without the mod; before the root the ProxyStars orbited Kerbol at 1e13 m and filled that slot. It matters only for a
+  Sentinel telescope parked beyond Eeloo. One stock `OrbitRendererBase.DrawOrbit` NullReferenceException (2 lines) after
+  moving the root back home in the Tracking Station with the new space objects present.
+- **R7, 2e19 m from Kerbol** (root anchored on L, a ship in the gap 1e13 m from L's star, `ActiveStar` = Kerbol): nothing
+  non-finite. `distanceToSun` 2.0e19 m, solar flux 6.3e-16 W/m², external temperature 4 K, part temperatures cooling;
+  no errors at 1× or on rails. Research 29's single-precision paths were not hit.
+- **Straight drive paths** (30 c, a hyperbola of eccentricity 8e17 about the root, 2e13 m from L): no errors at 1× or
+  on rails (×50, ×1 000, ×100 000); frame time 7.1 ms against 7.0 ms in orbit. Research 29 finding 3 did not appear
+  with the root anchored near the ship.
+- **The warp throttle** (30 c, inbound 1e16 m from L's star, 147 frames per second in a 1024×576 window):
+  - the ship moves 6.1e7 m per frame at 1×, 6.2e10 at ×1 000, 6.3e12 at ×100 000 (UT step 698 s per frame). The step
+    scales with frame time: about 1.8e13 m per frame at 50 fps;
+  - `TimeWarp.SetRate(i, instant: true)` takes effect in one frame. Stock's non-instant drop from ×100 000 to ×1 took
+    1.1 s, about 55 000 s of game time, which at 30 c is 5e14 m: the throttle must change rate instantly;
+  - with each frame's step kept under a tenth of the distance left to the stop point, a 30 c ship must leave ×100 000
+    about 1.0e14 m from the star to stop at 4e13 m (2.2e14 m at 50 fps; at 1 000 c 2.1e15 m and 7e15 m). Each warp level
+    then lasts about 9 frames, so the whole slow-down costs about a second of real time. At ×1 the overshoot is one
+    frame, 6e7 m.
+- **For later steps:** F0.9's result changes step 4 (set the target again at flight start; our own map marker). Step 5
+  keeps the root and hidden slots out of Blueshift's star list and flies a real Blueshift craft. FD22's throttle uses
+  instant rate changes and the live frame time.
 
 ### Step 1: Core: positions, the layout and the rules
 - `GalaxyLayout`: a star's position from an anchor (star or point) in KSP's frame (FD16, FD18); the layout for a set of
