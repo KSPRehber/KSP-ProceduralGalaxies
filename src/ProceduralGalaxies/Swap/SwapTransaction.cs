@@ -357,6 +357,21 @@ namespace ProceduralGalaxies.Swap
 
         private IEnumerator BlockRevertIfNeeded()
         {
+            // A new launch is its own revert point and owes nothing to an earlier re-skin. Stock fires OnVesselRollout (OnRollout
+            // above) only once the vessel has settled, after this first pass, then captures PostInitState
+            // (Assembly-CSharp:FlightDriver.cs, the start coroutine's end); a launch from a craft node fires no rollout at all.
+            // Blocking here took revert from every launch made after a trip (P4 step 4, 2026-12-07).
+            if (FlightDriver.StartupBehaviour == FlightDriver.StartupBehaviours.NEW_FROM_FILE ||
+                FlightDriver.StartupBehaviour == FlightDriver.StartupBehaviours.NEW_FROM_CRAFT_NODE)
+            {
+                GalaxyScenario launched = GalaxyScenario.Instance;
+                if (launched != null && launched.RevertBlocked)
+                {
+                    launched.RevertBlocked = false;
+                    Log.Info("Revert block cleared by a new launch (" + FlightDriver.StartupBehaviour + ")");
+                }
+                yield break;
+            }
             // Verified in M1: GalaxyScenario.OnLoad has run by onLevelWasLoadedGUIReady and the revert flags stay cleared;
             // they are still re-asserted after 1 s and 5 s in case.
             float[] delays = { 0f, 1f, 4f };

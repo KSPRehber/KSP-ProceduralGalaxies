@@ -21,11 +21,17 @@ namespace ProceduralGalaxies.Core.Travel
 
         /// <summary>Of <see cref="VesselsToPark"/>, those on a suborbital path (flying or falling); they keep falling when restored.</summary>
         public int SuborbitalVesselsToPark { get; set; }
+
+        /// <summary>
+        /// The names of the suborbital vessels (P4 step 7, problem 8), for the warning to list them; may be empty (the warning
+        /// then counts them). <see cref="TripConfirm.SuborbitalNamesShown"/> are named, the rest counted.
+        /// </summary>
+        public IList<string> SuborbitalNames { get; } = new List<string>();
     }
 
     /// <summary>
     /// The confirm window's title and warning lines (ui-design §6.5 "Confirm travel", §11: plain and direct, no emoji, KSP
-    /// time). Independent of how the trip runs (decision D1 is open), so the "What happens" steps are not here.
+    /// time), and its "What happens" lines (<see cref="WhatHappens"/>, P4 step 5).
     /// </summary>
     public static class TripConfirm
     {
@@ -92,7 +98,9 @@ namespace ProceduralGalaxies.Core.Travel
                     string what = park == 1 ? (fromThere ? "other vessel" : "vessel") : (fromThere ? "other vessels" : "vessels");
                     string star = string.IsNullOrEmpty(parkedSystemName) ? "the loaded star" : parkedSystemName!;
                     list.Add(Count(park) + " " + what + " around " + star + " will be parked in the save.");
-                    if (suborbital > 0)
+                    if (suborbital > 0 && Named(counts.SuborbitalNames, suborbital) is string named)
+                        list.Add(named + (suborbital == 1 ? " is" : " are") + " on a suborbital path and will keep falling when you return.");
+                    else if (suborbital > 0)
                         list.Add(suborbital == park
                             ? (park == 1 ? "It is" : park == 2 ? "Both are" : "All " + Count(park) + " are") +
                               " on a suborbital path and will keep falling when you return."
@@ -105,6 +113,92 @@ namespace ProceduralGalaxies.Core.Travel
             return list;
         }
 
+        /// <summary>The save a trip writes before anything changes (the plugin's <c>TravelTransaction.BackupSave</c>).</summary>
+        public const string BackupSaveName = "pg-before-trip";
+
+        /// <summary>
+        /// The confirm window's "What happens" lines, in the order the trip does them (docs/p4-plan.md step 2: one frame, the
+        /// backup save first and the commit save last). <paramref name="toPark"/> counts the vessels of the replaced system (never
+        /// the traveller), <paramref name="toRestore"/> the destination's parked vessels. <paramref name="reload"/> is true when
+        /// the trip re-skins the traveller's own slot group, so KSP reloads the flight at the end. No parking or loading line for
+        /// an Insert trip.
+        /// </summary>
+        public static IReadOnlyList<string> WhatHappens(TripPlan plan, TripRoute route, string? vesselName, string? destinationName,
+            string? replacedName, int toPark, int toRestore, bool reload)
+        {
+            if (plan == null) throw new ArgumentNullException(nameof(plan));
+            if (route == null) throw new ArgumentNullException(nameof(route));
+            string vessel = string.IsNullOrEmpty(vesselName) ? "The vessel" : vesselName!;
+            string dest = string.IsNullOrEmpty(destinationName) ? "the destination" : destinationName!;
+            var list = new List<string>(6) { "The game is saved as " + BackupSaveName + ", a backup you can load to undo the trip." };
+
+            if (route.Reskins)
+            {
+                if (route.ParkedSystem != null)
+                {
+                    string replaced = string.IsNullOrEmpty(replacedName) ? "The loaded system" : replacedName!;
+                    int n = Math.Max(0, toPark);
+                    list.Add(n == 0
+                        ? replaced + " leaves KSP."
+                        : replaced + " leaves KSP. Its " + (n == 1 ? "vessel is" : Count(n) + " vessels are") +
+                          " parked in the save and " + (n == 1 ? "comes" : "come") + " back when you load it again.");
+                }
+                int back = Math.Max(0, toRestore);
+                list.Add((string.IsNullOrEmpty(destinationName) ? "The destination" : dest) + " is loaded into KSP." + (back == 0 ? ""
+                    : back == 1 ? " The vessel parked there comes back." : " The " + Count(back) + " vessels parked there come back."));
+            }
+
+            if (plan.Mode == TravelMode.Cruise)
+            {
+                string speed = TravelFormat.FractionOfC(plan.CruiseSpeedMps / TravelSettings.SpeedOfLight);
+                list.Add(plan.ExitCoastS > 0
+                    ? "Time advances by " + TravelFormat.Duration(plan.DurationS) + ": " + TravelFormat.Duration(plan.ExitCoastS) +
+                      " to reach the exit radius, then " + TravelFormat.Duration(plan.InterstellarDurationS) + " between the stars at " + speed + "."
+                    : "Time advances by " + TravelFormat.Duration(plan.DurationS) + ", " + TravelFormat.LightYears(plan.DistanceLy) + " at " + speed + ".");
+            }
+            else
+                list.Add("Time advances by " + TravelFormat.Duration(plan.DurationS) + ".");
+            TargetedArrival? t = plan.Target;
+            if (t != null && t.DelayS > 0)
+                list[list.Count - 1] += " Of that, " + TravelFormat.Duration(t.DelayS) + " is waiting, so " + t.PlanetName + " is there when the vessel passes.";
+
+            ArrivalPlan? a = plan.Arrival;
+            list.Add(a == null
+                ? vessel + " arrives near " + dest + "."
+                : t != null
+                    ? vessel + " arrives " + TravelFormat.Distance(a.EntryRadiusM) + " from " + dest + ", on a path that meets " + t.PlanetName + " " +
+                      TravelFormat.Duration(t.MeetAfterEntryS) + " later, passing " + TravelFormat.Distance(t.AltitudeM) + " above it."
+                    : vessel + " arrives " + TravelFormat.Distance(a.EntryRadiusM) + " from " + dest + ", on a path that passes " +
+                      TravelFormat.Distance(a.PeriapsisRadiusM) + " from it " + TravelFormat.Duration(a.TimeToPeriapsisS) + " later.");
+
+            list.Add(reload ? "The game is saved, and KSP reloads the flight." : "The game is saved.");
+            return list;
+        }
+
         private static string Count(int n) => n.ToString("#,0", CultureInfo.InvariantCulture);
+
+        /// <summary>How many suborbital vessels the warning names; the others are "and N more".</summary>
+        public const int SuborbitalNamesShown = 3;
+
+        /// <summary>
+        /// "A", "A and B", "A, B and C", "A, B, C and 2 more" for <paramref name="count"/> vessels of which
+        /// <paramref name="names"/> are known; null when no name is known.
+        /// </summary>
+        private static string? Named(IList<string>? names, int count)
+        {
+            var shown = new List<string>(SuborbitalNamesShown);
+            if (names != null)
+                foreach (string n in names)
+                {
+                    if (string.IsNullOrWhiteSpace(n)) continue;
+                    if (shown.Count == SuborbitalNamesShown) break;
+                    shown.Add(n.Trim());
+                }
+            if (shown.Count == 0) return null;
+            int more = Math.Max(0, count - shown.Count);
+            if (more > 0) return string.Join(", ", shown.ToArray()) + " and " + Count(more) + " more";
+            if (shown.Count == 1) return shown[0];
+            return string.Join(", ", shown.GetRange(0, shown.Count - 1).ToArray()) + " and " + shown[shown.Count - 1];
+        }
     }
 }

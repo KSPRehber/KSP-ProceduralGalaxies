@@ -233,6 +233,11 @@ These are proposals. D1–D3 and O9 need the owner's agreement before step 1; th
 values "TBD by owner" (O1–O8). The exit and entry radii are not marked but are gameplay values too, so they are listed
 as O9 and O10.
 
+**Owner, 2026-12-07: "go with the defaults".** Every recommendation below is now the code's default
+(`TravelSettings`): O8's trip limit went from 1e11 s to 1e10 s and O10's entry radius from 5e11 m to 2e11 m; the others
+already matched. The owner may tune them later. With them, a cruise reaches at most about 47.5 ly before the trip limit
+refuses it.
+
 | # | Value | Placeholder | Recommendation |
 |---|---|---|---|
 | O1 | `CruiseSpeedFractionOfC` | 0.15 c (`TravelSettings.cs:94`) | Keep 0.15 c, as a new-game setting beside star density. 22.9 KSP years per ly. |
@@ -248,6 +253,15 @@ as O9 and O10.
 
 **Before step 7** (career):
 
+**Owner, 2026-12-07:** "science is universal for now, commnet is regular. Players can send a crewed station along to
+relay itself for probe control." So O11: no per-body science keying (subjects stay keyed by the slot's body name);
+O15: stock CommNet, no relay at foreign stars (control there comes from crew or a probe control point the player brings).
+O12, after an explanation (each slot's World Firsts would otherwise pay once across all systems): "per system", so the
+`Progress/<PGSlotNN>` records travel with their system (step 7, after probe P0.6 confirms stock's handling). O13 and O14
+keep their recommendations (shared crew XP in v1; home-only contracts with the time-skip warning). Consequence of O11 as
+answered: science subjects are named after the slot, so results already taken on one slot's planet are worth little on
+the same slot's planet in another system.
+
 | # | Question | Recommendation |
 |---|---|---|
 | O11 | Science per generated body (00-SUMMARY C3b): the opt-in `GetExperimentSubject` patch that keys subjects by VBID | A new-game setting, off by default (it breaks mods that parse subject IDs against `body.name`, Kerbalism among them). Changing it mid-save would orphan subjects. |
@@ -258,7 +272,7 @@ as O9 and O10.
 | O16 | A visible fast-forward during the trip (ui-design §6.5 progress bar) | No: the skip is instant; the Tracking Station overlay shows the transaction's steps. |
 | O17 | Capture node added on arrival by default | Yes, with a setting to turn it off. |
 | O18 | Does the departure direction matter (must the vessel leave toward the target star)? | No. The helper aims toward the star for the look of it; only the escape counts. |
-| O19 | Warp drives: which mod first, and how warp counts against O1–O8 | See step 9. |
+| O19 | Warp drives: which mod first, and how warp counts against O1–O8 | See step 9. O19d decided 2026-12-08: crossing the gap by flying is allowed. |
 
 ## What the save holds
 
@@ -629,6 +643,46 @@ D7's "Finish the trip") is not built; the M1 `SwapTransaction` stays as the debu
 - **In game (`p4step3.py`):** from Kerbin orbit, an escape set by a dev route, cruise to a generated star 3–5 ly away and
   back home; UT advanced by the plan; a trip past 1e12 s refused with its reason; `R_exit` and escape-rule variants.
 
+**Built (2026-12-07, branch `p4-travel`).** Core already planned cruises (coast to the exit radius under O9, distance over
+cruise speed, the trip and UT limits); step 3 wires them into the trip.
+- **`TravelTransaction`:** `Check(destination, mode)` and `TryStart(destination, mode, ...)` (jump by default); the trip log
+  records `Travel` (Jump or Cruise); the `TRAVELLER` record moves through the mode's own transit phase (Cruising for a
+  cruise). At the commit the traveller's own stock alarms (`AlarmTypeBase.vesselId` = its persistentId) are deleted
+  before the save; other alarms in the skip are left to stock, which fires them on the next tick.
+- **`WarpToExit()`:** stock's `TimeWarp.WarpTo` to the moment the orbit crosses the exit radius outbound, or why not
+  (already beyond, never reaches it, a trip or load running). The gate's cruise row offers it as its fix ("Warp to the
+  exit radius", `TravelGate.WarpToExitLabel`) when the orbit reaches the exit radius later, for step 5's UI.
+- **Reasons:** the planner's coast issues (`TripPlanner.CoastUnknownIssue`, `CoastNeverIssue`) are left out when the cruise
+  row already refuses: they repeated it ("The time to reach the exit radius is not known." under "Leave Kerbin's sphere
+  of influence first").
+- **Settings:** `TravelSettings.With(...)` for variants; `TripCheck.ExitOf` uses the trip's settings, not the defaults.
+- **Dev routes:** `/travel/plan` and `/travel/start` take `mode`; `POST /travel/settings` (exit radius, escape-orbit rule,
+  trip and UT limits, cruise speed; `reset`); `POST /travel/warp-exit`; teleport shape `escape` (a hyperbola from the
+  vessel's star, outbound at a given radius); test alarms can belong to the active vessel.
+- **Test:** `tools/ingame/p4step3.py cruise limits exitrule` (save `pgtravel`; it reuses `p4step2.py`'s full trip check,
+  which now takes `how="Cruise"`). The runner keeps `pgtravel`'s persistent save as it was: each cruise moves its clock
+  by centuries.
+
+**In game (2026-12-07, Almost-Stock, `pgtravel`): 69 checks pass, 0 fail.**
+- **Cruises:** home → L (139.7 ly: 3 207.7 KSP years, of which the coast out to 1 Tm from a 20 Gm escape orbit is
+  1.2e8 s), L → home, home → G (39.9 ly, 923.9 years; a re-skin in scene). Each with the full step 2 trip check (same
+  vessel, REF and PG_BODY live and saved, orbit equal to the plan, the skip equal to the plan's duration, parked and
+  restored counts, home vessels untouched, the record, revert blocked, no exceptions or PQS restarts). The plan's
+  interstellar time equals distance / (0.15 c) exactly, and its coast equals the exit status's time to exit.
+- **Alarms:** the traveller's own alarm inside the skip was deleted; another one fired (triggered and actioned).
+- **Refusals:** a cruise from Kerbin orbit ("Leave Kerbin's sphere of influence first; ...") while a jump from the same
+  orbit may start; past the trip limit ("The trip would skip 3207y 281d 4h; the limit is ..."); past the game's time
+  limit ("Arrival would be at Y10548, ..., past the game's time limit of ..."); with the escape-orbit rule off, an escape
+  orbit inside the exit radius. "Warp to the exit radius" starts stock's warp; beyond the exit radius it refuses.
+- **Trip times:** 0.5 s for an Insert (two saves of 0.2-0.3 s each), 1.2 s for the re-skin, as for jumps.
+- **For the owner (O1, O8):** at 0.15 c the test systems are 924 and 3 208 KSP years away; O8's recommended limit
+  (1e10 s, about 1 090 years) would refuse the second. The galaxy's star spacing makes most cruises long: the cruise
+  speed and the trip limit decide whether cruising beyond the nearest stars is possible at all.
+- **Found:** two old test probes on escape orbits from L's star (P4T-p07, P4T-p011) left its sphere of influence during
+  the 3 200-year skip and now orbit the Sun about 1e13 m out, near the ProxyStar's place. Physics is right, but a vessel
+  that leaves a generated system on its own is neither parked nor home in any useful sense, and a later re-skin can put
+  a different system around it. Open for step 4 or 8: what happens to vessels that escape a generated star.
+
 ### Step 4: saves mid-trip, failures and resume
 - **What is on disk at each point:**
   - before the commit: no `TRAVELLER`; the vessel is in the flight state at the origin;
@@ -652,6 +706,60 @@ D7's "Finish the trip") is not built; the M1 `SwapTransaction` stays as the debu
   - F9 to a quicksave made before the trip, and one made after; revert unavailable after arrival;
   - a crewed traveller: crew stay Assigned while between systems, past the 2000 s respawn time.
 
+**Built (2026-12-07, branch `p4-travel`).** Trips run in one frame and save once (step 2), so no save ever holds a vessel
+between systems: the resume, "Finish the trip" and the traveller's `VESSEL` in `TRAVELLER` above are not needed. Step 4
+checks the saves on either side of a trip instead.
+- **One place per vessel:** Core `VesselPlaces` (5 tests) and `Persistence/VesselLedger`. After every scene load
+  (`PoolInjector`'s scene check) each pid must be in the flight state or parked in one system, once; a duplicate is logged
+  as an error and left as it is. `VesselParking.Restore` refuses a pid the flight state already holds (that copy stays
+  parked), so a bad save never gains a second vessel with the same pid. `GET /travel` shows the last check (`ledger`).
+- **Revert after a new launch (bug, fixed):** `SwapTransaction.BlockRevertIfNeeded` made its first pass at GUI ready,
+  before stock fires `OnVesselRollout` (which clears the block), so after any trip or map load in a save every later
+  launch lost "Revert to launch". A new launch (`FlightDriver.StartupBehaviour` `NEW_FROM_FILE` or `NEW_FROM_CRAFT_NODE`)
+  now clears the block and is not blocked. Stock captures `PostInitState` after the rollout, so the revert point holds the
+  pool as it was at launch.
+- **Dev:** `POST /travel/fail {step: crash}` ends the process right after the commit save
+  (`TravelTransaction.CrashIfArmed`, compiled only with `PGAgentBridge=true`).
+- **Test:** `tools/ingame/p4step4.py quick crew ledger crash` (`crash` relaunches KSP and needs `--allow-restart`).
+
+**In game (2026-12-07, Almost-Stock, `pgtravel`): 104 checks pass, 0 fail.**
+- **F5 and F9:** a fresh launch (revert available), F5 at Kerbin, a re-skin trip home → G (L's 10 vessels parked), F5 at
+  G.
+  - F9 to the before file: L's skin back with its vessels, the vessel at Kerbin, the clock 5 s past the F5, nothing
+    duplicated, crew unchanged, no exceptions or PQS restarts (2.5 s).
+  - F9 to the after file: G back, L's vessels parked, the vessel at G, revert blocked, the record Arrived (1.8 s).
+  - The before file loaded from the Tracking Station (the bridge's quickload): the same world.
+  - After F9 to the before file stock itself offers no revert: after any resume it allows revert only while the vessel is
+    on the pad (`FlightDriver`'s start).
+- **Crash after the commit:** KSP ended right after the commit save of home → G (in scene) and of G → L (by reload, before
+  the flight reload), then was relaunched (72–75 s to the loaded save). Each time the save holds the arrival:
+  - the destination loaded and the traveller at its star (REF and PG_BODY);
+  - the clock exactly one jump after the backup's;
+  - the record Arrived and revert blocked;
+  - L's 10 vessels parked (or restored) and G's one vessel restored (or parked);
+  - crew unchanged, no duplicates, home vessels as before;
+  - flying the traveller gives the saved orbit.
+
+  The backup `pg-before-trip` holds the departure.
+- **Crew:** a 924-year cruise home → G with the crewed traveller (Valentina) while L's crewed lander (Bill) was parked.
+  Both stayed Assigned with an unchanged respawn time:
+  - after the trip, in the Tracking Station, and at the Space Center (stock's respawn check);
+  - after loading the save;
+  - after L was loaded again, with the lander back and Bill aboard.
+- **Ledger:** a copy of the save with one of L's parked vessels written twice.
+  - The load logs the error, and the ledger names the pid in both places.
+  - Loading L restores the vessel once; the second copy stays parked and is reported against the flight state.
+  - The save put back is clean.
+- **Found:** stock never refreshes an unloaded vessel's saved situation (`Vessel.BackupVessel` leaves `sit` alone for an
+  unloaded vessel).
+  - Three step 0 probes saved as FLYING before the pressure fix (2026-12-05) still say FLYING in `pgtravel` and in the
+    Tracking Station, while flight computes ORBITING.
+  - Saves flown in a generated system with a build before that fix can carry the same stale text. It corrects itself the
+    next time each vessel is loaded.
+  - Not fixed.
+- **Still open:** vessels that leave a generated star on their own (step 3's finding). The step 8 item "a save between
+  systems, then Finish the trip" no longer applies, since no such save exists.
+
 ### Step 5: the Travel tab and the confirm window
 Built to ui-design §6.5 and §11, `UI-VERIFY` on unverified layout.
 - **Flight:**
@@ -674,6 +782,63 @@ Built to ui-design §6.5 and §11, `UI-VERIFY` on unverified layout.
 - Toasts: "Game saved", "Cruise engaged" / "Jump engaged", "Arrived".
 - **In game (`p4step5.py`):** screenshots of each state; the gate rows flip as the vessel climbs out of an atmosphere
   and as warp changes; a full jump driven from the UI.
+
+**Built (2026-12-07, branch `p4-travel`).** Trips run in flight in one frame (step 2), so the Tracking Station overlay,
+the input lock during the transaction and the "between systems" notice above are not needed.
+- **`UI/Panels/TravelPanel`:**
+  - **No destination:** the favourite stars and the 12 nearest (Core `Browse/TravelPicks`, on a worker; 2 tests); a
+    click sets one.
+  - **Destination:** a Selection with Clear, the class and distance, and "Show on map".
+  - **Mode:** Cruise / Jump choice cards. Jump is chosen first, since it needs no escape orbit.
+  - **In flight:** the estimate (distance, cruise speed or time skipped, travel time, arrival date, departure and arrival
+    ΔV, and the arrival: entry distance, periapsis, coast to periapsis, capture ΔV), from `TravelTransaction.Check` every
+    0.5 s.
+  - **Before you go:** the gate rows with "Set 1×", "Delete nodes" and "Warp to the exit radius", plus every other reason
+    the trip cannot start (route, KSP-side problems, the plan's issues).
+  - **Review trip:** disabled with the reason as its caption.
+  - **Re-render:** the hierarchy is rebuilt only when its shape changes (destination, mode, which rows pass, fix buttons,
+    reasons); numbers and row details are set in place.
+  - **Space Center and Tracking Station:** the estimate from the distance alone. A cruise adds "Plus the time to leave
+    the star" and, past the trip limit, "this trip would be refused". There is no Review trip there.
+- **`UI/Panels/TravelConfirmPanel`** (FloatWindow 420×560, right of centre):
+  - **Contents:** "Confirm jump" or "Confirm cruise", "To <star>" with the distance, travel time and arrival, then WHAT
+    HAPPENS (Core `TripConfirm.WhatHappens`, 3 tests: backup, the system that leaves with its vessels parked, the one
+    loaded with its vessels back, the time skip split into coast and cruise, the arrival path, the save or the flight
+    reload). Then the warnings (`TripConfirm.Warnings`, counted by `Swap/TripWarnings`: contracts with a deadline in the
+    skip, alarms in the skip other than the traveller's own, vessels to park and the suborbital ones, revert).
+  - **Buttons:** "Engage jump" / "Engage cruise" and "Cancel".
+  - **Re-check:** the trip is checked again every 0.5 s; Engage is disabled with the reason when it can no longer start.
+  - **Engage:** toasts "Jump engaged" / "Cruise engaged", then the trip's own "Arrived".
+  - **Title:** the window's title is fixed ("Confirm travel"), because FloatWindow keys its remembered position by it.
+- **The destination is cleared when a trip reaches it**, before the commit save (`TravelTransaction.Record`). A failed
+  trip reloads the backup, which still has it.
+- **Not built:** the "Game saved" toast. The What happens lines say when the game saves.
+- **Dev routes:** `GET /travel/ui` (what the tab and the window show, the navigator's buttons) and
+  `POST /travel/ui {open, mode, click, addNode}`. `click` presses an enabled button by its caption through its own
+  `onClick`, since the bridge's mouse clicks need ydotool.
+- **Test:** `tools/ingame/p4step5.py tab trip scenes`.
+
+**In game (2026-12-07, Almost-Stock, `pgtravel`): 42 checks pass, 0 fail.**
+- **Tab:** 1 favourite and 12 nearest stars offered; a click on one set it.
+- **Jump to L (139.74 ly):** every row passes and the estimate is filled (1d 0h 0m skipped; entry 200 Gm, periapsis
+  2.80 Gm, coast 2y 357d, capture 9,406 m/s).
+- **Cruise from Kerbin orbit:** refused by the cruise row ("Leave Kerbin's sphere of influence first; ...").
+- **Rows flip and fix:** time warp at 10× ("Set 1×" fixes it); a maneuver node ("Delete nodes" fixes it); 69 km fails
+  the atmosphere and minimum-altitude rows, and back at 150 km they pass.
+- **Cost:** one check costs up to 8.5 ms on the main thread, every 0.5 s while the tab is open (0.1 ms typical; the
+  peak is the first plan of a destination).
+- **Trip from the tab:** "Review trip" opened "Confirm jump" with the four Insert lines and the revert warning.
+  "Engage jump" ran the trip: arrived at L, window closed, destination cleared, no exceptions.
+- **Re-skin confirm (from L to G, loads pinned to group 0):** the six lines ("PG 420.0.-2-300 leaves KSP. Its 10 vessels
+  are parked ...", "... The vessel parked there comes back.", "The game is saved, and KSP reloads the flight.") and the
+  parking warning. Cancel closed it.
+- **Tracking Station and Space Center:** the distance estimate for both modes. The cruise to L (3194 years) is marked as
+  past the trip limit.
+- **Screenshots:** `test-output/p4/step5-2026-12-07/run3/shots/`. Layout UI-VERIFY: judged from these shots, not by a
+  player.
+- **Step 3's test follows the new limit:** its cruise cases raise the trip limit to 1e11 s, and `limits` first checks
+  that the default refuses L.
+- **Regressions:** `p4step3.py` 70/70, `p4step2.py` 148/148; Core 749 tests pass.
 
 ### Step 6: maneuver helpers
 Owner requirement (2026-12-04): "make sure travel supports helpers for maneuvers". The helpers compute burns in Core and
@@ -722,6 +887,129 @@ create ordinary stock maneuver nodes, so the player flies them with the navball,
   - "Arrive at a planet": after arrival, patched conics show an encounter with that planet, periapsis within 10 % of
     the chosen altitude.
 
+**Built (2026-12-07, branch `p4-travel`): departure and capture; "Arrive at a planet" followed as 6b (below).**
+- **Core `Travel/DepartureBurn.cs`** (`DepartureBurns`; 6 tests): every burn is along the velocity, so the node is
+  `DeltaV = (0, 0, ±Δv)`.
+  - **From a planet's orbit:** `EscapeFromPlanet` aims the outgoing asymptote along the planet's motion at the burn, with
+    the excess speed that leaves the star at a margin, v∞,p = √(v∞,star² + 2μ/r) − v_planet. The burn point is θ∞ behind
+    that direction in the orbit plane (iterated with the radius there); no plane change.
+  - **From the star's orbit:** `Escape` burns at the next periapsis, the cheapest point. From a near-circular orbit
+    (e < 0.05) it aims toward the destination instead (O18: for the look of it).
+  - **Capture:** `Capture` burns retrograde at the next periapsis, Δv = v_p − √(μ/r_p), the same as
+    `ArrivalPlan.CaptureDeltaVMps`.
+  - **Timing:** a burn is never sooner than 2 minutes ahead (the next orbit then).
+  - **Check value:** from an 80 km Kerbin orbit, just escaping Kerbol takes 2,739 m/s, as the plan says.
+- **Margin over just escaping:** the helpers leave the star with 1,000 m/s to spare
+  (`ManeuverHelpers.StarExcessMps`, a placeholder: 26 m/s more than just escaping from low Kerbin orbit).
+- **`Swap/ManeuverHelpers`:** KSP orbits read as Core elements (through `KspOrbitValues`), the departure and capture
+  advice for the active vessel, and the node: `AddManeuverNode`, `DeltaV`, `UpdateFlightPlan`, as stock's gizmo does.
+  - **Moon:** a vessel orbiting a moon gets "Leave <moon> first".
+  - **Already escaping:** a vessel already on an escape orbit gets no burn.
+- **Travel tab:**
+  - **Departure card (cruise):** "Escape ΔV from here", "Burn prograde in ...", "Plan departure" ("Departure planned"
+    once a node is within a minute of the burn).
+  - **Capture card (after an arrival, with or without a destination):** "Capture ΔV at periapsis", "Periapsis in ...",
+    "Plan capture".
+- **Capture node on arrival (O17):** two frames after every arrival (in scene and after the reload), unless Settings >
+  Travel > "Capture node on arrival" is off (`PG_TRAVEL` in `PluginData/Settings.cfg`, on by default). The trip log
+  records it.
+- **Not built:**
+  - the stock alarm on the node (off by default in the plan);
+  - writing the capture node into the save before the flight loads (made in flight two frames after arrival instead).
+- **Dev routes:** `GET /travel/ui` lists the active vessel's nodes with stock's own patched-conic prediction after each,
+  and `elementsCheck`. `POST /travel/ui` takes `clearNodes` and `captureNodeOnArrival`.
+- **Test:** `tools/ingame/p4step6.py depart capture`.
+
+**In game (2026-12-07, Almost-Stock, `pgtravel`): 70 checks pass, 0 fail** (depart 10, capture 60, which includes three
+full trip checks).
+- **Departure from an 80 km Kerbin orbit (cruise to L):**
+  - the card shows 2,767.9 m/s, the analytic ejection burn to 0.00001 m/s, aimed along Kerbin's motion;
+  - "Plan departure" made a prograde node of that size at that time;
+  - stock's own prediction after it: e = 3.90 about Kerbin (ESCAPE), then e = 1.015 about the Sun (about 1,140 m/s to
+    spare);
+  - Core's reading of stock's orbits: the vessel's angle to Kerbin's motion agrees to about 1e-13°.
+- **Rotating frame:** below the rotating-frame altitude stock turns its axes with the planet, so positions read through
+  `getRelativePositionAtUT` differ by a turn. Nodes are times and speeds, so this doesn't matter to them.
+- **Other cases:**
+  - from a Mun orbit: "Leave The Mun first: ...";
+  - from a circular orbit about the Sun at 20 Gm: 3,197.1 m/s, analytic to 1e-6. The aim is 32° from the destination,
+    whose direction lies mostly out of the orbit plane;
+  - on an escape orbit from the Sun: no burn.
+- **Capture:**
+  - **home → L (in scene):** a node of 9,406 m/s retrograde at the arrival's periapsis, the size the Capture card shows;
+    stock's prediction after it is a circular orbit (e = 2e-14) about L's star.
+  - **L → G (by reload):** the same with 4,027 m/s (e = 9e-16).
+  - **Plan capture:** after the node was deleted, it made it again.
+  - **Setting off:** G → home left no node.
+- **Not shown in game yet:** a full departure flown through: the node executed, Kerbin left, then the cruise row
+  passing. Stock's own prediction stands in for it.
+- **Effect on the next trip:** every arrival now leaves a node, and the gate wants none, so the next trip asks for
+  "Delete nodes" (or for the node to be flown). The earlier steps' tests delete nodes before each trip, as a player would
+  (`p4step2.clear_nodes`).
+- **Regressions:** `p4step2.py` 148/148, `p4step3.py` 70/70, `p4step4.py` 104/104 (with the crash relaunches),
+  `p4step5.py` (tab, trip, scenes; the trip case now also checks the capture node) all pass; Core 755 tests pass.
+
+**6b, "Arrive at a planet" (2026-12-07, branch `p4-travel`).**
+- **Core `Travel/ArrivalTargeting.cs`** (`ArrivalTarget`, `TargetedArrival`; 14 tests):
+  - **At periapsis:** the arrival's periapsis direction lies on the cone P̂·û = 1/e about the incoming direction. Where
+    that cone cuts the planet's orbital plane, the planet's distance there sets the periapsis. The hyperbola's plane is
+    turned about û to contain that point.
+  - **On the way in:** when the cone does not reach the plane (an inner planet, or a steep line of travel), the vessel
+    meets the planet before periapsis. A lower periapsis puts the inbound crossing of the planet's distance at any angle
+    from û, so almost any direction works, and v∞ stays at O6's 5 km/s. Periapsis meetings come first; other v∞ (0.75–3×)
+    only if neither works.
+  - **Delay:** the entry is delayed (under one planet period, added to the trip) so the planet is at the meeting point.
+  - **Flyby offset:** a further delay of b / |V_planet × v̂_rel| moves the planet off the path by the impact parameter
+    b = r_pp √(1 + 2μ_p/(r_pp v_rel²)), giving a flyby at the chosen altitude instead of a hit. The default altitude is
+    half the planet's radius, above any stock-like atmosphere.
+  - **Geometry check:** a solution is kept only when the straight-line miss across the relative velocity is that b
+    (within 25%). This catches meeting points not on the path.
+  - **The planet's pull before its sphere of influence is ignored.**
+- **Planner:** `TripPlanner.Plan(..., ArrivalTarget target)`.
+  - **Timing:** the delay joins `DurationS` (`ArrivalDelayS`), so the trip and UT limits include it.
+  - **Clearance:** checked against every body but the planet and its moons.
+  - **Bodies:** `ArrivalBody` now carries the body's own gravity and radius (from the specs, or from KSP for home).
+  - **Re-plan:** after a re-skin, `TravelTransaction.Replan` keeps the target. This was a bug found by reading: the first
+    version dropped it.
+- **How close to the star an aimed arrival may pass:** `TripPlanner.TargetFloorM`.
+  - **The rule:** the usual 10 star radii, or half the planet's own closest distance when the planet orbits inside that,
+    never under 2 star radii. A warning says the path passes closer than an arrival at the star would, "where the heat is
+    strong".
+  - **Why:** all three of L's planets orbit inside 10 radii of its F star (2.8 Gm), so the usual rule refused them all.
+- **Capture:** after an aimed arrival the capture node waits up to a second for stock's patched conics to show the
+  encounter, then sits at the planet's closest approach (`ManeuverHelpers.PlanCapture` prefers an encounter ahead). The
+  Capture card in the tab does the same.
+- **Travel tab:**
+  - **Arrive at (flight):** "The star" and each planet of the destination, three to a row.
+  - **Estimate when aimed:** "Wait for the planet", "Flyby altitude", "Meets it in", "Capture ΔV there".
+  - **Refusal:** a planet that cannot be met says why.
+  - **What happens:** says how long the wait is and when the path meets the planet, at what altitude.
+- **Dev routes:**
+  - `/travel/plan` and `/travel/start` take `{arriveAt}`; `/travel/ui` takes `{arriveAt}` and `{approach, aroundUt}`. The
+    approach is the closest approach between the vessel's and a planet's orbits as KSP propagates them, with Core's
+    propagation of the same elements beside it.
+  - `GET /travel/ui` adds the vessel's patches and `bodyCheck` (the plan's planets against KSP's live bodies).
+- **Test:** `tools/ingame/p4step6.py target`.
+
+**In game (2026-12-07, Almost-Stock, `pgtravel`): `p4step6.py depart capture target` 85 checks pass, 0 fail (target 13);
+`p4step2.py` 148/148 and `p4step5.py` 43/43 again; Core 769 tests pass.**
+- **All of L's planets can be aimed at** (b, c, d). b was flown from the tab: "Arrive at", "Review trip" (what happens
+  names the wait of 3d and the meeting 2y 343d after entry), "Engage jump".
+- **Stock's prediction after arrival:**
+  - an ENCOUNTER with b; closest approach 1,451,476 m against 1,450,838 m asked (0.04%);
+  - the meeting at 61 km/s relative to the planet;
+  - the capture node at b, with a circular orbit about b after it (e = 1e-10).
+- **Home aimed at Kerbin:** closest approach 900,271 m against 900,000 m; capture at Kerbin circular (e = 8e-11).
+- **Core against KSP:** Core's propagation of KSP's own elements agrees with KSP's to 1e-6 m in distance. L's planets in
+  KSP have exactly the elements of the specs.
+- **For the owner:**
+  - **Inner planets of hot stars are expensive to stop at:** L's b needs 58 km/s to capture (the tab shows it).
+  - **The 10-star-radii arrival distance:** a placeholder that puts the whole planet system of compact stars inside
+    it. The usual arrival at L passes outside every planet.
+- **Axes in KSP:** positions read through `getRelativePositionAtUT` come back in axes turned against the inertial
+  elements (stock's rotating-frame bookkeeping). Comparisons in this step use elements, or distances between two KSP
+  positions.
+
 ### Step 7: crew, career and CommNet
 Built to the owner's answers to O11–O15. Each part is behind a setting where the answer allows.
 - **Science per generated body (O11):** a Harmony patch on `ResearchAndDevelopment.GetExperimentSubject` that puts a
@@ -741,6 +1029,64 @@ Built to the owner's answers to O11–O15. Each part is behind a setting where t
 - **In game (career copy of `pgtest`):** a crewed lander trip; the roster during and after; science subject IDs; the
   contract offers after visiting two systems.
 
+**Built (2026-12-07), to the owner's answers (science universal, CommNet stock, progress per system):**
+- **Progress per system (O12):** `Persistence/ProgressRecords.cs`, called from `GalaxyScenario.SetMaterialized` whenever
+  a slot group's system changes. That covers Tracking Station and map loads, trips, split loads and their rollbacks, and
+  unloading a group.
+  - **What stock does (decompile, so P0.6 was not run as written):** `ProgressTracking` builds one
+    `CelestialBodySubtree` per body in `FlightGlobals.Bodies` at scene start and loads it from `Progress/<bodyName>`.
+    Slot bodies always exist, so every slot always has a tree and keeps it whatever system it shows. That is the sharing
+    O12 removes; research 03's question (whether stock drops nodes of missing bodies) does not arise.
+  - **The swap:** when a group leaves system A for B, each of its slots' trees that has records is saved under A, keyed
+    by the body's VBID, and every slot of the group gets a new, empty tree; then B's kept trees are loaded onto the slots
+    its bodies now use. Keyed by VBID, a system's records follow its bodies to either slot group.
+  - **Live** (any scene of a running game): `ProgressNode.Load` can only set fields, so the old tree object is replaced in
+    `celestialBodyNodes`, the achievement tree and `CelestialBody.progressTree`. The old one is stowed (its event
+    handlers removed), the new one deployed when stock's `Start` has run (a Harmony postfix records that), and the body
+    trees' parent links are rebuilt as stock does at scene start (`LinkBodyHome`).
+  - **No live ProgressTracking:** the module's saved `Progress` node is edited instead (not exercised by the tests).
+  - **Save:** `PARKED/SYSTEM/PROGRESS/BODY { id slot TREE {...} }` (`ParkedVesselStore`); a system may have records and no
+    vessels. Records on a slot that showed no body of the leaving system have no owner and are dropped with a warning.
+- **Science (O11):** no change; subjects stay named after the slot.
+- **Crew XP (O13):** no change. Stock's flight log names the slot (after the trip to G: "Escape PGSlot00").
+- **Contracts (O14):** the confirm-window warning from step 5; the home guards checked after two systems (below).
+- **CommNet (O15):** stock. In a generated system a probe has no link to KSC (the DSN cannot reach 1e13 m); crew, or a
+  probe control point the player brings, gives control.
+- **Suborbital vessels (problem 8):** the confirm window names them: "P4T7-L-falling is on a suborbital path and will
+  keep falling when you return."; up to three names, then "and N more" (`TripWarningCounts.SuborbitalNames`).
+- **Dev routes:**
+  - `POST /travel/probe/progress` adds the kept records (`parked`), the last swap (`last`), and per tree whether it is
+    the body's own and in the achievement tree, plus the vessel its orbit record names.
+  - `GET /travel/probe/world` adds funds, science and reputation.
+  - The active vessel row adds `crewNames` and `commNet` (link, home, control, signal).
+  - `POST /travel/probe/teleport {shape: ellipse}`.
+- **Test:** `tools/ingame/p4step7.py setup records trip contracts`, on `pgtravelcareer`, a fresh copy of `pgcareer`
+  (dpool.py's career game) made by `setup`.
+
+**In game (2026-12-07, Almost-Stock, `pgtravelcareer`): `p4step7.py setup records trip contracts`, one fresh run, 61
+checks pass, 0 fail; no exceptions. `p4step2.py` 148/148 and `p4step5.py` 43/43 again; Core 770 tests pass.**
+- **Setup:** `pgcareer` showed G in group 1, with dpool's `DP6-career-orbit` record on G's first planet (PGSlot41).
+  Unloading group 1 kept it under G.
+- **Records:**
+  - A probe orbiting L's first planet (PGSlot01) was a World First and was paid (funds 177,305 to 263,545).
+  - With G loaded into group 0, PGSlot01 held G's record, not L's. L's was kept in PARKED. G's DP6 record came back
+    from group 1 onto PGSlot01, where G's planet now is.
+  - A probe orbiting G's next planet (PGSlot03) was paid again: funds 247,390 to 333,630.
+  - Both records survived a save and a main-menu reload, live and in the file.
+  - L loaded into group 1: its record followed its planet to PGSlot41. Unloading group 1 kept it again, and group 1's
+    slots were blank.
+  - L back in group 0: its record was on PGSlot01 and G's two were kept. A save and reload kept them.
+  - After every change: 97 trees for 97 bodies, each the body's own and in the achievement tree.
+- **Trip** (crewed traveller, home to G, parking L; loads pinned to group 0):
+  - The confirm window named the falling probe.
+  - G's star got its own flyby record, a World First worth 38,000 funds.
+  - L's records were kept.
+  - Jebediah stayed Assigned with the same experience.
+  - In G the traveller had no link (control "KerbalFull" from its crew). Back home on a 2,000 km Kerbin orbit it had a
+    link again.
+- **Contracts:** with L and G loaded and 30 days passed: 6 offered (CollectScience, ExplorationContract; 7 in an earlier
+  run), none naming a pool body. The home guards' lists hold no pool body.
+
 ### Step 8: exit tests
 `tools/ingame/p4exit.py`, results in `docs/p4-results.md`.
 - **The round trip:** home → A (jump) → B (cruise) → home (jump). Left behind: a probe in orbit and a rover landed in A,
@@ -757,6 +1103,27 @@ Built to the owner's answers to O11–O15. Each part is behind a setting where t
     525 ms at p99);
   - the whole trip ≤ 6 s on the test machine;
   - the Travel tab costs nothing per frame when nothing changes (signature-driven re-render).
+
+**Built (2026-12-08, branch `p4-travel`).**
+- **`tools/ingame/p4exit.py`:** `setup` (`pgexit`, a fresh copy of `pgtravel`), `pick` (A and B: the nearest stars with a
+  solid body to land on), `round`, `saves` (p4step4's `quick`), `gap` (O19d), `repeat` (20 re-skins by the soft reload),
+  `repeatscene` (20 in scene), `budgets`, `career` (`pgexitcareer`, a fresh copy of `pgcareer`), `m1swap`.
+  "A save between systems, then Finish the trip" no longer applies: since step 4 no save is ever between systems.
+  `p5step7c.py` is retired; `dpool.py load map` is its regression.
+- **Fix:** an arrival by the soft reload fired `onVesselSOIChanged` with from == to, and stock's `CelestialBodyEscape`
+  then paid a World First "Escape <destination star>" and wrote it into the crew's flight logs. The arrival now fires the
+  real change, from the hop's Kerbol orbit to the destination's star (`Swap/TravelTransaction.cs`).
+- **Dev:** vessel rows carry `lat`, `lon`, `alt` and `partCount`; teleport shape `gap` (a straight pass across a
+  ProxyStar's SOI, inbound on a Kerbol path or outbound from inside); the Travel tab's cost counters (`rebuilds`,
+  `polls`, Poll time) in `GET /travel/ui`, reset by `{resetStats: true}`.
+- `p4step2.py`'s home check records a home vessel that enters a loaded star's sphere during a skip (O19d) instead of
+  failing.
+
+**In game (2026-12-08, Almost-Stock): results in `docs/p4-results.md`.** The round trip, the saves, the gap crossing,
+the career run (after the fix) and the M1 swap pass every check; all 50 re-skin trips across the cases passed the full
+trip check. Open: the reload trips keep about 12 MB of Mono heap each (the departing scene's traveller is never collected;
+no managed holder found, as in step 2), and the transaction's main-thread time is over 1 s because of stock's two saves
+(the re-skin itself is 0.4–0.7 s).
 
 ### Step 9 (optional): warp drives
 Owner requirement (2026-12-04): "with support for warpdrives if possible". After steps 1–8 work. The facts below come
@@ -809,8 +1176,12 @@ the 1e13 m between Kerbol and the loaded system, which is a stand-in for light-y
   second.
 - **b.** Does the drive replace O1's cruise speed? Recommendation: yes.
 - **c.** Does a trip drain the drive's resource per light-year? Recommendation: not in v1 (time only).
-- **d.** Crossing the gap without the Travel tab (point 5). Recommendation: allow with a one-time notice in v1, since
-  counting the time needs a UT skip in flight, which P4 avoids (D1).
+- **d.** Crossing the gap without the Travel tab (point 5). **Decided (owner, 2026-12-08): allowed, with no notice.**
+  Checked in step 8 (`p4exit.py gap`): a vessel that flies into a loaded star's sphere becomes a vessel of that system,
+  and one that flies out becomes a home vessel. The owner wants flying (with rockets and warp drives) to be the main way
+  to travel, to unloaded stars too, with maneuver help, and Jump and Cruise re-themed later as wormholes and anomalies:
+  that work, including the warning when another star is loaded into a group a vessel is flying to, is in
+  `docs/flying-plan.md`, after step 8.
 
 ### Step 10 (optional): leaving the mod safely
 M1 open problem 2: without the mod, a save with pool vessels throws in `OrbitSnapshot.Load` and loses them. The

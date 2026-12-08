@@ -355,7 +355,8 @@ oceans yet. Parallax needs Kopernicus, so it cannot run beside this mod.
 **The navigator** (`UI/NavigatorController.cs`, `UI/NavigatorHost.cs`; `UI/Framework` is adapted from Boundless Missions
 by its author, MIT). Its toolbar button shows in the Space Center, Tracking Station, flight and map view. Tabs: Galaxy
 (a virtualized star list with search, sort, filters and a detail pane with live orbital values, models from Core
-`Browse/`), System, Favorites, Travel (today only the destination and its distance) and Settings. `Navigation.cs` keeps
+`Browse/`), System, Favorites, Travel (pick a star, jump or cruise, arrive at the star or one of its planets, departure and capture maneuver nodes,
+"Review trip" and the "Confirm travel" window) and Settings. `Navigation.cs` keeps
 one selection and one destination, shared by sky, map and panels; the destination is saved.
 
 **The galaxy map** (`GalaxyMap/`, data in `Core/Map` and `Core/MapData`) opens with Alt+G, "Show on map", or by scrolling
@@ -393,9 +394,10 @@ The arrival names the ProxyStar of the group showing the destination (`PGSlot00`
 
 The gate (`Core/Travel/TravelGate.cs`): not landed or in air, above the rotating-frame altitude, warp 1×, no maneuver
 nodes, no loaded vessel nearby, and a state where stock would save. The plan (`TripPlanner.cs`): a jump advances time by
-`JumpDurationS` (placeholder: one KSP day); the traveller arrives 5e11 m from the star on a hyperbola with 5 km/s excess
-speed, periapsis among the planets, coming from the origin star's direction (`ArrivalAiming.cs`), its plane turned in 15°
-steps until clear of planet SOIs (`ArrivalClearance.cs`). Values marked "TBD by owner" are in `TravelSettings.cs`.
+`JumpDurationS` (one KSP day); a cruise by the distance at 0.15 c. The traveller arrives 2e11 m from the star on a
+hyperbola with 5 km/s excess speed, coming from the origin star's direction (`ArrivalAiming.cs`), its plane turned in 15°
+steps until clear of planet SOIs (`ArrivalClearance.cs`); or, aimed at a planet, on a path that meets it
+(`ArrivalTargeting.cs`). The owner accepted the default values (O1–O10, `TravelSettings.cs`).
 
 **How a trip runs**, all up to the commit in one frame:
 - **Insert trips** (to home, Y or X), about 1 s, no loading screen: backup save `pg-before-trip`; pack every loaded vessel;
@@ -432,8 +434,27 @@ loaded systems. The "Stock vessel list" setting brings stock's list back.
 planner refuses plans past 1e12 s of UT; research 26 found KSP's 1× clock still accurate there, drifting above about
 4.4e12 s and stopping at 2.8e14 s.
 
-**Not built** (`docs/p4-plan.md` steps 3–10): cruise, the Travel tab's planning and confirm window, maneuver helpers,
-career rules for foreign systems (science, progress, contracts, CommNet), warp drives, a safe-uninstall tool.
+**Career in other systems** (P4 step 7, the owner's answers O11–O15). Progress records travel with their system
+(`Persistence/ProgressRecords.cs`): when a slot group stops showing a system, the progress trees of its slots go into
+the save under that system (`PARKED/SYSTEM/PROGRESS`, keyed by body VBID), and the slots get empty trees; when the system
+is loaded again, in either group, its trees come back. So each system's World Firsts pay once. Science subjects and crew
+experience stay keyed by slot name, so they are shared between the bodies a slot shows. Contracts are offered for home
+only, and the confirm window warns of those whose deadline falls in the time skip. CommNet is stock: in a generated
+system there is no link to KSC, and control comes from crew or a probe control point the player brings.
+
+**Flying across the gap** (owner O19d, 2026-12-08: allowed). A loaded star is an ordinary body orbiting Kerbol about
+1e13 m out, so a ship can fly there with stock maneuver nodes or a warp drive. One that enters the star's sphere of
+influence becomes a vessel of that system (parked with it when another system is loaded into the group); one that flies
+out becomes a home vessel. A long skip can carry a home vessel on an escape path into a loaded star's sphere the same way.
+Flying to unloaded stars, maneuver help for it and warp drives as the main way to travel are planned in
+`docs/flying-plan.md`.
+
+**Exit tests** (P4 step 8, `docs/p4-results.md`): a round trip home → A → B → home and back with vessels left in each
+system (landed heights within 1 cm), saves either side of a trip, the gap crossing, a career run and the M1 swap pass
+every check, and 40 re-skin trips between two 31-body systems pass every trip check; their memory and main-thread
+budgets do not (§12).
+
+**Not built** (`docs/p4-plan.md` steps 9–10): warp drives, a safe-uninstall tool.
 
 ## 8. Stars, light and the sky
 
@@ -565,11 +586,15 @@ and unverified UI layout `// UI-VERIFY:`.
 
 From `docs/HANDOFF.md`, the phase results and the code:
 
-- **Travel is half done.** Jumps work in flight but only from dev routes; cruise, the Travel tab, maneuver helpers and
-  warp drives are not built; the travel numbers are placeholders awaiting the owner.
-- **Career.** Science, progress, World-First records and crew XP key on slot names, so bodies shown in one slot share
-  them, and a system shown in group 0 and later in group 1 collects under two slot names (R5); the sticky group keeps a
-  system in its last group when that group is free. Contracts never target pool bodies. No CommNet relay exists in generated systems, 1e13 m from the DSN.
+- **Travel:** jumps and cruises from the Travel tab, maneuver helpers and career rules are built and the exit tests
+  pass (P4 steps 1–8, branch `p4-travel`); warp drives and an uninstall tool are not. Open from step 8: a re-skin trip
+  by the soft reload (the fallback when the traveller's own slot group must change) keeps about 12 MB of Mono heap
+  (the departing scene's traveller is never collected; no managed holder found); and a trip's one-frame transaction is
+  1.3–3.7 s with a 31-body system, mostly stock's two saves (the re-skin itself 0.4–0.7 s), against a 1 s budget.
+- **Career.** Progress and World-First records are kept per system. Science subjects and crew XP key on slot names, so
+  bodies shown in one slot share them, and a system shown in group 0 and later in group 1 collects science under two
+  slot names (R5); the sticky group keeps a system in its last group when that group is free. Contracts never target
+  pool bodies. No CommNet relay exists in generated systems, 1e13 m from the DSN (owner: stock CommNet).
 - **Removing the mod** breaks saves with vessels in generated systems: stock throws on their body index and drops them
   at the next save (`docs/m1-results.md`). No uninstall tool yet.
 - **Not in KSP yet:** asteroid and comet spawning, light and panels for binary stars, axial tilt.
@@ -581,8 +606,7 @@ From `docs/HANDOFF.md`, the phase results and the code:
 - **Not checked:** Metal on a Mac; TUFX, Scatterer and DOE with our sky; Escape, Alt+G and the scroll hand-off under a
   test; the open `M1-VERIFY` and `UI-VERIFY` notes.
 - **Owner decisions pending:** taste values (palettes, relief, colours, band contrast, star light); thick atmospheres
-  (some ocean worlds reach 1,100–3,400 kPa); landform looks (rift width, mesa strata); contracts and progress in foreign
-  systems; the travel numbers.
+  (some ocean worlds reach 1,100–3,400 kPa); landform looks (rift width, mesa strata).
 - **Later:** an API for customizers (handmade systems, tuned looks), with pinning so a changed config never moves ground
   under parked vessels (`docs/HANDOFF.md` §4).
 

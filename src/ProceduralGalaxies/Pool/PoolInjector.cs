@@ -753,6 +753,8 @@ namespace ProceduralGalaxies.Pool
                         Log.Error("Pool: " + slot.Definition.InternalName + " index changed in " + scene + " (expected " + expected + ").");
                 }
                 BodyReskinner.RecomputeMapLimits();
+                // P4 step 4: each vessel in one place (the flight state or one parked system).
+                Persistence.VesselLedger.Check(scene.ToString());
             }
             catch (Exception e)
             {

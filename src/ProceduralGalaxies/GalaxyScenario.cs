@@ -228,6 +228,8 @@ namespace ProceduralGalaxies
         /// Records what <paramref name="group"/> now shows (called by the swap code after re-skinning it; null = parked). Only
         /// that group's slot map changes. A new system takes the next load order; the same system again keeps its order (a
         /// re-apply on load is not a new load). Throws for a system another group shows (DP4: the callers check first).
+        /// When the group's system changes, the progress records of its slots go with the old system and the new one's come
+        /// back (<see cref="ProgressRecords"/>, P4 step 7).
         /// </summary>
         public void SetMaterialized(int group, MaterializedSystem system)
         {
@@ -241,6 +243,8 @@ namespace ProceduralGalaxies
             if (group == 0) rawTopLevel = null;
             else rawGroupNodes.RemoveAll(n => n.GetValue("index") == group.ToString(CultureInfo.InvariantCulture));
             Vbid before = g.Materialized?.SystemId;
+            bool changes = before == null ? system != null : !before.Equals(system?.SystemId);
+            Dictionary<int, Vbid> beforeMap = changes ? new Dictionary<int, Vbid>(g.SlotMap) : null;
             g.Materialized = system;
             g.RawMaterialized = null;
             g.SlotMap.Clear();
@@ -252,6 +256,8 @@ namespace ProceduralGalaxies
                 lastGroup[system.SystemId.ToString()] = group;
             }
             systemIds[group] = system?.SystemId;
+            // P4 step 7 (O12): progress records travel with their system.
+            if (changes) Persistence.ProgressRecords.SystemChanged(this, group, before, beforeMap, system);
         }
 
         /// <summary>

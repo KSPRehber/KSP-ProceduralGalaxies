@@ -108,6 +108,33 @@ namespace ProceduralGalaxies.Core.Tests.Travel
         }
 
         [Fact]
+        public void SuborbitalVessels_AreNamedWhenKnown()
+        {
+            TripRoute r = TripRoute.Classify(L, G, One(L), 0);
+            TripWarningCounts c = Counts(park: 3, suborbital: 1);
+            c.SuborbitalNames.Add("Hopper");
+            Assert.Equal("Hopper is on a suborbital path and will keep falling when you return.", TripConfirm.Warnings(r, c, "Lumen")[1]);
+            c = Counts(park: 3, suborbital: 2);
+            c.SuborbitalNames.Add("Hopper");
+            c.SuborbitalNames.Add("Lander 2");
+            Assert.Equal("Hopper and Lander 2 are on a suborbital path and will keep falling when you return.", TripConfirm.Warnings(r, c, "Lumen")[1]);
+            c = Counts(park: 4, suborbital: 3);
+            foreach (string n in new[] { "A", "B", "C" }) c.SuborbitalNames.Add(n);
+            Assert.Equal("A, B and C are on a suborbital path and will keep falling when you return.", TripConfirm.Warnings(r, c, "Lumen")[1]);
+            c = Counts(park: 9, suborbital: 5);
+            foreach (string n in new[] { "A", "B", "C", "D", "E" }) c.SuborbitalNames.Add(n);
+            Assert.Equal("A, B, C and 2 more are on a suborbital path and will keep falling when you return.", TripConfirm.Warnings(r, c, "Lumen")[1]);
+            // Fewer names than vessels: the rest are counted. Blank names do not count as names.
+            c = Counts(park: 4, suborbital: 2);
+            c.SuborbitalNames.Add(" ");
+            c.SuborbitalNames.Add("Hopper");
+            Assert.Equal("Hopper and 1 more are on a suborbital path and will keep falling when you return.", TripConfirm.Warnings(r, c, "Lumen")[1]);
+            c = Counts(park: 4, suborbital: 2);
+            c.SuborbitalNames.Add("");
+            Assert.Equal("2 of them are on a suborbital path and will keep falling when you return.", TripConfirm.Warnings(r, c, "Lumen")[1]);
+        }
+
+        [Fact]
         public void LeavingHomeForAnotherSystem_ParksTheLoadedSystemsVessels()
         {
             TripRoute r = TripRoute.Classify(Home, G, One(L), 0);
@@ -142,6 +169,58 @@ namespace ProceduralGalaxies.Core.Tests.Travel
             Assert.Equal(0, TripConfirm.CountInSkip(times, 300, 300));
             Assert.Equal(0, TripConfirm.CountInSkip(Array.Empty<double>(), 0, 1e12));
             Assert.Throws<ArgumentNullException>(() => TripConfirm.CountInSkip(null!, 0, 1));
+        }
+
+        private static TripPlan PlanTo(TravelMode mode, double exitCoastS = 0) =>
+            new TripPlanner(TravelSettings.Default, TripPlannerTests.Gp).Plan(mode, Home, TripPlannerTests.Origin, TripPlannerTests.Dest(3.754),
+                1e6, null, exitCoastS);
+
+        [Fact]
+        public void WhatHappens_InsertJump_BackupTimeArrivalSave()
+        {
+            TripPlan p = PlanTo(TravelMode.Jump);
+            Assert.True(p.IsValid);
+            IReadOnlyList<string> w = TripConfirm.WhatHappens(p, TripRoute.Classify(Home, L, One(L), 0), "Kerbal X", "Lumen", null, 3, 2, false);
+            Assert.Equal(4, w.Count);
+            Assert.Equal("The game is saved as pg-before-trip, a backup you can load to undo the trip.", w[0]);
+            Assert.Equal("Time advances by 1d 0h 0m.", w[1]);
+            Assert.StartsWith("Kerbal X arrives " + TravelFormat.Distance(TravelSettings.Default.EntryRadiusM) + " from Lumen, on a path that passes ", w[2]);
+            Assert.Equal("The game is saved.", w[3]);
+            Assert.All(w, line => Assert.All(line, c => Assert.InRange(c, ' ', '~')));
+        }
+
+        [Fact]
+        public void WhatHappens_ReskinCruise_ParksLoadsAndReloads()
+        {
+            TripPlan p = PlanTo(TravelMode.Cruise, exitCoastS: 1.2e8);
+            Assert.True(p.IsValid);
+            // From L, G replaces L in the only group: L's other vessels are parked, G's come back, and the flight reloads.
+            TripRoute r = TripRoute.Classify(L, G, One(L), 0);
+            Assert.True(r.Reskins);
+            IReadOnlyList<string> w = TripConfirm.WhatHappens(p, r, "Kerbal X", "Hjalmar's Star", "Lumen", 3, 1, true);
+            Assert.Equal(new[]
+            {
+                "The game is saved as pg-before-trip, a backup you can load to undo the trip.",
+                "Lumen leaves KSP. Its 3 vessels are parked in the save and come back when you load it again.",
+                "Hjalmar's Star is loaded into KSP. The vessel parked there comes back.",
+                "Time advances by " + TravelFormat.Duration(p.DurationS) + ": " + TravelFormat.Duration(1.2e8) + " to reach the exit radius, then " +
+                TravelFormat.Duration(p.InterstellarDurationS) + " between the stars at 0.15 c.",
+            }, w.Take(4));
+            Assert.StartsWith("Kerbal X arrives ", w[4]);
+            Assert.Equal("The game is saved, and KSP reloads the flight.", w[5]);
+            // One vessel, none to restore, no name for the replaced system.
+            w = TripConfirm.WhatHappens(p, r, null, null, null, 1, 0, false);
+            Assert.Equal("The loaded system leaves KSP. Its vessel is parked in the save and comes back when you load it again.", w[1]);
+            Assert.Equal("The destination is loaded into KSP.", w[2]);
+            Assert.StartsWith("The vessel arrives ", w[4]);
+        }
+
+        [Fact]
+        public void WhatHappens_CruiseWithoutCoast_SaysTheDistance()
+        {
+            TripPlan p = PlanTo(TravelMode.Cruise);
+            IReadOnlyList<string> w = TripConfirm.WhatHappens(p, TripRoute.Classify(Home, L, One(L), 0), "V", "Lumen", null, 0, 0, false);
+            Assert.Equal("Time advances by " + TravelFormat.Duration(p.DurationS) + ", 3.754 ly at 0.15 c.", w[1]);
         }
 
         [Fact]

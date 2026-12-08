@@ -51,6 +51,7 @@ namespace ProceduralGalaxies.UI
             BuildGroundCard(col);
             BuildListsCard(col);
             BuildTrackingCard(col);
+            BuildTravelCard(col);
             BuildAboutCard(col);
         }
 
@@ -163,6 +164,20 @@ namespace ProceduralGalaxies.UI
         }
 
         /// <summary>The Tracking Station's vessel list: ours (every vessel, live and parked) or stock's (docs/double-pool-plan.md step 4b).</summary>
+        /// <summary>P4 step 6 (O17): the capture node a trip leaves at the arrival's periapsis.</summary>
+        private void BuildTravelCard(El parent)
+        {
+            var card = UIF.Card(parent, "Travel").Column(Theme.Space2).Pad(Theme.Space3);
+            UIF.Label(card, "Travel", Theme.FontSm).Bold();
+            UIF.Switch(card, "Capture node on arrival", "After a trip, adds a maneuver node at the closest point to the star that " +
+                                                        "puts the vessel on a circular orbit there. Fly it, or delete it.",
+                       NavigatorSettings.CaptureNodeOnArrival, on =>
+                       {
+                           NavigatorSettings.CaptureNodeOnArrival = on;
+                           MarkDirty();
+                       });
+        }
+
         private void BuildTrackingCard(El parent)
         {
             var card = UIF.Card(parent, "TrackingStation").Column(Theme.Space2).Pad(Theme.Space3);
@@ -201,14 +216,16 @@ namespace ProceduralGalaxies.UI
     /// The Settings tab's settings, per install rather than per save (ui-design §6.6): ConfigNodes in
     /// GameData/ProceduralGalaxies/PluginData/Settings.cfg, read on first use and written on every change.
     /// <c>PG_NAVIGATOR</c> holds the list settings, <c>PG_GROUND</c> the rock collisions, <c>PG_TRACKING</c> the Tracking
-    /// Station's list. Main thread only (ConfigNode and KSPUtil are KSP API). <see cref="Revision"/> lets panels, the rock
-    /// fields and the Tracking Station list notice a change without subscribing to anything.
+    /// Station's list, <c>PG_TRAVEL</c> the capture node on arrival. Main thread only (ConfigNode and KSPUtil are KSP API).
+    /// <see cref="Revision"/> lets panels, the rock fields and the Tracking Station list notice a change without subscribing
+    /// to anything.
     /// </summary>
     internal static class NavigatorSettings
     {
         private const string NodeName = "PG_NAVIGATOR";
         private const string GroundNodeName = "PG_GROUND";
         private const string TrackingNodeName = "PG_TRACKING";
+        private const string TravelNodeName = "PG_TRAVEL";
         private const int DefaultHz = 5;
 
         private static bool loaded;
@@ -216,6 +233,7 @@ namespace ProceduralGalaxies.UI
         private static bool favoritesFirst;
         private static RockColliderLevel rockCollisions = RockColliders.DefaultLevel;
         private static bool stockVesselList;
+        private static bool captureNodeOnArrival = true;
 
         /// <summary>Bumped on every change.</summary>
         public static int Revision { get; private set; }
@@ -295,6 +313,23 @@ namespace ProceduralGalaxies.UI
             }
         }
 
+        /// <summary>A trip leaves a capture node at its arrival's periapsis (P4 step 6, O17). On by default.</summary>
+        public static bool CaptureNodeOnArrival
+        {
+            get
+            {
+                Load();
+                return captureNodeOnArrival;
+            }
+            set
+            {
+                Load();
+                if (value == captureNodeOnArrival) return;
+                captureNodeOnArrival = value;
+                Changed();
+            }
+        }
+
         /// <summary>Dev (agent bridge): sets <see cref="RockCollisions"/> for this session without writing the file.</summary>
         public static void SetRockCollisionsForSession(RockColliderLevel level)
         {
@@ -333,6 +368,9 @@ namespace ProceduralGalaxies.UI
                 ConfigNode tracking = root?.GetNode(TrackingNodeName);
                 bool stock = false;
                 if (tracking != null && tracking.TryGetValue("stockVesselList", ref stock)) stockVesselList = stock;
+                ConfigNode travel = root?.GetNode(TravelNodeName);
+                bool capture = true;
+                if (travel != null && travel.TryGetValue("captureNodeOnArrival", ref capture)) captureNodeOnArrival = capture;
             }
             catch (Exception e)
             {
@@ -355,6 +393,8 @@ namespace ProceduralGalaxies.UI
                 ground.AddValue("rockCollisions", RockColliders.Key(rockCollisions));
                 ConfigNode tracking = root.AddNode(TrackingNodeName);
                 tracking.AddValue("stockVesselList", stockVesselList);
+                ConfigNode travel = root.AddNode(TravelNodeName);
+                travel.AddValue("captureNodeOnArrival", captureNodeOnArrival);
                 root.Save(path);
             }
             catch (Exception e)

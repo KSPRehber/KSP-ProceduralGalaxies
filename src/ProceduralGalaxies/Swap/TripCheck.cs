@@ -40,6 +40,8 @@ namespace ProceduralGalaxies.Swap
         /// <summary>The plan, or null while the destination's star is not known yet (see <see cref="PlanProblem"/>).</summary>
         public TripPlan Plan;
         public string PlanProblem;
+        /// <summary>The planet the plan aims the arrival at (P4 step 6), or null for the star.</summary>
+        public ArrivalTarget Target;
         /// <summary>True while a re-skin trip waits for its system to be generated on a worker.</summary>
         public bool Pending;
         public double DistanceLy = double.NaN;
@@ -64,7 +66,14 @@ namespace ProceduralGalaxies.Swap
                 if (Route != null && Route.IsRefused) Add(Route.RefusalReason);
                 if (Gate != null) foreach (string s in Gate.BlockingReasons) Add(s);
                 foreach (string s in Problems) Add(s);
-                if (Plan != null) foreach (string s in Plan.Issues) Add(s);
+                // The planner's coast issues repeat a failed cruise row (P4 step 3): the row's own detail says why.
+                bool cruiseRowFailed = false;
+                if (Gate != null)
+                    foreach (TravelCheck r in Gate.Checks)
+                        if (r.Id == TravelCheckId.BeyondExitRadius && !r.Passed) cruiseRowFailed = true;
+                if (Plan != null)
+                    foreach (string s in Plan.Issues)
+                        if (!(cruiseRowFailed && (s == TripPlanner.CoastUnknownIssue || s == TripPlanner.CoastNeverIssue))) Add(s);
                 Add(PlanProblem);
                 return list;
             }
@@ -78,7 +87,7 @@ namespace ProceduralGalaxies.Swap
         /// (<see cref="SystemLoader.Prepare"/>), needed to plan a re-skin trip; Insert trips plan from the live bodies.
         /// </summary>
         internal static TripCheck Evaluate(Vessel v, Vbid destination, MaterializeSpec destinationSpec, TravelSettings settings, TravelMode mode,
-            double departureUt)
+            double departureUt, ArrivalTarget target = null)
         {
             var c = new TripCheck { Vessel = v, Destination = destination };
             GalaxyScenario sc = GalaxyScenario.Instance;
@@ -165,7 +174,7 @@ namespace ProceduralGalaxies.Swap
                 // live slots and the save disagree.
                 else if (SkinApplier.WhyNotLoad(sc, group, destination) != null) c.Problems.Add("KSP's slots do not match this save; see the log.");
             }
-            c.Exit = ExitOf(v, star);
+            c.Exit = ExitOf(v, star, settings);
             if (c.Exit.HasValue) input.ApplyExitStatus(c.Exit.Value);
             else c.Problems.Add("The vessel's orbit cannot be read. Stop time warp and try again.");
             if (c.Origin != null && !destination.Equals(c.Origin))
@@ -207,7 +216,8 @@ namespace ProceduralGalaxies.Swap
                 foreach (MaterializeIssue i in destinationSpec.Issues)
                     if (i.Severity == IssueSeverity.Invalid) c.Problems.Add(c.DestinationName + " cannot be loaded: " + i.Message);
             var planner = new TripPlanner(settings, galaxy);
-            c.Plan = planner.Plan(mode, c.Origin, PositionOf(sc, c.Origin, galaxy), dest, departureUt, null, c.Gate.ExitCoastS);
+            c.Target = target;
+            c.Plan = planner.Plan(mode, c.Origin, PositionOf(sc, c.Origin, galaxy), dest, departureUt, null, c.Gate.ExitCoastS, target);
             return c;
         }
 
@@ -287,7 +297,8 @@ namespace ProceduralGalaxies.Swap
                 Orbit o = b.orbit;
                 var values = new KspOrbitValues(o.semiMajorAxis, o.eccentricity, o.inclination, o.argumentOfPeriapsis, o.LAN, o.meanAnomalyAtEpoch, o.epoch);
                 index[b] = bodies.Count;
-                bodies.Add(ArrivalBody.FromKsp(b.bodyName, parent, values, b.referenceBody.gravParameter, b.sphereOfInfluence));
+                bodies.Add(ArrivalBody.FromKsp(Clean(b.displayName), parent, values, b.referenceBody.gravParameter, b.sphereOfInfluence, null,
+                    b.gravParameter, b.Radius));
                 if (parent == -1)
                 {
                     inner = Math.Min(inner, o.PeR);
@@ -308,7 +319,7 @@ namespace ProceduralGalaxies.Swap
         /// and dot products, so no frame mapping), or null when it is not finite: a broken orbit (NaN state) made
         /// ExitDetector throw in the first step 0 runs (P0.3), so callers are guarded here.
         /// </summary>
-        internal static ExitStatus? ExitOf(Vessel v, CelestialBody star)
+        internal static ExitStatus? ExitOf(Vessel v, CelestialBody star, TravelSettings settings = null)
         {
             try
             {
@@ -324,7 +335,7 @@ namespace ProceduralGalaxies.Swap
                 }
                 if (b != star) return null;
                 if (!Finite(r) || !Finite(vel) || !(r.magnitude > 0)) return null;
-                return ExitDetector.Evaluate(new Double3(r.x, r.y, r.z), new Double3(vel.x, vel.y, vel.z), star.gravParameter, ut, TravelSettings.Default);
+                return ExitDetector.Evaluate(new Double3(r.x, r.y, r.z), new Double3(vel.x, vel.y, vel.z), star.gravParameter, ut, settings ?? TravelSettings.Default);
             }
             catch (Exception e)
             {

@@ -62,6 +62,7 @@ namespace ProceduralGalaxies.Core.Tests.Travel
             Assert.Equal("Beyond the exit radius", Row(r).Label);
             Assert.Equal("20.0000 Gm from Kerbol; the exit radius is 1,000.0000 Gm.", Row(r).Detail);
             Assert.True(double.IsNaN(r.ExitCoastS));
+            Assert.Equal(TravelGate.WarpToExitLabel, Row(r).FixLabel); // it crosses the exit radius later: warp there
         }
 
         [Fact]
@@ -81,6 +82,12 @@ namespace ProceduralGalaxies.Core.Tests.Travel
             Assert.False(Row(r).Passed);
             Assert.Equal("10.0000 Gm from Kerbol; the exit radius is 1,000.0000 Gm.", Row(r).Detail);
             Assert.Equal("On an escape orbit or beyond the exit radius", Row(r).Label);
+            Assert.Equal(TravelGate.WarpToExitLabel, Row(r).FixLabel);
+
+            // An orbit that never reaches the exit radius has nothing to warp to.
+            TravelGateResult bound = TravelGate.Evaluate(Cruise(2e10, false, double.PositiveInfinity), RuleOn);
+            Assert.False(Row(bound).Passed);
+            Assert.Null(Row(bound).FixLabel);
         }
 
         [Fact]
@@ -256,7 +263,7 @@ namespace ProceduralGalaxies.Core.Tests.Travel
         [Fact]
         public void VeryLongTrips_AreRefusedAtTheDefaultLimit()
         {
-            // The default limit is 1e11 s (about 10 900 KSP years): about 475 ly at 0.15 c.
+            // The default limit is 1e10 s (about 1 090 KSP years, O8): about 47.5 ly at 0.15 c.
             var planner = new TripPlanner(RuleOn, Gp);
             double limitLy = RuleOn.MaxTripDurationS * RuleOn.CruiseSpeedMps / Units.LightYear;
             Assert.True(planner.Plan(TravelMode.Cruise, TripPlannerTests.OriginId, Origin, Dest(0.99 * limitLy), 0).IsValid);

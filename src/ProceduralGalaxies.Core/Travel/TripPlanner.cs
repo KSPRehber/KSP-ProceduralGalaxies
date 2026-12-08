@@ -81,12 +81,15 @@ namespace ProceduralGalaxies.Core.Travel
     {
         internal TripPlan(TravelMode mode, Vbid origin, TripStar destination, double distanceLy, double travelDistanceM, double cruiseSpeedMps,
             double exitCoastS, double interstellarDurationS, double departureUt, double departureDeltaVMps, double arrivalDeltaVMps,
-            ArrivalPlan? arrival, ArrivalClearanceReport clearance, IReadOnlyList<string> issues, IReadOnlyList<string> warnings)
+            ArrivalPlan? arrival, ArrivalClearanceReport clearance, IReadOnlyList<string> issues, IReadOnlyList<string> warnings,
+            TargetedArrival? target = null)
         {
             Clearance = clearance;
             ExitCoastS = exitCoastS;
             InterstellarDurationS = interstellarDurationS;
-            double durationS = exitCoastS + interstellarDurationS;
+            Target = target;
+            ArrivalDelayS = target != null ? target.DelayS : 0;
+            double durationS = exitCoastS + interstellarDurationS + ArrivalDelayS;
             Mode = mode;
             Origin = origin;
             Destination = destination;
@@ -116,8 +119,8 @@ namespace ProceduralGalaxies.Core.Travel
         public double CruiseSpeedMps { get; }
 
         /// <summary>
-        /// UT skipped by the trip (s): "Travel time" for a cruise, "Time skipped" for a jump. For a cruise it is
-        /// <see cref="ExitCoastS"/> + <see cref="InterstellarDurationS"/>.
+        /// UT skipped by the trip (s): "Travel time" for a cruise, "Time skipped" for a jump:
+        /// <see cref="ExitCoastS"/> + <see cref="InterstellarDurationS"/> + <see cref="ArrivalDelayS"/>.
         /// </summary>
         public double DurationS { get; }
 
@@ -129,6 +132,12 @@ namespace ProceduralGalaxies.Core.Travel
 
         /// <summary>The star-to-star part of <see cref="DurationS"/> (s): distance / cruise speed, or the jump's fixed time.</summary>
         public double InterstellarDurationS { get; }
+
+        /// <summary>"Arrive at a planet" (P4 step 6): the aimed arrival, or null for the usual arrival at the star.</summary>
+        public TargetedArrival? Target { get; }
+
+        /// <summary>The wait added so the planet is at the meeting point (s; part of <see cref="DurationS"/>, 0 without a target).</summary>
+        public double ArrivalDelayS { get; }
 
         public double DepartureUt { get; }
         public double ArrivalUt => DepartureUt + DurationS;
@@ -156,6 +165,12 @@ namespace ProceduralGalaxies.Core.Travel
     /// </summary>
     public sealed class TripPlanner
     {
+        /// <summary>A cruise's issue when its coast to the exit radius is not known (the gate's cruise row says why).</summary>
+        public const string CoastUnknownIssue = "The time to reach the exit radius is not known.";
+
+        /// <summary>A cruise's issue when the vessel's orbit never reaches the exit radius (the gate's cruise row says why).</summary>
+        public const string CoastNeverIssue = "The vessel's orbit never reaches the exit radius.";
+
         private readonly TravelSettings _settings;
         private readonly GalaxyParameters _galaxy;
 
@@ -166,6 +181,14 @@ namespace ProceduralGalaxies.Core.Travel
         }
 
         public TravelSettings Settings => _settings;
+
+        /// <summary>
+        /// How close to the star an arrival aimed at <paramref name="body"/> may pass: the usual safe distance
+        /// (<see cref="TravelSettings.MinPeriapsisStarRadii"/>), or half the planet's own closest distance when the planet orbits
+        /// inside it (compact systems), never under two star radii.
+        /// </summary>
+        public static double TargetFloorM(TripStar destination, ArrivalBody body, TravelSettings s) =>
+            Math.Max(2 * destination.RadiusM, Math.Min(s.MinPeriapsisStarRadii * destination.RadiusM, 0.5 * body.Orbit.PeriapsisRadius));
 
         /// <summary>UT skipped by a trip of <paramref name="distanceLy"/> real light-years in <paramref name="mode"/> (s).</summary>
         public double DurationFor(TravelMode mode, double distanceLy)
@@ -183,7 +206,7 @@ namespace ProceduralGalaxies.Core.Travel
         /// checks. NaN, negative or infinite blocks a cruise. Jumps ignore it.
         /// </summary>
         public TripPlan Plan(TravelMode mode, Vbid origin, GalaxyPosition originPosition, TripStar destination, double departureUt,
-            double? requestedPeriapsisM = null, double exitCoastS = 0)
+            double? requestedPeriapsisM = null, double exitCoastS = 0, ArrivalTarget? target = null)
         {
             if (origin == null) throw new ArgumentNullException(nameof(origin));
             if (destination == null) throw new ArgumentNullException(nameof(destination));
@@ -211,14 +234,39 @@ namespace ProceduralGalaxies.Core.Travel
             if (mode == TravelMode.Cruise)
             {
                 if (double.IsNaN(exitCoastS) || exitCoastS < 0)
-                    issues.Add("The time to reach the exit radius is not known.");
+                    issues.Add(CoastUnknownIssue);
                 else if (double.IsInfinity(exitCoastS))
-                    issues.Add("The vessel's orbit never reaches the exit radius.");
+                    issues.Add(CoastNeverIssue);
                 else
                     coast = exitCoastS;
             }
             double interstellar = DurationFor(mode, distanceLy);
             double duration = coast + interstellar;
+
+            // "Arrive at a planet" (P4 step 6): aimed first, since its delay joins the trip's time for the limits below.
+            TargetedArrival? targeted = null;
+            if (target != null && distanceLy > 0)
+            {
+                int bi = target.IndexIn(destination.Bodies);
+                if (bi < 0)
+                    issues.Add((target.Name ?? "That body") + " is not a planet of " + destName + ".");
+                else
+                {
+                    ArrivalBody body = destination.Bodies[bi];
+                    if (double.IsNaN(body.GravParameter) || double.IsNaN(body.RadiusM))
+                        issues.Add(body.Name + "'s size and gravity are not known, so the arrival cannot be aimed at it.");
+                    else
+                    {
+                        Double3 incomingT = Sky.SkyFrame.GalacticToSystem(delta / distanceLy, Sky.SkyFrame.ForSystem(destination.Id));
+                        double alt = target.AltitudeM ?? ArrivalTarget.DefaultAltitudeFraction * body.RadiusM;
+                        targeted = ArrivalTargeting.Aim(destination.GravParameter, incomingT, body, body.GravParameter, body.RadiusM, alt,
+                            s.EntryRadiusM, departureUt + duration, Math.Max(TravelSettings.MinimumExcessSpeedMps, s.ArrivalExcessSpeedMps),
+                            TravelSettings.MinimumExcessSpeedMps, out string? why, TargetFloorM(destination, body, s));
+                        if (targeted == null) issues.Add(why ?? "The arrival cannot be aimed at " + body.Name + ".");
+                        else duration += targeted.DelayS;
+                    }
+                }
+            }
             double cruise = mode == TravelMode.Cruise ? s.CruiseSpeedMps : double.NaN;
             if (duration > s.MaxTripDurationS)
                 issues.Add("The trip would skip " + TravelFormat.Duration(duration) + "; the limit is " + TravelFormat.Duration(s.MaxTripDurationS) + ".");
@@ -246,7 +294,8 @@ namespace ProceduralGalaxies.Core.Travel
             if (q > qMax)
             {
                 q = qMax;
-                warnings.Add("The arrival periapsis is limited to half the entry radius.");
+                // An arrival aimed at a planet has its own periapsis (the planet's distance): no warning about this one.
+                if (targeted == null) warnings.Add("The arrival periapsis is limited to half the entry radius.");
             }
             if (qMin > qMax)
                 issues.Add("The entry radius is too close to " + destName + " for a safe arrival.");
@@ -255,7 +304,27 @@ namespace ProceduralGalaxies.Core.Travel
 
             ArrivalPlan? arrival = null;
             ArrivalClearanceReport clearance = ArrivalClearanceReport.NotChecked;
-            if (distanceLy > 0 && !double.IsNaN(arrivalUt) && !double.IsInfinity(arrivalUt) && entryR > q)
+            if (targeted != null)
+            {
+                arrival = targeted.Plan;
+                // The path is meant to enter the target's sphere: check it against every other body.
+                IReadOnlyList<ArrivalBody> others = ArrivalTargeting.Without(destination.Bodies, target!.IndexIn(destination.Bodies));
+                if (others.Count > 0)
+                {
+                    ClearanceHit hit = ArrivalClearance.FirstHit(arrival, others, s.ArrivalClearanceS, s.ArrivalClearanceMarginFraction);
+                    clearance = new ArrivalClearanceReport(true, hit.Index < 0, 0, 1, hit.Index, hit.Index >= 0 ? others[hit.Index].Name : null,
+                        hit.Index >= 0 ? hit.TimeS : double.NaN, hit.Index);
+                    if (hit.Index >= 0)
+                        warnings.Add("On the way to " + targeted.PlanetName + " the path passes close to " + others[hit.Index].Name + ".");
+                }
+                if (arrival.PeriapsisUt > s.MaxUniversalTimeS)
+                    warnings.Add("The meeting with " + targeted.PlanetName + " is after the game's time limit.");
+                double safe = s.MinPeriapsisStarRadii * destination.RadiusM;
+                if (arrival.PeriapsisRadiusM < safe)
+                    warnings.Add("The path passes " + TravelFormat.Distance(arrival.PeriapsisRadiusM) + " from " + destName + ", closer than an arrival " +
+                                 "at the star would (" + TravelFormat.Distance(safe) + "): " + targeted.PlanetName + " orbits close to it, where the heat is strong.");
+            }
+            else if (distanceLy > 0 && !double.IsNaN(arrivalUt) && !double.IsInfinity(arrivalUt) && entryR > q)
             {
                 Double3 incoming = Sky.SkyFrame.GalacticToSystem(delta / distanceLy, Sky.SkyFrame.ForSystem(destination.Id));
                 // Problem 5: keep the entry point and the first part of the hyperbola clear of every sphere of influence.
@@ -267,7 +336,7 @@ namespace ProceduralGalaxies.Core.Travel
             }
 
             return new TripPlan(mode, origin, destination, distanceLy, travelM, cruise, coast, interstellar, departureUt,
-                s.DepartureDeltaVCostMps, s.ArrivalDeltaVCostMps, arrival, clearance, issues, warnings);
+                s.DepartureDeltaVCostMps, s.ArrivalDeltaVCostMps, arrival, clearance, issues, warnings, targeted);
         }
     }
 }
