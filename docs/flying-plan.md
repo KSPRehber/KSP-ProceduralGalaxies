@@ -268,7 +268,40 @@ install copy (up to three KSPs at once, windowed, about 2048×1080 pixels in tot
   - the query finds every star it should, against a brute-force scan;
   - the layout round-trips bit-exactly.
 
-**Built:** not yet.
+**Built (2026-12-08, branch `real-scale`, 5f25b48, 37f5b0d, 0422a1c; Core only, no KSP).**
+- `Core/Flight/`: `GalaxyLayout` and `LayoutAnchor` (real positions about the root from a star or a point anchor, home's
+  frame, metres; the inverse; the anchor saved as one line, read back bit-exactly), `GapCarry` (gap ships carried with
+  their nearest star; FD18 re-anchor on a ship, with ships nearer to it than to any star carried with it), `ApproachRules`
+  (approach radius, the FD22 throttle over stock's warp rates), `DriveMath` (arrival times, the drop-out point, an
+  approach simulation), `StarQuery` (stars within a radius: galaxy extent, then sectors), `SoiSafety` (FD20).
+- **Change from the plan:** a point anchor is a base star plus an offset in metres, not one `GalaxyPosition`: a
+  sector-local light-year double has a 134 m step at 64 ly, while a metre offset keeps the ship's own precision (4 m at
+  3e16 m). The inverse (`GalacticOf`) is good to that 134 m.
+- **Tests:** 29 new (800 in all, .NET): positions against a 28-digit reference at 8e20 m (within 4 double steps), a star
+  3 ly from a far anchor exact to its own step, the anchor at the ring radius, Kerbol at home's offset, home's frame, the
+  inverse, the bit-exact round trip, gap carry, FD18 with a 100 m formation kept to 4 mm, the throttle from 1 c to
+  1,000 c (every step under a tenth of what is left, never past the approach radius), drive math, the SOI check, the
+  query against brute force. Golden check unchanged under .NET and Mono.
+- **`GoldenCheck --layout`** (default seed; `test-output/flying/step1-2026-12-08/layout-92678FBC1719A9CB.md`, same
+  under .NET and Mono):
+
+  | From the root, anchored on | home | a star 1,000 ly out (PG 404.0.0-235) | the galactic centre |
+  |---|---|---|---|
+  | Kerbol | 1e13 m | 9.47e18 m | 2.55e20 m |
+  | L (139.7 ly from home) | 1.32e18 m | 9.85e18 m | 2.55e20 m |
+  | G (39.9 ly) | 3.77e17 m | 9.20e18 m | 2.54e20 m |
+  | the central black hole's place (26,912 ly) | 2.55e20 m | 2.45e20 m | 1e13 m |
+  | the farthest star, PG -936.-52.174-0 (87,581 ly) | 8.29e20 m | 8.19e20 m | 5.77e20 m |
+
+  - Nearest neighbours within 20 ly: home median 3.18 ly (min 0.405 ly), 1,000 ly out median 3.13 ly (min 0.751 ly),
+    the galactic centre median 1.15 ly (min 0.036 ly, 3.5 thousand stars).
+  - FD20 failures: 0 at all three. The closest pair (0.036 ly at the centre) is 43 times two star SOIs; the central
+    black hole's nearest star is 1.29 ly away, 226 times its 5.4e13 m limit.
+  - The farthest star is found exactly by a branch-and-bound over 112 million sectors in about 3.5 s.
+- **For step 2:** the plugin writes `GalaxyLayout` positions as orbit state vectors about the root in home's frame
+  (right-handed, +z north); which KSP axes that maps to is UNVERIFIED until step 2's first in-game run.
+
+
 
 ### Step 2: the root in the product
 - Port `exp-root` onto a `real-scale` branch: `Pool/OriginRoot.cs` always on, `PoolLayout.Version` 4, the layout in
