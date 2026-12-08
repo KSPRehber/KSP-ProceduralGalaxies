@@ -447,7 +447,35 @@ install copy (up to three KSPs at once, windowed, about 2048×1080 pixels in tot
 - **In game (`fly3.py`):** the angle between each loaded star's sky point and its body, from three systems (expected
   under a pixel); Jump and Cruise arrival directions.
 
-**Built:** not yet. **In game:** not yet.
+**Built (2026-12-08, branch `flying-sky-frame` from `real-scale`, de6245f, 5d63085, 41a8505).**
+- FD10: `SkyFrame.ForSystem` returns home's frame for every system. All its users (the sky, the galaxy map's system views,
+  constellations, Cruise and Jump arrival aiming, the departure helper) follow without changes. No generated output
+  changes: the golden check passes under .NET and Mono; Core 802 tests pass.
+- FD11: Kerbol is not a generated star, so no generated sky ever drew it. `HomeSystem.SeenFrom` gives it as a star (the
+  Sun's absolute magnitude 4.83 and colour), and `SkyData` adds it to a generated system's star mesh when it is bright
+  enough (within about 70 ly at the sky's limit). Constellations keep the generated stars only, so their figures don't
+  change. `VisibleStarList.With` adds one star in brightness order.
+- For the player: every generated system's sky now has home's orientation, so constellations no longer turn between
+  systems (they only shift with distance), and every loaded star, Kerbol included, sits where the sky draws it. Jump and
+  Cruise arrivals come from where the origin star really is. Saves store nothing that depends on the frame (only VBIDs),
+  so old saves load unchanged; only the sky and new arrivals differ.
+- Dev routes `GET /skyframe`, `POST /skyframe/look`, `POST /skyframe/markers`, `POST /skyframe/arrival`
+  (`Dev/SkyFrameProbe.cs`); test `tools/ingame/fly3.py`.
+
+**In game (2026-12-08, own install `Sky-2`, a copy of a real-scale test save with G in group 0 and L in group 1):** the
+same build with FD10 switched off, then on.
+
+| Sky | Star | Drawn | Before FD10 | After |
+|---|---|---|---|---|
+| home | G, L | no (too faint) | 0.000001° | 0.000001° |
+| G | Kerbol | yes, magnitude 5.27 | 110.3° | 0.000001° |
+| G | L | no (too faint) | 113.0° | 0.000000° |
+| L | Kerbol, G | no (too faint) | 105.3°, 94.9° | 0.000001° |
+
+The angle is between the star's place in the sky's frame (or its drawn point) and the direction to its body; under a
+pixel everywhere after (9.6 px per degree in a 1024x576 window). A Jump from G's system into L's arrived 4.47° from the
+direction of G's star, within the planner's aim. Results and pictures: `test-output/flying/step3-2026-12-08/`. In the
+pictures KSP's own map icon for Kerbol covers its faint sky dot, so the numbers are the evidence.
 
 ### Step 4: unloaded destinations
 - Flight records (written by "Point at target" and the drive card; cleared on arrival).
