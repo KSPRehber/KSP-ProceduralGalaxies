@@ -549,9 +549,34 @@ namespace ProceduralGalaxies.GalaxyMap
         /// </summary>
         internal List<MapDarkMarker> DarkMarkers(MapCameraSnapshot s)
         {
-            if (resolved.Count == 0 || view.ViewWidthLy > DarkMarkersMaxViewWidthLy || GalaxyMapScene.Fades.For(view.ViewWidthLy).Stars < 0.05f)
-                return new List<MapDarkMarker>();
-            return MapScreenPicker.DarkMarkers(s, resolved, GalaxyMapScene.StarLimit(s.DistanceLy, Exposure), GalaxyMapHud.MaxDarkMarkers);
+            List<MapDarkMarker> list = resolved.Count == 0 || view.ViewWidthLy > DarkMarkersMaxViewWidthLy ||
+                                       GalaxyMapScene.Fades.For(view.ViewWidthLy).Stars < 0.05f
+                ? new List<MapDarkMarker>()
+                : MapScreenPicker.DarkMarkers(s, resolved, GalaxyMapScene.StarLimit(s.DistanceLy, Exposure), GalaxyMapHud.MaxDarkMarkers);
+            AddSystemDarkStar(s, list);
+            return list;
+        }
+
+        /// <summary>
+        /// The shown system's black hole keeps its marker at every zoom, at the system view's exact star position (owner,
+        /// 2026-12-08: "black holes do not have the ease of view orbs on them, they fade away"). The sector data stores dark
+        /// positions to 0.001 ly (<c>SectorPhotometry.DarkPosition</c>), about 30 AU off at system scale, so that marker slid off
+        /// the system and off screen as the view narrowed; and the system view draws a black hole's star black on black. This
+        /// one replaces the coarse marker for the same black hole while the system view exists.
+        /// </summary>
+        /// <summary>Dev switch (<c>POST /gmap/dark-marker</c>): off restores the old behaviour for comparison pictures.</summary>
+        internal static bool SystemDarkMarker = true;
+
+        private void AddSystemDarkStar(MapCameraSnapshot s, List<MapDarkMarker> list)
+        {
+            if (!SystemDarkMarker) return;
+            MapSystemView sys = scene?.System;
+            if (sys == null || !sys.DarkStar || sys.StarId == null || view.ViewWidthLy > DarkMarkersMaxViewWidthLy) return;
+            list.RemoveAll(m => sys.StarId.Equals(m.Id));
+            if (!s.Project(sys.StarPosition, out double x, out double y, out double depth)) return;
+            if (x < -20 || y < -20 || x > s.ScreenWidthPx + 20 || y > s.ScreenHeightPx + 20) return;
+            list.Insert(0, new MapDarkMarker(sys.StarId, sys.StarPosition, x, y, depth, Math.Max(depth, 0)));
+            if (list.Count > GalaxyMapHud.MaxDarkMarkers) list.RemoveRange(GalaxyMapHud.MaxDarkMarkers, list.Count - GalaxyMapHud.MaxDarkMarkers);
         }
 
         /// <summary>The marked black hole under the cursor, if any (the same rule as <see cref="DarkMarkers"/>).</summary>
@@ -662,6 +687,27 @@ namespace ProceduralGalaxies.GalaxyMap
             return new Color(c.R, c.G, c.B, 1);
         }
 
+        /// <summary>A system view's star when it gives no light: drawn black, with the HUD's dark marker over it.</summary>
+        private static readonly Color DarkStarColor = new Color(0, 0, 0, 1);
+
+        /// <summary>
+        /// Whether <paramref name="star"/> gives no light, decided by kind on every path (owner, 2026-12-08: a black hole's orb
+        /// was orange on one path and black on another): its spec's kind when there is one, else its sector's list of
+        /// black holes (deep-sky B-3), never its temperature (0 K reads as the colour table's warm end).
+        /// </summary>
+        private bool IsDarkStar(Vbid star, KspStarSpec spec)
+        {
+            if (spec != null) return !StarColor.Emits(spec.Kind);
+            if (star == null) return false;
+            foreach (SectorPhotometry sp in resolved)
+            {
+                if (sp == null || sp.DarkCount == 0 || !sp.Sector.Equals(star.Sector)) continue;
+                for (int i = 0; i < sp.DarkCount; i++)
+                    if (star.Equals(sp.DarkIdOf(i))) return true;
+            }
+            return false;
+        }
+
         /// <summary>
         /// At 4 Hz while the view is narrow: the star the focus is on (home, or the nearest resolved star within 0.3 ly)
         /// gets its system drawn. A generated system is built on the worker; home's comes from KSP's own bodies.
@@ -768,8 +814,9 @@ namespace ProceduralGalaxies.GalaxyMap
             GalaxyPosition at = GalaxyPosition.Of(worker.Generator.GenerateStar(m.StarId.Sector, m.StarId.StarIndex));
             scene.System?.Dispose();
             KspStarSpec primary = m.Spec != null && m.Spec.Bodies.Count > 0 ? m.Spec.Bodies[0].Star : null;
-            Color starColor = primary != null ? StarColorOf(primary) : StarColorOf(m.StarTemperatureK);
-            scene.System = new MapSystemView(m.Geometry, m.StarId, false, at, starColor, colors, view.Parameters);
+            bool dark = IsDarkStar(m.StarId, primary);
+            Color starColor = dark ? DarkStarColor : primary != null ? StarColorOf(primary) : StarColorOf(m.StarTemperatureK);
+            scene.System = new MapSystemView(m.Geometry, m.StarId, false, at, starColor, colors, view.Parameters) { DarkStar = dark };
             for (int i = 0; i < m.Geometry.Bodies.Count; i++) ApplyGeneratedLook(scene.System, i);
             systemTarget = m.StarId;
             systemTargetIsHome = false;
@@ -812,11 +859,12 @@ namespace ProceduralGalaxies.GalaxyMap
             var at = GalaxyPosition.Of(worker.Generator.GenerateStar(star.Sector, star.StarIndex));
             // The star's colour from its temperature, as for any other star (its scaled material's emissive colour is white).
             KspBodySpec starSpec = PoolSpec(root);
-            Color starColor = StarColorOf(starSpec?.Star);
+            bool dark = IsDarkStar(star, starSpec?.Star);
+            Color starColor = dark ? DarkStarColor : StarColorOf(starSpec?.Star);
             scene.System?.Dispose();
             scene.System = new MapSystemView(geo, star, false, at, starColor, colors, view.Parameters)
             {
-                KspStar = root, KspBodies = bodies.ToArray(),
+                KspStar = root, KspBodies = bodies.ToArray(), DarkStar = dark,
             };
             ApplyKspLooks(scene.System, bodies);
             systemTarget = star;
@@ -1833,6 +1881,11 @@ namespace ProceduralGalaxies.GalaxyMap
             // The last load notice is the loader's, not the map's: reported with the map closed too (a load can close it).
             d["lastNotice"] = Swap.SystemLoader.LastNotice;
             d["lastNoticeAgeS"] = Swap.SystemLoader.LastNotice != null ? (object)(Time.unscaledTime - Swap.SystemLoader.LastNoticeAt) : null;
+            // KSP's own map: the black-hole markers drawn there (owner, 2026-12-08), with the galaxy map closed too.
+            var kspDark = new List<object>();
+            foreach (var k in DarkStarMapMarkers.Last)
+                kspDark.Add(new Dictionary<string, object> { { "slot", k.slot }, { "x", k.x }, { "y", k.y }, { "alpha", k.alpha } });
+            d["kspBlackHoleMarkers"] = kspDark;
             if (m == null || !m.open) return d;
             d["focus"] = m.view.Focus.ToString();
             d["viewWidthLy"] = m.view.ViewWidthLy;
@@ -1876,6 +1929,9 @@ namespace ProceduralGalaxies.GalaxyMap
             d["systemViewFromKsp"] = m.scene.System != null && m.scene.System.KspStar != null;
             d["systemViewGroup"] = m.scene.System?.KspStar != null ? Pool.PoolRegistry.GroupOf(m.scene.System.KspStar) : -1;
             d["systemBodies"] = m.scene.System?.Geometry.Bodies.Count;
+            d["systemDarkStar"] = m.scene.System?.DarkStar;
+            d["systemStarColor"] = m.scene.System == null ? null : ColorUtility.ToHtmlStringRGB(m.scene.System.StarColor);
+            d["systemFade"] = m.scene.System?.FadeFor(m.view.ViewWidthLy);
             d["constellations"] = m.scene.HasConstellations;
             d["lock"] = m.lockKind.ToString() + (m.lockKind == LockKind.Body ? " " + m.lockBodyName : m.lockKind == LockKind.Star ? " " + m.lockStar : "");
             d["systemLine"] = m.SystemLine();
