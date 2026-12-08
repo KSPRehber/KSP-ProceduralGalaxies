@@ -393,8 +393,23 @@ def same_orbits(a, b):
     return diffs
 
 
-def scenes():
+def ensure_L():
+    """scenes and reload read L in slot group 0 (PGSlot01, P4T-L-orbit): trips leave G there, so load L back first."""
     ensure()
+    if s2.current() == L:
+        return
+    s2.to_ts(save=True)
+    s2.pin_group0()
+    try:
+        r, took = s2.gmap_load(L)
+        log("ensureL", {"took": took, "current": s2.current()})
+    finally:
+        s2.unpin()
+    s2.to_ts(save=True)
+
+
+def scenes():
+    ensure_L()
     s2.to_ts(save=True)
     base = rel_orbits()
     m = mark()
@@ -430,7 +445,7 @@ def scenes():
 
 
 def reload():
-    ensure()
+    ensure_L()
     names = R["names"]
     m = mark()
     fly(names["orbit"])
