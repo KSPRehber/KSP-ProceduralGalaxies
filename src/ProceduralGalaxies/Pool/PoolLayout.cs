@@ -37,7 +37,7 @@ namespace ProceduralGalaxies.Pool
 
         /// <summary>
         /// Distance of each ProxyStar from Kerbol. The environment variable <c>PG_PROXY_DISTANCE</c> (metres) overrides it
-        /// for the M2 distance sweep (1e12–1e14 m); it is read once, before the pool is injected. Saves made with an
+        /// for the M2 distance sweep (1e12–1e14 m) and the far-precision experiment (up to 1e21 m, branch exp-far-precision); it is read once, before the pool is injected. Saves made with an
         /// override are only for that test: vessels around a ProxyStar would sit elsewhere with another distance.
         /// </summary>
         public static readonly double ProxyDistanceM = ReadProxyDistance();
@@ -83,13 +83,13 @@ namespace ProceduralGalaxies.Pool
             string text = Environment.GetEnvironmentVariable("PG_PROXY_DISTANCE");
             if (string.IsNullOrEmpty(text)) return DefaultProxyDistanceM;
             if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) &&
-                d >= 1e11 && d <= 1e15)
+                d >= 1e11 && d <= 1e21)
             {
                 Log.Warn("Pool: ProxyStar distance overridden to " + d.ToString("G4") + " m by PG_PROXY_DISTANCE (test only; saves made " +
                          "this way are not compatible with the default " + DefaultProxyDistanceM.ToString("G4") + " m).");
                 return d;
             }
-            Log.Error("Pool: PG_PROXY_DISTANCE '" + text + "' is not a distance between 1e11 and 1e15 m; using " + DefaultProxyDistanceM.ToString("G4"));
+            Log.Error("Pool: PG_PROXY_DISTANCE '" + text + "' is not a distance between 1e11 and 1e21 m; using " + DefaultProxyDistanceM.ToString("G4"));
             return DefaultProxyDistanceM;
         }
 
