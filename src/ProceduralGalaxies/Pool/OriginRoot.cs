@@ -703,15 +703,15 @@ namespace ProceduralGalaxies.Pool
             return null;
         }
 
-        /// <summary>Where a recorded gap ship goes once the stars are placed: its star's state at the record's time, plus its offset.</summary>
-        private static bool StateOf(GapRecord r, out Vector3d pos, out Vector3d vel)
+        /// <summary>A shown star's state about the root at <paramref name="ut"/> (once the stars are placed).</summary>
+        private static bool StarState(Vbid id, double ut, out Vector3d pos, out Vector3d vel)
         {
             pos = vel = Vector3d.zero;
             foreach (CelestialBody s in Stars())
             {
-                if (s.orbit == null || !r.Ship.Reference.Equals(IdOf(s))) continue;
-                pos = ReadPos(s.orbit, r.Ut) + V(r.Ship.RelativePositionM);
-                vel = ReadVel(s.orbit, r.Ut) + V(r.Ship.RelativeVelocityMps);
+                if (s.orbit == null || !id.Equals(IdOf(s))) continue;
+                pos = ReadPos(s.orbit, ut);
+                vel = ReadVel(s.orbit, ut);
                 return true;
             }
             return false;
@@ -742,9 +742,10 @@ namespace ProceduralGalaxies.Pool
             {
                 if (v == null || v.orbit == null || v.orbit.referenceBody != Body) continue;
                 liveIds.Add(v.id);
-                GapRecord rec = v != anchorShip && !anchorState.HasValue ? Kept(v.id, Key(v.orbit)) : null;
-                if (rec != null) { live.Add(new KeyValuePair<Vessel, GapRecord>(v, rec)); continue; }
                 var st = new RootState(D(ReadPos(v.orbit, ut)), D(ReadVel(v.orbit, ut)));
+                GapRecord rec = v != anchorShip && !anchorState.HasValue ? Kept(v.id, Key(v.orbit)) : null;
+                if (rec != null && !GapCarry.StillReferenced(rec.Ship, st.PositionM, oldStars)) rec = null;   // R12
+                if (rec != null) { live.Add(new KeyValuePair<Vessel, GapRecord>(v, rec)); continue; }
                 CarriedShip c = v == anchorShip ? GapCarry.CaptureAsAnchor(v.id.ToString("N"), st)
                     : anchorState.HasValue ? GapCarry.CaptureWithAnchorShip(v.id.ToString("N"), st, anchorState.Value, oldStars, oldVel)
                     : GapCarry.Capture(v.id.ToString("N"), st, oldStars, oldVel);
@@ -755,10 +756,11 @@ namespace ProceduralGalaxies.Pool
                 foreach (ProtoVessel pv in protos)
                 {
                     if (pv == null || pv.orbitSnapShot == null || pv.orbitSnapShot.ReferenceBodyIndex != Body.flightGlobalsIndex || liveIds.Contains(pv.vesselID)) continue;
-                    GapRecord rec = !anchorState.HasValue ? Kept(pv.vesselID, Key(pv.orbitSnapShot)) : null;
-                    if (rec != null) { snaps.Add(new KeyValuePair<ProtoVessel, GapRecord>(pv, rec)); continue; }
                     Orbit o = SnapshotOrbit(pv.orbitSnapShot, Body);
                     var st = new RootState(D(ReadPos(o, ut)), D(ReadVel(o, ut)));
+                    GapRecord rec = !anchorState.HasValue ? Kept(pv.vesselID, Key(pv.orbitSnapShot)) : null;
+                    if (rec != null && !GapCarry.StillReferenced(rec.Ship, st.PositionM, oldStars)) rec = null;   // R12
+                    if (rec != null) { snaps.Add(new KeyValuePair<ProtoVessel, GapRecord>(pv, rec)); continue; }
                     CarriedShip c = anchorState.HasValue ? GapCarry.CaptureWithAnchorShip(pv.vesselID.ToString("N"), st, anchorState.Value, oldStars, oldVel)
                         : GapCarry.Capture(pv.vesselID.ToString("N"), st, oldStars, oldVel);
                     snaps.Add(new KeyValuePair<ProtoVessel, GapRecord>(pv, new GapRecord { Ship = c, Ut = ut }));
@@ -795,16 +797,21 @@ namespace ProceduralGalaxies.Pool
         }
 
         /// <summary>
-        /// Writes a carried gap ship into <paramref name="o"/>: a star-referenced record at its own time, relative to the
-        /// star's newly placed orbit (exact however far the star is from the root); an anchor-ship one by Core's GapCarry.
-        /// The orbit written is remembered, so the next move can tell whether anyone flew the ship since.
+        /// Writes a carried gap ship into <paramref name="o"/>: a star-referenced record moved on in a straight line to the
+        /// move's time and written relative to the star's newly placed state then (exact however far the star is from the
+        /// root); an anchor-ship one by Core's GapCarry. The orbit written is remembered, so the next move can tell whether
+        /// anyone flew the ship since.
+        /// R12: a kept record used to be written at its own capture time against the star's new orbit propagated back to it;
+        /// the star circles the root, so that put the ship off by r·θ²/2 (θ the angle the star turns in between).
         /// </summary>
         private static void WriteCarried(GapRecord r, Orbit o, List<LayoutStar> newStars, Dictionary<Vbid, Double3> newVel, double ut, Guid id, ref int kept)
         {
-            if (r.Ship.Reference != null && StateOf(r, out Vector3d p, out Vector3d v))
+            if (r.Ship.Reference != null && StarState(r.Ship.Reference, ut, out Vector3d sp, out Vector3d sv))
             {
-                o.UpdateFromFixedVectors(p, v, Body, r.Ut);
+                CarriedShip c = GapCarry.Advance(r.Ship, ut - r.Ut);
+                o.UpdateFromFixedVectors(sp + V(c.RelativePositionM), sv + V(c.RelativeVelocityMps), Body, ut);
                 if (r.Ut != ut) kept++;
+                r = new GapRecord { Ship = c, Ut = ut };
             }
             else
             {
