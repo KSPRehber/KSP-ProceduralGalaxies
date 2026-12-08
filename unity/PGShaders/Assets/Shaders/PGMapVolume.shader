@@ -11,7 +11,8 @@ Shader "ProceduralGalaxies/MapVolume"
         _PGVolDisc ("Disc light and lane fraction", 2D) = "black" {}
         _PGVolYoung ("Young light and diffuse dust", 2D) = "black" {}
         _PGNoise ("3D dust noise", 3D) = "gray" {}
-        _PGVolRT ("March result", 2D) = "black" {}
+        // _PGVolRT (the march result) is deliberately not a property: it is a global the command buffer sets from its
+        // temporary target, and a material property of the same name would hide it.
     }
     SubShader
     {
@@ -172,6 +173,7 @@ Shader "ProceduralGalaxies/MapVolume"
 
             sampler2D _PGVolRT;
             float _PGFade;
+            float _PGExposure; // light scale before the tone map: 1 for whole-galaxy views, lower from inside the disc
             float4 _PGTone; // x: 1 / softening, y: 1 / asinh(saturation / softening), z: knee, w: colour saturation
 
             float Asinh(float x) { return log(x + sqrt(x * x + 1)); }
@@ -188,7 +190,7 @@ Shader "ProceduralGalaxies/MapVolume"
             #if UNITY_UV_STARTS_AT_TOP
                 uv.y = 1 - uv.y;
             #endif
-                float3 c = tex2D(_PGVolRT, uv).rgb;
+                float3 c = tex2D(_PGVolRT, uv).rgb * _PGExposure;
                 float mx = max(c.r, max(c.g, c.b));
                 if (!(mx > 0)) return 0;
                 float v = Asinh(mx * _PGTone.x) * _PGTone.y;

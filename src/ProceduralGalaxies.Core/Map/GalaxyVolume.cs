@@ -526,7 +526,7 @@ namespace ProceduralGalaxies.Core.Map
         public static byte[] Render(GalaxyVolumeData v, GalaxyVolumeLook look, byte[]? noise, int noiseSize, (double x, double y, double z) eye,
             (double x, double y, double z) right, (double x, double y, double z) up, (double x, double y, double z) forward,
             double tanHalfH, double tanHalfV, int width, int height, double nearLy, (double x, double y, double z, double r) hole,
-            int maxDegreeOfParallelism = -1)
+            int maxDegreeOfParallelism = -1, double exposure = 1)
         {
             var rgb = new byte[3 * width * height];
             var options = new ParallelOptions { MaxDegreeOfParallelism = maxDegreeOfParallelism };
@@ -542,7 +542,7 @@ namespace ProceduralGalaxies.Core.Map
                     double len = Math.Sqrt(dx * dx + dy * dy + dz * dz);
                     Trace(v, look, noise, noiseSize, eye.x, eye.y, eye.z, dx / len, dy / len, dz / len, nearLy, 0.5, hole,
                         out double r, out double g, out double b);
-                    ToneMap(r, g, b, out double er, out double eg, out double eb);
+                    ToneMap(r * exposure, g * exposure, b * exposure, out double er, out double eg, out double eb);
                     int o = 3 * (row * width + col);
                     rgb[o] = (byte)Math.Round(Math.Max(0, Math.Min(1, er)) * 255);
                     rgb[o + 1] = (byte)Math.Round(Math.Max(0, Math.Min(1, eg)) * 255);

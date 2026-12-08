@@ -397,32 +397,48 @@ namespace ProceduralGalaxies.GalaxyMap
             return r * (1 - t * t * (3 - 2 * t));
         }
 
-        private void RecordVolume(CommandBuffer cb, MapCameraSnapshot cam, double viewWidthLy, Fades f)
+        /// <summary>The volume's exposure: <paramref name="near"/> at 2 000 ly wide and less, 1 at 60 000 ly and more, log-smooth between.</summary>
+        internal static double VolumeExposure(double viewWidthLy, double near)
+        {
+            double t = (Math.Log(Math.Max(viewWidthLy, 1)) - Math.Log(2000)) / (Math.Log(60000) - Math.Log(2000));
+            t = Math.Max(0, Math.Min(1, t));
+            t = t * t * (3 - 2 * t);
+            return Math.Exp(Math.Log(near) * (1 - t));
+        }
+
+        /// <summary>The volume shader's values for a camera and view width, into <paramref name="mpb"/>.</summary>
+        private void SetVolumeValues(MaterialPropertyBlock mpb, MapCameraSnapshot cam, double viewWidthLy, Fades f)
         {
             VolumeMessage v = volume;
             var (ex, ey, ez) = cam.Eye.Galactocentric(parameters);
             var (fx, fy, fz) = cam.Focus.Galactocentric(parameters);
             double hole = VolumeHoleRadiusLy(viewWidthLy, f);
             VolumeHoleLy = hole;
-            block.Clear();
-            block.SetVector("_PGEye", new Vector4((float)ex, (float)ey, (float)ez, 0));
-            block.SetVector("_PGRight", new Vector4((float)(cam.Right.x * cam.TanHalfHorizontal), (float)(cam.Right.y * cam.TanHalfHorizontal),
+            mpb.Clear();
+            mpb.SetVector("_PGEye", new Vector4((float)ex, (float)ey, (float)ez, 0));
+            mpb.SetVector("_PGRight", new Vector4((float)(cam.Right.x * cam.TanHalfHorizontal), (float)(cam.Right.y * cam.TanHalfHorizontal),
                 (float)(cam.Right.z * cam.TanHalfHorizontal), 0));
-            block.SetVector("_PGUp", new Vector4((float)(cam.Up.x * cam.TanHalfVertical), (float)(cam.Up.y * cam.TanHalfVertical),
+            mpb.SetVector("_PGUp", new Vector4((float)(cam.Up.x * cam.TanHalfVertical), (float)(cam.Up.y * cam.TanHalfVertical),
                 (float)(cam.Up.z * cam.TanHalfVertical), 0));
-            block.SetVector("_PGFwd", new Vector4((float)cam.Forward.x, (float)cam.Forward.y, (float)cam.Forward.z, 0));
-            block.SetVector("_PGShape", new Vector4((float)v.HalfWidthLy, (float)v.DiscHeightLy, (float)v.YoungHeightLy, (float)v.DustHeightLy));
-            block.SetVector("_PGBulge", new Vector4((float)v.BulgeRadiusLy, (float)v.BulgeHeightLy, (float)v.BulgeShare, (float)v.SlabHalfHeightLy));
-            block.SetVector("_PGLook", new Vector4(MapSettings.VolumeSteps, (float)MapSettings.VolumeLaneDust, (float)MapSettings.VolumeDiffuseDust,
+            mpb.SetVector("_PGFwd", new Vector4((float)cam.Forward.x, (float)cam.Forward.y, (float)cam.Forward.z, 0));
+            mpb.SetVector("_PGShape", new Vector4((float)v.HalfWidthLy, (float)v.DiscHeightLy, (float)v.YoungHeightLy, (float)v.DustHeightLy));
+            mpb.SetVector("_PGBulge", new Vector4((float)v.BulgeRadiusLy, (float)v.BulgeHeightLy, (float)v.BulgeShare, (float)v.SlabHalfHeightLy));
+            mpb.SetVector("_PGLook", new Vector4(MapSettings.VolumeSteps, (float)MapSettings.VolumeLaneDust, (float)MapSettings.VolumeDiffuseDust,
                 (float)MapSettings.VolumeNoise));
-            block.SetVector("_PGLook2", new Vector4(4000, 0, (float)(2 * v.HalfWidthLy / v.Size), v.DiscMips.Length - 1));
-            block.SetVector("_PGHole", new Vector4((float)fx, (float)fy, (float)fz, (float)hole));
+            mpb.SetVector("_PGLook2", new Vector4(4000, 0, (float)(2 * v.HalfWidthLy / v.Size), v.DiscMips.Length - 1));
+            mpb.SetVector("_PGHole", new Vector4((float)fx, (float)fy, (float)fz, (float)hole));
             float[] k = GalaxyVolumeData.LaneReddening;
-            block.SetVector("_PGRedden", new Vector4(k[0], k[1], k[2], 0));
+            mpb.SetVector("_PGRedden", new Vector4(k[0], k[1], k[2], 0));
             double beta = GalaxyImageBaker.StretchSoftening;
-            block.SetVector("_PGTone", new Vector4((float)(1 / beta), (float)(1 / Asinh(GalaxyImageBaker.StretchSaturation / beta)),
+            mpb.SetVector("_PGTone", new Vector4((float)(1 / beta), (float)(1 / Asinh(GalaxyImageBaker.StretchSaturation / beta)),
                 (float)GalaxyImageBaker.ShoulderKnee, (float)GalaxyImageBaker.ColourSaturation));
-            block.SetFloat("_PGFade", 1);
+            mpb.SetFloat("_PGFade", 1);
+            mpb.SetFloat("_PGExposure", (float)VolumeExposure(viewWidthLy, MapSettings.VolumeNearExposure));
+        }
+
+        private void RecordVolume(CommandBuffer cb, MapCameraSnapshot cam, double viewWidthLy, Fades f)
+        {
+            SetVolumeValues(block, cam, viewWidthLy, f);
             // Half resolution, linear light; then upsampled, tone-mapped and added to the camera's target.
             cb.GetTemporaryRT(VolRtId, -2, -2, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
             cb.SetRenderTarget(VolRtId);
@@ -435,6 +451,56 @@ namespace ProceduralGalaxies.GalaxyMap
         }
 
         private static double Asinh(double x) => Math.Log(x + Math.Sqrt(x * x + 1));
+
+        /// <summary>
+        /// GPU time of the march (pass 0) for this view at a given target size, by wall clock around a blocking readback:
+        /// <paramref name="repeats"/> marches into a <paramref name="width"/> × <paramref name="height"/> ARGBHalf target, minus
+        /// the same with none. Dev only (deep-sky plan step 5's budget); null when the volume is not ready.
+        /// </summary>
+        internal Dictionary<string, object> BenchMarch(MapCameraSnapshot cam, double viewWidthLy, Fades f, int width, int height, int repeats)
+        {
+            if (volMat == null || volume == null || volTriangle == null) return null;
+            var rt = new RenderTexture(width, height, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear) { name = "PG volume bench" };
+            rt.Create();
+            var probe = new Texture2D(1, 1, TextureFormat.RGBAHalf, false, true);
+            var mpb = new MaterialPropertyBlock();
+            SetVolumeValues(mpb, cam, viewWidthLy, f);
+            double Run(int n)
+            {
+                var cb = new CommandBuffer { name = "PG volume bench" };
+                cb.SetRenderTarget(rt);
+                cb.ClearRenderTarget(false, true, Color.clear);
+                for (int i = 0; i < n; i++) cb.DrawMesh(volTriangle, Matrix4x4.identity, volMat, 0, 0, mpb);
+                var sw = Stopwatch.StartNew();
+                Graphics.ExecuteCommandBuffer(cb);
+                RenderTexture prev = RenderTexture.active;
+                RenderTexture.active = rt;
+                probe.ReadPixels(new Rect(0, 0, 1, 1), 0, 0, false); // waits for the GPU
+                RenderTexture.active = prev;
+                double ms = sw.Elapsed.TotalMilliseconds;
+                cb.Release();
+                return ms;
+            }
+            Run(1); // warm up
+            var baseTimes = new List<double>();
+            var runTimes = new List<double>();
+            for (int k = 0; k < 5; k++)
+            {
+                baseTimes.Add(Run(0));
+                runTimes.Add(Run(repeats));
+            }
+            baseTimes.Sort();
+            runTimes.Sort();
+            double perMarch = (runTimes[2] - baseTimes[2]) / Math.Max(1, repeats);
+            UnityEngine.Object.Destroy(probe);
+            rt.Release();
+            UnityEngine.Object.Destroy(rt);
+            return new Dictionary<string, object>
+            {
+                { "width", width }, { "height", height }, { "repeats", repeats }, { "steps", MapSettings.VolumeSteps },
+                { "baseMs", baseTimes[2] }, { "runMs", runTimes[2] }, { "perMarchMs", perMarch },
+            };
+        }
 
         private static void Destroy(UnityEngine.Object o)
         {

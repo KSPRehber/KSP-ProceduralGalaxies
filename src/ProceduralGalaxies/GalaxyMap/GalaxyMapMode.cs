@@ -578,6 +578,10 @@ namespace ProceduralGalaxies.GalaxyMap
 
         internal GalaxyMapCamera View => view;
         internal GalaxyMapScene Scene => scene;
+
+        /// <summary>Dev: GPU time of the volume's march for the current view (see <see cref="GalaxyMapScene.BenchMarch"/>).</summary>
+        internal Dictionary<string, object> BenchVolume(int width, int height, int repeats) =>
+            open && scene != null ? scene.BenchMarch(view.Snapshot(), view.ViewWidthLy, GalaxyMapScene.Fades.For(view.ViewWidthLy), width, height, repeats) : null;
         internal FrameMessage LastFrame => lastFrame;
         internal bool WorkerBusy => workerBusy;
         internal int ResolvedSectors => resolved.Count;
@@ -1822,7 +1826,7 @@ namespace ProceduralGalaxies.GalaxyMap
             {
                 { "setting", MapSettings.Volume }, { "ready", m.scene.VolumeReady }, { "drawn", m.scene.VolumeDrawn },
                 { "shader", Rendering.ShaderLibrary.IsSupported("ProceduralGalaxies/MapVolume") }, { "steps", MapSettings.VolumeSteps },
-                { "laneDust", MapSettings.VolumeLaneDust }, { "diffuseDust", MapSettings.VolumeDiffuseDust }, { "noise", MapSettings.VolumeNoise },
+                { "laneDust", MapSettings.VolumeLaneDust }, { "diffuseDust", MapSettings.VolumeDiffuseDust }, { "noise", MapSettings.VolumeNoise }, { "nearExposure", MapSettings.VolumeNearExposure },
                 { "holeLy", m.scene.VolumeHoleLy }, { "graphics", SystemInfo.graphicsDeviceType.ToString() },
             };
             d["chunks"] = m.scene.ChunkCount;
