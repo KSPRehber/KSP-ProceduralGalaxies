@@ -24,7 +24,7 @@ namespace ProceduralGalaxies.Core.Tests.Systems
         [Fact]
         public void Full_IsEightySlots_InTwoGroupsOfForty()
         {
-            Assert.Equal(3, PoolTable.Version);
+            Assert.Equal(4, PoolTable.Version);
             Assert.Equal(40, PoolTable.GroupSize);
             Assert.Equal(80, PoolTable.Full.Count);
             for (int i = 0; i < PoolTable.Full.Count; i++)
@@ -114,7 +114,8 @@ namespace ProceduralGalaxies.Core.Tests.Systems
             Assert.True(PoolTable.IsPrefix(1));
             Assert.True(PoolTable.IsPrefix(2));
             Assert.True(PoolTable.IsPrefix(3));
-            Assert.False(PoolTable.IsPrefix(4));
+            Assert.True(PoolTable.IsPrefix(4));
+            Assert.False(PoolTable.IsPrefix(5));
         }
 
         [Fact]

@@ -1360,8 +1360,13 @@ namespace ProceduralGalaxies.Pool
             if (stockMaxDistance <= 0f) stockMaxDistance = cam.maxDistance;
             CelestialBody root = FlightGlobals.Bodies[0];
             double max = root.Radius * 100.0;
-            if (root.orbitingBodies != null)
-                foreach (CelestialBody c in root.orbitingBodies)
+            // With the moving root the ProxyStars orbit it, not Kerbol: count them as before.
+            var top = new List<CelestialBody>();
+            if (root.orbitingBodies != null) top.AddRange(root.orbitingBodies);
+            if (OriginRoot.Body != null && OriginRoot.Body.orbitingBodies != null)
+                foreach (CelestialBody c in OriginRoot.Body.orbitingBodies)
+                    if (c != root) top.Add(c);
+                foreach (CelestialBody c in top)
                 {
                     if (c == null || c.orbit == null || !c.gameObject.activeSelf) continue;
                     // A pool star's orbit around Kerbol only places its system: the zoom covers that system's own orbits

@@ -258,6 +258,8 @@ namespace ProceduralGalaxies
             systemIds[group] = system?.SystemId;
             // P4 step 7 (O12): progress records travel with their system.
             if (changes) Persistence.ProgressRecords.SystemChanged(this, group, before, beforeMap, system);
+            // Flying plan FD16: the group's star goes to its real place about the current anchor.
+            if (changes) Pool.OriginRoot.PlaceAll("group " + group + " shows " + (system?.SystemId?.ToString() ?? "nothing"));
         }
 
         /// <summary>
@@ -347,6 +349,9 @@ namespace ProceduralGalaxies
             if (skipped > 0) Log.Warn("Skipped " + skipped + " unreadable body edits in save");
 
             LoadPoolState(node);
+            // Flying plan FD16/FD14: the save's layout (or the migration of a save made before the root), unless
+            // FlightState.Load applied it already for this game.
+            Pool.OriginRoot.OnScenarioLoad(node);
         }
 
         private void LoadPoolState(ConfigNode node)
@@ -518,6 +523,7 @@ namespace ProceduralGalaxies
                 if (kv.Value.Favorite) edit.AddValue("favorite", true);
             }
             SavePoolState(node);
+            Pool.OriginRoot.SaveLayout(node);
         }
 
         private void SavePoolState(ConfigNode node)

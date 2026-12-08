@@ -59,7 +59,7 @@ namespace ProceduralGalaxies.Stars
         {
             try
             {
-                return body != null && PoolRegistry.IsPoolBody(body);
+                return body != null && (PoolRegistry.IsPoolBody(body) || OriginRoot.IsOrigin(body));
             }
             catch (Exception e)
             {
@@ -210,11 +210,12 @@ namespace ProceduralGalaxies.Stars
                         bySma.Add(b.orbit.semiMajorAxis, b);
                     }
                 }
-                if (!skipped) return true;
-
+                // With the moving root no pool star orbits Kerbol, so nothing is skipped; the bounded search still runs,
+                // because stock's own indexes past the end beyond the outermost planet (flying plan step 0, R5).
                 IList<double> keys = bySma.Keys;
                 IList<CelestialBody> values = bySma.Values;
-                HomeSystemGuards.Hit(Site, 1);
+                if (skipped) HomeSystemGuards.Hit(Site, 1);
+                if (keys.Count == 0) return true;
                 for (int j = 0; j + 1 < keys.Count; j++)
                 {
                     if (keys[j] <= sma && keys[j + 1] > sma)

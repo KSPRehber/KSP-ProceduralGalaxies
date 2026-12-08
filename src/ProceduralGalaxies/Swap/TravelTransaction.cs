@@ -283,6 +283,9 @@ namespace ProceduralGalaxies.Swap
             // Q5: re-skin trips run in scene; the reload path stays for a re-skin of the traveller's own group (one slot group)
             // and as the fallback switch.
             reloadPath = route.Reskins && (route.ReplacesOrigin || ReskinByReload);
+            // Flying plan FD19: with the moving root every trip reloads flight, so the root moves to the destination before
+            // the traveller is built there (exp-root: an in-scene jump of 8e20 m left Kerbin's terrain throwing).
+            if (Pool.OriginRoot.Body != null) reloadPath = true;
             committed = false;
             reloadGame = null;
             reloadIndex = -1;

@@ -51,7 +51,18 @@ namespace ProceduralGalaxies.Stars
         /// required: stock thermal code throws when sunBody is not in the main body's parent chain and it has an
         /// atmosphere (research 12).
         /// </summary>
-        internal static CelestialBody ForVessel(Vessel v) => v != null && v.mainBody != null ? StarOf(v.mainBody) : Kerbol;
+        internal static CelestialBody ForVessel(Vessel v) => v != null && v.mainBody != null ? StarFor(v.mainBody, v) : Kerbol;
+
+        /// <summary>
+        /// <see cref="StarOf"/>, except for a ship in the gap (orbiting the moving root): its nearest shown star (flying plan
+        /// FD21), not Kerbol, which can be light-years away (stock's float <c>distanceToSun</c> turns to Infinity past
+        /// 1.84e19 m). The root has no atmosphere, so a sun outside its parent chain does not trip stock's thermal code.
+        /// </summary>
+        private static CelestialBody StarFor(CelestialBody body, Vessel v)
+        {
+            if (v != null && Pool.OriginRoot.IsOrigin(body)) return Pool.OriginRoot.NearestShownStar(v.GetWorldPos3D()) ?? Kerbol;
+            return StarOf(body);
+        }
 
         private static readonly AccessTools.FieldRef<FlightIntegrator, CelestialBody> IntegratorMainBody =
             AccessTools.FieldRefAccess<FlightIntegrator, CelestialBody>("currentMainBody");
@@ -66,7 +77,7 @@ namespace ProceduralGalaxies.Stars
         {
             CelestialBody body = IntegratorMainBody(fi);
             if (body == null && fi.Vessel != null) body = fi.Vessel.mainBody;
-            return body != null ? StarOf(body) : Kerbol;
+            return body != null ? StarFor(body, fi.Vessel) : Kerbol;
         }
 
         internal static CelestialBody Kerbol => Planetarium.fetch != null ? Planetarium.fetch.Sun : null;
