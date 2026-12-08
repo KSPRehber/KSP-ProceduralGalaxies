@@ -2,7 +2,6 @@ using System;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Orbits;
-using ProceduralGalaxies.Core.Systems;
 
 namespace ProceduralGalaxies.Core.Sky
 {
@@ -63,34 +62,29 @@ namespace ProceduralGalaxies.Core.Sky
     /// because KSP bodies have no axial tilt). A galactic direction <c>g</c> is <c>R_sys · g</c> in the system frame.
     /// The plugin's sky cube stores <see cref="ToCube"/> of that (y and z swapped, Unity axes); the stock cube's rotation
     /// does the rest (P5 step 0, probe A2).</para>
-    /// <para><c>R_sys</c> is a uniform random orientation drawn from the star's VBID on its own hash stream, so every
-    /// system has its own pole and the constellations turn between systems. Home is a fixed 60.2° tilt about galactic +X,
-    /// the angle between the Sun's ecliptic and the galactic plane. The frame is for the sky and travel aiming only; it
+    /// <para><c>R_sys</c> is home's frame for every system (docs/flying-plan.md FD10, owner answer F3, 2026-12-08): a fixed
+    /// 60.2° tilt about galactic +X, the angle between the Sun's ecliptic and the galactic plane. Stars sit at their real
+    /// galactic positions in KSP's frame (<see cref="ProceduralGalaxies.Core.Flight.GalaxyLayout"/> lays them out in this frame), so with one frame
+    /// for every sky a loaded star's body lies where every sky draws its point (FD11). Until FD10 each system had its own
+    /// uniformly random frame from its VBID; that drew Kerbol and the other loaded stars in the wrong place from any
+    /// generated system once stars had real positions. The frame is for the sky, the maps and travel aiming only; it
     /// changes no generated output.</para>
     /// </summary>
     public static class SkyFrame
     {
-        /// <summary>Hash stream of the system frame ("SKYFRM"). Part of the determinism contract: never change.</summary>
-        private const ulong Stream = 0x534B5946524DUL;
-
         /// <summary>Home's tilt: the Sun's ecliptic is inclined about 60.2° to the galactic plane.</summary>
         public const double HomeTiltDegrees = 60.2;
 
         public static SkyRotation Home { get; } = SkyRotation.AboutAxis(Double3.UnitX, HomeTiltDegrees * Math.PI / 180);
 
-        /// <summary>The galactic-to-system rotation of the star system <paramref name="star"/> (any VBID in it).</summary>
+        /// <summary>
+        /// The galactic-to-system rotation of the star system <paramref name="star"/> (any VBID in it): <see cref="Home"/> for
+        /// every system (FD10). Kept as a per-system call so every user asks the same question it always did.
+        /// </summary>
         public static SkyRotation ForSystem(Vbid star)
         {
             if (star == null) throw new ArgumentNullException(nameof(star));
-            if (HomeSystem.IsHome(star)) return Home;
-            Vbid root = star;
-            while (root.Depth > 0) root = root.Parent()!;
-            var d = new Draw(AddressHash.Combine(SystemGenerator.BodyHash(root), Stream));
-            // Shoemake (1992): a uniform random unit quaternion from three uniforms.
-            double u1 = d.Uniform(), u2 = d.Uniform(), u3 = d.Uniform();
-            double a = DetMath.Sqrt(1 - u1), b = DetMath.Sqrt(u1);
-            double t2 = 2 * Math.PI * u2, t3 = 2 * Math.PI * u3;
-            return new SkyRotation(a * DetMath.Sin(t2), a * DetMath.Cos(t2), b * DetMath.Sin(t3), b * DetMath.Cos(t3));
+            return Home;
         }
 
         /// <summary>A galactic direction in the frame of the system <paramref name="system"/>.</summary>

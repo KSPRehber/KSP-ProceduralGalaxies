@@ -95,6 +95,24 @@ namespace ProceduralGalaxies.Core.MapData
 
         /// <summary>Sectors skipped because even their brightest star could not make the list (diagnostics).</summary>
         public int SectorsSkipped { get; }
+
+        /// <summary>
+        /// This list with <paramref name="extra"/> added in brightness order (brightest first), for a star sector generation
+        /// does not produce, such as Kerbol in a generated system's sky. The list may then hold one more than its request's
+        /// maximum. A star already listed (same VBID) is not added twice.
+        /// </summary>
+        public VisibleStarList With(VisibleStar extra)
+        {
+            foreach (VisibleStar s in Stars)
+                if (s.Id != null && s.Id.Equals(extra.Id)) return this;
+            var stars = new VisibleStar[Stars.Count + 1];
+            int at = 0;
+            while (at < Stars.Count && Stars[at].ApparentMagnitude <= extra.ApparentMagnitude) at++;
+            for (int i = 0; i < at; i++) stars[i] = Stars[i];
+            stars[at] = extra;
+            for (int i = at; i < Stars.Count; i++) stars[i + 1] = Stars[i];
+            return new VisibleStarList(Origin, stars, StarsTested, SectorsSkipped);
+        }
     }
 
     /// <summary>Settings of a <see cref="VisibleStarQuery"/>, read once by its constructor.</summary>
