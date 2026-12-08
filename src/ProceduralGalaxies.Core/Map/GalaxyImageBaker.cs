@@ -485,6 +485,118 @@ namespace ProceduralGalaxies.Core.Map
             }
         }
 
+        /// <summary>
+        /// The image's layers kept apart for the volumetric map (deep-sky plan step 5), texel rows [<paramref name="row0"/>,
+        /// <paramref name="row1"/>) of a <paramref name="size"/>² grid: the disc's light (density × hue), the young light
+        /// (ridge and knots), and the dust lanes' absorbed fraction <c>d</c> (0–<see cref="GalaxyImageBaker.LaneDepth"/>). The
+        /// same samples, noise and knots as <see cref="RenderRows"/>, without tone mapping, so a face-on column through the
+        /// volume gives the image's light. Linear, units of the centre's column density. Each layer is 4 floats per texel
+        /// (RGB and one spare); the lane fraction goes into the disc layer's fourth value.
+        /// </summary>
+        internal void LayerRows(int row0, int row1, int size, double half, KnotBins bins, float[] disc, float[] young)
+        {
+            double texel = 2 * half / size;
+            int cols = size + 1, cornerRows = row1 - row0 + 1;
+            int count = cornerRows * cols;
+            var sig = new double[count];
+            var crestSig = new double[count];
+            var ridgeLight = new double[count];
+            var laneSig = new double[count];
+            var offsets = new double[count];
+            var armOf = new int[count];
+            double reach2 = (_maxR + texel) * (_maxR + texel);
+            for (int cj = 0; cj < cornerRows; cj++)
+            {
+                double y = -half + (row0 + cj) * texel;
+                for (int ci = 0; ci < cols; ci++)
+                {
+                    double x = -half + ci * texel;
+                    int c = cj * cols + ci;
+                    offsets[c] = DetMath.Pi;
+                    double s = ColumnDensity(x, y, out double factor, out double crest, out double offset, out int arm);
+                    if (s <= 0) continue;
+                    sig[c] = s;
+                    crestSig[c] = s * crest;
+                    offsets[c] = offset;
+                    armOf[c] = arm;
+                    if (offset < DetMath.Pi)
+                    {
+                        double r = DetMath.Sqrt(x * x + y * y);
+                        laneSig[c] = s * Lane(r, offset);
+                        double fade = DetMath.Clamp((r - _armStart) / ArmFadeLy, 0, 1);
+                        if (fade > 0) ridgeLight[c] = s / factor * fade * Ridge(offset);
+                    }
+                }
+            }
+
+            for (int row = row0; row < row1; row++)
+            {
+                double yc = -half + (row + 0.5) * texel;
+                int binRow = row / KnotBins.BinTexels;
+                int c0 = (row - row0) * cols;
+                for (int col = 0; col < size; col++)
+                {
+                    int o = 4 * (row * size + col);
+                    double xc = -half + (col + 0.5) * texel;
+                    double rc2 = xc * xc + yc * yc;
+                    if (rc2 > reach2) continue;
+
+                    int a = c0 + col, b = a + cols;
+                    double s = 0.25 * (sig[a] + sig[a + 1] + sig[b] + sig[b + 1]);
+                    double crest = s > 0 ? 0.25 * (crestSig[a] + crestSig[a + 1] + crestSig[b] + crestSig[b + 1]) / s : 0;
+                    double lane = s > 0 ? 0.25 * (laneSig[a] + laneSig[a + 1] + laneSig[b] + laneSig[b + 1]) / s : 0;
+                    double ridge = 0.25 * (ridgeLight[a] + ridgeLight[a + 1] + ridgeLight[b] + ridgeLight[b + 1]);
+                    double rc = DetMath.Sqrt(rc2);
+
+                    double offset = offsets[a];
+                    bool onArm = offset < DetMath.Pi && rc > 1;
+                    double along = 0, across = 0;
+                    if (onArm)
+                    {
+                        along = _alongScale * DetMath.Log(rc / _armStart) + _cotPitch * offset;
+                        across = offset + 7.3 * armOf[a];
+                    }
+
+                    Hue(rc, crest, out double hr, out double hg, out double hb);
+                    disc[o] = (float)(s * hr);
+                    disc[o + 1] = (float)(s * hg);
+                    disc[o + 2] = (float)(s * hb);
+
+                    double yr = 0, yg = 0, yb = 0;
+                    if (ridge > 0 && onArm)
+                    {
+                        double n = _youngNoise.Fbm(along * (ClumpFrequency / ClumpElongation), across * ClumpFrequency, 2.3, 3, 2.2, 0.5);
+                        double light = ridge * GalaxyImageBaker.YoungRidgeGain * DetMath.Clamp(1 + 2.2 * n, 0, 3);
+                        yr += light * _young[0];
+                        yg += light * _young[1];
+                        yb += light * _young[2];
+                    }
+                    if (lane > 0 && onArm)
+                    {
+                        double n = _dustNoise.Fbm(along * (DustFrequency / DustElongation), across * DustFrequency, 0.71, 3, 2.0, 0.55);
+                        disc[o + 3] = (float)(lane * GalaxyImageBaker.LaneDepth * DetMath.Clamp(0.6 + 1.1 * n, 0, 1));
+                    }
+
+                    int bin = binRow * bins.BinsPerSide + col / KnotBins.BinTexels;
+                    for (int k = bins.Start[bin], end = bins.Start[bin + 1]; k < end; k++)
+                    {
+                        int i = bins.Items[k];
+                        double dx = xc - _kx[i], dy = yc - _ky[i];
+                        double q = (dx * dx + dy * dy) / (_kReach[i] * _kReach[i]);
+                        if (!(q < 1)) continue;
+                        double w = 1 - q;
+                        w = w * w * w;
+                        yr += _kr[i] * w;
+                        yg += _kg[i] * w;
+                        yb += _kb[i] * w;
+                    }
+                    young[o] = (float)yr;
+                    young[o + 1] = (float)yg;
+                    young[o + 2] = (float)yb;
+                }
+            }
+        }
+
         /// <summary>The colour of the density's light at a texel (linear, largest channel 1).</summary>
         private void Hue(double r, double crest, out double hr, out double hg, out double hb)
         {

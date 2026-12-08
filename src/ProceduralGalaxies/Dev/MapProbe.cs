@@ -62,8 +62,38 @@ namespace ProceduralGalaxies.Dev
                 case "GET /gmap/system-check": return SystemCheck();
                 case "POST /gmap/handoff": return Handoff(body);
                 case "GET /gmap/forward": return ForwardNow();
+                case "POST /gmap/volume": return Volume(body);
+                case "POST /gmap/volume-bench": return VolumeBench(body);
                 default: return null;
             }
+        }
+
+        /// <summary>
+        /// POST /gmap/volume-bench {width, height, repeats}: GPU time of the volume's march for the current view into a
+        /// target of that size (half of 1920 x 1080 by default), by a blocking readback around many marches.
+        /// </summary>
+        private static object VolumeBench(IDictionary<string, object> body)
+        {
+            GalaxyMapMode m = GalaxyMapMode.Instance;
+            if (!GalaxyMapMode.IsOpen) return Refuse("The map is not open.");
+            var r = m.BenchVolume((int)Num(body, "width", 960), (int)Num(body, "height", 540), (int)Num(body, "repeats", 20));
+            if (r == null) return Refuse("The volume is not ready.");
+            r["ok"] = true;
+            r["graphics"] = UnityEngine.SystemInfo.graphicsDeviceType.ToString();
+            r["gpu"] = UnityEngine.SystemInfo.graphicsDeviceName;
+            return r;
+        }
+
+        /// <summary>POST /gmap/volume {on, steps, lane, diffuse, noise, nearExposure}: the volumetric map's settings (deep-sky plan step 5).</summary>
+        private static object Volume(IDictionary<string, object> body)
+        {
+            if (Str(body, "on") != null) MapSettings.Volume = Str(body, "on") == "true";
+            if (Str(body, "steps") != null) MapSettings.VolumeSteps = (int)Num(body, "steps", 64);
+            if (Str(body, "lane") != null) MapSettings.VolumeLaneDust = Num(body, "lane", 1);
+            if (Str(body, "diffuse") != null) MapSettings.VolumeDiffuseDust = Num(body, "diffuse", 0.5);
+            if (Str(body, "noise") != null) MapSettings.VolumeNoise = Num(body, "noise", 0.35);
+            if (Str(body, "nearExposure") != null) MapSettings.VolumeNearExposure = Num(body, "nearExposure", 0.04);
+            return GalaxyMapMode.Status();
         }
 
         private static object Action(IDictionary<string, object> body)

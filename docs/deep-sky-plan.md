@@ -247,6 +247,18 @@ does per visual mod), plus offline checks.
   `/looks` routes or a screenshot, to confirm or clear the red-disc reading above.
 - **Test:** `tools/ingame/dsstep0.py`; offline images in `test-output/deep-sky/step0-<date>/`.
 
+**Done in part (2026-12-08):** D0.1, D0.2, D0.3 and D0.6 ran with step 4, in `tools/ingame/dsstep4.py`; their results
+are under step 4's "In game". D0.4 ran with step 5 (below). D0.5 has not run.
+
+**D0.4 (2026-12-08, with step 5):** passes. `MapVolume`'s march (a loop with a dynamic bound, 2D reads with explicit mips
+and a 3D texture read inside it) compiles into all three bundles and runs in KSP on Direct3D 11 (Proton) and OpenGL Core
+(`-force-glcore`). A first comparison of the two APIs' pictures against each other missed a vertical mirror on Direct3D 11:
+the owner saw it in an off-centre pitched view, where the volume's bulge sat above the horizon and the map's labels below.
+The check now compares each volume picture with the flat image tier's picture of the same view (the map's own geometry,
+which the labels follow), as taken and mirrored. After the fix the volume matches as taken on both APIs: face-on 4.5
+against 21 mirrored, 45° 11 against 50, off-centre at 30° 13 against 36. Vulkan was not tried (KSP does not start with it
+here).
+
 ### Step 1: the eye look
 - Core: a colour-adaptation function of surface brightness (saturation from 0 below a threshold to 1 above another;
   constants marked as taste), applied when the far tier is composed (`FarSkyBaker`) and to whatever replaces the
@@ -291,6 +303,85 @@ does per visual mod), plus offline checks.
   flight, a vessel flown to 2 000 km from the black hole (screenshots), memory and frame time against D0.3, and the
   same script on Almost-Stock without Singularity (the dark look, no errors).
 
+**Built (2026-12-08, branch `deep-sky-blackholes`), with step 0's black-hole probes (D0.1, D0.2, D0.3, D0.6).**
+- **Black look:** `ScaledLooks.RecolorStar` colours a black hole's disk black (it was the colour table's 1 000 K end,
+  because its temperature is 0 K); its coronas were already off. `StarLight` gives it no lens flare (the flare was red
+  for the same reason). Neutron stars are unchanged.
+- **`Compat/SingularityBlackHoles.cs`** (Singularity 0.994, MIT, by reflection):
+  - a black-hole star slot is attached the way Singularity's own `AddSingularityObject` does it (component, its
+    `loadedObjects` list, `Init`), and detached out of the list first, then destroyed;
+  - gravity (R / 30 km)², so the horizon is the body's 10 km and the lensing reaches 24 R (240 km);
+  - attached only while the camera is in the black hole's slot group (each one allocates a cube render texture);
+  - re-attached after every scene change, a frame after any removal;
+  - Singularity's sky copy captured again into its own cubemap whenever the shown sky changes;
+  - the lensing sphere's collider switched off at attach (stock's sunlight raycast hit it once, in flight);
+  - off for the session on the first reflection failure, with one log line.
+- **Settings:** `PG_SKY { blackHoleLensing = true  accretionDiscs = false }`. With discs on, a dim disc from
+  `Core/Sky/AccretionDiscTexture.cs` (thin-disc temperature and brightness falling outward, written once to
+  `PluginData/BlackHoles/disc.png`), from 3 to 15 horizon radii.
+- **Dev:** `Dev/DeepSkyProbe.cs`: `GET /deepsky/blackholes`, `POST /deepsky/blackholes/settings`, `.../old-look`
+  (D0.6's before picture), `.../recapture`, `POST /deepsky/singularity-config`, `GET /deepsky/memory`.
+- **Test:** `tools/ingame/dsstep4.py setup look live flight cost disc`, and `nosing` with Singularity's folder moved out.
+
+**In game (2026-12-08, Looks-Singularity, save `pgblackhole`, a copy of `pgtravel`; PG 421.-1.1-378, 8.2 M☉):**
+`setup look live flight cost disc` 35 checks pass, 0 fail; `nosing` 3 pass; Core 773 pass.
+- **D0.6:** before the fix the star's disk was `_EmitColor0 = (1.0, 0.22, 0.0)`, a small red ball; now black.
+  Pictures: `test-output/deepsky/blackholes-2026-12-08/final/shots/look-before-fix.png`, `look-now.png`.
+- **D0.1:** attaching and detaching while the game runs works.
+  - Group 0 and group 1, in the Tracking Station and in flight (loaded by the galaxy map's loader): one object and one
+    sphere when attached, the body's mesh hidden.
+  - Away from the black hole's group, or after another star is loaded over it: no object, no sphere, the mesh shown,
+    and no exceptions over 300 frames.
+- **D0.2:** Singularity's own copy is taken before our sky has uploaded and bends an almost black sky
+  (`d02-singularity-own-copy.png`). Ours bends our stars and band (`d02-our-copy.png`); a capture takes 170–220 ms of
+  main thread at 2048, once per change of the shown sky.
+- **D0.3:**
+
+  | Cubemap setting | Singularity's sky copy (installed, no black hole) | Per attached black hole (render textures) |
+  |---|---|---|
+  | 2048 (its default) | about 130 MB | +192 MB |
+  | 1024 | about 33 MB | +48 MB |
+
+  With the lensing on screen at 1024×576 a frame took 4.6 ms (p95 6.5 ms).
+- **Without Singularity:** not present, the black body drawn, no exceptions.
+- **Pictures:** `live-g0-4R.png`, `live-g0-12R.png`, `live-g0-40R.png`: the shadow (about 2.6 horizon radii across, as
+  for a real black hole) and the thin bright ring of bent light.
+- **Found, then fixed (2026-12-08, `dsstep4.py gee thrust camera gmap sphere`):**
+  - **B-1, saving in a close orbit.** A 2 000 km orbit (period 5.8 s, 2 186 km/s) read 49 824 g in free fall and stock
+    refused to save "under acceleration"; 50 000 km read 0.65 g. Cause: `Vessel.UpdateAcceleration` averages 20 frames of
+    measured acceleration and subtracts only the latest gravity; around a 10 km black hole gravity turns about 1.2° per
+    frame, so the 9.5-frame lag leaves about 20 % of gravity. `StockFixes/FreeFallGeeLag.cs` averages each frame's
+    acceleration minus that frame's own gravity instead (pool bodies only). Free fall now reads at most 0.005 g at
+    2 000 km and 0.000 g at 50 000 km; stock clears the save; a quicksave and reload keeps the orbit to 1e-7. A Kerbal X
+    under full throttle there still reads 2.26 g and stock still refuses the save.
+  - **B-2, the map camera.** The camera's pivot hangs under the target's scaled body. A re-skin changes a star slot's
+    scaled scale by the ratio of the radii (`BodyReskinner.ApplyScaled`), so loading L's star over the black hole while the
+    camera was on it multiplied the pivot's world scale by about 28 000, and it kept that scale through later targets and
+    scene changes: 13 scaled units asked, 279 764 drawn. `StockFixes/MapPivotScale.cs` puts the pivot's world scale back
+    to 1 before the camera moves (stock never scales it), and lets the camera come to 3 radii of a black hole (stock's
+    floor is 10 scaled units, 6 radii of a 10 km one). The camera now gets to 3 and 8 radii in group 1 after that
+    re-skin, in flight map view and in the Tracking Station after flight.
+  - **B-3, the galaxy map.** Black holes are kept apart in `SectorPhotometry` (`DarkCount`, `DarkPosition`) instead of
+    dropped, and `MapScreenPicker.DarkMarkers` / `PickDark` mark and pick them as if they shone like the Sun, in views up
+    to 120 ly wide. The HUD draws a dark disc in a faint violet ring; a click selects. Neutron stars and white dwarfs
+    were not missing: they emit, so they are drawn as faint stars.
+  - **B-5, the lensing sphere's edge and a band in the disc plane** (the owner's screenshot with discs on). Singularity
+    tests the disc against its whole plane and clamps the radius into the image's v range; with the repeat wrap it sets
+    for radial mapping, the clamped ends sample a mix of the outermost and innermost rows. Our innermost row (a 6 %
+    alpha, nearly white) therefore lit every ray crossing the disc plane inside the sphere: a band out to the sphere's
+    edge and a grey arc above the shadow. `AccretionDiscTexture` now keeps its first and last two rows clear (image
+    `disc-v2.png`, versioned so an old one is not reused). With discs off the sky inside the sphere matches the sky
+    outside to 0.7 grey levels on average: Singularity's own floor of one level (its shader starts each ray at 1/255).
+    That is upstream and not visible in the pictures; its galaxy fade colour is the stock cube's, as ours, so a fade
+    change needs no new capture.
+  - **The disc** reads as a filled, softly glowing disc, brightest at its inner edge, with the dark gap inside the inner
+    radius; edge-on it shows the arc over the top and the ring under the shadow.
+  - Pictures, in `test-output/deepsky/blackholes-2026-12-08/fixes/`: `b5-before-after-off-*.png` (old disc image, ours,
+    none), `camera-flight-map-*R.png` (lensing in flight map view), `camera-flight-disc-*.png` (the disc close up),
+    `camera-ts-g1-3R.png`, `gmap-*.png`.
+- **Still open:** Singularity adds a lensing renderer to the scaled camera at every scene start and never removes the old
+  ones (upstream, harmless so far).
+
 ### Step 5: the volumetric galaxy map
 - Core: bake two 2D textures from `FarSkyModel` and `GalaxyImageBaker`'s layers: emission colour (the disc, ridge and
   knots, without the lanes) and dust optical depth (the lanes and patches), plus the vertical scale heights and the bulge
@@ -303,6 +394,68 @@ does per visual mod), plus offline checks.
 - **Test:** offline: render the volume on the CPU from a few camera positions with the same model (a slow reference for
   the shader); `dsstep5.py`: screenshots face-on, at 45°, edge-on and from inside the disc near home, frame time, and
   the fallback.
+
+**Built (2026-12-08, branch `deep-sky-volumetric-map`).**
+- **Core** (`Core/Map/GalaxyVolume.cs`):
+  - `GalaxyLook.LayerRows` keeps the image's layers apart from the same samples: disc light, young light (ridge and
+    knots), and the lanes' absorbed fraction. Where there is no lane, the tone-mapped sum equals the image's texel (worst
+    difference 1 of 255).
+  - `GalaxyVolumeBaker` makes two 1024² layers: disc RGB with the lane fraction, and young RGB with the sky's diffuse
+    dust per light-year at z = 0 (`FarSkyModel.DustOpacity`). It takes about 130 ms.
+  - The vertical profile keeps the face-on light exactly: an exponential disc (the generator's 1 000 ly) plus a round
+    Gaussian bulge (85 % of the light at the centre, radius 1.3 × the bulge radius, flattened 0.6). Young light lies at
+    0.3 × the disc's height and dust at the sky's.
+  - `GalaxyVolumeRenderer` is the shader's CPU reference (march and tone map). `GalaxyVolumeNoise` is a tileable 32³
+    value noise. `HalfFloat` packs half floats with mip chains.
+- **Shader `ProceduralGalaxies/MapVolume`:**
+  - Pass 0 marches 64 steps per ray through the slab and the cylinder, into a half-resolution ARGBHalf target. It uses
+    a per-pixel start dither, mips from the step's footprint, an exact emission-absorption step per channel, and 3D
+    noise on the dust.
+  - Pass 1 upsamples, applies an exposure, tone-maps like the image (asinh stretch, shoulder, saturation, white spill)
+    and adds the result.
+- **Plugin:**
+  - `GalaxyMapScene` draws the volume in place of the five image slices when it is ready and switched on. Everything
+    else (stand-in points, stars, deep-sky sprites, constellations, labels, markers) draws on top as before.
+  - The volume leaves a hole around the focus for the map's own stars and stand-ins: at least 3 000 ly, or the
+    stand-ins' reach, shrinking to none for views 12 000 to 30 000 ly wide.
+  - Exposure is 1 for whole-galaxy views and `volumeNearExposure` (0.04) at 2 000 ly wide and less, log-smooth between.
+    From inside the disc a line of sight collects far more light than the face-on column the tone map is tuned for.
+  - `MapWorker` bakes the layers after the image and keeps them across map opens.
+  - `MapSettings` / `PG_MAP`: `volume` (off draws the image as before), `volumeSteps`, `volumeLaneDust`,
+    `volumeDiffuseDust`, `volumeNoise`, `volumeNearExposure`.
+  - Dev routes: `POST /gmap/volume`, `POST /gmap/volume-bench` (the march's GPU time by blocking readback); `GET /gmap`
+    reports the volume.
+- **Tests:** 17 Core tests (`GalaxyVolumeTests`), with reference pictures for four views. All 793 Core tests pass and the
+  golden check is unchanged. `tools/ingame/dsstep5.py` (setup, views, timing, bench, fallback, looks).
+
+**In game (2026-12-08, own install `Map-1`, a copy of pgtravel, Tracking Station):**
+- **Results:** 22 checks pass on Direct3D 11 and 22 on OpenGL, with no exceptions. Pictures are in
+  `test-output/deepsky/volumetric-map-2026-12-08/`.
+- **Views** (`sheet-d3d11-views.png`):
+  - Face-on, the volume matches the old image.
+  - At 45° it has depth instead of stacked slices.
+  - Edge-on it is a 3D galaxy with a round bulge and a dark dust lane, where the image was a thin line.
+  - From inside the disc near home, the Milky Way band crosses the sky behind the local stars, with the bulge toward the
+    centre.
+- **Fallback:** switching the volume off brings the old image back, and on again draws the volume.
+- **Owner's live look, two fixes (2026-12-08):**
+  - **Vertical mirror on Direct3D 11.** The composite pass wrote clip positions directly and missed the vertical flip
+    Unity applies when it renders the camera into a flipped target. Pass 1 now takes `_ProjectionParams.x`, like every
+    other draw; pass 0 (our own target) does not. OpenGL was right before and is unchanged.
+  - **Too dominant and moving up close.** The volume now takes the flat image's fade: full from 10 000 ly wide, nothing
+    below 2 500 ly. Once the stars resolve it is gone (`fade` 0 in `GET /gmap`).
+  - Re-run on Direct3D 11 and OpenGL: 23 checks each pass, the four inside views faded out, no exceptions. Before and after
+    pictures are in `fix-before-after.png`.
+- **GPU cost** (`/gmap/volume-bench`, 960 × 540 target, which is half of 1080p, 64 steps, Direct3D 11):
+  - 0.9 ms face-on, 1.0 ms inside, 1.5 ms edge-on, within the 2 ms budget.
+  - Face-on scales with the steps: 0.5, 0.9 and 1.7 ms at 32, 64 and 128.
+  - The readings are noisy. On OpenGL the readback timing came out incoherent (32 steps slower than 128), so it is not
+    used.
+  - Frame time could not show the cost: the window stayed at about 17.4 ms whether the volume was on or off.
+- **Looks for the owner** (`looks-options.png`):
+  - Dust: lanes only, lanes with half the sky's dust (the default), the sky's full dust, or no dust.
+  - Exposure from inside: 0.02, 0.04 (the default), 0.1 and 0.25.
+  - These are taste choices; the defaults are a first pick.
 
 ### Step 6: wormhole and anomaly looks (after the flying plan decides where they are)
 - A wormhole mouth: a Singularity object with a wormhole look, hosted on a plain object under `ScaledSpace` that we

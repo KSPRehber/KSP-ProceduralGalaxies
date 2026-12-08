@@ -142,8 +142,9 @@ namespace ProceduralGalaxies.GalaxyMap
                 workerDensity = sc.DensityPerMille;
                 view = null;
                 cachedImage = null;
+                cachedVolume = null;
             }
-            worker = new MapWorker(sc.Seed, p, cachedImage);
+            worker = new MapWorker(sc.Seed, p, cachedImage, cachedVolume);
             scene = new GalaxyMapScene(p);
             scene.SetGlobulars(GlobularMesh(worker));
             if (view == null)
@@ -228,14 +229,17 @@ namespace ProceduralGalaxies.GalaxyMap
             // image bytes stay with it, so reopening does not bake again.
             worker?.Dispose();
             GalaxyImageData image = worker?.Image;
+            VolumeMessage volume = worker?.Volume;
             worker = null;
             cachedImage = image ?? cachedImage;
+            cachedVolume = volume ?? cachedVolume;
             if (returnToMapView && leftMapView && HighLogic.LoadedSceneIsFlight) MapView.EnterMapView();
             leftMapView = false;
             Log.Info("Galaxy map: closed");
         }
 
         private static GalaxyImageData cachedImage;
+        private static VolumeMessage cachedVolume;
 
         internal static ControlTypes LockMask(GameScenes scene)
         {
@@ -301,6 +305,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (ReturnToStockMapIfZoomedIn()) return;
 
             if (!scene.ImageReady && worker.Image != null) scene.SetImage(worker.Image);
+            if (!scene.VolumeReady && worker.Volume != null) scene.SetVolume(worker.Volume);
             while (worker.Results.TryDequeue(out object m))
             {
                 if (m is SystemMessage sm) OnSystem(sm);
@@ -348,8 +353,8 @@ namespace ProceduralGalaxies.GalaxyMap
             cam.nearClipPlane = (float)(s.NearLy * k);
             cam.farClipPlane = cam.nearClipPlane * 1e6f;
             scene.System?.Advance(Planetarium.GetUniversalTime());
-            scene.Record(commands, s, GalaxyMapScene.Fades.For(view.ViewWidthLy), Exposure);
-            hud.Place(s, Labels(), Icons(s), VesselCountLabels());
+            scene.Record(commands, s, GalaxyMapScene.Fades.For(view.ViewWidthLy), Exposure, view.ViewWidthLy);
+            hud.Place(s, Labels(), Icons(s), VesselCountLabels(), DarkMarkers(s));
         }
 
         private bool HotkeyPressed() =>
@@ -483,6 +488,21 @@ namespace ProceduralGalaxies.GalaxyMap
                 Log.Info("Galaxy map: selected " + pick.Id + (doubleClick ? " (fly to)" : ""));
                 return;
             }
+            MapDarkMarker? dark = PickDark(s, at);
+            if (dark != null)
+            {
+                Vbid id = dark.Value.Id;
+                Navigation.Select(id, "map", true);
+                Prefetch(id);
+                if (doubleClick)
+                {
+                    if (view.ViewWidthLy > IntoSystemBelowLy) { LockStar(id); Fly(dark.Value.Position, 30); }
+                    else FlyIntoSystem(id);
+                    RequestLoad(id);
+                }
+                Log.Info("Galaxy map: selected black hole " + id + (doubleClick ? " (fly to)" : ""));
+                return;
+            }
             if (HomeUnder(s, at))
             {
                 if (doubleClick) FlyIntoHome();
@@ -517,6 +537,30 @@ namespace ProceduralGalaxies.GalaxyMap
             return list;
         }
 
+        /// <summary>
+        /// Black-hole markers show only in views at most this wide: the stars they would show beside grow with the view,
+        /// and at 400 ly the rule already marked the 48 the HUD keeps. The selected one keeps its selection ring at any width.
+        /// </summary>
+        internal const double DarkMarkersMaxViewWidthLy = 120;
+
+        /// <summary>
+        /// Black holes give no light, so the star tier never draws them: the HUD marks the ones a Sun-like star would show
+        /// at (deep-sky plan B-3), in views up to <see cref="DarkMarkersMaxViewWidthLy"/> wide. Nearest first.
+        /// </summary>
+        internal List<MapDarkMarker> DarkMarkers(MapCameraSnapshot s)
+        {
+            if (resolved.Count == 0 || view.ViewWidthLy > DarkMarkersMaxViewWidthLy || GalaxyMapScene.Fades.For(view.ViewWidthLy).Stars < 0.05f)
+                return new List<MapDarkMarker>();
+            return MapScreenPicker.DarkMarkers(s, resolved, GalaxyMapScene.StarLimit(s.DistanceLy, Exposure), GalaxyMapHud.MaxDarkMarkers);
+        }
+
+        /// <summary>The marked black hole under the cursor, if any (the same rule as <see cref="DarkMarkers"/>).</summary>
+        internal MapDarkMarker? PickDark(MapCameraSnapshot s, Vector2 at)
+        {
+            if (resolved.Count == 0 || view.ViewWidthLy > DarkMarkersMaxViewWidthLy || GalaxyMapScene.Fades.For(view.ViewWidthLy).Stars < 0.05f) return null;
+            return MapScreenPicker.PickDark(s, resolved, at.x, at.y, GalaxyMapScene.StarLimit(s.DistanceLy, Exposure), PickRadiusPx);
+        }
+
         internal MapStarPick Pick(MapCameraSnapshot s, Vector2 at)
         {
             if (resolved.Count == 0 || GalaxyMapScene.Fades.For(view.ViewWidthLy).Stars < 0.05f) return MapStarPick.None;
@@ -534,6 +578,10 @@ namespace ProceduralGalaxies.GalaxyMap
 
         internal GalaxyMapCamera View => view;
         internal GalaxyMapScene Scene => scene;
+
+        /// <summary>Dev: GPU time of the volume's march for the current view (see <see cref="GalaxyMapScene.BenchMarch"/>).</summary>
+        internal Dictionary<string, object> BenchVolume(int width, int height, int repeats) =>
+            open && scene != null ? scene.BenchMarch(view.Snapshot(), view.ViewWidthLy, GalaxyMapScene.Fades.For(view.ViewWidthLy), width, height, repeats) : null;
         internal FrameMessage LastFrame => lastFrame;
         internal bool WorkerBusy => workerBusy;
         internal int ResolvedSectors => resolved.Count;
@@ -604,6 +652,17 @@ namespace ProceduralGalaxies.GalaxyMap
         }
 
         /// <summary>
+        /// A star's colour by its kind as well as its temperature (<c>StarColor.For</c>): a
+        /// black hole is black, as its galaxy-map marker shows it, not the colour table's 1 000 K end that its 0 K would give.
+        /// </summary>
+        private static Color StarColorOf(KspStarSpec star)
+        {
+            if (star == null) return StarColorOf(5800);
+            SrgbColor c = StarColor.For(star.Kind, star.TemperatureK);
+            return new Color(c.R, c.G, c.B, 1);
+        }
+
+        /// <summary>
         /// At 4 Hz while the view is narrow: the star the focus is on (home, or the nearest resolved star within 0.3 ly)
         /// gets its system drawn. A generated system is built on the worker; home's comes from KSP's own bodies.
         /// </summary>
@@ -668,6 +727,13 @@ namespace ProceduralGalaxies.GalaxyMap
                     double d = at.DistanceLy(s.Position(i), view.Parameters);
                     if (d < bestD) { bestD = d; best = s.IdOf(i); }
                 }
+                // Black holes are kept apart from the drawn stars (deep-sky B-3), so without this a black hole's system was
+                // never chosen: zooming into one showed nothing and never handed over to KSP's map (owner, 2026-12-08).
+                for (int i = 0; i < s.DarkCount; i++)
+                {
+                    double d = at.DistanceLy(s.DarkPosition(i), view.Parameters);
+                    if (d < bestD) { bestD = d; best = s.DarkIdOf(i); }
+                }
             }
             return best;
         }
@@ -696,12 +762,14 @@ namespace ProceduralGalaxies.GalaxyMap
             for (int i = 0; i < colors.Length; i++)
             {
                 MapSystemBody b = m.Geometry.Bodies[i];
-                colors[i] = b.IsStar && b.Spec?.Star != null ? StarColorOf(b.Spec.Star.TemperatureK)
+                colors[i] = b.IsStar && b.Spec?.Star != null ? StarColorOf(b.Spec.Star)
                           : b.Spec != null ? Pool.BodyReskinner.BodyColor(b.Spec) : Color.grey;
             }
             GalaxyPosition at = GalaxyPosition.Of(worker.Generator.GenerateStar(m.StarId.Sector, m.StarId.StarIndex));
             scene.System?.Dispose();
-            scene.System = new MapSystemView(m.Geometry, m.StarId, false, at, StarColorOf(m.StarTemperatureK), colors, view.Parameters);
+            KspStarSpec primary = m.Spec != null && m.Spec.Bodies.Count > 0 ? m.Spec.Bodies[0].Star : null;
+            Color starColor = primary != null ? StarColorOf(primary) : StarColorOf(m.StarTemperatureK);
+            scene.System = new MapSystemView(m.Geometry, m.StarId, false, at, starColor, colors, view.Parameters);
             for (int i = 0; i < m.Geometry.Bodies.Count; i++) ApplyGeneratedLook(scene.System, i);
             systemTarget = m.StarId;
             systemTargetIsHome = false;
@@ -744,7 +812,7 @@ namespace ProceduralGalaxies.GalaxyMap
             var at = GalaxyPosition.Of(worker.Generator.GenerateStar(star.Sector, star.StarIndex));
             // The star's colour from its temperature, as for any other star (its scaled material's emissive colour is white).
             KspBodySpec starSpec = PoolSpec(root);
-            Color starColor = StarColorOf(starSpec?.Star != null ? starSpec.Star.TemperatureK : 5800);
+            Color starColor = StarColorOf(starSpec?.Star);
             scene.System?.Dispose();
             scene.System = new MapSystemView(geo, star, false, at, starColor, colors, view.Parameters)
             {
@@ -1774,6 +1842,13 @@ namespace ProceduralGalaxies.GalaxyMap
             d["closeUp"] = m.CloseUpStatus;
             d["flying"] = m.view.IsFlying;
             d["imageReady"] = m.scene.ImageReady;
+            d["volume"] = new Dictionary<string, object>
+            {
+                { "setting", MapSettings.Volume }, { "ready", m.scene.VolumeReady }, { "drawn", m.scene.VolumeDrawn },
+                { "shader", Rendering.ShaderLibrary.IsSupported("ProceduralGalaxies/MapVolume") }, { "steps", MapSettings.VolumeSteps },
+                { "laneDust", MapSettings.VolumeLaneDust }, { "diffuseDust", MapSettings.VolumeDiffuseDust }, { "noise", MapSettings.VolumeNoise }, { "nearExposure", MapSettings.VolumeNearExposure },
+                { "holeLy", m.scene.VolumeHoleLy }, { "fade", m.scene.VolumeFade }, { "graphics", SystemInfo.graphicsDeviceType.ToString() },
+            };
             d["chunks"] = m.scene.ChunkCount;
             d["standInBlocks"] = m.scene.CloudBlocks;
             d["stars"] = m.scene.StarCount;
@@ -1810,6 +1885,14 @@ namespace ProceduralGalaxies.GalaxyMap
             d["hereGroup"] = Pool.WhereYouAre.Group();
             d["routeFrom"] = m.routeFrom?.ToString();
             d["loadedMarkers"] = m.hud?.LoadedMarkersShown();
+            d["blackHoleMarkers"] = m.hud?.DarkMarkersShown();
+            var dark = new List<object>();
+            foreach (MapDarkMarker dm in m.DarkMarkers(m.view.Snapshot()))
+            {
+                if (dark.Count >= 8) break;
+                dark.Add(new Dictionary<string, object> { { "id", dm.Id.ToString() }, { "x", dm.XPx }, { "y", dm.YPx }, { "distanceLy", dm.DistanceLy } });
+            }
+            d["blackHoles"] = dark;
             d["enteredFromStock"] = m.enteredFromStock;
             d["handoff"] = MapSettings.Handoff;
             d["route"] = m.routeTo != null;
