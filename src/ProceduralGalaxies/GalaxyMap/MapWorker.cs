@@ -157,13 +157,16 @@ namespace ProceduralGalaxies.GalaxyMap
 
         public readonly ConcurrentQueue<object> Results = new ConcurrentQueue<object>();
         public volatile GalaxyImageData Image;
+        /// <summary>The volumetric galaxy's layers (deep-sky plan step 5), baked after the image.</summary>
+        public volatile VolumeMessage Volume;
         public volatile string Failure;
 
-        public MapWorker(ulong seed, GalaxyParameters parameters, GalaxyImageData image)
+        public MapWorker(ulong seed, GalaxyParameters parameters, GalaxyImageData image, VolumeMessage volume = null)
         {
             this.seed = seed;
             this.parameters = parameters;
             Image = image;
+            Volume = volume;
             generator = new SectorGenerator(seed, parameters);
             deep = new DeepSkyGenerator(seed, parameters);
             regions = new RegionMap(seed, parameters);
@@ -351,6 +354,20 @@ namespace ProceduralGalaxies.GalaxyMap
             {
                 Failure = "image: " + e.Message;
                 Log.Error("Galaxy map: galaxy image failed: " + e);
+            }
+            try
+            {
+                if (Volume == null && !stopping)
+                {
+                    var sw = Stopwatch.StartNew();
+                    Volume = VolumeMessage.Bake(seed, parameters);
+                    Log.Info("Galaxy map: volume layers baked in " + sw.ElapsedMilliseconds + " ms");
+                }
+            }
+            catch (Exception e)
+            {
+                Failure = "volume: " + e.Message;
+                Log.Error("Galaxy map: volume layers failed: " + e);
             }
             while (!stopping)
             {
@@ -614,6 +631,33 @@ namespace ProceduralGalaxies.GalaxyMap
             foreach (long v in new[] { s.X, s.Y, s.Z })
                 for (int i = 0; i < 8; i++) { h ^= (byte)(v >> (8 * i)); h *= 1099511628211UL; }
             return (long)h;
+        }
+    }
+
+    /// <summary>
+    /// The volumetric galaxy ready for upload (deep-sky plan step 5): both layers as half-float mip chains, the 3D noise, and
+    /// the profile's constants. The float layers are dropped once packed.
+    /// </summary>
+    internal sealed class VolumeMessage
+    {
+        public const int LayerSize = 1024, NoiseSize = 32;
+
+        public int Size;
+        public double HalfWidthLy, DiscHeightLy, YoungHeightLy, DustHeightLy, BulgeRadiusLy, BulgeHeightLy, BulgeShare, SlabHalfHeightLy;
+        public ushort[][] DiscMips, YoungMips;
+        public byte[] Noise;
+
+        internal static VolumeMessage Bake(ulong seed, GalaxyParameters parameters)
+        {
+            GalaxyVolumeData v = GalaxyVolumeBaker.Bake(seed, parameters, LayerSize);
+            return new VolumeMessage
+            {
+                Size = v.Size, HalfWidthLy = v.HalfWidthLy, DiscHeightLy = v.DiscHeightLy, YoungHeightLy = v.YoungHeightLy,
+                DustHeightLy = v.DustHeightLy, BulgeRadiusLy = v.BulgeRadiusLy, BulgeHeightLy = v.BulgeHeightLy, BulgeShare = v.BulgeShare,
+                SlabHalfHeightLy = v.SlabHalfHeightLy,
+                DiscMips = GalaxyVolumeData.HalfMips(v.Disc, v.Size), YoungMips = GalaxyVolumeData.HalfMips(v.Young, v.Size),
+                Noise = GalaxyVolumeNoise.Bake(seed, NoiseSize),
+            };
         }
     }
 }

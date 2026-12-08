@@ -248,7 +248,16 @@ does per visual mod), plus offline checks.
 - **Test:** `tools/ingame/dsstep0.py`; offline images in `test-output/deep-sky/step0-<date>/`.
 
 **Done in part (2026-12-08):** D0.1, D0.2, D0.3 and D0.6 ran with step 4, in `tools/ingame/dsstep4.py`; their results
-are under step 4's "In game". D0.4 and D0.5 have not run.
+are under step 4's "In game". D0.4 ran with step 5 (below). D0.5 has not run.
+
+**D0.4 (2026-12-08, with step 5):** passes. `MapVolume`'s march (a loop with a dynamic bound, 2D reads with explicit mips
+and a 3D texture read inside it) compiles into all three bundles and runs in KSP on Direct3D 11 (Proton) and OpenGL Core
+(`-force-glcore`). A first comparison of the two APIs' pictures against each other missed a vertical mirror on Direct3D 11:
+the owner saw it in an off-centre pitched view, where the volume's bulge sat above the horizon and the map's labels below.
+The check now compares each volume picture with the flat image tier's picture of the same view (the map's own geometry,
+which the labels follow), as taken and mirrored. After the fix the volume matches as taken on both APIs: face-on 4.5
+against 21 mirrored, 45° 11 against 50, off-centre at 30° 13 against 36. Vulkan was not tried (KSP does not start with it
+here).
 
 ### Step 1: the eye look
 - Core: a colour-adaptation function of surface brightness (saturation from 0 below a threshold to 1 above another;
@@ -385,6 +394,68 @@ are under step 4's "In game". D0.4 and D0.5 have not run.
 - **Test:** offline: render the volume on the CPU from a few camera positions with the same model (a slow reference for
   the shader); `dsstep5.py`: screenshots face-on, at 45°, edge-on and from inside the disc near home, frame time, and
   the fallback.
+
+**Built (2026-12-08, branch `deep-sky-volumetric-map`).**
+- **Core** (`Core/Map/GalaxyVolume.cs`):
+  - `GalaxyLook.LayerRows` keeps the image's layers apart from the same samples: disc light, young light (ridge and
+    knots), and the lanes' absorbed fraction. Where there is no lane, the tone-mapped sum equals the image's texel (worst
+    difference 1 of 255).
+  - `GalaxyVolumeBaker` makes two 1024² layers: disc RGB with the lane fraction, and young RGB with the sky's diffuse
+    dust per light-year at z = 0 (`FarSkyModel.DustOpacity`). It takes about 130 ms.
+  - The vertical profile keeps the face-on light exactly: an exponential disc (the generator's 1 000 ly) plus a round
+    Gaussian bulge (85 % of the light at the centre, radius 1.3 × the bulge radius, flattened 0.6). Young light lies at
+    0.3 × the disc's height and dust at the sky's.
+  - `GalaxyVolumeRenderer` is the shader's CPU reference (march and tone map). `GalaxyVolumeNoise` is a tileable 32³
+    value noise. `HalfFloat` packs half floats with mip chains.
+- **Shader `ProceduralGalaxies/MapVolume`:**
+  - Pass 0 marches 64 steps per ray through the slab and the cylinder, into a half-resolution ARGBHalf target. It uses
+    a per-pixel start dither, mips from the step's footprint, an exact emission-absorption step per channel, and 3D
+    noise on the dust.
+  - Pass 1 upsamples, applies an exposure, tone-maps like the image (asinh stretch, shoulder, saturation, white spill)
+    and adds the result.
+- **Plugin:**
+  - `GalaxyMapScene` draws the volume in place of the five image slices when it is ready and switched on. Everything
+    else (stand-in points, stars, deep-sky sprites, constellations, labels, markers) draws on top as before.
+  - The volume leaves a hole around the focus for the map's own stars and stand-ins: at least 3 000 ly, or the
+    stand-ins' reach, shrinking to none for views 12 000 to 30 000 ly wide.
+  - Exposure is 1 for whole-galaxy views and `volumeNearExposure` (0.04) at 2 000 ly wide and less, log-smooth between.
+    From inside the disc a line of sight collects far more light than the face-on column the tone map is tuned for.
+  - `MapWorker` bakes the layers after the image and keeps them across map opens.
+  - `MapSettings` / `PG_MAP`: `volume` (off draws the image as before), `volumeSteps`, `volumeLaneDust`,
+    `volumeDiffuseDust`, `volumeNoise`, `volumeNearExposure`.
+  - Dev routes: `POST /gmap/volume`, `POST /gmap/volume-bench` (the march's GPU time by blocking readback); `GET /gmap`
+    reports the volume.
+- **Tests:** 17 Core tests (`GalaxyVolumeTests`), with reference pictures for four views. All 793 Core tests pass and the
+  golden check is unchanged. `tools/ingame/dsstep5.py` (setup, views, timing, bench, fallback, looks).
+
+**In game (2026-12-08, own install `Map-1`, a copy of pgtravel, Tracking Station):**
+- **Results:** 22 checks pass on Direct3D 11 and 22 on OpenGL, with no exceptions. Pictures are in
+  `test-output/deepsky/volumetric-map-2026-12-08/`.
+- **Views** (`sheet-d3d11-views.png`):
+  - Face-on, the volume matches the old image.
+  - At 45° it has depth instead of stacked slices.
+  - Edge-on it is a 3D galaxy with a round bulge and a dark dust lane, where the image was a thin line.
+  - From inside the disc near home, the Milky Way band crosses the sky behind the local stars, with the bulge toward the
+    centre.
+- **Fallback:** switching the volume off brings the old image back, and on again draws the volume.
+- **Owner's live look, two fixes (2026-12-08):**
+  - **Vertical mirror on Direct3D 11.** The composite pass wrote clip positions directly and missed the vertical flip
+    Unity applies when it renders the camera into a flipped target. Pass 1 now takes `_ProjectionParams.x`, like every
+    other draw; pass 0 (our own target) does not. OpenGL was right before and is unchanged.
+  - **Too dominant and moving up close.** The volume now takes the flat image's fade: full from 10 000 ly wide, nothing
+    below 2 500 ly. Once the stars resolve it is gone (`fade` 0 in `GET /gmap`).
+  - Re-run on Direct3D 11 and OpenGL: 23 checks each pass, the four inside views faded out, no exceptions. Before and after
+    pictures are in `fix-before-after.png`.
+- **GPU cost** (`/gmap/volume-bench`, 960 × 540 target, which is half of 1080p, 64 steps, Direct3D 11):
+  - 0.9 ms face-on, 1.0 ms inside, 1.5 ms edge-on, within the 2 ms budget.
+  - Face-on scales with the steps: 0.5, 0.9 and 1.7 ms at 32, 64 and 128.
+  - The readings are noisy. On OpenGL the readback timing came out incoherent (32 steps slower than 128), so it is not
+    used.
+  - Frame time could not show the cost: the window stayed at about 17.4 ms whether the volume was on or off.
+- **Looks for the owner** (`looks-options.png`):
+  - Dust: lanes only, lanes with half the sky's dust (the default), the sky's full dust, or no dust.
+  - Exposure from inside: 0.02, 0.04 (the default), 0.1 and 0.25.
+  - These are taste choices; the defaults are a first pick.
 
 ### Step 6: wormhole and anomaly looks (after the flying plan decides where they are)
 - A wormhole mouth: a Singularity object with a wormhole look, hosted on a plain object under `ScaledSpace` that we
