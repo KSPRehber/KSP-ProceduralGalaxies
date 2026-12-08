@@ -17,6 +17,10 @@ Design lives in the plan docs; results live in the results docs; this file only 
 | Sky without nebula glows by default | `docs/p5-plan.md` (`PG_SKY`) | Merged 2026-12-08 (PR #6) |
 | Black holes: black look, Singularity lensing (optional), close-orbit saves, map camera, galaxy-map markers | `docs/deep-sky-plan.md` steps 0 and 4 | Merged 2026-12-08 (PR #9) |
 | Stock fixes: endless `ClampRadians` loop, date overflow | `docs/flying-plan.md` step 0a | Merged 2026-12-08 (PR #8) |
+| Volumetric galaxy map; black-hole systems zoom on the map | `docs/deep-sky-plan.md` step 5 | Merged 2026-12-08 (PR #10, #11) |
+| Real scale: moving root, stars at real light-year distances (flying plan steps 1–2) | `docs/flying-plan.md` | Merged 2026-12-08 (PR #12); R12 open |
+| One sky frame for every system, Kerbol in other skies (flying plan step 3) | `docs/flying-plan.md` | Merged 2026-12-08 (PR #13) |
+| Hiding non-travel bodies (cheat menu, display names, Blueshift, MechJeb) | `docs/how-it-works.md` | Merged 2026-12-08 (PR #14) |
 
 ## Active workstreams
 | Workstream | Branch | Plan or research | KSP install | State |
