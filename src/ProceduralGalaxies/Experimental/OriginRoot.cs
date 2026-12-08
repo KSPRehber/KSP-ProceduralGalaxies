@@ -350,6 +350,9 @@ namespace ProceduralGalaxies.Experimental
                         // A ship in the gap (orbiting the root): the star nearest to it, so it flies near the root (R6).
                         if (star == null && body == Body.flightGlobalsIndex) star = NearestStar(__instance.protoVessels[idx].orbitSnapShot);
                         anchor = star ?? AnchorBody;
+                        Log.Info("OriginRoot: flight start: vessel " + idx + " '" + __instance.protoVessels[idx].vesselName + "' (focus " +
+                                 FlightDriver.FocusVesselAfterLoad + ", active " + __instance.activeVesselIdx + ", " + FlightDriver.StartupBehaviour +
+                                 ") at body " + body + " -> anchor " + (anchor != null ? anchor.bodyName : "null"));
                     }
                 }
                 MoveTo(anchor, __instance.protoVessels, "flight start");
