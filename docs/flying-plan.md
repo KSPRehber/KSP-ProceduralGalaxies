@@ -427,6 +427,16 @@ install copy (up to three KSPs at once, windowed, about 2048×1080 pixels in tot
   one ordinary update of every body just before `PSystemSetup.SetSpaceCentre`, and after it Kerbin's parents reversed up
   to the root (stock reversed Kerbin alone, so Kerbol sat 1e13 m from Kerbin in the Space Center). The pivot now reads
   lat -0.112, lon -74.635, alt 107 m. Found with a dev-only per-frame probe (kept in `test-output/.../r8/`).
+- **Regressions after R8, on `Fly-2` (Blueshift-free), real-scale 462d697:** `fly2.py copy setup axis ladder trips scenes
+  reload migrate career` 110 pass, 3 fail; `p4exit.py setup pick round` 139 pass, 13 fail; `p4step2.py trips` 65 pass,
+  6 fail; no crashes, landed heights and crew as before. Every failure is a check written before the root:
+  - trips now always reload (FD19), so `mode` reads "reload" and the in-scene skip record is absent (the skip itself is
+    exactly one jump, 21 600 s) — 10 checks;
+  - the two home ships on Kerbol escape paths (P4T-p013, P4T2-trav) leave Kerbol's SOI during the long cruise and become
+    gap ships about the root, whose orbits each root move rewrites, so `homeUntouched` flags them — 5 checks;
+  - `fly2.py` run in this order leaves G in group 0 after `trips`, which `scenes.tsFollows` and `reload` assume is L — 2 checks;
+  - `career.noExceptions`: R10's 663 `OrbitRendererBase.MakeLine` exceptions, here without Blueshift (STATUS R10).
+  Results in `test-output/flying/step2-2026-12-08/r8/`.
 - **Placement tolerance:** a star stays within its slow drift about the root since it was placed plus about 1e-15 of its
   distance (1.3 km for L's star 1.3e18 m out): what an orbit can hold that far out.
 
