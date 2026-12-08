@@ -1,0 +1,891 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using KSPAchievements;
+using ProceduralGalaxies.Core.Flight;
+using ProceduralGalaxies.Core.Generation;
+using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Orbits;
+using ProceduralGalaxies.Core.Sky;
+using UnityEngine;
+
+namespace ProceduralGalaxies.Pool
+{
+    /// <summary>
+    /// The moving root (docs/flying-plan.md step 2, FD14–FD21; research 29 "Experiment: moving the root"). A placeholder root
+    /// body, <c>PGOrigin</c>, is appended to the body list at startup (never reordering indices: <c>PoolLayout.Version</c> 4).
+    /// Kerbol and every ProxyStar are its children. Each shown star sits at its real galactic position relative to an
+    /// anchor (<see cref="LayoutAnchor"/>: the player's star, or in deep space a point), placed by Core's
+    /// <see cref="GalaxyLayout"/> at (0, <see cref="FlightConstants.RingRadiusM"/>, 0) about the root; so whatever the player is
+    /// near sits close to the coordinate origin and light-years can separate the rest. The root moves (the anchor changes)
+    /// only at a scene change (FD17).
+    /// <para>Stock assumes in several places that <c>Planetarium.fetch.Sun</c> is the root of the tree. It stays Kerbol (150
+    /// contract, Sentinel and comet uses read it as "the Sun"), and four places are patched instead (decompile of the
+    /// Almost-Stock 1.12.5 Assembly-CSharp): <c>Planetarium.FixedUpdate</c>, <c>UpdateCBs</c> and <c>FrameIsRotating</c> start
+    /// from <c>Sun</c> (patched to start from the root); <c>CelestialBody.CBUpdate</c>'s solar-day walk would never end outside
+    /// Kerbol's subtree (stops at the body's own star or the root); <c>FlightGlobals.getMainBody(Vector3d)</c> searches from
+    /// <c>bodies[0]</c> (from the root). Sentinel's walk is patched in <c>StockFixes/SentinelRootWalk.cs</c>.</para>
+    /// <para><b>Frames.</b> The layout frame is home's system frame (right-handed, +z home's north). Orbits are written with
+    /// <c>Orbit.UpdateFromFixedVectors</c>, whose vectors are in the frame the orbital elements use (inclination about +z),
+    /// and read back with <c>Planetarium.Zup.LocalToWorld</c> of the relative state, so both sides use one frame.
+    /// M1-VERIFY: that this element frame is the frame the sky is drawn in (checked by <c>GET /origin/axis</c>).</para>
+    /// Main thread only.
+    /// </summary>
+    internal static class OriginRoot
+    {
+        internal const string BodyName = "PGOrigin";
+
+        /// <summary>
+        /// The root's gravitational parameter: small, so orbits about it are frozen in practice (a star 1e13 m out moves
+        /// 10 m/s; 1e18 m out, 3 cm/s), yet ships in the gap still have a body to orbit (research 29, R4).
+        /// </summary>
+        internal const double Mu = 1e15;
+
+        /// <summary>Saved with the layout; a save without it (made before the root) is migrated on load (FD14).</summary>
+        internal const int PlacementVersion = 1;
+
+        private const double OriginRadiusM = 1000;
+
+        /// <summary>Hidden star slots (a group showing nothing) wait this far beyond the anchor, one step apart per group.</summary>
+        private const double ParkingM = 1e17;
+
+        /// <summary>A star is re-placed when its target differs from where it is by more than this.</summary>
+        private const double PlaceToleranceM = 1.0;
+
+        internal static CelestialBody Body { get; private set; }
+
+        internal static PSystemBody Prefab { get; private set; }
+
+        internal static bool PatchesOk { get; private set; }
+
+        /// <summary>The live anchor; null until a game's layout is applied (then the home star).</summary>
+        internal static LayoutAnchor Anchor { get; private set; }
+
+        internal static string Last { get; private set; }
+
+        /// <summary>Ships moved by the last migration of a save made before the root (FD14), for the dev routes.</summary>
+        internal static int LastMigrated { get; private set; } = -1;
+
+        internal static bool IsOrigin(CelestialBody body) => body != null && Body != null && body == Body;
+
+        // ------------------------------------------------------------------ the galaxy (positions)
+
+        private static ulong seed;
+        private static GalaxyParameters galaxy;
+        private static readonly Dictionary<string, GalaxyPosition> positions = new Dictionary<string, GalaxyPosition>();
+
+        /// <summary>Seed and parameters from the live scenario, else from the save being loaded (<see cref="ReadGameNode"/>).</summary>
+        private static bool Context()
+        {
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (sc != null && sc.IsInitialized) SetContext(sc.Seed, sc.DensityPerMille);
+            return galaxy != null;
+        }
+
+        private static void SetContext(ulong s, int density)
+        {
+            if (galaxy != null && s == seed && galaxy.DensityPerMille == density) return;
+            seed = s;
+            galaxy = new GalaxyParameters(densityPerMille: density);
+            positions.Clear();
+        }
+
+        internal static Vbid HomeId => HomeSystem.Id(seed);
+
+        internal static GalaxyPosition PositionOf(Vbid id)
+        {
+            string key = id.ToString();
+            if (positions.TryGetValue(key, out GalaxyPosition p)) return p;
+            p = HomeSystem.IsHome(id) ? HomeSystem.Position(galaxy) : GalaxyPosition.Of(new SectorGenerator(seed, galaxy).GenerateStar(id.Sector, id.StarIndex));
+            positions[key] = p;
+            return p;
+        }
+
+        internal static LayoutAnchor HomeAnchor => LayoutAnchor.OnStar(HomeId, PositionOf(HomeId));
+
+        internal static LayoutAnchor HomeAnchorOrNull() => Context() ? HomeAnchor : null;
+
+        internal static LayoutAnchor AnchorOnStar(Vbid star) => LayoutAnchor.OnStar(star, PositionOf(star));
+
+        internal static GalaxyLayout Layout(LayoutAnchor anchor) => new GalaxyLayout(galaxy, anchor ?? HomeAnchor);
+
+        // ------------------------------------------------------------------ startup
+
+        /// <summary>
+        /// Prefab time (inside <c>PoolInjector.Inject</c>, after the slots): patch stock, clone Kerbol's prefab as the root,
+        /// make it the prefab root with Kerbol under it. Returns the root's prefab, or null when it failed (then nothing changed
+        /// and the pool lays out as before, with Kerbol as the root).
+        /// </summary>
+        internal static PSystemBody Inject(PSystemManager mgr, PSystemBody kerbol, Transform holder, int index)
+        {
+            try
+            {
+                InstallPatches();
+                if (!PatchesOk)
+                {
+                    Log.Error("OriginRoot: stock patches did not all apply; the root is not added and Kerbol stays the root.");
+                    return null;
+                }
+                PSystemBody pb = CloneRoot(kerbol, holder);
+                CelestialBody cb = pb.celestialBody;
+                cb.bodyName = BodyName;
+                cb.gameObject.name = BodyName;
+                cb.transform.name = BodyName;
+                cb.bodyDisplayName = "Deep space^N";
+                cb.bodyAdjectiveDisplayName = "Deep space^N";
+                cb.bodyDescription = string.Empty;
+                cb.isHomeWorld = false;
+                cb.isCometPerturber = false;
+                cb.isStar = false;
+                cb.atmosphere = false;
+                cb.ocean = false;
+                cb.orbitingBodies = new List<CelestialBody>();
+                cb.pqsController = null;
+                cb.Radius = OriginRadiusM;
+                cb.GeeASL = Mu / (OriginRadiusM * OriginRadiusM * PhysicsGlobals.GravitationalAcceleration);
+                cb.gravParameter = Mu;
+                cb.Mass = Mu / 6.67408E-11;
+                cb.sphereOfInfluence = double.PositiveInfinity;
+                cb.hillSphere = double.PositiveInfinity;
+                cb.scienceValues = new CelestialBodyScienceParams();
+                cb.progressTree = new CelestialBodySubtree(cb);
+                pb.pqsVersion = null;
+                pb.planetariumCameraInitial = false;
+                pb.flightGlobalsIndex = index;
+                if (pb.scaledVersion != null)
+                    foreach (ScaledSun ss in pb.scaledVersion.GetComponentsInChildren<ScaledSun>(true))
+                        UnityEngine.Object.DestroyImmediate(ss);
+
+                // Kerbol becomes a child: it needs an orbit driver and renderer like any non-root prefab body
+                // (PSystemManager.SpawnBody reads the renderer's colours and destroys it).
+                CelestialBody k = kerbol.celestialBody;
+                OrbitDriver kd = k.gameObject.GetComponent<OrbitDriver>() ?? k.gameObject.AddComponent<OrbitDriver>();
+                OrbitRenderer kr = k.gameObject.GetComponent<OrbitRenderer>() ?? k.gameObject.AddComponent<OrbitRenderer>();
+                kr.orbitColor = new Color(1f, 0.85f, 0.4f, 1f);
+                kr.nodeColor = new Color(1f, 0.85f, 0.4f, 1f);
+                kd.updateMode = OrbitDriver.UpdateMode.UPDATE;
+                kd.celestialBody = k;
+                // Until a game's layout is applied: Kerbol at the anchor place, the ProxyStars at their spawn spots.
+                kd.orbit = new Orbit(0, 0, FlightConstants.RingRadiusM, 0, 0, Math.PI / 2, 0, cb);
+                kd.referenceBody = cb;
+                kerbol.orbitDriver = kd;
+                kerbol.orbitRenderer = kr;
+                k.sphereOfInfluence = FlightConstants.KerbolSoiM;
+                k.hillSphere = FlightConstants.KerbolSoiM;
+
+                pb.children = new List<PSystemBody> { kerbol };
+                mgr.systemPrefab.rootBody = pb;
+                Prefab = pb;
+                Log.Info("OriginRoot: '" + BodyName + "' (index " + index + ", mu " + F(Mu) + ") is the root; Kerbol and the ProxyStars orbit it.");
+                return pb;
+            }
+            catch (Exception e)
+            {
+                Log.Error("OriginRoot: injection failed; Kerbol stays the root. " + e);
+                mgr.systemPrefab.rootBody = kerbol;
+                Prefab = null;
+                return null;
+            }
+        }
+
+        private static PSystemBody CloneRoot(PSystemBody template, Transform holder)
+        {
+            GameObject go = UnityEngine.Object.Instantiate(template.gameObject, holder, true);
+            go.name = BodyName;
+            PSystemBody pb = go.GetComponent<PSystemBody>();
+            foreach (PSystemBody nested in go.GetComponentsInChildren<PSystemBody>(true))
+            {
+                if (nested == pb) continue;
+                if (pb.celestialBody != null && pb.celestialBody.transform.IsChildOf(nested.transform)) continue;
+                UnityEngine.Object.DestroyImmediate(nested.gameObject);
+            }
+            pb.children = new List<PSystemBody>();
+            if (pb.celestialBody == null || pb.celestialBody == template.celestialBody)
+                throw new InvalidOperationException("the cloned PSystemBody does not own a cloned CelestialBody");
+            if (template.scaledVersion != null)
+            {
+                pb.scaledVersion = UnityEngine.Object.Instantiate(template.scaledVersion, holder, true);
+                pb.scaledVersion.name = BodyName;
+            }
+            foreach (OrbitDriver d in pb.celestialBody.gameObject.GetComponents<OrbitDriver>()) UnityEngine.Object.DestroyImmediate(d);
+            foreach (OrbitRenderer r in pb.celestialBody.gameObject.GetComponents<OrbitRenderer>()) UnityEngine.Object.DestroyImmediate(r);
+            pb.orbitDriver = null;
+            pb.orbitRenderer = null;
+            return pb;
+        }
+
+        /// <summary>After spawn (OnPSystemReady): find the live root and point stock's "Sun" back at Kerbol.</summary>
+        internal static void AfterSpawn(CelestialBody kerbol)
+        {
+            if (Prefab == null) return;
+            foreach (CelestialBody b in FlightGlobals.Bodies)
+                if (b != null && b.bodyName == BodyName) Body = b;
+            if (Body == null)
+            {
+                Log.Error("OriginRoot: the root did not spawn.");
+                return;
+            }
+            Keep(kerbol, "spawn");
+            Log.Info("OriginRoot: live root " + Body.bodyName + " index " + Body.flightGlobalsIndex + "; Kerbol orbits " +
+                     (kerbol.referenceBody != null ? kerbol.referenceBody.bodyName : "null") + "; root of tree " + TreeRoot(Planetarium.fetch)?.bodyName);
+        }
+
+        /// <summary>What stock resets at spawn or recomputes: Sun, flare, Kerbol's SOI (FD20), the root hidden.</summary>
+        internal static void Keep(CelestialBody kerbol, string when)
+        {
+            if (Body == null || kerbol == null) return;
+            var fixedList = new List<string>();
+            if (Planetarium.fetch != null && Planetarium.fetch.Sun != kerbol) { Planetarium.fetch.Sun = kerbol; fixedList.Add("Planetarium.Sun"); }
+            PSystemManager mgr = PSystemManager.Instance;
+            if (mgr != null && mgr.sun != null && mgr.sun.sun == Body) { mgr.sun.sun = kerbol; fixedList.Add("Sun.sun"); }
+            if (mgr != null && mgr.sunFlare != null && mgr.sunFlare.sun == Body) { mgr.sunFlare.sun = kerbol; fixedList.Add("SunFlare.sun"); }
+            if (Sun.Instance != null && Sun.Instance.sun == Body) { Sun.Instance.sun = kerbol; fixedList.Add("Sun.Instance.sun"); }
+            if (kerbol.sphereOfInfluence != FlightConstants.KerbolSoiM)
+            {
+                fixedList.Add("Kerbol SOI " + F(kerbol.sphereOfInfluence));
+                kerbol.sphereOfInfluence = FlightConstants.KerbolSoiM;
+                kerbol.hillSphere = FlightConstants.KerbolSoiM;
+            }
+            if (!double.IsPositiveInfinity(Body.sphereOfInfluence)) { Body.sphereOfInfluence = double.PositiveInfinity; fixedList.Add("root SOI"); }
+            if (Body.scaledBody != null)
+                foreach (Renderer r in Body.scaledBody.GetComponentsInChildren<Renderer>(true))
+                    if (r.enabled) { r.enabled = false; if (!fixedList.Contains("root hidden")) fixedList.Add("root hidden"); }
+            if (fixedList.Count > 0) Log.Info("OriginRoot: " + when + ": " + string.Join(", ", fixedList.ToArray()));
+        }
+
+        // ------------------------------------------------------------------ patches
+
+        private static readonly FieldInfo SunField = AccessTools.Field(typeof(Planetarium), nameof(Planetarium.Sun));
+        private static readonly FieldInfo FetchField = AccessTools.Field(typeof(Planetarium), nameof(Planetarium.fetch));
+        private static readonly MethodInfo TreeRootMethod = AccessTools.Method(typeof(OriginRoot), nameof(TreeRoot));
+        private static readonly MethodInfo SolarDayStopMethod = AccessTools.Method(typeof(OriginRoot), nameof(SolarDayStop));
+        private static Func<Vector3d, CelestialBody, CelestialBody> inSoi;
+        private static readonly Dictionary<string, int> replaced = new Dictionary<string, int>();
+        private static bool installed;
+
+        internal static IReadOnlyDictionary<string, int> Replaced => replaced;
+
+        /// <summary>The body the planetarium's update starts from: the root when it exists, else stock's Sun.</summary>
+        public static CelestialBody TreeRoot(Planetarium p) => Body != null ? Body : p != null ? p.Sun : null;
+
+        /// <summary>Where CBUpdate's solar-day walk stops for <paramref name="body"/>: its first star ancestor, or the root.</summary>
+        public static CelestialBody SolarDayStop(CelestialBody body)
+        {
+            Planetarium p = Planetarium.fetch;
+            if (Body == null) return p != null ? p.Sun : null;
+            if (body == null) return Body;
+            CelestialBody b = body.referenceBody;
+            for (int i = 0; b != null && i < 64; i++)
+            {
+                if (b.isStar) return b;
+                CelestialBody parent = b.referenceBody;
+                if (parent == null || parent == b) return b;
+                b = parent;
+            }
+            return Body;
+        }
+
+        private static void InstallPatches()
+        {
+            if (installed) return;
+            installed = true;
+            var h = new Harmony("ProceduralGalaxies.OriginRoot");
+            var sunToRoot = new HarmonyMethod(AccessTools.Method(typeof(OriginRoot), nameof(SunToRootTranspiler)));
+            // M1-VERIFY: these three start their body walk from Planetarium.Sun (decompile 1.12.5).
+            h.Patch(AccessTools.Method(typeof(Planetarium), "FixedUpdate"), transpiler: sunToRoot);
+            h.Patch(AccessTools.Method(typeof(Planetarium), nameof(Planetarium.UpdateCBs)), transpiler: sunToRoot);
+            h.Patch(AccessTools.Method(typeof(Planetarium), nameof(Planetarium.FrameIsRotating)), transpiler: sunToRoot);
+            h.Patch(AccessTools.Method(typeof(CelestialBody), nameof(CelestialBody.CBUpdate)),
+                transpiler: new HarmonyMethod(AccessTools.Method(typeof(OriginRoot), nameof(SolarDayTranspiler))));
+            MethodInfo inSoiMethod = AccessTools.Method(typeof(FlightGlobals), "inSOI");
+            inSoi = inSoiMethod != null ? AccessTools.MethodDelegate<Func<Vector3d, CelestialBody, CelestialBody>>(inSoiMethod) : null;
+            h.Patch(AccessTools.Method(typeof(FlightGlobals), nameof(FlightGlobals.getMainBody), new[] { typeof(Vector3d) }),
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(OriginRoot), nameof(GetMainBodyPrefix))));
+            h.Patch(AccessTools.Method(typeof(FlightState), nameof(FlightState.Load)),
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(OriginRoot), nameof(FlightStateLoadPrefix))));
+            int fixedUpdate = Count("Planetarium.FixedUpdate"), update = Count("Planetarium.UpdateCBs"), rotating = Count("Planetarium.FrameIsRotating"),
+                solar = Count("CelestialBody.CBUpdate");
+            PatchesOk = fixedUpdate >= 1 && update >= 1 && rotating >= 1 && solar == 1 && inSoi != null;
+            (PatchesOk ? (Action<string>)Log.Info : Log.Error)("OriginRoot: patches FixedUpdate " + fixedUpdate + ", UpdateCBs " + update +
+                ", FrameIsRotating " + rotating + ", CBUpdate " + solar + ", inSOI " + (inSoi != null) + " -> " + (PatchesOk ? "ok" : "NOT OK"));
+        }
+
+        private static int Count(string key) => replaced.TryGetValue(key, out int n) ? n : 0;
+
+        private static IEnumerable<CodeInstruction> SunToRootTranspiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
+        {
+            string key = original.DeclaringType?.Name + "." + original.Name;
+            int n = 0;
+            var list = new List<CodeInstruction>();
+            foreach (CodeInstruction ci in instructions)
+            {
+                if (ci.opcode == OpCodes.Ldfld && Equals(ci.operand, SunField))
+                {
+                    var call = new CodeInstruction(OpCodes.Call, TreeRootMethod);
+                    call.labels.AddRange(ci.labels);
+                    call.blocks.AddRange(ci.blocks);
+                    list.Add(call);
+                    n++;
+                }
+                else list.Add(ci);
+            }
+            replaced[key] = n;
+            return list;
+        }
+
+        private static IEnumerable<CodeInstruction> SolarDayTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var list = new List<CodeInstruction>(instructions);
+            int n = 0;
+            for (int i = 0; i + 1 < list.Count; i++)
+            {
+                if (list[i].opcode == OpCodes.Ldsfld && Equals(list[i].operand, FetchField) &&
+                    list[i + 1].opcode == OpCodes.Ldfld && Equals(list[i + 1].operand, SunField))
+                {
+                    var self = new CodeInstruction(OpCodes.Ldarg_0);
+                    self.labels.AddRange(list[i].labels);
+                    self.blocks.AddRange(list[i].blocks);
+                    var call = new CodeInstruction(OpCodes.Call, SolarDayStopMethod);
+                    call.labels.AddRange(list[i + 1].labels);
+                    call.blocks.AddRange(list[i + 1].blocks);
+                    list[i] = self;
+                    list[i + 1] = call;
+                    n++;
+                }
+            }
+            replaced["CelestialBody.CBUpdate"] = n;
+            return list;
+        }
+
+        private static bool GetMainBodyPrefix(Vector3d refPos, ref CelestialBody __result)
+        {
+            if (Body == null || inSoi == null) return true;
+            __result = inSoi(refPos, Body);
+            return false;
+        }
+
+        /// <summary>
+        /// FD17 and FD14 before a game's vessels are built: the save's own layout first (migrating a save made before the
+        /// root), then the scene's rule: home for the Space Center and the editors; in flight, the star of the vessel that
+        /// will be active (home for a new launch; for a ship in the gap, its nearest star or itself, FD18).
+        /// M1-VERIFY: FlightState.Load runs before the scene builds vessels from it (exp-root: Space Center, editors, flight).
+        /// </summary>
+        private static void FlightStateLoadPrefix(FlightState __instance)
+        {
+            if (Body == null) return;
+            try
+            {
+                GameScenes scene = HighLogic.LoadedScene;
+                Game game = scene == GameScenes.FLIGHT && FlightDriver.FlightStateCache != null ? FlightDriver.FlightStateCache : HighLogic.CurrentGame;
+                ApplyLayoutOf(game, __instance.protoVessels);
+                if (scene == GameScenes.SPACECENTER || scene == GameScenes.EDITOR)
+                {
+                    MoveTo(HomeAnchor, __instance.protoVessels, scene + " load");
+                    return;
+                }
+                if (scene != GameScenes.FLIGHT) return;
+                LayoutAnchor anchor = HomeAnchor;
+                bool launch = FlightDriver.StartupBehaviour == FlightDriver.StartupBehaviours.NEW_FROM_FILE ||
+                              FlightDriver.StartupBehaviour == FlightDriver.StartupBehaviours.NEW_FROM_CRAFT_NODE;
+                if (!launch)
+                {
+                    int idx = FlightDriver.FocusVesselAfterLoad >= 0 && FlightDriver.FocusVesselAfterLoad < __instance.protoVessels.Count
+                        ? FlightDriver.FocusVesselAfterLoad : __instance.activeVesselIdx;
+                    if (idx >= 0 && idx < __instance.protoVessels.Count)
+                    {
+                        ProtoVessel pv = __instance.protoVessels[idx];
+                        anchor = AnchorForSnapshot(pv.orbitSnapShot, out string how) ?? CurrentAnchor;
+                        Log.Info("OriginRoot: flight start: vessel " + idx + " '" + pv.vesselName + "' (" + FlightDriver.StartupBehaviour + "): " + how);
+                    }
+                }
+                MoveTo(anchor, __instance.protoVessels, "flight start");
+            }
+            catch (Exception e)
+            {
+                Log.Error("OriginRoot: the rule at load failed: " + e);
+            }
+        }
+
+        // ------------------------------------------------------------------ stars and frames
+
+        internal static LayoutAnchor CurrentAnchor => Anchor ?? (Context() ? HomeAnchor : null);
+
+        /// <summary>Kerbol and every ProxyStar (shown or not): the root's children that carry a system.</summary>
+        internal static List<CelestialBody> Stars()
+        {
+            var list = new List<CelestialBody>();
+            if (Body == null) return list;
+            list.Add(FlightGlobals.Bodies[0]);
+            foreach (PoolSlot s in PoolRegistry.Slots)
+                if (s.Definition.Role == SlotRole.ProxyStar && s.Body != null) list.Add(s.Body);
+            return list;
+        }
+
+        /// <summary>The system a star body shows: home for Kerbol, a ProxyStar's star id, or null for a hidden slot.</summary>
+        internal static Vbid IdOf(CelestialBody star)
+        {
+            if (star == null) return null;
+            if (FlightGlobals.Bodies.Count > 0 && star == FlightGlobals.Bodies[0]) return HomeId;
+            PoolSlot slot = PoolRegistry.Find(star);
+            return slot != null && !slot.IsParked && slot.Definition.Role == SlotRole.ProxyStar ? slot.CurrentId : null;
+        }
+
+        /// <summary>The star of a body (the body itself for a star), or null for the root.</summary>
+        internal static CelestialBody StarFor(CelestialBody b)
+        {
+            for (int i = 0; b != null && i < 64; i++)
+            {
+                if (b == Body) return null;
+                if (b.isStar) return b;
+                CelestialBody parent = b.referenceBody;
+                if (parent == null || parent == b) return null;
+                b = parent;
+            }
+            return null;
+        }
+
+        /// <summary>The shown star nearest a world position (Unity frame), for FD21's sun body in the gap.</summary>
+        internal static CelestialBody NearestShownStar(Vector3d worldPos)
+        {
+            CelestialBody best = null;
+            double d = double.PositiveInfinity;
+            foreach (CelestialBody s in Stars())
+            {
+                if (IdOf(s) == null) continue;
+                double x = (s.position - worldPos).sqrMagnitude;
+                if (x < d) { d = x; best = s; }
+            }
+            return best;
+        }
+
+        internal static Vector3d ReadPos(Orbit o, double ut) => Planetarium.Zup.LocalToWorld(o.getRelativePositionAtUT(ut));
+
+        internal static Vector3d ReadVel(Orbit o, double ut) => Planetarium.Zup.LocalToWorld(o.getOrbitalVelocityAtUT(ut));
+
+        private static Vector3d V(Double3 d) => new Vector3d(d.X, d.Y, d.Z);
+
+        private static Double3 D(Vector3d v) => new Double3(v.x, v.y, v.z);
+
+        /// <summary>A circular, prograde velocity about the root for a body at <paramref name="pos"/> (element frame, +z north).</summary>
+        internal static Vector3d Circular(Vector3d pos)
+        {
+            double r = pos.magnitude;
+            if (!(r > 0)) return Vector3d.zero;
+            Vector3d dir = Vector3d.Cross(new Vector3d(0, 0, 1), pos / r);
+            if (dir.magnitude < 1e-9) dir = new Vector3d(1, 0, 0);
+            return dir.normalized * Math.Sqrt(Mu / r);
+        }
+
+        /// <summary>Where a star should sit in <paramref name="layout"/> (element frame); hidden slots wait at a parking place.</summary>
+        private static Vector3d TargetOf(CelestialBody star, GalaxyLayout layout)
+        {
+            Vbid id = IdOf(star);
+            if (id != null) return V(layout.PositionM(PositionOf(id)));
+            PoolSlot slot = PoolRegistry.Find(star);
+            int g = slot != null ? slot.Definition.Group : 0;
+            return V(GalaxyLayout.AnchorPositionM) + new Vector3d(0, 0, ParkingM * (1 + g));
+        }
+
+        private static void PlaceStar(CelestialBody s, Vector3d pos, double ut)
+        {
+            s.orbit.UpdateFromFixedVectors(pos, Circular(pos), Body, ut);
+            s.orbitDriver.updateFromParameters();
+        }
+
+        /// <summary>The shown stars as Core layout stars, at their live positions (for capturing gap ships).</summary>
+        private static List<LayoutStar> LiveStars(double ut, Dictionary<Vbid, Double3> velocities)
+        {
+            var list = new List<LayoutStar>();
+            foreach (CelestialBody s in Stars())
+            {
+                Vbid id = IdOf(s);
+                if (id == null || s.orbit == null) continue;
+                list.Add(new LayoutStar(id, PositionOf(id), D(ReadPos(s.orbit, ut)), s.sphereOfInfluence));
+                velocities[id] = D(ReadVel(s.orbit, ut));
+            }
+            return list;
+        }
+
+        private static List<LayoutStar> TargetStars(GalaxyLayout layout, Dictionary<Vbid, Double3> velocities)
+        {
+            var list = new List<LayoutStar>();
+            foreach (CelestialBody s in Stars())
+            {
+                Vbid id = IdOf(s);
+                if (id == null) continue;
+                Double3 p = layout.PositionM(PositionOf(id));
+                list.Add(new LayoutStar(id, PositionOf(id), p, s.sphereOfInfluence));
+                velocities[id] = D(Circular(V(p)));
+            }
+            return list;
+        }
+
+        // ------------------------------------------------------------------ the root move
+
+        /// <summary>Why a move cannot run now from the dev route, or null.</summary>
+        internal static string WhyNotMove()
+        {
+            if (Body == null) return "The root does not exist (its stock patches failed at startup; see the log).";
+            if (HighLogic.LoadedScene != GameScenes.TRACKSTATION) return "Moves run in the Tracking Station only.";
+            if (!Context()) return "No galaxy in this game yet.";
+            return null;
+        }
+
+        /// <summary>
+        /// FD17: the root moves to <paramref name="anchor"/> (stars at their real positions about it), unless it is there
+        /// already. Only while no vessel is loaded (a scene start, the Tracking Station). Gap ships, live or in
+        /// <paramref name="protos"/>, keep their offset and velocity relative to their nearest star.
+        /// </summary>
+        internal static string MoveTo(LayoutAnchor anchor, List<ProtoVessel> protos, string why)
+        {
+            if (Body == null || anchor == null || !Context()) return null;
+            if (anchor.Equals(Anchor)) return null;
+            if (FlightGlobals.VesselsLoaded != null && FlightGlobals.VesselsLoaded.Count > 0)
+            {
+                Log.Warn("OriginRoot: " + why + ": not moved to " + anchor + ": " + FlightGlobals.VesselsLoaded.Count + " vessel(s) loaded.");
+                return null;
+            }
+            string r = Relayout(anchor, protos, null);
+            Log.Info("OriginRoot: rule (" + why + "): " + r);
+            return r;
+        }
+
+        /// <summary>
+        /// Lays every star out about <paramref name="anchor"/> and carries the gap ships. <paramref name="anchorShip"/>: an
+        /// FD18 re-anchor on that ship (it and the ships nearer to it than to a star keep their place relative to it).
+        /// </summary>
+        internal static string Relayout(LayoutAnchor anchor, List<ProtoVessel> protos, Vessel anchorShip)
+        {
+            double ut = Planetarium.GetUniversalTime();
+            var oldVel = new Dictionary<Vbid, Double3>();
+            List<LayoutStar> oldStars = LiveStars(ut, oldVel);
+            if (oldStars.Count == 0) return "No shown star.";
+            GalaxyLayout layout = Layout(anchor);
+            var newVel = new Dictionary<Vbid, Double3>();
+            List<LayoutStar> newStars = TargetStars(layout, newVel);
+
+            RootState? anchorState = null;
+            if (anchorShip != null && anchorShip.orbit != null && anchorShip.orbit.referenceBody == Body)
+                anchorState = new RootState(D(ReadPos(anchorShip.orbit, ut)), D(ReadVel(anchorShip.orbit, ut)));
+
+            // Gap ships: live vessels orbiting the root, then flight-state snapshots not yet vessels.
+            var live = new List<KeyValuePair<Vessel, CarriedShip>>();
+            var liveIds = new HashSet<Guid>();
+            foreach (Vessel v in FlightGlobals.Vessels)
+            {
+                if (v == null || v.orbit == null || v.orbit.referenceBody != Body) continue;
+                var st = new RootState(D(ReadPos(v.orbit, ut)), D(ReadVel(v.orbit, ut)));
+                CarriedShip c = v == anchorShip ? GapCarry.CaptureAsAnchor(v.id.ToString("N"), st)
+                    : anchorState.HasValue ? GapCarry.CaptureWithAnchorShip(v.id.ToString("N"), st, anchorState.Value, oldStars, oldVel)
+                    : GapCarry.Capture(v.id.ToString("N"), st, oldStars, oldVel);
+                live.Add(new KeyValuePair<Vessel, CarriedShip>(v, c));
+                liveIds.Add(v.id);
+            }
+            var snaps = new List<KeyValuePair<ProtoVessel, CarriedShip>>();
+            if (protos != null)
+                foreach (ProtoVessel pv in protos)
+                {
+                    if (pv == null || pv.orbitSnapShot == null || pv.orbitSnapShot.ReferenceBodyIndex != Body.flightGlobalsIndex || liveIds.Contains(pv.vesselID)) continue;
+                    Orbit o = SnapshotOrbit(pv.orbitSnapShot, Body);
+                    var st = new RootState(D(ReadPos(o, ut)), D(ReadVel(o, ut)));
+                    CarriedShip c = anchorState.HasValue ? GapCarry.CaptureWithAnchorShip(pv.vesselID.ToString("N"), st, anchorState.Value, oldStars, oldVel)
+                        : GapCarry.Capture(pv.vesselID.ToString("N"), st, oldStars, oldVel);
+                    snaps.Add(new KeyValuePair<ProtoVessel, CarriedShip>(pv, c));
+                }
+
+            var lines = new List<string>();
+            foreach (CelestialBody s in Stars())
+            {
+                if (s.orbit == null) continue;
+                Vector3d target = TargetOf(s, layout);
+                PlaceStar(s, target, ut);
+                if (IdOf(s) != null) lines.Add(s.bodyName + " " + F(target.magnitude) + " m from the root");
+            }
+            foreach (var kv in live)
+            {
+                RootState n = GapCarry.Apply(kv.Value, newStars, newVel);
+                Vessel v = kv.Key;
+                v.orbit.UpdateFromFixedVectors(V(n.PositionM), V(n.VelocityMps), Body, ut);
+                if (v.orbitDriver != null) v.orbitDriver.updateFromParameters();
+                if (v.protoVessel != null) v.protoVessel.orbitSnapShot = new OrbitSnapshot(v.orbit);
+            }
+            foreach (var kv in snaps)
+            {
+                RootState n = GapCarry.Apply(kv.Value, newStars, newVel);
+                var o = new Orbit();
+                o.UpdateFromFixedVectors(V(n.PositionM), V(n.VelocityMps), Body, ut);
+                kv.Key.orbitSnapShot = new OrbitSnapshot(o);
+            }
+            if (Planetarium.fetch != null) Planetarium.fetch.UpdateCBs();
+            Anchor = anchor;
+            Last = "anchor " + anchor + "; " + live.Count + " gap ship(s) carried live, " + snaps.Count + " in a flight state; " + string.Join("; ", lines.ToArray());
+            Log.Info("OriginRoot: layout: " + Last);
+            return Last;
+        }
+
+        /// <summary>
+        /// The anchor's stars re-placed for the current anchor: after a group shows another system (FD16), so the new star
+        /// sits at its real place. Stars already within <see cref="PlaceToleranceM"/> of their target are left alone, so this
+        /// is safe in flight while the anchor does not change.
+        /// </summary>
+        internal static void PlaceAll(string why)
+        {
+            if (Body == null || Anchor == null || !Context()) return;
+            double ut = Planetarium.GetUniversalTime();
+            GalaxyLayout layout = Layout(Anchor);
+            var moved = new List<string>();
+            foreach (CelestialBody s in Stars())
+            {
+                if (s.orbit == null) continue;
+                Vector3d target = TargetOf(s, layout);
+                if ((ReadPos(s.orbit, ut) - target).magnitude <= PlaceToleranceM) continue;
+                PlaceStar(s, target, ut);
+                moved.Add(s.bodyName + " " + F(target.magnitude) + " m");
+            }
+            if (moved.Count == 0) return;
+            if (Planetarium.fetch != null) Planetarium.fetch.UpdateCBs();
+            Log.Info("OriginRoot: placed (" + why + "): " + string.Join(", ", moved.ToArray()));
+        }
+
+        /// <summary>
+        /// The anchor for a vessel from its saved orbit: its star's system; for a ship in the gap the nearest shown star, or
+        /// the ship itself (FD18) when it is farther than <see cref="FlightConstants.DeepSpaceReanchorM"/> from that star.
+        /// </summary>
+        internal static LayoutAnchor AnchorForSnapshot(OrbitSnapshot snap, out string how)
+        {
+            how = "no orbit";
+            if (snap == null || !Context()) return null;
+            int idx = snap.ReferenceBodyIndex;
+            CelestialBody body = idx >= 0 && idx < FlightGlobals.Bodies.Count ? FlightGlobals.Bodies[idx] : null;
+            if (body == null) return null;
+            if (body != Body)
+            {
+                CelestialBody star = StarFor(body);
+                Vbid id = IdOf(star);
+                how = "in " + (star != null ? star.bodyName : "?") + "'s system";
+                return id != null ? AnchorOnStar(id) : null;
+            }
+            double ut = Planetarium.GetUniversalTime();
+            Orbit o = SnapshotOrbit(snap, Body);
+            var ship = new RootState(D(ReadPos(o, ut)), D(ReadVel(o, ut)));
+            var vel = new Dictionary<Vbid, Double3>();
+            List<LayoutStar> stars = LiveStars(ut, vel);
+            LayoutStar near = GapCarry.Nearest(stars, ship.PositionM, out double d);
+            if (near == null) return null;
+            if (d <= FlightConstants.DeepSpaceReanchorM)
+            {
+                how = "in the gap, " + F(d) + " m from " + near.Id + ": anchored there";
+                return AnchorOnStar(near.Id);
+            }
+            how = "in deep space, " + F(d) + " m from the nearest star: anchored on the ship (FD18)";
+            return GapCarry.SelfAnchor(Layout(CurrentAnchor), ship, stars);
+        }
+
+        private static Orbit SnapshotOrbit(OrbitSnapshot snap, CelestialBody reference)
+        {
+            Orbit o = snap.Load();
+            o.referenceBody = reference;
+            o.Init();
+            return o;
+        }
+
+        // ------------------------------------------------------------------ persistence (GalaxyScenario's LAYOUT node)
+
+        internal const string LayoutNode = "LAYOUT";
+
+        /// <summary>The game whose layout is live: scene changes keep the Game object, a load (F9, main menu) makes a new one.</summary>
+        private static Game appliedFor;
+
+        internal static void SaveLayout(ConfigNode scenarioNode)
+        {
+            if (Body == null || Anchor == null) return;
+            ConfigNode n = scenarioNode.AddNode(LayoutNode);
+            n.AddValue("placementVersion", PlacementVersion);
+            n.AddValue("anchor", Anchor.ToText());
+        }
+
+        /// <summary>From <c>GalaxyScenario.OnLoad</c>: the game's layout, when FlightState.Load did not apply it already.</summary>
+        internal static void OnScenarioLoad(ConfigNode scenarioNode)
+        {
+            if (Body == null || HighLogic.CurrentGame == null || ReferenceEquals(HighLogic.CurrentGame, appliedFor)) return;
+            ApplyLayout(HighLogic.CurrentGame, scenarioNode, HighLogic.CurrentGame.flightState?.protoVessels);
+        }
+
+        /// <summary>A game's own saved layout, if it is not the live one yet (a load, F9, a scene's first FlightState.Load).</summary>
+        internal static void ApplyLayoutOf(Game game, List<ProtoVessel> protos)
+        {
+            if (Body == null || game == null || ReferenceEquals(game, appliedFor)) return;
+            ApplyLayout(game, ReadGameNode(game), protos);
+        }
+
+        /// <summary>The GalaxyScenario node of a game being loaded (before the scenario runs); sets the galaxy context.</summary>
+        private static ConfigNode ReadGameNode(Game game)
+        {
+            if (game?.scenarios == null) return null;
+            foreach (ProtoScenarioModule m in game.scenarios)
+            {
+                if (m == null || m.moduleName != nameof(GalaxyScenario)) continue;
+                ConfigNode node = m.GetData();
+                string seedText = node?.GetValue("seed");
+                if (seedText != null && ulong.TryParse(seedText, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ulong s))
+                {
+                    int density = 1000;
+                    string dt = node.GetValue("densityPerMille");
+                    if (dt != null) int.TryParse(dt, NumberStyles.Integer, CultureInfo.InvariantCulture, out density);
+                    SetContext(s, density);
+                }
+                return node;
+            }
+            return null;
+        }
+
+        private static void ApplyLayout(Game game, ConfigNode scenarioNode, List<ProtoVessel> protos)
+        {
+            appliedFor = game;
+            if (!Context()) return;
+            ConfigNode layout = scenarioNode?.GetNode(LayoutNode);
+            LayoutAnchor anchor = null;
+            if (layout != null && !LayoutAnchor.TryParse(layout.GetValue("anchor"), out anchor))
+                Log.Error("OriginRoot: the save's layout anchor '" + layout.GetValue("anchor") + "' does not parse; anchoring on home.");
+            if (layout == null)
+            {
+                // FD14: a save made before the root. Stars to their real places about home; old drifters re-placed by their star.
+                Anchor = null;
+                LastMigrated = Migrate(protos);
+                Relayout(HomeAnchor, null, null);
+                Log.Info("OriginRoot: save made before the root: migrated (" + LastMigrated + " ship(s) in the gap re-placed).");
+                return;
+            }
+            Anchor = null;
+            Relayout(anchor ?? HomeAnchor, null, null);
+            Log.Info("OriginRoot: the save's layout applied: " + Anchor);
+        }
+
+        /// <summary>
+        /// FD14: in a save made before the root, Kerbol was the root and each group's ProxyStar orbited it 1e13 m out
+        /// (<see cref="PoolLayout.ProxyDistanceM"/>, at its group's phase). Ships orbiting Kerbol beyond its SOI (old drifters)
+        /// keep their offset and velocity relative to the nearest of those old places, and are written about the root with
+        /// the stars at their real places about home. Ships inside a star's SOI keep their star-relative orbits.
+        /// </summary>
+        private static int Migrate(List<ProtoVessel> protos)
+        {
+            if (protos == null) return 0;
+            CelestialBody kerbol = FlightGlobals.Bodies[0];
+            double ut = Planetarium.GetUniversalTime();
+            var oldPos = new Dictionary<CelestialBody, Vector3d> { { kerbol, Vector3d.zero } };
+            var oldVel = new Dictionary<CelestialBody, Vector3d> { { kerbol, Vector3d.zero } };
+            foreach (CelestialBody s in Stars())
+            {
+                PoolSlot slot = PoolRegistry.Find(s);
+                if (slot == null || IdOf(s) == null) continue;
+                var o = new Orbit(0, 0, PoolLayout.ProxyDistanceM, 0, 0, PoolLayout.ProxyPhaseRad(slot.Definition.Group), 0, kerbol);
+                o.Init();
+                oldPos[s] = ReadPos(o, ut);
+                oldVel[s] = ReadVel(o, ut);
+            }
+            GalaxyLayout layout = Layout(HomeAnchor);
+            int n = 0;
+            foreach (ProtoVessel pv in protos)
+            {
+                if (pv?.orbitSnapShot == null || pv.orbitSnapShot.ReferenceBodyIndex != 0) continue;
+                Orbit o = SnapshotOrbit(pv.orbitSnapShot, kerbol);
+                Vector3d p = ReadPos(o, ut), v = ReadVel(o, ut);
+                if (p.magnitude <= FlightConstants.KerbolSoiM) continue;
+                CelestialBody near = null;
+                double best = double.PositiveInfinity;
+                foreach (var kv in oldPos)
+                {
+                    double d = (p - kv.Value).magnitude;
+                    if (d < best) { best = d; near = kv.Key; }
+                }
+                Vector3d target = TargetOf(near, layout);
+                var no = new Orbit();
+                no.UpdateFromFixedVectors(target + (p - oldPos[near]), Circular(target) + (v - oldVel[near]), Body, ut);
+                pv.orbitSnapShot = new OrbitSnapshot(no);
+                n++;
+                Log.Info("OriginRoot: migrated '" + pv.vesselName + "' (" + F(best) + " m from " + near.bodyName + "'s old place).");
+            }
+            return n;
+        }
+
+        internal static string F(double v) => v.ToString("G4", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// FD17 in the Space Center, the editors and the Tracking Station, and the settings stock resets (Sun, Kerbol's SOI, the
+    /// root hidden), re-asserted at each scene and every few seconds.
+    /// </summary>
+    [KSPAddon(KSPAddon.Startup.Instantly, true)]
+    public sealed class OriginRootKeeper : MonoBehaviour
+    {
+        private float next;
+
+        private void Awake()
+        {
+            DontDestroyOnLoad(gameObject);
+            GameEvents.onLevelWasLoadedGUIReady.Add(OnScene);
+            GameEvents.onLevelWasLoaded.Add(OnLevel);
+            GameEvents.onPlanetariumTargetChanged.Add(OnTarget);
+            GameEvents.onGameSceneLoadRequested.Add(OnRequested);
+        }
+
+        private void OnDestroy()
+        {
+            GameEvents.onLevelWasLoadedGUIReady.Remove(OnScene);
+            GameEvents.onLevelWasLoaded.Remove(OnLevel);
+            GameEvents.onPlanetariumTargetChanged.Remove(OnTarget);
+            GameEvents.onGameSceneLoadRequested.Remove(OnRequested);
+        }
+
+        /// <summary>Going to the Space Center or an editor, home becomes the anchor before the scene loads (no vessel loaded).</summary>
+        private void OnRequested(GameScenes scene)
+        {
+            if (OriginRoot.Body == null) return;
+            if (scene == GameScenes.SPACECENTER || scene == GameScenes.EDITOR)
+                OriginRoot.MoveTo(OriginRoot.HomeAnchorOrNull(), HighLogic.CurrentGame?.flightState?.protoVessels, "going to " + scene);
+        }
+
+        private void OnLevel(GameScenes scene)
+        {
+            if (OriginRoot.Body == null) return;
+            if (scene == GameScenes.SPACECENTER || scene == GameScenes.EDITOR)
+                OriginRoot.MoveTo(OriginRoot.HomeAnchorOrNull(), HighLogic.CurrentGame?.flightState?.protoVessels, scene.ToString());
+            else if (scene == GameScenes.TRACKSTATION && PlanetariumCamera.fetch != null)
+                OnTarget(PlanetariumCamera.fetch.target);
+        }
+
+        /// <summary>FD17 and R3: in the Tracking Station the root moves to the focused system (no vessel is loaded there).</summary>
+        private void OnTarget(MapObject target)
+        {
+            if (OriginRoot.Body == null || target == null || HighLogic.LoadedScene != GameScenes.TRACKSTATION) return;
+            CelestialBody body = target.celestialBody != null ? target.celestialBody : target.vessel != null ? target.vessel.mainBody : null;
+            if (body == null) return;
+            LayoutAnchor anchor;
+            if (OriginRoot.IsOrigin(body) && target.vessel != null && target.vessel.protoVessel != null)
+                anchor = OriginRoot.AnchorForSnapshot(target.vessel.protoVessel.orbitSnapShot, out _);
+            else
+            {
+                Vbid id = OriginRoot.IdOf(OriginRoot.StarFor(body));
+                anchor = id != null ? OriginRoot.AnchorOnStar(id) : null;
+            }
+            if (anchor != null) OriginRoot.MoveTo(anchor, HighLogic.CurrentGame?.flightState?.protoVessels, "Tracking Station focus " + body.bodyName);
+        }
+
+        private void OnScene(GameScenes scene)
+        {
+            if (OriginRoot.Body != null && FlightGlobals.Bodies != null && FlightGlobals.Bodies.Count > 0)
+                OriginRoot.Keep(FlightGlobals.Bodies[0], scene.ToString());
+        }
+
+        private void Update()
+        {
+            if (OriginRoot.Body == null || Time.realtimeSinceStartup < next) return;
+            next = Time.realtimeSinceStartup + 5f;
+            if (FlightGlobals.Bodies != null && FlightGlobals.Bodies.Count > 0) OriginRoot.Keep(FlightGlobals.Bodies[0], "check");
+        }
+    }
+}

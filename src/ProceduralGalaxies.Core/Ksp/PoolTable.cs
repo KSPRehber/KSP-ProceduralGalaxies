@@ -66,9 +66,11 @@ namespace ProceduralGalaxies.Core.Ksp
         /// <summary>
         /// 1 = M1 spike layout: one ProxyStar and one planet. 2 = P3: 40 slots by archetype (research 17); its first two
         /// slots are v1's. 3 = double pool: v2's 40 slots as group 0, then a copy of them as group 1 (slots 40-79). Each
-        /// layout's slots are the first slots of the next, so older saves are prefixes (<see cref="IsPrefix"/>).
+        /// layout's slots are the first slots of the next, so older saves are prefixes (<see cref="IsPrefix"/>). 4 = the moving
+        /// root (docs/flying-plan.md step 2): v3's slots, then one placeholder root body appended after them (Kerbol and the
+        /// ProxyStars orbit it); no slot moves, so v1–v3 saves are prefixes and migrate on load (FD14).
         /// </summary>
-        public const int Version = 3;
+        public const int Version = 4;
 
         /// <summary>Groups in the full layout.</summary>
         public const int MaxGroups = 2;
