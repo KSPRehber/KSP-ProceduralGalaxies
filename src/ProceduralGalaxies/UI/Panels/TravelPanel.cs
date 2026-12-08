@@ -52,6 +52,8 @@ namespace ProceduralGalaxies.UI
         private float nextCheck;
         // What one check costs on the main thread (the dev routes report it; P4 step 5 measures it in game).
         private double lastCheckMs, maxCheckMs;
+        // What the tab costs per frame (P4 step 8 budget: nothing when nothing changes): rebuilds, polled frames, Poll time.
+        private long rebuilds, polls, pollTicks, maxPollTicks;
         private string builtShape;
         private int builtOrigin = -1;
 
@@ -112,6 +114,16 @@ namespace ProceduralGalaxies.UI
         // ------------------------------------------------------------------ polling
 
         protected override void Poll()
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            PollTimed();
+            long t = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+            polls++;
+            pollTicks += t;
+            if (t > maxPollTicks) maxPollTicks = t;
+        }
+
+        private void PollTimed()
         {
             var ctx = GalaxyContext.Get();
             if (ctx != null && ctx.OriginRevision != builtOrigin) MarkDirty();
@@ -229,6 +241,7 @@ namespace ProceduralGalaxies.UI
 
         protected override void Rebuild()
         {
+            rebuilds++;
             fields.Clear();
             rowDetails.Clear();
             review = null;
@@ -697,6 +710,13 @@ namespace ProceduralGalaxies.UI
             return here.DistanceLy(GalaxyPosition.Of(star), ctx.Parameters);
         }
 
+        /// <summary>For the dev routes (P4 step 8): starts the per-frame cost counters again.</summary>
+        internal void ResetStats()
+        {
+            rebuilds = polls = pollTicks = maxPollTicks = 0;
+            maxCheckMs = 0;
+        }
+
         /// <summary>What the tab shows now, for the dev routes (P4 step 5's in-game test).</summary>
         internal Dictionary<string, object> Describe()
         {
@@ -734,6 +754,11 @@ namespace ProceduralGalaxies.UI
                 d["capture"] = new Dictionary<string, object> { { "burnUt", capture.BurnUt }, { "dvMps", capture.DeltaVMps } };
             d["checkMs"] = lastCheckMs;
             d["checkMsMax"] = maxCheckMs;
+            double msPerTick = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            d["rebuilds"] = rebuilds;
+            d["polls"] = polls;
+            d["pollMsTotal"] = pollTicks * msPerTick;
+            d["pollMsMax"] = maxPollTicks * msPerTick;
             return d;
         }
     }

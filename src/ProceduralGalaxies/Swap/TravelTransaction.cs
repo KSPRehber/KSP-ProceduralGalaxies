@@ -131,6 +131,8 @@ namespace ProceduralGalaxies.Swap
         private bool committed;
         private Game reloadGame;
         private int reloadIndex = -1;
+        /// <summary>Where the traveller waited for the reload (the hop's Kerbol orbit): the "from" of its SOI change at arrival.</summary>
+        private CelestialBody reloadFrom;
         private readonly Stopwatch total = new Stopwatch();
         private readonly Stopwatch stepWatch = new Stopwatch();
 
@@ -708,6 +710,7 @@ namespace ProceduralGalaxies.Swap
             Step = TravelStep.Reloading;
             Last.State = "reloading";
             Last.ReloadClock = Stopwatch.StartNew();
+            reloadFrom = traveller != null ? traveller.mainBody : null; // a stock body (Kerbol after the hop): it outlives the scene
             Log.Info("Trip: committed '" + Last.CommitFile + "'; reloading flight on vessel index " + reloadIndex + " at UT " +
                      reloadGame.flightState.universalTime.ToString("R", CultureInfo.InvariantCulture));
             FlightDriver.StartAndFocusVessel(reloadGame, reloadIndex);
@@ -739,6 +742,7 @@ namespace ProceduralGalaxies.Swap
             reloadGame = null;
             sc = null;
             spec = null;
+            if (Step != TravelStep.Reloading) reloadFrom = null;
             return true;
         }
 
@@ -751,8 +755,13 @@ namespace ProceduralGalaxies.Swap
             if (reloaded && v != null)
             {
                 FrameSafety.AfterSwap();
-                // Verified in M1: stock listeners tolerate from == to (SwapTransaction.FireSoiChanged).
-                if (v.mainBody != null) GameEvents.onVesselSOIChanged.Fire(new GameEvents.HostedFromToAction<Vessel, CelestialBody>(v, v.mainBody, v.mainBody));
+                // The reload is the traveller's SOI change, as SetShipOrbit makes it on the in-scene path: from where it waited
+                // (the hop's Kerbol orbit) to the destination's star. Not from == to: stock's CelestialBodyEscape checks only
+                // "from == its body", so that awarded a World First "Escape <destination star>" on every arrival by reload and
+                // wrote "Escape" into the crew's flight logs (P4 step 8, decompile: CelestialBodyEscape.OnSOIEscaped).
+                CelestialBody from = reloadFrom != null && reloadFrom != v.mainBody ? reloadFrom : null;
+                if (v.mainBody != null && from != null)
+                    GameEvents.onVesselSOIChanged.Fire(new GameEvents.HostedFromToAction<Vessel, CelestialBody>(v, from, v.mainBody));
                 FlightDriver.CanRevertToPostInit = false;
                 FlightDriver.CanRevertToPrelaunch = false;
                 Last.ArrivalAtInsert = OrbitOf(v);

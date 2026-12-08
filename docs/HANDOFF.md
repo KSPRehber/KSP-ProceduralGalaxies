@@ -59,7 +59,7 @@ The repo is private, so git asks you to sign in. GitHub Desktop or the GitHub CL
 | Celestial objects | In Core on `p3-plan`: asteroids, comets, constellations, nebulae, remnants, clusters (`docs/celestial-objects.md`) | Spawning asteroids and comets as KSP vessels; drawing constellations and nebulae |
 | System tab | Merged into `p5-plan` (P5 step 6): System panel (ui-design §6.3) and "View system" on the star detail | Check its `UI-VERIFY` layout in game |
 | Sky, galaxy map, planet visuals (P5) | Done locally on branch `p5-plan` (`docs/p5-plan.md`, `docs/p5-results.md`): generated sky; galaxy map with KSP-style systems and hand-offs to KSP's map; loading a system from the map; rings, rocks, lava glow, close-up textures; our own shaders (D3D11 and OpenGL checked) | Taste review (`tools/ingame/out/p5review/`); Escape/Alt+G by hand; Metal on a Mac |
-| Travel (P4) | Steps 1–7 done on branch `p4-travel` (`docs/p4-plan.md`): jumps and cruises from the Travel tab and its confirm window, maneuver helpers, arriving at a planet, progress records per system; each step checked in game | Steps 8–10 (exit tests, warp drives, uninstall tool); merge to main |
+| Travel (P4) | Steps 1–8 done on branch `p4-travel` (`docs/p4-plan.md`, exit tests in `docs/p4-results.md`): jumps and cruises from the Travel tab and its confirm window, maneuver helpers, arriving at a planet, progress records per system; flying across the gap allowed (O19d) | Owner: the reload trips' memory (12 MB each) and the 1 s transaction budget (stock's saves); merge to main; then `docs/flying-plan.md` (flying between stars, warp drives), the uninstall tool |
 
 Every guess about stock KSP behaviour is marked in the code. To list them:
 ```bash

@@ -272,7 +272,7 @@ the same slot's planet in another system.
 | O16 | A visible fast-forward during the trip (ui-design §6.5 progress bar) | No: the skip is instant; the Tracking Station overlay shows the transaction's steps. |
 | O17 | Capture node added on arrival by default | Yes, with a setting to turn it off. |
 | O18 | Does the departure direction matter (must the vessel leave toward the target star)? | No. The helper aims toward the star for the look of it; only the escape counts. |
-| O19 | Warp drives: which mod first, and how warp counts against O1–O8 | See step 9. |
+| O19 | Warp drives: which mod first, and how warp counts against O1–O8 | See step 9. O19d decided 2026-12-08: crossing the gap by flying is allowed. |
 
 ## What the save holds
 
@@ -1104,6 +1104,27 @@ checks pass, 0 fail; no exceptions. `p4step2.py` 148/148 and `p4step5.py` 43/43 
   - the whole trip ≤ 6 s on the test machine;
   - the Travel tab costs nothing per frame when nothing changes (signature-driven re-render).
 
+**Built (2026-12-08, branch `p4-travel`).**
+- **`tools/ingame/p4exit.py`:** `setup` (`pgexit`, a fresh copy of `pgtravel`), `pick` (A and B: the nearest stars with a
+  solid body to land on), `round`, `saves` (p4step4's `quick`), `gap` (O19d), `repeat` (20 re-skins by the soft reload),
+  `repeatscene` (20 in scene), `budgets`, `career` (`pgexitcareer`, a fresh copy of `pgcareer`), `m1swap`.
+  "A save between systems, then Finish the trip" no longer applies: since step 4 no save is ever between systems.
+  `p5step7c.py` is retired; `dpool.py load map` is its regression.
+- **Fix:** an arrival by the soft reload fired `onVesselSOIChanged` with from == to, and stock's `CelestialBodyEscape`
+  then paid a World First "Escape <destination star>" and wrote it into the crew's flight logs. The arrival now fires the
+  real change, from the hop's Kerbol orbit to the destination's star (`Swap/TravelTransaction.cs`).
+- **Dev:** vessel rows carry `lat`, `lon`, `alt` and `partCount`; teleport shape `gap` (a straight pass across a
+  ProxyStar's SOI, inbound on a Kerbol path or outbound from inside); the Travel tab's cost counters (`rebuilds`,
+  `polls`, Poll time) in `GET /travel/ui`, reset by `{resetStats: true}`.
+- `p4step2.py`'s home check records a home vessel that enters a loaded star's sphere during a skip (O19d) instead of
+  failing.
+
+**In game (2026-12-08, Almost-Stock): results in `docs/p4-results.md`.** The round trip, the saves, the gap crossing,
+the career run (after the fix) and the M1 swap pass every check; all 50 re-skin trips across the cases passed the full
+trip check. Open: the reload trips keep about 12 MB of Mono heap each (the departing scene's traveller is never collected;
+no managed holder found, as in step 2), and the transaction's main-thread time is over 1 s because of stock's two saves
+(the re-skin itself is 0.4–0.7 s).
+
 ### Step 9 (optional): warp drives
 Owner requirement (2026-12-04): "with support for warpdrives if possible". After steps 1–8 work. The facts below come
 from reading each mod's public source at its current head (2026-12-04); none was run in game, so all behaviour is
@@ -1155,8 +1176,12 @@ the 1e13 m between Kerbol and the loaded system, which is a stand-in for light-y
   second.
 - **b.** Does the drive replace O1's cruise speed? Recommendation: yes.
 - **c.** Does a trip drain the drive's resource per light-year? Recommendation: not in v1 (time only).
-- **d.** Crossing the gap without the Travel tab (point 5). Recommendation: allow with a one-time notice in v1, since
-  counting the time needs a UT skip in flight, which P4 avoids (D1).
+- **d.** Crossing the gap without the Travel tab (point 5). **Decided (owner, 2026-12-08): allowed, with no notice.**
+  Checked in step 8 (`p4exit.py gap`): a vessel that flies into a loaded star's sphere becomes a vessel of that system,
+  and one that flies out becomes a home vessel. The owner wants flying (with rockets and warp drives) to be the main way
+  to travel, to unloaded stars too, with maneuver help, and Jump and Cruise re-themed later as wormholes and anomalies:
+  that work, including the warning when another star is loaded into a group a vessel is flying to, is in
+  `docs/flying-plan.md`, after step 8.
 
 ### Step 10 (optional): leaving the mod safely
 M1 open problem 2: without the mod, a save with pool vessels throws in `OrbitSnapshot.Load` and loses them. The

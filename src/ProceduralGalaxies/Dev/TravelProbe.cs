@@ -215,6 +215,9 @@ namespace ProceduralGalaxies.Dev
                 { "sma", o?.semiMajorAxis }, { "ecc", o?.eccentricity },
                 { "protoRef", v.protoVessel?.orbitSnapShot?.ReferenceBodyIndex },
                 { "crew", v.loaded ? v.GetCrewCount() : v.protoVessel?.GetVesselCrew()?.Count },
+                // P4 step 8: where a landed vessel stands and how many parts it has, loaded or not (the exit test's "where it was").
+                { "lat", v.latitude }, { "lon", v.longitude }, { "alt", v.altitude },
+                { "partCount", v.loaded && v.parts != null ? v.parts.Count : v.protoVessel?.protoPartSnapshots?.Count },
             };
             if (o != null && body != null && !v.LandedOrSplashed)
             {
@@ -1685,14 +1688,53 @@ namespace ProceduralGalaxies.Dev
                              Bool(body, "afterSwap", true), hold, Num(body, "watchS", 60), recentre, !legacyPack, ecc))
                     d[kv.Key] = kv.Value;
             }
-            else return Refuse("shape must be arrival, circular, escape or ellipse.");
-            if (shape != "escape" && shape != "ellipse")
+            else if (shape == "gap")
+            {
+                // P4 step 8 (O19d: crossing the gap by flying is allowed): a straight pass across a ProxyStar's SOI boundary.
+                // inbound: on a Kerbol orbit distanceM from the star (default 1.05 SOI), coming from Kerbol's side at speedMps
+                // relative to the star, aimed to miss it by missM (default 0.25 SOI). outbound: inside the SOI (default 0.95 SOI),
+                // on the far side, moving away from Kerbol. The state is set as Kepler elements through SetShipOrbit.
+                CelestialBody star = BodyByName(Str(body, "body")) ?? PoolRegistry.ProxyOf((int)Num(body, "group", 0))?.Body;
+                if (star == null || star.orbit == null || star.referenceBody == null) return Refuse("No ProxyStar to fly to.");
+                string dir = (Str(body, "direction") ?? "inbound").ToLowerInvariant();
+                if (dir != "inbound" && dir != "outbound") return Refuse("direction must be inbound or outbound.");
+                double soi = star.sphereOfInfluence, now = Now;
+                double dist = Num(body, "distanceM", dir == "inbound" ? 1.05 * soi : 0.95 * soi);
+                double miss = Num(body, "missM", 0.25 * soi), speed = Num(body, "speedMps", 20000);
+                if (!(miss >= 0) || !(dist > miss) || !(speed > 0) || (dir == "inbound" ? dist <= soi : dist >= soi))
+                    return Refuse("inbound needs distanceM beyond the SOI, outbound inside it; missM < distanceM; speedMps > 0.");
+                Vector3d starPos = star.orbit.getRelativePositionAtUT(now), starVel = star.orbit.getOrbitalVelocityAtUT(now);
+                Vector3d u = starPos.normalized;
+                Vector3d w = Vector3d.Cross(u, new Vector3d(0, 0, 1));
+                if (w.magnitude < 1e-6) w = Vector3d.Cross(u, new Vector3d(0, 1, 0));
+                w = w.normalized;
+                double along = Math.Sqrt(dist * dist - miss * miss);
+                Vector3d rel = (dir == "inbound" ? -along : along) * u + miss * w, relVel = speed * u;
+                CelestialBody reference = dir == "inbound" ? star.referenceBody : star;
+                Vector3d pos = dir == "inbound" ? starPos + rel : rel, vel = dir == "inbound" ? starVel + relVel : relVel;
+                var o = new Orbit();
+                o.UpdateFromStateVectors(pos, vel, reference, now);
+                circle = reference;
+                d["gap"] = new Dictionary<string, object>
+                {
+                    { "star", star.bodyName }, { "reference", reference.bodyName }, { "direction", dir }, { "soiM", soi }, { "distanceM", dist },
+                    { "missM", miss }, { "speedMps", speed }, { "sma", o.semiMajorAxis }, { "ecc", o.eccentricity }, { "inc", o.inclination },
+                    { "lan", o.LAN }, { "argPe", o.argumentOfPeriapsis }, { "meanAnomaly", o.meanAnomalyAtEpoch },
+                    { "secondsToBoundary", Math.Abs(dist - soi) / speed },
+                };
+                foreach (KeyValuePair<string, object> kv in DoTeleport(v, null, reference, o.semiMajorAxis, o.inclination, o.meanAnomalyAtEpoch * 180 / Math.PI,
+                             Bool(body, "afterSwap", true), hold, Num(body, "watchS", 60), recentre, !legacyPack, o.eccentricity, o.LAN, o.argumentOfPeriapsis))
+                    d[kv.Key] = kv.Value;
+            }
+            else return Refuse("shape must be arrival, circular, escape, ellipse or gap.");
+            if (shape != "escape" && shape != "ellipse" && shape != "gap")
                 foreach (KeyValuePair<string, object> kv in DoTeleport(v, a, circle, radius, Num(body, "inclinationDeg", 0), Num(body, "meanAnomalyDeg", 0),
                              Bool(body, "afterSwap", true), hold, Num(body, "watchS", 60), recentre, !legacyPack))
                     d[kv.Key] = kv.Value;
             d["message"] = "Teleported " + Shown(v.vesselName) + " to " + (a != null ? "an arrival hyperbola about " + a.Star.bodyName
                                : shape == "escape" ? "an escape hyperbola from " + circle.bodyName
-                               : shape == "ellipse" ? "an ellipse about " + circle.bodyName : circle.bodyName + " at " + radius + " m") +
+                               : shape == "ellipse" ? "an ellipse about " + circle.bodyName
+                               : shape == "gap" ? "a pass across a ProxyStar's SOI, about " + circle.bodyName : circle.bodyName + " at " + radius + " m") +
                            (recentre != "none" ? ", recentre " + recentre : "");
             TravelProbeHost.Instance.LastTeleport = d;
             return d;
@@ -1712,7 +1754,7 @@ namespace ProceduralGalaxies.Dev
         /// landed) is set to UPDATE, as GoOnRails would have done for a vessel in flight.</para>
         /// </summary>
         private static Dictionary<string, object> DoTeleport(Vessel v, Arrival a, CelestialBody circle, double radius, double incDeg, double mnaDeg,
-            bool afterSwap, int hold, double watchS, string recentre = "none", bool fixDriver = true, double ecc = 0)
+            bool afterSwap, int hold, double watchS, string recentre = "none", bool fixDriver = true, double ecc = 0, double lanDeg = 0, double argPeDeg = 0)
         {
             TravelProbeHost h = TravelProbeHost.Instance;
             var d = new Dictionary<string, object>();
@@ -1738,7 +1780,7 @@ namespace ProceduralGalaxies.Dev
             else
             {
                 // radius is the semi-major axis: a circle (ecc 0), or a hyperbola's negative one (the escape shape).
-                FlightGlobals.fetch.SetShipOrbit(circle.flightGlobalsIndex, ecc, radius, incDeg, 0, mnaDeg * Math.PI / 180, 0, 0);
+                FlightGlobals.fetch.SetShipOrbit(circle.flightGlobalsIndex, ecc, radius, incDeg, lanDeg, mnaDeg * Math.PI / 180, argPeDeg, 0);
                 Expected.Remove(v.id);
             }
             d["setOrbitMs"] = sw.Elapsed.TotalMilliseconds;

@@ -442,7 +442,19 @@ experience stay keyed by slot name, so they are shared between the bodies a slot
 only, and the confirm window warns of those whose deadline falls in the time skip. CommNet is stock: in a generated
 system there is no link to KSC, and control comes from crew or a probe control point the player brings.
 
-**Not built** (`docs/p4-plan.md` steps 8–10): exit tests, warp drives, a safe-uninstall tool.
+**Flying across the gap** (owner O19d, 2026-12-08: allowed). A loaded star is an ordinary body orbiting Kerbol about
+1e13 m out, so a ship can fly there with stock maneuver nodes or a warp drive. One that enters the star's sphere of
+influence becomes a vessel of that system (parked with it when another system is loaded into the group); one that flies
+out becomes a home vessel. A long skip can carry a home vessel on an escape path into a loaded star's sphere the same way.
+Flying to unloaded stars, maneuver help for it and warp drives as the main way to travel are planned in
+`docs/flying-plan.md`.
+
+**Exit tests** (P4 step 8, `docs/p4-results.md`): a round trip home → A → B → home and back with vessels left in each
+system (landed heights within 1 cm), saves either side of a trip, the gap crossing, a career run and the M1 swap pass
+every check, and 40 re-skin trips between two 31-body systems pass every trip check; their memory and main-thread
+budgets do not (§12).
+
+**Not built** (`docs/p4-plan.md` steps 9–10): warp drives, a safe-uninstall tool.
 
 ## 8. Stars, light and the sky
 
@@ -574,8 +586,11 @@ and unverified UI layout `// UI-VERIFY:`.
 
 From `docs/HANDOFF.md`, the phase results and the code:
 
-- **Travel:** jumps and cruises from the Travel tab, maneuver helpers and career rules are built (P4 steps 1–7, branch
-  `p4-travel`); exit tests, warp drives and an uninstall tool are not.
+- **Travel:** jumps and cruises from the Travel tab, maneuver helpers and career rules are built and the exit tests
+  pass (P4 steps 1–8, branch `p4-travel`); warp drives and an uninstall tool are not. Open from step 8: a re-skin trip
+  by the soft reload (the fallback when the traveller's own slot group must change) keeps about 12 MB of Mono heap
+  (the departing scene's traveller is never collected; no managed holder found); and a trip's one-frame transaction is
+  1.3–3.7 s with a 31-body system, mostly stock's two saves (the re-skin itself 0.4–0.7 s), against a 1 s budget.
 - **Career.** Progress and World-First records are kept per system. Science subjects and crew XP key on slot names, so
   bodies shown in one slot share them, and a system shown in group 0 and later in group 1 collects science under two
   slot names (R5); the sticky group keeps a system in its last group when that group is free. Contracts never target
@@ -591,8 +606,7 @@ From `docs/HANDOFF.md`, the phase results and the code:
 - **Not checked:** Metal on a Mac; TUFX, Scatterer and DOE with our sky; Escape, Alt+G and the scroll hand-off under a
   test; the open `M1-VERIFY` and `UI-VERIFY` notes.
 - **Owner decisions pending:** taste values (palettes, relief, colours, band contrast, star light); thick atmospheres
-  (some ocean worlds reach 1,100–3,400 kPa); landform looks (rift width, mesa strata); what to do about vessels that
-  cross the 1e13 m gap to a generated star by maneuver instead of a trip (O19d).
+  (some ocean worlds reach 1,100–3,400 kPa); landform looks (rift width, mesa strata).
 - **Later:** an API for customizers (handmade systems, tuned looks), with pinning so a changed config never moves ground
   under parked vessels (`docs/HANDOFF.md` §4).
 

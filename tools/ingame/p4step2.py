@@ -347,6 +347,12 @@ def home_diffs(a, b, traveller):
             # not the trip. Recorded, not a difference.
             print("RECORD homeDiffs: %s (%s) escaped %s and orbits the Sun now" % (pid[:8], y.get("name"), a["vessels"][pid].get("star")), flush=True)
             continue
+        if y is None and x.get("situation") == "ESCAPING" and (b["vessels"].get(pid) or {}).get("star") in ("PGSlot00", "PGSlot40"):
+            # P4 step 8 (O19d, flying across the gap is allowed): over a long skip a vessel escaping Kerbol can enter a loaded
+            # ProxyStar's sphere and become a vessel of that system. Physics, not the trip: recorded, not a difference.
+            w = b["vessels"][pid]
+            print("RECORD homeDiffs: %s (%s) left Kerbol's sphere and orbits %s now (%s)" % (pid[:8], x.get("name"), w.get("mainBody"), w.get("situation")), flush=True)
+            continue
         if x is None or y is None:
             diffs.append("%s %s" % (pid[:8], "appeared" if x is None else "gone"))
             continue

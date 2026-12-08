@@ -142,7 +142,7 @@ namespace ProceduralGalaxies.Dev
         /// Drives the Travel tab as a player would, without the mouse (the bridge's clicks need ydotool):
         /// {open: true|false} opens the navigator on the Travel tab or closes it; {mode: jump|cruise}; {click: caption} presses
         /// the enabled navigator button with that caption (Button.onClick, so the tab's own handler runs), refused when it
-        /// is missing or disabled. Answers as GET /travel/ui.
+        /// is missing or disabled; {resetStats: true} starts the tab's cost counters again (P4 step 8). Answers as GET /travel/ui.
         /// </summary>
         private static object Ui(IDictionary<string, object> body)
         {
@@ -162,6 +162,7 @@ namespace ProceduralGalaxies.Dev
                 UI.TravelPanel.Instance?.SetMode(m);
             }
             if (body != null && body.ContainsKey("arriveAt")) UI.TravelPanel.Instance?.SetArriveAt(Str(body, "arriveAt"));
+            if (Str(body, "resetStats") == "true") UI.TravelPanel.Instance?.ResetStats();
             string capture = Str(body, "captureNodeOnArrival");
             if (capture != null) UI.NavigatorSettings.CaptureNodeOnArrival = capture == "true";
             if (Str(body, "clearNodes") == "true")
