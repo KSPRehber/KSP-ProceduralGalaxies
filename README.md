@@ -2,8 +2,9 @@
 
 A standalone (no Kopernicus) mod for Kerbal Space Program 1.12.5 that generates an entire galaxy from a seed.
 
-**Status:** core and M1 code complete; waiting for the M1 test on a real KSP install. Start with [`docs/HANDOFF.md`](docs/HANDOFF.md).
-[`00-SUMMARY.md`](docs/research/00-SUMMARY.md). Next milestone: **M1 pool spike** (needs a real KSP install).
+**Status:** M1, M2, P3, P5 and P4 (travel) are on `main`. What is being worked on now, open fixes and owner decisions:
+[`docs/STATUS.md`](docs/STATUS.md). Setup and history: [`docs/HANDOFF.md`](docs/HANDOFF.md); design decisions:
+[`00-SUMMARY.md`](docs/research/00-SUMMARY.md).
 
 ## Concept
 - The galaxy exists only as seeded, hierarchical data (galaxy → 64 ly sectors → star systems → bodies), generated on background threads.
