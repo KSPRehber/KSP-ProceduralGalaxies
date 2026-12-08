@@ -348,7 +348,10 @@ which rebuilds every layer, the other group's included (R3 in `docs/double-pool-
 its volumetric build gets raymarched layers; our own clouds go off; any failure disables EVE support for the session.
 Scatterer (`Compat/ScattererAtmo.cs`): `Atmo` nodes in `Compat/Scatterer.cfg` from `Core/Surface/ScatterSky.cs`, each
 slot lit by its own group's star (`PGSlot00` or `PGSlot40`) in that star's colour, off in the Tracking Station, no
-oceans yet. Parallax needs Kopernicus, so it cannot run beside this mod.
+oceans yet. Singularity (`Compat/SingularityBlackHoles.cs`): a black-hole star slot gets its lensing at true size (no
+accretion disc unless `PG_SKY { accretionDiscs = true }`), attached while the camera is in that slot group and taken off
+when the group shows another star; its copy of the sky is captured again when ours changes. Without it a black hole is
+a plain black body with no flare. Parallax needs Kopernicus, so it cannot run beside this mod.
 
 **Bodies that are not places to go** (owner, 2026-12-08). The invisible root `PGOrigin` and every parked pool slot stay in
 `FlightGlobals.Bodies` (saves reference bodies by index), so lists that offer bodies filter them through

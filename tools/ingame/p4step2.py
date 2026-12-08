@@ -109,6 +109,51 @@ def call(path, body=None, method=None, tries=90):
 def travel():
     return call("/travel")
 
+_ROOT = None
+
+def root_build():
+    """Real-scale builds put an invisible root above Kerbol (flying plan FD17). Then every trip reloads flight (FD19), and a
+    home ship beyond Kerbol's SOI orbits the root as a gap ship that is carried when the root moves (FD18)."""
+    global _ROOT
+    if _ROOT is None:
+        try:
+            o = call("/origin", tries=3)
+            _ROOT = bool(o.get("exists")) and o.get("treeRoot") == "PGOrigin"
+        except Exception:
+            _ROOT = False
+    return _ROOT
+
+
+def gap_rows():
+    """Gap ships' states relative to their nearest star (the root's dev route), by pid; empty without the root."""
+    if not root_build():
+        return {}
+    rows = {}
+    for g in (call("/origin").get("gap") or []):
+        if g.get("relPos") is not None:
+            rows[g["pid"]] = {k: g.get(k) for k in ("name", "relStar", "relUt", "relPos", "relVel")}
+    return rows
+
+
+def gap_diffs(a, b):
+    """Gap ships carried across a trip keep their place and velocity relative to their star (FD17/FD18): the state before,
+    moved on in a straight line to the later time, must land where the ship is after (no gravity matters out there)."""
+    diffs, checked = [], 0
+    for pid, x in (a.get("gap") or {}).items():
+        y = (b.get("gap") or {}).get(pid)
+        if y is None or x.get("relStar") != y.get("relStar"):
+            continue
+        dt = y["relUt"] - x["relUt"]
+        pred = [x["relPos"][i] + x["relVel"][i] * dt for i in range(3)]
+        err = sum((pred[i] - y["relPos"][i]) ** 2 for i in range(3)) ** 0.5
+        dist = sum(c * c for c in y["relPos"]) ** 0.5
+        dv = sum((x["relVel"][i] - y["relVel"][i]) ** 2 for i in range(3)) ** 0.5
+        checked += 1
+        if err > max(1e3, 1e-4 * dist) or dv > max(0.05, 2e-11 * abs(dt)):   # the root's pull: about 1e-11 m/s2 at 1e13 m
+            diffs.append("%s (%s) off by %.4g m at %.4g m from %s, velocity off %.4g m/s over %.4g s" %
+                         (pid[:8], x.get("name"), err, dist, y.get("relStar"), dv, dt))
+    return diffs, checked
+
 def tp(path, body=None, method=None):
     return call("/travel/probe/" + path, body, method)
 
@@ -331,10 +376,13 @@ def snapshot():
     for p in gal.get("parked") or []:
         by_system[p.get("system")] = by_system.get(p.get("system"), 0) + 1
     crew = {c["name"]: c.get("status") for c in tp("roster").get("crew", [])}
-    return {"current": gal.get("currentSystem"), "vessels": vessels, "parked": parked, "bySystem": by_system, "crew": crew, "ut": st.get("ut")}
+    return {"current": gal.get("currentSystem"), "vessels": vessels, "parked": parked, "bySystem": by_system, "crew": crew, "ut": st.get("ut"),
+            "gap": gap_rows()}
 
 def home_vessels(snap, traveller):
-    return {pid: v for pid, v in snap["vessels"].items() if pid != traveller and v.get("star") == "Sun"}
+    # With the moving root, a ship orbiting the root itself is a gap ship: carried when the root moves, so its orbit about
+    # the root changes by design; gap_diffs checks it instead (relative to its star).
+    return {pid: v for pid, v in snap["vessels"].items() if pid != traveller and v.get("star") == "Sun" and v.get("mainBody") != "PGOrigin"}
 
 def home_diffs(a, b, traveller):
     """Home vessels before and after a trip: same set, same body and situation, same orbit (on rails nothing changes)."""
@@ -352,6 +400,11 @@ def home_diffs(a, b, traveller):
             # ProxyStar's sphere and become a vessel of that system. Physics, not the trip: recorded, not a difference.
             w = b["vessels"][pid]
             print("RECORD homeDiffs: %s (%s) left Kerbol's sphere and orbits %s now (%s)" % (pid[:8], x.get("name"), w.get("mainBody"), w.get("situation")), flush=True)
+            continue
+        if y is None and (b["vessels"].get(pid) or {}).get("mainBody") == "PGOrigin":
+            # The moving root (FD18): a home ship that left Kerbol's SOI during a long skip now orbits the root, a gap ship.
+            # Physics, not the trip; gap_diffs checks it from then on.
+            print("RECORD homeDiffs: %s (%s) left Kerbol's sphere and is a gap ship now" % (pid[:8], x.get("name")), flush=True)
             continue
         if x is None or y is None:
             diffs.append("%s %s" % (pid[:8], "appeared" if x is None else "gone"))
@@ -512,6 +565,9 @@ def clear_nodes():
 def check_trip(key, star, kind, mode, how="Jump"):
     """One trip of the active vessel (the traveller) to `star`, with every step 2 check. Returns the arrival's /travel.
     how: "Jump" (a fixed skip) or "Cruise" (P4 step 3: the skip is the plan's coast plus distance over cruise speed)."""
+    if mode == "scene" and root_build():
+        print("RECORD %s: the moving root makes every trip reload flight (flying plan FD19), so expect mode reload" % key, flush=True)
+        mode = "reload"
     clear_nodes()
     t = plan(star, how=how)
     chk = t.get("check") or {}
@@ -591,6 +647,9 @@ def check_trip(key, star, kind, mode, how="Jump"):
                 "%s -> %s" % (before["bySystem"], after["bySystem"]))
     hd = home_diffs(before, after, pid)
     verdict(key + ".homeUntouched", not hd, hd[:4])
+    if root_build():
+        gd, gn = gap_diffs(before, after)
+        verdict(key + ".gapCarried", not gd, "%d gap ship(s) compared; %s" % (gn, gd[:3]))
     rec = t.get("record") or {}
     want_dest = last.get("destination") if star == "kerbol" else star
     verdict(key + ".record", rec.get("phase") == "Arrived" and rec.get("kind") == kind and rec.get("vesselPid") == pid and rec.get("destination") == want_dest and

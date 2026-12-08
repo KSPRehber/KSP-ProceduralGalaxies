@@ -17,35 +17,89 @@ namespace ProceduralGalaxies.Core.Tests.Sky
         private static Vbid Star(int i) => new Vbid(Seed, new SectorCoord(420 + i % 7, i % 3, i % 5), i);
 
         [Fact]
-        public void ForSystem_IsDeterministicProperAndSharedWithinASystem()
+        public void ForSystem_IsHomesFrameForEverySystem()
         {
+            // FD10 (docs/flying-plan.md, owner answer F3): one sky frame for every system.
             for (int i = 0; i < 200; i++)
             {
                 Vbid star = Star(i);
-                SkyRotation r = SkyFrame.ForSystem(star);
-                Assert.Equal(r, SkyFrame.ForSystem(new Vbid(Seed, star.Sector, star.StarIndex)));
-                Assert.Equal(r, SkyFrame.ForSystem(star.Child(3).Child(1))); // a moon shares its star's frame
-                Double3 x = r.Apply(Double3.UnitX), y = r.Apply(Double3.UnitY), z = r.Apply(Double3.UnitZ);
-                Assert.Equal(1, x.Length, 12);
-                Assert.Equal(0, Double3.Dot(x, y), 12);
-                // Right-handed: a proper rotation, so the sky is never mirrored against the map.
-                Assert.True(Double3.Distance(Double3.Cross(x, y), z) < 1e-12);
+                Assert.Equal(SkyFrame.Home, SkyFrame.ForSystem(star));
+                Assert.Equal(SkyFrame.Home, SkyFrame.ForSystem(star.Child(3).Child(1))); // a moon shares its star's frame
+            }
+            SkyRotation r = SkyFrame.Home;
+            Double3 x = r.Apply(Double3.UnitX), y = r.Apply(Double3.UnitY), z = r.Apply(Double3.UnitZ);
+            Assert.Equal(1, x.Length, 12);
+            Assert.Equal(0, Double3.Dot(x, y), 12);
+            // Right-handed: a proper rotation, so the sky is never mirrored against the map.
+            Assert.True(Double3.Distance(Double3.Cross(x, y), z) < 1e-12);
+        }
+
+        [Fact]
+        public void EverySkyDrawsAShownStarWhereTheLayoutPutsItsBody()
+        {
+            // FD11: from home, L and G, whichever of them the root is anchored on, the direction a viewer's sky draws another
+            // star in equals the direction from the viewer's star body to that star's body in KSP's frame.
+            var gp = GalaxyParameters.Default;
+            GalaxyPosition home = HomeSystem.Position(gp);
+            var systems = new[]
+            {
+                (Id: HomeSystem.Id(Seed), Pos: home),
+                (Id: Star(101), Pos: home.Offset(120.3, -55.1, 40.7, gp)),
+                (Id: Star(102), Pos: home.Offset(-31.6, 24.2, -9.8, gp)),
+                (Id: Star(103), Pos: home.Offset(26_000, 3_500, -120, gp)), // as far as the galactic centre
+            };
+            foreach (var anchor in systems)
+            {
+                var layout = new Core.Flight.GalaxyLayout(gp, Core.Flight.LayoutAnchor.OnStar(anchor.Id, anchor.Pos));
+                foreach (var viewer in systems)
+                    foreach (var target in systems)
+                    {
+                        if (viewer.Id.Equals(target.Id)) continue;
+                        Double3 body = (layout.PositionM(target.Pos) - layout.PositionM(viewer.Pos)).Normalized();
+                        var (dx, dy, dz) = viewer.Pos.DeltaTo(target.Pos, gp);
+                        Double3 sky = SkyFrame.GalacticToSystem(new Double3(dx, dy, dz).Normalized(), SkyFrame.ForSystem(viewer.Id));
+                        double deg = Math.Acos(Math.Min(1, Double3.Dot(body, sky))) * 180 / Math.PI;
+                        Assert.True(deg < 1e-6, $"anchor {anchor.Id}, viewer {viewer.Id}, target {target.Id}: {deg:G3} deg");
+                    }
             }
         }
 
         [Fact]
-        public void ForSystem_IsUniformOverOrientations()
+        public void Kerbol_IsAStarInOtherSystemsSkies()
         {
-            const int n = 4000;
-            double sx = 0, sy = 0, sz = 0, zz = 0;
-            for (int i = 0; i < n; i++)
-            {
-                Double3 pole = SkyFrame.ForSystem(Star(i)).Apply(Double3.UnitZ);
-                sx += pole.X; sy += pole.Y; sz += pole.Z; zz += pole.Z * pole.Z;
-            }
-            Assert.True(Math.Abs(sx / n) < 0.05 && Math.Abs(sy / n) < 0.05 && Math.Abs(sz / n) < 0.05, $"mean pole {sx / n:F3},{sy / n:F3},{sz / n:F3}");
-            Assert.Equal(1.0 / 3, zz / n, 1); // isotropic: <z²> = 1/3
-            Assert.NotEqual(SkyFrame.ForSystem(Star(1)), SkyFrame.ForSystem(Star(2)));
+            var gp = GalaxyParameters.Default;
+            GalaxyPosition home = HomeSystem.Position(gp);
+            GalaxyPosition near = home.Offset(30, 0, 0, gp);
+            VisibleStar? seen = HomeSystem.SeenFrom(near, Seed, gp, 6.5);
+            Assert.True(seen.HasValue);
+            VisibleStar k = seen!.Value;
+            Assert.True(Double3.Distance(k.Direction, -Double3.UnitX) < 1e-12);
+            Assert.Equal(30, k.DistanceLy, 9);
+            Assert.Equal(4.83 + 5 * Math.Log10(30 / (10 * Photometry.LyPerParsec)), k.ApparentMagnitude, 4);
+            Assert.True(HomeSystem.IsHome(k.Id));
+            Assert.Null(HomeSystem.SeenFrom(home, Seed, gp, 6.5)); // home's own sky: Kerbol is the real body
+            Assert.Null(HomeSystem.SeenFrom(home.Offset(500, 0, 0, gp), Seed, gp, 6.5)); // too faint (about magnitude 10.8)
+        }
+
+        [Fact]
+        public void VisibleStarList_With_AddsOnceInBrightnessOrder()
+        {
+            var gp = GalaxyParameters.Default;
+            GalaxyPosition origin = HomeSystem.Position(gp).Offset(20, 5, -3, gp);
+            var q = new VisibleStarQuery(new SectorGenerator(Seed, gp));
+            var sectors = new System.Collections.Generic.List<SectorCoord>();
+            for (long x = -1; x <= 1; x++)
+                for (long y = -1; y <= 1; y++)
+                    for (long z = -1; z <= 1; z++)
+                        sectors.Add(new SectorCoord(origin.Sector.X + x, origin.Sector.Y + y, origin.Sector.Z + z));
+            VisibleStarList list = q.Run(new VisibleStarRequest(origin, sectors, 6.5, 2000));
+            VisibleStar kerbol = HomeSystem.SeenFrom(origin, Seed, gp, 6.5)!.Value;
+            VisibleStarList with = list.With(kerbol);
+            Assert.Equal(list.Stars.Count + 1, with.Stars.Count);
+            for (int i = 1; i < with.Stars.Count; i++)
+                Assert.True(with.Stars[i - 1].ApparentMagnitude <= with.Stars[i].ApparentMagnitude);
+            Assert.Single(with.Stars, s => HomeSystem.IsHome(s.Id));
+            Assert.Same(with, with.With(kerbol)); // never twice
         }
 
         [Fact]

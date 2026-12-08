@@ -521,8 +521,21 @@ namespace ProceduralGalaxies.Rendering
             return g.maxGalaxyColor;
         }
 
-        /// <summary>The star whose system the camera shows.</summary>
-        private static CelestialBody ViewStar()
+        /// <summary>
+        /// Dev (flying step 3): the shown sky's data and its root's world rotation (cube-local directions to world, the same
+        /// turn <see cref="PickAt"/> undoes), or false when no sky is shown and ready.
+        /// </summary>
+        internal static bool TryShown(out SkyData data, out Quaternion rotation, out string label)
+        {
+            View v = Instance?.shown;
+            data = v?.Data;
+            rotation = v?.Root != null ? v.Root.transform.rotation : Quaternion.identity;
+            label = v?.Label;
+            return v != null && v.Ready && v.Root != null && v.Root.activeInHierarchy;
+        }
+
+        /// <summary>The star whose system the camera shows (also read by <see cref="Compat.SingularityBlackHoles"/>).</summary>
+        internal static CelestialBody ViewStar()
         {
             if (HighLogic.LoadedSceneIsFlight && !MapView.MapIsEnabled) return ActiveStar.ForScene();
             if (HighLogic.LoadedScene == GameScenes.SPACECENTER) return ActiveStar.Kerbol;
@@ -587,6 +600,41 @@ namespace ProceduralGalaxies.Rendering
             if (hoverText == null || shown == null) return;
             var r = new Rect(hoverAt.x + 14, Screen.height - hoverAt.y + 10, 360, 22);
             GUI.Label(r, hoverText);
+        }
+
+        // ------------------------------------------------------------------ for mods that copy the sky
+
+        /// <summary>
+        /// Names the sky shown now: its label and system, or null when the stock sky shows. Changes when another sky takes
+        /// over (a load, a re-skin, the camera moving to another system). For mods that keep a copy of the sky
+        /// (<see cref="Compat.SingularityBlackHoles"/>).
+        /// </summary>
+        internal static string ShownKey
+        {
+            get
+            {
+                View v = Instance?.shown;
+                return v == null ? null : v.Label + " " + v.Want;
+            }
+        }
+
+        /// <summary>
+        /// Runs <paramref name="render"/> with the shown sky at full brightness (the day-side fade taken off), then puts the
+        /// fade back. For a copy of the sky made with the galaxy camera. Main thread.
+        /// </summary>
+        /// <summary>The stock galaxy cube's fade colour our sky is drawn with now (dev readouts).</summary>
+        internal static Color Fade => Instance != null ? Instance.lastFade : Color.white;
+
+        internal static void WithFullFade(Action render, float gain = 1f)
+        {
+            View v = Instance?.shown;
+            Color full = new Color(gain, gain, gain, 1f);
+            if (v != null) foreach (Material m in v.Materials) if (m != null) m.SetColor("_PGSkyFade", full);
+            try { render(); }
+            finally
+            {
+                if (v != null) foreach (Material m in v.Materials) if (m != null) m.SetColor("_PGSkyFade", Instance.lastFade);
+            }
         }
 
         // ------------------------------------------------------------------ dev readout
