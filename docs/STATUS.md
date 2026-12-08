@@ -76,7 +76,7 @@ Design lives in the plan docs; results live in the results docs; this file only 
 
 ## Test installs
 All under `/home/ayd/Documents/KSP DEV Instances/`, each with its own Proton prefix `<name>-prefix`. Up to three KSPs
-may run at once: near stock, windowed, about 2048×1080 pixels in total. Check a running KSP by its folder
+may run at once (temporarily two, owner 2026-12-08 evening): near stock, windowed, about 2048×1080 pixels in total. Check a running KSP by its folder
 (`/proc/<pid>/cwd`), and take the install's lock (`ksp-<install>.lock` in the session scratchpad) before launching.
 
 | Install | Mod build from | Used for |
