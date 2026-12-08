@@ -375,7 +375,50 @@ install copy (up to three KSPs at once, windowed, about 2048×1080 pixels in tot
   - `pgtravel` migrated: L's vessels move with L, drifters stay by their star, home untouched;
   - `p4exit.py round` and `p4step2.py trips`.
 
-**Built:** not yet. **In game:** not yet.
+**Built (2026-12-08, branch `real-scale`, 4862788 … c7a89dd).**
+- `Pool/OriginRoot.cs` (from `exp-root`, always on): the root `PGOrigin` appended as body 97 (`PoolTable.Version` 4; v1–v3
+  saves are prefixes); its stock patches as on `exp-root`; stars at their real positions from Core's `GalaxyLayout` (FD16);
+  the R2 rule at `FlightState.Load` (Space Center and editors home, flight the active vessel's star, a gap ship its nearest
+  star or itself past 1e16 m, FD17/FD18) and in the Tracking Station on focus; gap ships carried with `GapCarry`.
+- **Frames:** positions are written with `Orbit.UpdateFromFixedVectors` (the orbital-element frame, +z north) and read
+  with `Planetarium.Zup.LocalToWorld`; `GET /origin/axis` confirms in game that this is the frame the sky is drawn in.
+- **The save's own clock:** a load places everything at the flight state's UT (Planetarium still holds the previous
+  game's until the scene starts; using it put Kerbol 28,000 km and L's star 75 km off).
+- **Exact gap records:** a ship parked in the gap is stored about the root to the root's double step (256 m at
+  1.3e18 m). Each move of the root away and back rounded it again (a 100 m pair came back 966 m apart, and every
+  Tracking Station visit focusing home moved the root). The ship's place relative to its star is now kept, with the orbit
+  written for it, in memory and in the save (`LAYOUT/GAP`), and reused while nobody flies the ship.
+- **Layout in the save:** `GalaxyScenario`'s `LAYOUT { placementVersion anchor GAP{...} }`; a save without it is
+  migrated (FD14): stars placed about home, ships orbiting Kerbol beyond its 4e12 m SOI re-placed by the nearest of the
+  old 1e13 m spots.
+- Every trip by reload (FD19); a group's new system placed at once (`GalaxyScenario.SetMaterialized`); a gap ship lit by
+  its nearest shown star (FD21, `ActiveStar`); Sentinel's walk stops at the root and the home guard's bounded inner/outer
+  search always runs (R5, `StockFixes/SentinelRootWalk.cs`); `PG_PROXY_DISTANCE` removed; Kerbol's orbit line hidden.
+- **The root's scaled object** is stripped: cloned from Kerbol's, it carried the sun's coronas, which turn to face the
+  camera; at the origin that gave "Look rotation viewing vector is zero" in pairs and one native crash at a Space
+  Center load (`Fly-2`).
+- Dev: `Dev/OriginProbe.cs` (`/origin`, `/origin/move`, `/origin/place-gap`, `/origin/axis`); `tools/ingame/fly2.py`.
+
+**In game (2026-12-08, `Root-1` with Blueshift from step 0; `Fly-2`, a Blueshift-free copy, for career and regressions):
+`fly2.py setup axis ladder scenes reload trips migrate` 115 checks pass; 1 stock failure (below).**
+- **Axis:** each shown star's body lies where the sky draws it, seen from Kerbol: 0.0000009° (home anchor) and 0° (L).
+- **Real distances:** L 139.739 ly and G 39.9 ly from Kerbol; L's star 1.322e18 m from the root with home anchored.
+- **Ladder** (anchor home, L, G; the gap pair placed with the root at L): L's orbiter steady (relative SMA spread ≤ 9e-12),
+  L's lander within 4 mm, the pair 100.005–100.016 m apart steady to 0.1 mm, no exceptions.
+- **Trips by reload:** Jump home → L → G → home and a 270-year Cruise home → G: same vessel, REF, orbit equal to the plan,
+  the skip, parking and restoring, the anchor following the traveller. The jump home logged one stock
+  `PatchedConics._CalculatePatch` NullReferenceException (F-3, seen before the root on near-straight paths).
+- **Scenes:** Space Center and VAB anchored home; the Tracking Station follows its focus (Kerbin home, L's planet L); no
+  ship moved relative to its body.
+- **Reload:** F9 in flight at L keeps the anchor and the orbit; a main-menu reload restores the saved anchor.
+- **Migration** (two drifters planted in a copy of pgtravel in the old layout): both re-placed by their own star, 6e12 m
+  from L's and 5e12 m from Kerbol, as planted; home vessels untouched.
+- **Career** (`pgflycareer`): the Space Center anchors home; contracts name no pool body or root. On `Root-1` 612–748
+  stock `OrbitRendererBase.MakeLine` errors came from Blueshift's space anomalies spawning at the Space Center (no map
+  view there); see the `Fly-2` result below.
+- **Placement tolerance:** a star stays within its slow drift about the root since it was placed plus about 1e-15 of its
+  distance (1.3 km for L's star 1.3e18 m out): what an orbit can hold that far out.
+
 
 ### Step 3: one sky frame (on the sky branch)
 - FD10: every system's sky turned by home's frame. FD11: a check that each loaded star's sky point lies on its body,
