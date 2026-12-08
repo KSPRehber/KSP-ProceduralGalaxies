@@ -415,7 +415,13 @@ install copy (up to three KSPs at once, windowed, about 2048×1080 pixels in tot
   from L's and 5e12 m from Kerbol, as planted; home vessels untouched.
 - **Career** (`pgflycareer`): the Space Center anchors home; contracts name no pool body or root. On `Root-1` 612–748
   stock `OrbitRendererBase.MakeLine` errors came from Blueshift's space anomalies spawning at the Space Center (no map
-  view there); see the `Fly-2` result below.
+  view there).
+- **Open, blocking (STATUS R8):** on `Fly-2` (a Blueshift-free copy of Almost-Stock, made for the career case and the
+  `p4exit.py round` / `p4step2.py trips` regressions) every Space Center load with a root build crashed natively
+  (UnityPlayer access violation), career and sandbox saves alike: 5 of 5, before and after stripping the root's scaled
+  clone, with and without ModuleManager, with the anchor 1e13 m or 1e10 m from the root. The main build loads the same
+  saves there fine, and on `Root-1` the root build loaded them into the Space Center without a crash. Not found yet;
+  the regressions did not run.
 - **Placement tolerance:** a star stays within its slow drift about the root since it was placed plus about 1e-15 of its
   distance (1.3 km for L's star 1.3e18 m out): what an orbit can hold that far out.
 
