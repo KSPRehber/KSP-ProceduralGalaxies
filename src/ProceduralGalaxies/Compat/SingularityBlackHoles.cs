@@ -45,7 +45,7 @@ namespace ProceduralGalaxies.Compat
     internal static class SingularityBlackHoles
     {
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
-        private const string DiscRelativePath = "ProceduralGalaxies/PluginData/BlackHoles/disc.png";
+        private static readonly string DiscRelativePath = "ProceduralGalaxies/PluginData/BlackHoles/disc-v" + AccretionDiscTexture.Version + ".png";
 
         private static bool detected, present, failed;
         private static Type mainType, objectType;
@@ -72,6 +72,12 @@ namespace ProceduralGalaxies.Compat
 
         /// <summary>Dev (probe D0.2): off leaves Singularity's own sky copy, to compare it with ours. Always true in play.</summary>
         internal static bool AutoCapture = true;
+
+        /// <summary>Dev (B-5): the brightness the sky is captured at, as a multiple of the full fade (1 = as Singularity does it).</summary>
+        internal static float CaptureGain = 1f;
+
+        /// <summary>Dev (B-5): a disc image path under GameData to use instead of ours (null: ours).</summary>
+        internal static string DiscPathOverride;
 
         internal static int Attaches { get; private set; }
         internal static int Detaches { get; private set; }
@@ -291,7 +297,7 @@ namespace ProceduralGalaxies.Compat
         {
             if (!SkySettings.AccretionDiscs || !EnsureDiscTexture()) return;
             cn.AddValue("useAccretionDisk", "True");
-            cn.AddValue("accretionDiskTexturePath", DiscRelativePath);
+            cn.AddValue("accretionDiskTexturePath", DiscPathOverride ?? DiscRelativePath);
             cn.AddValue("useRadialTextureMapping", "True");
             cn.AddValue("accretionDiskNormal", "0,1,0");
             cn.AddValue("accretionDiskInnerRadius", (3 * radiusM).ToString("R", Inv)); // metres: the innermost stable orbit
@@ -347,7 +353,7 @@ namespace ProceduralGalaxies.Compat
                     foreach (Renderer r in faces) if (r != null) r.SetPropertyBlock(block);
                 }
                 g.transform.rotation = g.initRot;
-                SkyRenderer.WithFullFade(() => sc.galaxyCamera.RenderToCubemap(cube));
+                SkyRenderer.WithFullFade(() => sc.galaxyCamera.RenderToCubemap(cube), CaptureGain);
                 Captures++;
             }
             catch (Exception e)
@@ -376,6 +382,17 @@ namespace ProceduralGalaxies.Compat
 
         // ------------------------------------------------------------------ dev readout
 
+        /// <summary>Dev: the galaxy fade colour Singularity's material multiplies the sky copy by.</summary>
+        private static string ShaderFade(object singularityObject)
+        {
+            try
+            {
+                FieldInfo f = singularityObject.GetType().GetField("singularityMaterial", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                return f?.GetValue(singularityObject) is Material m && m.HasProperty("galaxyFadeColor") ? m.GetColor("galaxyFadeColor").ToString() : null;
+            }
+            catch (Exception) { return null; }
+        }
+
         internal static Dictionary<string, object> Status()
         {
             object inst = Present && !failed ? ReadyInstance() : null;
@@ -395,6 +412,7 @@ namespace ProceduralGalaxies.Compat
                     { "slot", e.Slot.Definition.InternalName }, { "group", e.Slot.Definition.Group }, { "radiusM", e.RadiusM },
                     { "attached", attached }, { "gravity", attached ? (object)e.Gravity : null }, { "enclosingScaled", enclosing },
                     { "scaledMeshShown", mr != null ? (object)mr.enabled : null },
+                    { "shaderFade", attached ? ShaderFade(e.Object) : null },
                 });
             }
             int spheres = 0;
@@ -410,6 +428,7 @@ namespace ProceduralGalaxies.Compat
                 { "viewStar", view != null ? view.bodyName : null }, { "viewGroup", view != null ? PoolRegistry.GroupOf(view) : -1 },
                 { "attaches", Attaches }, { "detaches", Detaches }, { "captures", Captures }, { "lastCaptureMs", LastCaptureMs },
                 { "capturedKey", capturedKey }, { "shownKey", SkyRenderer.ShownKey }, { "autoCapture", AutoCapture },
+                { "captureGain", CaptureGain }, { "discPath", DiscPathOverride ?? DiscRelativePath }, { "skyFade", SkyRenderer.Fade.ToString() },
                 { "objectCubemapResolution", inst != null ? ReadInt(inst, "objectCubemapResolution") : null },
                 { "galaxyCubemapResolution", inst != null ? ReadInt(inst, "galaxyCubemapResolution") : null },
             };

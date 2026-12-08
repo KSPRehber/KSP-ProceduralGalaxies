@@ -609,10 +609,14 @@ namespace ProceduralGalaxies.Rendering
         /// Runs <paramref name="render"/> with the shown sky at full brightness (the day-side fade taken off), then puts the
         /// fade back. For a copy of the sky made with the galaxy camera. Main thread.
         /// </summary>
-        internal static void WithFullFade(Action render)
+        /// <summary>The stock galaxy cube's fade colour our sky is drawn with now (dev readouts).</summary>
+        internal static Color Fade => Instance != null ? Instance.lastFade : Color.white;
+
+        internal static void WithFullFade(Action render, float gain = 1f)
         {
             View v = Instance?.shown;
-            if (v != null) foreach (Material m in v.Materials) if (m != null) m.SetColor("_PGSkyFade", Color.white);
+            Color full = new Color(gain, gain, gain, 1f);
+            if (v != null) foreach (Material m in v.Materials) if (m != null) m.SetColor("_PGSkyFade", full);
             try { render(); }
             finally
             {

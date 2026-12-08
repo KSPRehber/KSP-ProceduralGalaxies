@@ -5,7 +5,8 @@ using ProceduralGalaxies.Core.Model;
 namespace ProceduralGalaxies.Core.MapData
 {
     /// <summary>
-    /// The emitting stars of one sector, as the sky and the galaxy map draw them: every generated star except black holes,
+    /// The emitting stars of one sector, as the sky and the galaxy map draw them: every generated star except black holes
+    /// (kept apart, see <see cref="DarkCount"/>),
     /// sorted brightest first (lowest absolute V magnitude; the order among equal magnitudes is fixed for a given runtime).
     /// Per star: its index in the sector (the last part of its VBID), its position inside the sector in milli-light-years
     /// from the sector's minimum corner (the generator's exact integers), its absolute V magnitude and its sRGB colour packed
@@ -31,9 +32,21 @@ namespace ProceduralGalaxies.Core.MapData
         internal readonly int[] Z;
         internal readonly float[] AbsMag;
         internal readonly uint[] Rgb;
+        // Black holes (no light, left out of the arrays above): their star index and position, in generation order.
+        internal readonly int[] DarkIndex;
+        internal readonly int[] DarkX;
+        internal readonly int[] DarkY;
+        internal readonly int[] DarkZ;
 
-        private SectorPhotometry(ulong seed, SectorCoord sector, int[] index, int[] x, int[] y, int[] z, float[] absMag, uint[] rgb)
+        private static readonly int[] NoDark = new int[0];
+
+        private SectorPhotometry(ulong seed, SectorCoord sector, int[] index, int[] x, int[] y, int[] z, float[] absMag, uint[] rgb,
+            int[]? darkIndex = null, int[]? darkX = null, int[]? darkY = null, int[]? darkZ = null)
         {
+            DarkIndex = darkIndex ?? NoDark;
+            DarkX = darkX ?? NoDark;
+            DarkY = darkY ?? NoDark;
+            DarkZ = darkZ ?? NoDark;
             Seed = seed;
             Sector = sector;
             Index = index;
@@ -58,7 +71,22 @@ namespace ProceduralGalaxies.Core.MapData
         public double MinAbsoluteMagnitude { get; }
 
         /// <summary>Approximate memory held by this sector, for byte-bounded caches.</summary>
-        public long SizeBytes => (long)Count * BytesPerStar + OverheadBytes;
+        public long SizeBytes => (long)Count * BytesPerStar + (long)DarkCount * 16 + OverheadBytes;
+
+        /// <summary>
+        /// Number of black holes in the sector. They give no light, so the sky leaves them out; the galaxy map marks them
+        /// (deep-sky plan, open problem B-3). In generation order.
+        /// </summary>
+        public int DarkCount => DarkIndex.Length;
+
+        /// <summary>Star index of black hole <paramref name="i"/>: <c>new Vbid(seed, Sector, DarkStarIndex(i))</c>.</summary>
+        public int DarkStarIndex(int i) => DarkIndex[i];
+
+        /// <summary>VBID of black hole <paramref name="i"/>.</summary>
+        public Vbid DarkIdOf(int i) => new Vbid(Seed, Sector, DarkIndex[i]);
+
+        /// <summary>Position of black hole <paramref name="i"/> in the galaxy.</summary>
+        public GalaxyPosition DarkPosition(int i) => new GalaxyPosition(Sector, DarkX[i] / 1000.0, DarkY[i] / 1000.0, DarkZ[i] / 1000.0);
 
         /// <summary>Index of star <paramref name="i"/> in its sector: <c>new Vbid(seed, Sector, StarIndex(i))</c>.</summary>
         public int StarIndex(int i) => Index[i];
@@ -110,6 +138,7 @@ namespace ProceduralGalaxies.Core.MapData
             ulong sectorBase = generator.StarHashBase(sector);
             bool evolved = mode == StarEstimateMode.Evolved;
             int k = 0;
+            System.Collections.Generic.List<int>? dark = null;
             for (int i = 0; i < count; i++)
             {
                 generator.StarFields(sectorBase, i, out int x, out int y, out int z, out long massMicroSolar, out ulong systemSeed);
@@ -117,7 +146,15 @@ namespace ProceduralGalaxies.Core.MapData
                 StarEstimate e = evolved
                     ? StarEstimate.EvolvedFrom(massSolar, systemSeed, sector.Z, z, p)
                     : StarEstimate.MainSequence(massSolar);
-                if (double.IsPositiveInfinity(e.AbsoluteMagnitudeV)) continue; // black holes: no sprite
+                if (double.IsPositiveInfinity(e.AbsoluteMagnitudeV))
+                {
+                    // Black holes: no sprite; kept aside for the galaxy map's markers.
+                    (dark ??= new System.Collections.Generic.List<int>()).Add(i);
+                    dark.Add(x);
+                    dark.Add(y);
+                    dark.Add(z);
+                    continue;
+                }
                 SrgbColor c = e.Color;
                 sIndex[k] = i;
                 sx[k] = x;
@@ -147,7 +184,20 @@ namespace ProceduralGalaxies.Core.MapData
                 oz[j] = sz[s];
                 rgb[j] = sRgb[s];
             }
-            return new SectorPhotometry(generator.Seed, sector, index, ox, oy, oz, absMag, rgb);
+            if (dark == null) return new SectorPhotometry(generator.Seed, sector, index, ox, oy, oz, absMag, rgb);
+            int n = dark.Count / 4;
+            var di = new int[n];
+            var dx = new int[n];
+            var dy = new int[n];
+            var dz = new int[n];
+            for (int j = 0; j < n; j++)
+            {
+                di[j] = dark[4 * j];
+                dx[j] = dark[4 * j + 1];
+                dy[j] = dark[4 * j + 2];
+                dz[j] = dark[4 * j + 3];
+            }
+            return new SectorPhotometry(generator.Seed, sector, index, ox, oy, oz, absMag, rgb, di, dx, dy, dz);
         }
 
         private static int Byte(float c) => (int)Math.Round(Math.Max(0, Math.Min(1, c)) * 255);

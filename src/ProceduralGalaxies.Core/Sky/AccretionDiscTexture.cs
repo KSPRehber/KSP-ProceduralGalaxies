@@ -11,6 +11,11 @@ namespace ProceduralGalaxies.Core.Sky
     /// <para>A thin disc's temperature falls as r^-3/4 and its surface brightness, near enough, as r^-3; the colour is the
     /// blackbody colour of that temperature. Faint streaks along the orbit (a few per turn, seeded by angle only) show the
     /// rotation. Cosmetic: not part of the golden check. Pure and thread-safe.</para>
+    /// <para>The first and last <see cref="ClearRows"/> rows are fully transparent (deep-sky plan B-5). Singularity's ray
+    /// tracer tests the disc against its whole plane, not the ring, and clamps the radius into v ∈ [0, 1]; with the
+    /// repeat wrap it sets for radial mapping, the bilinear sample at either clamped end mixes the outermost and innermost
+    /// rows. Every ray crossing the disc plane inside the lensing sphere, outside the disc or inside its inner edge, takes
+    /// that mix: with a visible inner row it showed as a faint band out to the sphere's edge.</para>
     /// </summary>
     public static class AccretionDiscTexture
     {
@@ -23,13 +28,19 @@ namespace ProceduralGalaxies.Core.Sky
         /// <summary>Overall brightness: "dim" (Q3).</summary>
         public const double Gain = 0.45;
 
+        /// <summary>Transparent rows at each radial end (see the class remarks).</summary>
+        public const int ClearRows = 2;
+
+        /// <summary>Changes whenever the image does, so an image written by an older build is never reused (it is part of the file name).</summary>
+        public const int Version = 2;
+
         /// <summary>
         /// The image, <paramref name="width"/> × <paramref name="height"/> RGBA bytes, rows from the inner edge outward (the
         /// order of <c>Texture2D.SetPixels32</c> / <c>LoadRawTextureData</c>: row 0 is v = 0).
         /// </summary>
         public static byte[] Build(int width = 256, int height = 64)
         {
-            if (width < 2 || height < 2) throw new ArgumentOutOfRangeException(nameof(width), "At least 2 × 2.");
+            if (width < 2 || height < 2 * ClearRows + 1) throw new ArgumentOutOfRangeException(nameof(width), "At least 2 × " + (2 * ClearRows + 1) + ".");
             var rgba = new byte[width * height * 4];
             var streak = new double[width];
             for (int x = 0; x < width; x++) streak[x] = Streak((double)x / width);
@@ -39,7 +50,8 @@ namespace ProceduralGalaxies.Core.Sky
                 double r = 1 + v * (RadiusRatio - 1);                      // in inner radii
                 double t = InnerTemperatureK * DetMath.Pow(r, -0.75);
                 SrgbColor c = StarColor.FromTemperature(t);
-                double brightness = Gain * DetMath.Pow(r, -3) * EdgeFade(v);
+                bool clear = y < ClearRows || y >= height - ClearRows;
+                double brightness = clear ? 0 : Gain * DetMath.Pow(r, -3) * EdgeFade(v);
                 for (int x = 0; x < width; x++)
                 {
                     double a = DetMath.Clamp(brightness * streak[x], 0, 1);

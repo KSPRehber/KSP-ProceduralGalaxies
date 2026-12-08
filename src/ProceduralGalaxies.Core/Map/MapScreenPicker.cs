@@ -65,6 +65,29 @@ namespace ProceduralGalaxies.Core.Map
         public static MapStarPick None => new MapStarPick(-1, double.PositiveInfinity);
     }
 
+    /// <summary>A black hole's marker on the galaxy map: what it is, where, and where it projects.</summary>
+    public readonly struct MapDarkMarker
+    {
+        public MapDarkMarker(Vbid id, GalaxyPosition position, double xPx, double yPx, double depthLy, double distanceLy)
+        {
+            Id = id;
+            Position = position;
+            XPx = xPx;
+            YPx = yPx;
+            DepthLy = depthLy;
+            DistanceLy = distanceLy;
+        }
+
+        public Vbid Id { get; }
+        public GalaxyPosition Position { get; }
+        public double XPx { get; }
+        public double YPx { get; }
+        public double DepthLy { get; }
+
+        /// <summary>Distance from the camera's eye.</summary>
+        public double DistanceLy { get; }
+    }
+
     /// <summary>
     /// Screen-space picking on the galaxy map (research 19 §3.5; p5-plan decision 7). Among the stars in front of the
     /// camera that are at or brighter than a limiting magnitude (seen from the eye) and project within a pixel radius of
@@ -91,6 +114,70 @@ namespace ProceduralGalaxies.Core.Map
         public static MapStarPick Pick(MapCameraSnapshot camera, IReadOnlyList<SectorPhotometry> sectors, double xPx, double yPx,
             double limitingMagnitude, double radiusPx = DefaultRadiusPx) =>
             Run(camera, sectors, xPx, yPx, limitingMagnitude, radiusPx, cull: true);
+
+        /// <summary>
+        /// Black holes give no light, so the star tier never draws them; the map marks them as if each shone at this
+        /// absolute magnitude (the Sun's), so a marker shows where a Sun-like star would (deep-sky plan, B-3).
+        /// </summary>
+        public const double DarkMarkerAbsoluteMagnitude = 4.83;
+
+        /// <summary>
+        /// The black holes of <paramref name="sectors"/> a marker is drawn for: in front of the camera, on screen (with
+        /// <paramref name="marginPx"/>), and at or brighter than <paramref name="limitingMagnitude"/> at
+        /// <see cref="DarkMarkerAbsoluteMagnitude"/>. Nearest first, at most <paramref name="max"/>. Pure and thread-safe.
+        /// </summary>
+        public static List<MapDarkMarker> DarkMarkers(MapCameraSnapshot camera, IReadOnlyList<SectorPhotometry> sectors,
+            double limitingMagnitude, int max, double marginPx = 20)
+        {
+            if (camera == null) throw new ArgumentNullException(nameof(camera));
+            if (sectors == null) throw new ArgumentNullException(nameof(sectors));
+            var list = new List<MapDarkMarker>();
+            if (max <= 0 || double.IsNaN(limitingMagnitude)) return list;
+            GalaxyParameters p = camera.Parameters;
+            GalaxyPosition eye = camera.Eye;
+            for (int k = 0; k < sectors.Count; k++)
+            {
+                SectorPhotometry sp = sectors[k];
+                if (sp == null || sp.DarkCount == 0) continue;
+                var (bx, by, bz) = eye.DeltaTo(new GalaxyPosition(sp.Sector, 0, 0, 0), p);
+                for (int i = 0; i < sp.DarkCount; i++)
+                {
+                    double dx = bx + sp.DarkX[i] * 0.001, dy = by + sp.DarkY[i] * 0.001, dz = bz + sp.DarkZ[i] * 0.001;
+                    double d2 = dx * dx + dy * dy + dz * dz;
+                    if (!(Photometry.ApparentMagnitudeFromDistanceSquared(DarkMarkerAbsoluteMagnitude, d2) <= limitingMagnitude)) continue;
+                    if (!camera.ProjectDelta(dx, dy, dz, out double px, out double py, out double depth)) continue;
+                    if (px < -marginPx || py < -marginPx || px > camera.ScreenWidthPx + marginPx || py > camera.ScreenHeightPx + marginPx) continue;
+                    list.Add(new MapDarkMarker(sp.DarkIdOf(i), sp.DarkPosition(i), px, py, depth, Math.Sqrt(d2)));
+                }
+            }
+            list.Sort((a, b) => a.DistanceLy.CompareTo(b.DistanceLy));
+            if (list.Count > max) list.RemoveRange(max, list.Count - max);
+            return list;
+        }
+
+        /// <summary>
+        /// The marked black hole nearest the cursor on screen within <paramref name="radiusPx"/> (ties: the nearer in depth),
+        /// or null. Uses the same rule as <see cref="DarkMarkers"/>.
+        /// </summary>
+        public static MapDarkMarker? PickDark(MapCameraSnapshot camera, IReadOnlyList<SectorPhotometry> sectors, double xPx, double yPx,
+            double limitingMagnitude, double radiusPx = DefaultRadiusPx)
+        {
+            if (!(radiusPx >= 0) || double.IsNaN(xPx) || double.IsNaN(yPx)) return null;
+            MapDarkMarker? best = null;
+            double bestD2 = double.PositiveInfinity, bestDepth = double.PositiveInfinity;
+            foreach (MapDarkMarker m in DarkMarkers(camera, sectors, limitingMagnitude, int.MaxValue, 0))
+            {
+                double ex = m.XPx - xPx, ey = m.YPx - yPx, d2 = ex * ex + ey * ey;
+                if (!(d2 <= radiusPx * radiusPx)) continue;
+                if (d2 < bestD2 || (d2 == bestD2 && m.DepthLy < bestDepth))
+                {
+                    best = m;
+                    bestD2 = d2;
+                    bestDepth = m.DepthLy;
+                }
+            }
+            return best;
+        }
 
         /// <summary>The same pick testing every star of every sector: the reference for <see cref="Pick"/>.</summary>
         public static MapStarPick PickBruteForce(MapCameraSnapshot camera, IReadOnlyList<SectorPhotometry> sectors, double xPx, double yPx,

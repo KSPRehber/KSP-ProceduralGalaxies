@@ -349,7 +349,7 @@ namespace ProceduralGalaxies.GalaxyMap
             cam.farClipPlane = cam.nearClipPlane * 1e6f;
             scene.System?.Advance(Planetarium.GetUniversalTime());
             scene.Record(commands, s, GalaxyMapScene.Fades.For(view.ViewWidthLy), Exposure);
-            hud.Place(s, Labels(), Icons(s), VesselCountLabels());
+            hud.Place(s, Labels(), Icons(s), VesselCountLabels(), DarkMarkers(s));
         }
 
         private bool HotkeyPressed() =>
@@ -483,6 +483,21 @@ namespace ProceduralGalaxies.GalaxyMap
                 Log.Info("Galaxy map: selected " + pick.Id + (doubleClick ? " (fly to)" : ""));
                 return;
             }
+            MapDarkMarker? dark = PickDark(s, at);
+            if (dark != null)
+            {
+                Vbid id = dark.Value.Id;
+                Navigation.Select(id, "map", true);
+                Prefetch(id);
+                if (doubleClick)
+                {
+                    if (view.ViewWidthLy > IntoSystemBelowLy) { LockStar(id); Fly(dark.Value.Position, 30); }
+                    else FlyIntoSystem(id);
+                    RequestLoad(id);
+                }
+                Log.Info("Galaxy map: selected black hole " + id + (doubleClick ? " (fly to)" : ""));
+                return;
+            }
             if (HomeUnder(s, at))
             {
                 if (doubleClick) FlyIntoHome();
@@ -515,6 +530,30 @@ namespace ProceduralGalaxies.GalaxyMap
                 list.Add(i + " " + sys.Geometry.Bodies[i].DisplayName + (sys.HasTexture(i) ? " (texture)" : "") +
                          " r=" + (sys.Geometry.Bodies[i].RadiusLy * 9.4607304725808e15 / 1000).ToString("F0") + "km");
             return list;
+        }
+
+        /// <summary>
+        /// Black-hole markers show only in views at most this wide: the stars they would show beside grow with the view,
+        /// and at 400 ly the rule already marked the 48 the HUD keeps. The selected one keeps its selection ring at any width.
+        /// </summary>
+        internal const double DarkMarkersMaxViewWidthLy = 120;
+
+        /// <summary>
+        /// Black holes give no light, so the star tier never draws them: the HUD marks the ones a Sun-like star would show
+        /// at (deep-sky plan B-3), in views up to <see cref="DarkMarkersMaxViewWidthLy"/> wide. Nearest first.
+        /// </summary>
+        internal List<MapDarkMarker> DarkMarkers(MapCameraSnapshot s)
+        {
+            if (resolved.Count == 0 || view.ViewWidthLy > DarkMarkersMaxViewWidthLy || GalaxyMapScene.Fades.For(view.ViewWidthLy).Stars < 0.05f)
+                return new List<MapDarkMarker>();
+            return MapScreenPicker.DarkMarkers(s, resolved, GalaxyMapScene.StarLimit(s.DistanceLy, Exposure), GalaxyMapHud.MaxDarkMarkers);
+        }
+
+        /// <summary>The marked black hole under the cursor, if any (the same rule as <see cref="DarkMarkers"/>).</summary>
+        internal MapDarkMarker? PickDark(MapCameraSnapshot s, Vector2 at)
+        {
+            if (resolved.Count == 0 || view.ViewWidthLy > DarkMarkersMaxViewWidthLy || GalaxyMapScene.Fades.For(view.ViewWidthLy).Stars < 0.05f) return null;
+            return MapScreenPicker.PickDark(s, resolved, at.x, at.y, GalaxyMapScene.StarLimit(s.DistanceLy, Exposure), PickRadiusPx);
         }
 
         internal MapStarPick Pick(MapCameraSnapshot s, Vector2 at)
@@ -1810,6 +1849,14 @@ namespace ProceduralGalaxies.GalaxyMap
             d["hereGroup"] = Pool.WhereYouAre.Group();
             d["routeFrom"] = m.routeFrom?.ToString();
             d["loadedMarkers"] = m.hud?.LoadedMarkersShown();
+            d["blackHoleMarkers"] = m.hud?.DarkMarkersShown();
+            var dark = new List<object>();
+            foreach (MapDarkMarker dm in m.DarkMarkers(m.view.Snapshot()))
+            {
+                if (dark.Count >= 8) break;
+                dark.Add(new Dictionary<string, object> { { "id", dm.Id.ToString() }, { "x", dm.XPx }, { "y", dm.YPx }, { "distanceLy", dm.DistanceLy } });
+            }
+            d["blackHoles"] = dark;
             d["enteredFromStock"] = m.enteredFromStock;
             d["handoff"] = MapSettings.Handoff;
             d["route"] = m.routeTo != null;

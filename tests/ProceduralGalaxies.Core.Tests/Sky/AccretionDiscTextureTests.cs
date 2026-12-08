@@ -41,6 +41,23 @@ namespace ProceduralGalaxies.Core.Tests.Sky
             Assert.True(a[outer + 2] / (double)Math.Max(1, (int)a[outer]) < a[inner + 2] / (double)Math.Max(1, (int)a[inner]));
         }
 
+        /// <summary>
+        /// B-5: Singularity samples the clamped ends of v with a repeat wrap, so the first and last rows must both be clear,
+        /// or the disc's whole plane inside the lensing sphere takes their mix.
+        /// </summary>
+        [Fact]
+        public void Build_EndRowsAreClear_SoTheClampedPlaneDrawsNothing()
+        {
+            const int W = 64, H = 64;
+            byte[] a = AccretionDiscTexture.Build(W, H);
+            for (int k = 0; k < AccretionDiscTexture.ClearRows; k++)
+            {
+                Assert.Equal(0, MeanAlpha(a, W, k));
+                Assert.Equal(0, MeanAlpha(a, W, H - 1 - k));
+            }
+            Assert.True(MeanAlpha(a, W, AccretionDiscTexture.ClearRows + 1) > 0.02, "the disc starts right after the clear rows");
+        }
+
         [Fact]
         public void Build_WrapsAroundTheDisc()
         {

@@ -25,7 +25,15 @@ Usage: python3 dsstep4.py <case> [<case> ...]
            screen, with one attached (cubemaps 2048, then 1024)
   disc     the accretion disc setting: on (a dim generated disc, picture), off again
   nosing   with Singularity's folder moved out of GameData: not present, the black look, no exceptions
-Order: setup look live flight cost disc; nosing on its own install state.
+  gee      B-1: free fall at 2 000 km and 50 000 km from the black hole reads < 0.1 g, stock clears the save, the orbit
+           survives a quicksave and reload; thrust still reads and still blocks the save (when the vessel has an engine)
+  thrust   B-1: a Kerbal X with a pilot on a 50 000 km orbit: ~0 g coasting and clear to save; its thrust still reads and
+           still blocks the save
+  camera   B-2: after a re-skin under the camera, close views (3 and 8 radii) in group 1 while group 0 holds a system, in
+           flight map view and in the Tracking Station after flight; pictures of the lensing and the disc in flight
+  gmap     B-3: black-hole markers on the galaxy map, a click on one selects it
+  sphere   B-5: the owner's views with the old disc image (before), ours (after) and no disc
+Order: setup look live flight cost disc; nosing on its own install state; then gee camera gmap sphere.
 """
 import json, os, re, shutil, subprocess, sys, time
 
@@ -439,7 +447,210 @@ def flightdiag():
         shot("diag-%s-ts-6R" % tag, wait=1)
 
 
-FUNCS = {"setup": setup, "look": look, "live": live, "flight": flight, "cost": cost, "disc": disc, "nosing": nosing, "flightdiag": flightdiag}
+# ------------------------------------------------------------------ fixes B-1, B-2, B-3, B-5 (deep-sky plan, step 4 open problems)
+
+def gee_state():
+    return call("/deepsky/gee")
+
+
+def cam_state():
+    c = call("/deepsky/camera")
+    c.pop("pivotChain", None)
+    return c
+
+
+def orbit_of(a):
+    return (a.get("sma"), a.get("ecc"))
+
+
+def gee():
+    """B-1: free fall near the black hole reads ~0 g and stock lets the game be saved; the orbit survives a save and reload;
+    thrust still reads as thrust and still blocks the save."""
+    guard()
+    s2.to_ts()
+    if system_in(1) is not None:
+        call("/gmap/unload", {"group": 1}); time.sleep(4)
+    if system_in(0) != BH:
+        materialize(BH, 0)
+    home = [v for v in s2.state().get("vessels", []) if v.get("mainBody") == "Kerbin" and v.get("situation") == "ORBITING"]
+    verdict("gee.vessel", bool(home), [v.get("name") for v in home][:4])
+    if not home:
+        return
+    name = home[0]["name"]
+    s2.fly(name)
+    mark = ksp.mark("ds4-gee")
+    slot = "PGSlot00"
+    for alt in (2000000, 50000000):
+        km = alt // 1000
+        log("gee.%d.teleport" % km, tp("teleport", {"shape": "circular", "body": slot, "altitudeM": alt}).get("message"))
+        s2.wait_unpacked(30); time.sleep(3)
+        samples = []
+        for _ in range(12):
+            samples.append(gee_state()); time.sleep(0.5)
+        g = max(x.get("geeForce", 99) for x in samples)
+        last = samples[-1]
+        log("gee.%d.samples" % km, [(round(x.get("geeForce", -1), 5), round(x.get("geeForceImmediate", -1), 5), x.get("clearToSave")) for x in samples])
+        verdict("gee.%d.freeFall" % km, g < 0.1 and last.get("body") == slot,
+                "max geeForce %.5f over 6 s around %s (gravity %.0f m/s², period %.1f s); fix applied %s times" %
+                (g, last.get("body"), last.get("gravity", 0), last.get("period", 0), last.get("fixApplied")))
+        verdict("gee.%d.clearToSave" % km, last.get("clearToSave") == "CLEAR", last.get("clearToSave"))
+        before = orbit_of(active())
+        try:
+            sv, saved = ksp.quicksave("bh-%dkm" % km), True     # the bridge saves only when stock is clear to save
+        except Exception as e:
+            sv, saved = "%s: %s" % (type(e).__name__, e), False
+        verdict("gee.%d.saved" % km, saved, sv)
+        if not saved:
+            continue
+        ksp.quickload("bh-%dkm" % km, scene="TRACKSTATION"); time.sleep(8)
+        s2.fly(name); time.sleep(3)
+        after = orbit_of(active())
+        same = before[0] and after[0] and abs(after[0] - before[0]) <= 1e-6 * abs(before[0]) and abs((after[1] or 0) - (before[1] or 0)) < 1e-6
+        verdict("gee.%d.orbitKept" % km, bool(same), "sma %s -> %s, ecc %s -> %s" % (before[0], after[0], before[1], after[1]))
+    # Thrust still counts (and still blocks the save), if the vessel has an engine to fire.
+    ksp.act("actions/control", {"throttle": 1, "stage": True})
+    time.sleep(3)
+    t = gee_state()
+    ksp.act("actions/control", {"throttle": 0}); time.sleep(1)
+    if t.get("geeForce", 0) > 0.1:
+        verdict("gee.thrustCounts", t.get("clearToSave") == "NOT_UNDER_ACCELERATION", "under thrust %.3f g: %s" % (t.get("geeForce"), t.get("clearToSave")))
+    else:
+        record("gee.thrustCounts", "no thrust reading (%.4f g): the vessel has no engine to fire; skipped" % t.get("geeForce", 0))
+    errs_check("gee.noExceptions", mark)
+    ksp.change_scene("TRACKSTATION", save=False); time.sleep(8)
+
+
+def thrust():
+    """B-1, the other side: a Kerbal X with a pilot on a 50 000 km orbit of the black hole reads ~0 g coasting and is clear
+    to save; under full throttle it reads its thrust and stock refuses the save, as without the fix."""
+    guard()
+    s2.to_ts()
+    if system_in(0) != BH:
+        materialize(BH, 0)
+    s2.to_sc()
+    crew = s2.ensure_crew(1)
+    s2.launch("Kerbal X", facility="VAB", crew=crew)
+    mark = ksp.mark("ds4-thrust")
+    log("thrust.teleport", tp("teleport", {"shape": "circular", "body": "PGSlot00", "altitudeM": 50000000}).get("message"))
+    s2.wait_unpacked(30); time.sleep(4)
+    c = gee_state()
+    verdict("thrust.coast", c.get("geeForce", 9) < 0.1 and c.get("clearToSave") == "CLEAR", "%.5f g, %s" % (c.get("geeForce", -1), c.get("clearToSave")))
+    ksp.act("actions/control", {"throttle": 1, "stage": True}); time.sleep(3)
+    t = gee_state()
+    ksp.act("actions/control", {"throttle": 0}); time.sleep(1)
+    verdict("thrust.counts", t.get("geeForce", 0) > 0.1 and t.get("clearToSave") == "NOT_UNDER_ACCELERATION",
+            "under thrust %.3f g: %s" % (t.get("geeForce", 0), t.get("clearToSave")))
+    errs_check("thrust.noExceptions", mark)
+    ksp.change_scene("TRACKSTATION", save=False); time.sleep(8)
+
+
+def camera_fix():
+    """B-2: a re-skin under the map camera no longer leaves the camera far out: close views of the black hole in group 0,
+    in group 1 while group 0 holds a system, in flight map view and in the Tracking Station after flight."""
+    guard()
+    s2.to_ts()
+    mark = ksp.mark("ds4-camera")
+    if system_in(1) is not None:
+        call("/gmap/unload", {"group": 1}); time.sleep(4)
+    if system_in(0) != BH:
+        materialize(BH, 0)
+    camera("PGSlot00", radii=8); time.sleep(3)
+    c = cam_state()
+    verdict("camera.g0", abs(c.get("camToTarget", 0) - c.get("distance", -1)) < 0.01 * c.get("distance", 1), c)
+    materialize(L, 0)        # re-skins PGSlot00 from the black hole to L's star under the camera (the old fault)
+    materialize(BH, 1)
+    for r in (8, 3):
+        camera("PGSlot40", radii=r); time.sleep(4)
+        c = cam_state()
+        want = r * 10000 / 6000.0
+        verdict("camera.g1.%dR" % r, abs(c.get("camToTarget", 0) - want) < 0.02 * want,
+                "asked %.2f, camera %.2f scaled units from it; pivot corrections %s" % (want, c.get("camToTarget", 0), c.get("pivotCorrections")))
+    shot("camera-ts-g1-3R", wait=1)
+    home = [v for v in s2.state().get("vessels", []) if v.get("mainBody") == "Kerbin" and v.get("situation") == "ORBITING"]
+    s2.fly(home[0]["name"])
+    call("/map", {"on": "true"}); time.sleep(3)
+    for r, p in ((8, 15), (3, 10)):
+        camera("PGSlot40", radii=r, heading=30, pitch=p)
+        d, ok = wait_for(lambda d: entry("PGSlot40", d).get("attached"), timeout=20)
+        time.sleep(3)
+        c = cam_state()
+        want = r * 10000 / 6000.0
+        verdict("camera.flight.%dR" % r, ok and abs(c.get("camToTarget", 0) - want) < 0.02 * want, "camera %.2f (asked %.2f), attached %s" % (c.get("camToTarget", 0), want, ok))
+        shot("camera-flight-map-%dR" % r, wait=1)
+    settings(discs=True); time.sleep(2)
+    for r, p in ((14, 3), (14, 30), (30, 30)):
+        camera("PGSlot40", radii=r, heading=30, pitch=p)
+        wait_for(lambda d: entry("PGSlot40", d).get("attached"), timeout=20)
+        shot("camera-flight-disc-%dR-p%d" % (r, p), wait=3)
+    settings(discs=False)
+    call("/map", {"on": "false"}); time.sleep(2)
+    ksp.change_scene("TRACKSTATION", save=False); time.sleep(8)
+    camera("PGSlot40", radii=3); time.sleep(4)
+    c = cam_state()
+    want = 3 * 10000 / 6000.0
+    verdict("camera.tsAfterFlight", abs(c.get("camToTarget", 0) - want) < 0.02 * want, "camera %.2f (asked %.2f)" % (c.get("camToTarget", 0), want))
+    shot("camera-ts-after-flight-3R", wait=1)
+    errs_check("camera.noExceptions", mark)
+    record("camera", "shots/camera-flight-map-*.png (lensing in flight map view), camera-flight-disc-*.png (the disc close up)")
+
+
+def gmap_fix():
+    """B-3: black holes are marked on the galaxy map and can be clicked."""
+    guard()
+    s2.to_ts()
+    mark = ksp.mark("ds4-gmap")
+    call("/gmap", {"action": "open"}); time.sleep(3)
+    call("/gmap/view", {"star": BH, "width": 20, "headingDeg": 30, "pitchDeg": 25}); time.sleep(6)
+    g = call("/gmap")
+    marks = g.get("blackHoles") or []
+    ours = [m for m in marks if m.get("id") == BH]
+    verdict("gmap.markers", (g.get("blackHoleMarkers") or 0) > 0 and bool(ours), "%s markers; nearest %s" % (g.get("blackHoleMarkers"), marks[:3]))
+    shot("gmap-blackhole-20ly", wait=1)
+    if ours:
+        call("/nav", {"clear": "true"}); time.sleep(1)
+        call("/gmap/click", {"x": ours[0]["x"], "y": ours[0]["y"]}); time.sleep(2)
+        n = call("/nav")
+        verdict("gmap.click", n.get("selected") == BH, "selected %s" % n.get("selected"))
+        shot("gmap-blackhole-selected", wait=1)
+    for width in (100, 400):
+        call("/gmap/view", {"star": BH, "width": width}); time.sleep(6)
+        g = call("/gmap")
+        n = g.get("blackHoleMarkers") or 0
+        verdict("gmap.%dly" % width, n < 48 if width <= 120 else n == 0, "%s markers at %d ly" % (n, width))
+        shot("gmap-blackholes-%dly" % width, wait=1)
+    call("/gmap", {"action": "close"}); time.sleep(2)
+    errs_check("gmap.noExceptions", mark)
+
+
+def sphere():
+    """B-5: no visible edge of the lensing sphere and no band in the disc plane: the views of the owner's screenshot with the
+    old disc image (before), ours (after) and no disc; the inside of the sphere against the same sky without lensing."""
+    guard()
+    s2.to_ts()
+    if system_in(1) != BH:
+        if system_in(0) != L:
+            materialize(L, 0)
+        materialize(BH, 1)
+    mark = ksp.mark("ds4-sphere")
+    old = "ProceduralGalaxies/PluginData/BlackHoles/disc.png"
+    have_old = os.path.isfile(os.path.join(ksp.root, "GameData", old))
+    for r, p in ((20, 3), (20, 30), (35, 3)):
+        tag = "%dR-p%d" % (r, p)
+        views = [("after", True, "ours"), ("off", False, "ours")] + ([("before", True, old)] if have_old else [])
+        for name, discs, path in views:
+            settings(discs=discs, discPath=path); time.sleep(2)
+            camera("PGSlot40", radii=r, heading=30, pitch=p)
+            wait_for(lambda d: entry("PGSlot40", d).get("attached"), timeout=20)
+            shot("sphere-%s-%s" % (name, tag), wait=3)
+    settings(discs=False, discPath="ours")
+    s = sing()
+    verdict("sphere.discImage", (s.get("discPath") or "").endswith("disc-v2.png"), s.get("discPath"))
+    errs_check("sphere.noExceptions", mark)
+    record("sphere", "shots/sphere-before-*.png (old disc image: a band across the sphere), sphere-after-*.png (none), sphere-off-*.png")
+
+
+FUNCS = {"setup": setup, "look": look, "live": live, "flight": flight, "cost": cost, "disc": disc, "nosing": nosing, "flightdiag": flightdiag,
+         "gee": gee, "thrust": thrust, "camera": camera_fix, "gmap": gmap_fix, "sphere": sphere}
 
 if __name__ == "__main__":
     for c in CASES:

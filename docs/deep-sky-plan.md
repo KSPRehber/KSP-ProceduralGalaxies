@@ -337,21 +337,41 @@ are under step 4's "In game". D0.4 and D0.5 have not run.
 - **Without Singularity:** not present, the black body drawn, no exceptions.
 - **Pictures:** `live-g0-4R.png`, `live-g0-12R.png`, `live-g0-40R.png`: the shadow (about 2.6 horizon radii across, as
   for a real black hole) and the thin bright ring of bent light.
-- **Found, open:**
-  - A 2 000 km orbit of this black hole (period 5.8 s, 2 186 km/s) reads 49 824 g in free fall, so stock refuses to save
-    "under acceleration". A 50 000 km orbit reads 0.65 g.
-  - The map camera does not get close to a black hole in some cases, and then it is too small to see:
-    - in flight map view;
-    - in the Tracking Station after a flight scene in the same session;
-    - to group 1's black hole while group 0 holds a system.
-
-    The camera reports the asked distance. The cause is not found. Before any flight the Tracking Station shows it
-    correctly, in group 0 and in group 1 alone. So the disc picture with the setting on was not taken (the disc is
-    attached and its image written, with no errors).
-  - Black holes give no light, so the galaxy map does not draw them and they cannot be clicked there (the navigator
-    can select them).
-  - Singularity adds a lensing renderer to the scaled camera at every scene start and never removes the old ones.
-    This is upstream and harmless so far.
+- **Found, then fixed (2026-12-08, `dsstep4.py gee thrust camera gmap sphere`):**
+  - **B-1, saving in a close orbit.** A 2 000 km orbit (period 5.8 s, 2 186 km/s) read 49 824 g in free fall and stock
+    refused to save "under acceleration"; 50 000 km read 0.65 g. Cause: `Vessel.UpdateAcceleration` averages 20 frames of
+    measured acceleration and subtracts only the latest gravity; around a 10 km black hole gravity turns about 1.2° per
+    frame, so the 9.5-frame lag leaves about 20 % of gravity. `StockFixes/FreeFallGeeLag.cs` averages each frame's
+    acceleration minus that frame's own gravity instead (pool bodies only). Free fall now reads at most 0.005 g at
+    2 000 km and 0.000 g at 50 000 km; stock clears the save; a quicksave and reload keeps the orbit to 1e-7. A Kerbal X
+    under full throttle there still reads 2.26 g and stock still refuses the save.
+  - **B-2, the map camera.** The camera's pivot hangs under the target's scaled body. A re-skin changes a star slot's
+    scaled scale by the ratio of the radii (`BodyReskinner.ApplyScaled`), so loading L's star over the black hole while the
+    camera was on it multiplied the pivot's world scale by about 28 000, and it kept that scale through later targets and
+    scene changes: 13 scaled units asked, 279 764 drawn. `StockFixes/MapPivotScale.cs` puts the pivot's world scale back
+    to 1 before the camera moves (stock never scales it), and lets the camera come to 3 radii of a black hole (stock's
+    floor is 10 scaled units, 6 radii of a 10 km one). The camera now gets to 3 and 8 radii in group 1 after that
+    re-skin, in flight map view and in the Tracking Station after flight.
+  - **B-3, the galaxy map.** Black holes are kept apart in `SectorPhotometry` (`DarkCount`, `DarkPosition`) instead of
+    dropped, and `MapScreenPicker.DarkMarkers` / `PickDark` mark and pick them as if they shone like the Sun, in views up
+    to 120 ly wide. The HUD draws a dark disc in a faint violet ring; a click selects. Neutron stars and white dwarfs
+    were not missing: they emit, so they are drawn as faint stars.
+  - **B-5, the lensing sphere's edge and a band in the disc plane** (the owner's screenshot with discs on). Singularity
+    tests the disc against its whole plane and clamps the radius into the image's v range; with the repeat wrap it sets
+    for radial mapping, the clamped ends sample a mix of the outermost and innermost rows. Our innermost row (a 6 %
+    alpha, nearly white) therefore lit every ray crossing the disc plane inside the sphere: a band out to the sphere's
+    edge and a grey arc above the shadow. `AccretionDiscTexture` now keeps its first and last two rows clear (image
+    `disc-v2.png`, versioned so an old one is not reused). With discs off the sky inside the sphere matches the sky
+    outside to 0.7 grey levels on average: Singularity's own floor of one level (its shader starts each ray at 1/255).
+    That is upstream and not visible in the pictures; its galaxy fade colour is the stock cube's, as ours, so a fade
+    change needs no new capture.
+  - **The disc** reads as a filled, softly glowing disc, brightest at its inner edge, with the dark gap inside the inner
+    radius; edge-on it shows the arc over the top and the ring under the shadow.
+  - Pictures, in `test-output/deepsky/blackholes-2026-12-08/fixes/`: `b5-before-after-off-*.png` (old disc image, ours,
+    none), `camera-flight-map-*R.png` (lensing in flight map view), `camera-flight-disc-*.png` (the disc close up),
+    `camera-ts-g1-3R.png`, `gmap-*.png`.
+- **Still open:** Singularity adds a lensing renderer to the scaled camera at every scene start and never removes the old
+  ones (upstream, harmless so far).
 
 ### Step 5: the volumetric galaxy map
 - Core: bake two 2D textures from `FarSkyModel` and `GalaxyImageBaker`'s layers: emission colour (the disc, ridge and

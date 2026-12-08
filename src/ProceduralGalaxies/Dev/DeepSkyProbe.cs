@@ -36,6 +36,8 @@ namespace ProceduralGalaxies.Dev
                     if (Str(body, "lensing") != null) SkySettings.BlackHoleLensing = Str(body, "lensing") == "true";
                     if (Str(body, "discs") != null) SkySettings.AccretionDiscs = Str(body, "discs") == "true";
                     if (Str(body, "autoCapture") != null) SingularityBlackHoles.AutoCapture = Str(body, "autoCapture") == "true";
+                    if (Str(body, "captureGain") != null) SingularityBlackHoles.CaptureGain = (float)Num(body, "captureGain", 1);
+                    if (Str(body, "discPath") != null) SingularityBlackHoles.DiscPathOverride = Str(body, "discPath") == "ours" ? null : Str(body, "discPath");
                     SingularityBlackHoles.ReattachAll();
                     return BlackHoles();
                 case "POST /deepsky/blackholes/recapture":
@@ -44,9 +46,63 @@ namespace ProceduralGalaxies.Dev
                 case "GET /deepsky/memory": return Memory();
                 case "POST /deepsky/blackholes/old-look": return OldLook(body);
                 case "POST /deepsky/singularity-config": return SingularityConfig(body);
+                case "GET /deepsky/camera": return CameraState();
+                case "GET /deepsky/gee": return GeeState();
                 default: return null;
             }
         }
+
+        /// <summary>B-2: where KSP's map camera really is, against its target and the distance it was asked for.</summary>
+        private static Dictionary<string, object> CameraState()
+        {
+            PlanetariumCamera pc = PlanetariumCamera.fetch;
+            if (pc == null) return new Dictionary<string, object> { { "ok", false }, { "reason", "no map camera" } };
+            Transform pivot = pc.GetPivot();
+            MapObject t = pc.target;
+            Transform tt = t != null ? t.transform : null;
+            Camera cam = pc.GetComponent<Camera>();
+            var chain = new List<object>();
+            for (Transform x = pivot; x != null; x = x.parent)
+                chain.Add(new Dictionary<string, object> { { "name", x.name }, { "localScale", V(x.localScale) }, { "lossyScale", V(x.lossyScale) }, { "localPos", V(x.localPosition) } });
+            CelestialBody cb = t != null ? t.celestialBody : null;
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "scene", HighLogic.LoadedScene.ToString() }, { "mapView", MapView.MapIsEnabled },
+                { "target", t != null ? t.name : null }, { "targetType", t != null ? t.type.ToString() : null },
+                { "targetBody", cb != null ? cb.bodyName : null },
+                { "targetScaledBody", cb != null && cb.scaledBody != null ? V(cb.scaledBody.transform.position) : null },
+                { "targetTransform", tt != null ? V(tt.position) : null }, { "targetTransformName", tt != null ? tt.name : null },
+                { "distance", pc.Distance }, { "minDistance", pc.minDistance }, { "maxDistance", pc.maxDistance },
+                { "pivotCorrections", StockFixes.MapPivotScale.Corrections },
+                { "camPos", V(pc.transform.position) }, { "camLocalPos", V(pc.transform.localPosition) },
+                { "pivotPos", pivot != null ? V(pivot.position) : null }, { "pivotLocalPos", pivot != null ? V(pivot.localPosition) : null },
+                { "camToPivot", pivot != null ? (pc.transform.position - pivot.position).magnitude : -1f },
+                { "camToTarget", tt != null ? (pc.transform.position - tt.position).magnitude : -1f },
+                { "pivotToTarget", tt != null && pivot != null ? (pivot.position - tt.position).magnitude : -1f },
+                { "near", cam != null ? cam.nearClipPlane : -1f }, { "far", cam != null ? cam.farClipPlane : -1f },
+                { "fov", cam != null ? cam.fieldOfView : -1f },
+                { "pivotChain", chain },
+            };
+        }
+
+        /// <summary>B-1: the active vessel's g readings and whether stock would save.</summary>
+        private static Dictionary<string, object> GeeState()
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (v == null) return new Dictionary<string, object> { { "ok", false }, { "reason", "no active vessel" } };
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "vessel", v.vesselName }, { "body", v.mainBody != null ? v.mainBody.bodyName : null },
+                { "situation", v.situation.ToString() }, { "geeForce", v.geeForce }, { "geeForceImmediate", v.geeForce_immediate },
+                { "gravity", v.graviticAcceleration.magnitude }, { "altitude", v.altitude }, { "speed", v.obt_speed },
+                { "period", v.orbit != null ? v.orbit.period : -1 }, { "sma", v.orbit != null ? v.orbit.semiMajorAxis : -1 },
+                { "ecc", v.orbit != null ? v.orbit.eccentricity : -1 },
+                { "clearToSave", FlightGlobals.ClearToSave(logMsg: false).ToString() },
+                { "fixApplied", StockFixes.FreeFallGeeLag.Applied },
+            };
+        }
+
+        private static string V(Vector3 v) => v.x.ToString("G6", Inv) + "," + v.y.ToString("G6", Inv) + "," + v.z.ToString("G6", Inv);
 
         private static Dictionary<string, object> BlackHoles()
         {
@@ -218,6 +274,12 @@ namespace ProceduralGalaxies.Dev
 
         private static string C(Color c) =>
             c.r.ToString("G3", Inv) + "," + c.g.ToString("G3", Inv) + "," + c.b.ToString("G3", Inv) + "," + c.a.ToString("G3", Inv);
+
+        private static double Num(IDictionary<string, object> body, string key, double fallback)
+        {
+            string v = Str(body, key);
+            return v != null && double.TryParse(v, NumberStyles.Float, Inv, out double d) ? d : fallback;
+        }
 
         private static string Str(IDictionary<string, object> body, string key) =>
             body != null && body.TryGetValue(key, out object v) && v != null ? Convert.ToString(v, Inv) : null;
