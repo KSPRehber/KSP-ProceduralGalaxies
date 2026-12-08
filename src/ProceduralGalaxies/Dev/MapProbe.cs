@@ -64,6 +64,7 @@ namespace ProceduralGalaxies.Dev
                 case "GET /gmap/forward": return ForwardNow();
                 case "POST /gmap/volume": return Volume(body);
                 case "POST /gmap/volume-bench": return VolumeBench(body);
+                case "POST /gmap/dark-marker": return DarkMarker(body);
                 default: return null;
             }
         }
@@ -72,6 +73,17 @@ namespace ProceduralGalaxies.Dev
         /// POST /gmap/volume-bench {width, height, repeats}: GPU time of the volume's march for the current view into a
         /// target of that size (half of 1920 x 1080 by default), by a blocking readback around many marches.
         /// </summary>
+        /// <summary>
+        /// POST /gmap/dark-marker {on}: the shown system's black-hole marker at the system view's exact star position (owner,
+        /// 2026-12-08). Off reproduces the old behaviour for before/after pictures.
+        /// </summary>
+        private static object DarkMarker(IDictionary<string, object> body)
+        {
+            if (body != null && body.TryGetValue("on", out object v) && v != null)
+                GalaxyMapMode.SystemDarkMarker = !"false".Equals(v.ToString(), StringComparison.OrdinalIgnoreCase);
+            return new Dictionary<string, object> { { "ok", true }, { "on", GalaxyMapMode.SystemDarkMarker } };
+        }
+
         private static object VolumeBench(IDictionary<string, object> body)
         {
             GalaxyMapMode m = GalaxyMapMode.Instance;

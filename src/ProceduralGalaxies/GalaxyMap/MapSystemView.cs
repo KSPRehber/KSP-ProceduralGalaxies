@@ -46,6 +46,12 @@ namespace ProceduralGalaxies.GalaxyMap
         public bool IsHome { get; }
         /// <summary>For a system KSP has loaded (home, or the current one): its star and bodies in KSP, in body order; else null.</summary>
         public CelestialBody KspStar { get; set; }
+
+        /// <summary>
+        /// The star gives no light (a black hole): its globe and point are drawn black, so the HUD keeps its dark marker (a
+        /// dark disc in a faint ring) at <see cref="StarPosition"/> while this view is shown (owner, 2026-12-08).
+        /// </summary>
+        public bool DarkStar { get; set; }
         public CelestialBody[] KspBodies { get; set; }
         public GalaxyPosition StarPosition { get; }
         public MapSystemGeometry Geometry => geo;
@@ -331,7 +337,7 @@ namespace ProceduralGalaxies.GalaxyMap
                 }
             }
 
-            if (!starGlobe)
+            if (!starGlobe && !DarkStar)
             {
                 block.Clear();
                 block.SetFloat("_PGFade", fade);
