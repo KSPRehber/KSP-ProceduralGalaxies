@@ -22,7 +22,7 @@ Design lives in the plan docs; results live in the results docs; this file only 
 | Moving root (real-scale galaxy) | `exp-root` | `docs/research/29-full-scale-galaxy.md` ("Experiment: moving the root") | `Root-1` | Prototype works out to 8e20 m when the root follows the player (behind `PG_ORIGIN_ROOT=1`). Fixing R1–R7 below. |
 | Precision patches, Kerbol as root | `exp-far-precision` (fa90ddf) | research 29 ("Experiment: precision patches, Kerbol as root") | `Far-1` | Done. With Kerbol as root, everything near a system (landed, orbit, scene starts, F9, reload, warp, SOI entry) is the same at 1e17 m (10 ly) as at 1e13 m; ships in the gap jump and drift by one double spacing (16 m at 1e17 m). The "busy game" at 1e16 m was a freeze in stock's `UtilMath.ClampRadians` (fix F-1). |
 | Black holes (deep-sky steps 0 and 4) | `deep-sky-blackholes` | `docs/deep-sky-plan.md` | `Looks-Singularity` | Done, not merged (27fccae, pushed): black holes are black (were a small red ball), no flare; Singularity lensing attached and removed at runtime, sky copy re-captured; 35/35 in game, Core 773. Open: B-1 to B-4. |
-| Flying between stars | not started | `docs/flying-plan.md` (accepted) | — | Waits for the full-scale experiments: they decide the layout (squeezed with a moving centre, or real scale with a moving root). |
+| Flying between stars | not started | `docs/flying-plan.md` (being reworked for real scale) | — | Owner chose real scale with the moving root (2026-12-08). The plan is being rewritten around it before any code. |
 | Deep sky, other steps | not started | `docs/deep-sky-plan.md` (accepted) | — | Eye look, 3D nebulae, nebula regions, volumetric galaxy map, wormhole looks, central black hole (step 8). |
 
 ## Open fixes
@@ -54,7 +54,9 @@ Design lives in the plan docs; results live in the results docs; this file only 
 - P4-3 above.
 - Taste values: P3 palettes, relief, crater density, sky and water colours, band contrast, star colour strength; star
   light (`docs/m2-results.md`, "Open"); thick atmospheres (some ocean worlds 1 100–3 400 kPa).
-- After the experiments: real scale with a moving root, or the squeezed layout (`docs/flying-plan.md` F1).
+- Decided 2026-12-08: real light-year distances between stars, planetary systems at KSP size, through the moving root.
+  The flying plan is being reworked for it. Later, not now: when Real Solar System is detected, scale generated systems
+  up to real size too (RSS needs Kopernicus, which the mod refuses today, so that comes with Kopernicus coexistence).
 - Later, not now: playable nebulae, the customizer API, ships on the galaxy map, the uninstall tool (P4 step 10).
 
 ## Test installs
