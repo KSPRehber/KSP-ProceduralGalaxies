@@ -153,9 +153,7 @@ namespace ProceduralGalaxies.Pool
                 pb.pqsVersion = null;
                 pb.planetariumCameraInitial = false;
                 pb.flightGlobalsIndex = index;
-                if (pb.scaledVersion != null)
-                    foreach (ScaledSun ss in pb.scaledVersion.GetComponentsInChildren<ScaledSun>(true))
-                        UnityEngine.Object.DestroyImmediate(ss);
+                if (pb.scaledVersion != null) StripScaled(pb.scaledVersion);
 
                 // Kerbol becomes a child: it needs an orbit driver and renderer like any non-root prefab body
                 // (PSystemManager.SpawnBody reads the renderer's colours and destroys it).
@@ -213,6 +211,26 @@ namespace ProceduralGalaxies.Pool
             pb.orbitDriver = null;
             pb.orbitRenderer = null;
             return pb;
+        }
+
+        /// <summary>
+        /// The root's scaled object is a clone of Kerbol's, which carries the sun's look: two corona children whose
+        /// <c>SunCoronas</c> turn to face the scaled camera (stock's spawn hands them the camera, PSystemManager.SpawnBody), a
+        /// shader controller and lights. At the coordinate origin, where the root sits, a corona can be exactly at the camera:
+        /// Unity logged "Look rotation viewing vector is zero" in pairs at every scene with the root, and a Space Center
+        /// load crashed natively once (flying plan step 2, Fly-2, 2026-12-08). The root shows nothing, so everything but the
+        /// object itself (and its mesh, for the map object) goes.
+        /// </summary>
+        private static void StripScaled(GameObject scaled)
+        {
+            for (int i = scaled.transform.childCount - 1; i >= 0; i--)
+                UnityEngine.Object.DestroyImmediate(scaled.transform.GetChild(i).gameObject);
+            foreach (Component c in scaled.GetComponents<Component>())
+            {
+                if (c == null || c is Transform || c is MeshFilter) continue;
+                if (c is Renderer r) { r.enabled = false; continue; }
+                UnityEngine.Object.DestroyImmediate(c);
+            }
         }
 
         /// <summary>After spawn (OnPSystemReady): find the live root and point stock's "Sun" back at Kerbol.</summary>

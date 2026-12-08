@@ -533,7 +533,7 @@ def career():
     s2.scene("MAINMENU", save=True); time.sleep(4)
 
 
-FUNCS = {"setup": setup, "axis": axis, "ladder": ladder, "trips": trips, "scenes": scenes, "reload": reload, "migrate": migrate, "career": career}
+FUNCS = {"copy": copy_saves, "setup": setup, "axis": axis, "ladder": ladder, "trips": trips, "scenes": scenes, "reload": reload, "migrate": migrate, "career": career}
 
 if __name__ == "__main__":
     for c in CASES or ["setup", "axis", "ladder", "scenes", "reload", "trips", "migrate", "career"]:
