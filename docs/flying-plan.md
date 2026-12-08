@@ -1,6 +1,6 @@
 # Flying plan: flying between stars at real scale
 
-> **Status (2026-12-08): rewritten for real scale, draft for owner review.** The owner chose real light-year distances
+> **Status (2026-12-08): rewritten for real scale; accepted by the owner (RQ1–RQ6 as recommended).** The owner chose real light-year distances
 > between stars, with planetary systems kept at KSP size, through a root that moves with the player ("exactly what I
 > want", 2026-12-08). The first version of this plan squeezed the galaxy into 1e15 m around a moving layout centre; its
 > squeeze decisions are superseded (listed under "Superseded"). Still accepted from the first version: F3, F4, F6–F8,
@@ -408,6 +408,7 @@ wormhole trip; Cruise moves behind a setting.
 - KSP is never built into while it runs; the owner is asked before a running instance they use is restarted.
 
 ## Owner questions
+Owner (2026-12-08): RQ1–RQ6 accepted as recommended.
 | # | Question | Recommendation |
 |---|---|---|
 | RQ1 | Keep the squeezed layout as an option? (FD24) | No: real scale only. One layout to test and support. |

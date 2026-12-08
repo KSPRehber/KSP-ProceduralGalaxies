@@ -22,7 +22,7 @@ Design lives in the plan docs; results live in the results docs; this file only 
 | Moving root (real-scale galaxy) | `exp-root` | `docs/research/29-full-scale-galaxy.md` ("Experiment: moving the root") | `Root-1` | Prototype works out to 8e20 m when the root follows the player (behind `PG_ORIGIN_ROOT=1`). Fixing R1–R7 below. |
 | Precision patches, Kerbol as root | `exp-far-precision` (fa90ddf) | research 29 ("Experiment: precision patches, Kerbol as root") | `Far-1` | Done. With Kerbol as root, everything near a system (landed, orbit, scene starts, F9, reload, warp, SOI entry) is the same at 1e17 m (10 ly) as at 1e13 m; ships in the gap jump and drift by one double spacing (16 m at 1e17 m). The "busy game" at 1e16 m was a freeze in stock's `UtilMath.ClampRadians` (fix F-1). |
 | Black holes (deep-sky steps 0 and 4) | `deep-sky-blackholes` | `docs/deep-sky-plan.md` | `Looks-Singularity` | Done, not merged (27fccae, pushed): black holes are black (were a small red ball), no flare; Singularity lensing attached and removed at runtime, sky copy re-captured; 35/35 in game, Core 773. Open: B-1 to B-4. |
-| Flying between stars | not started | `docs/flying-plan.md` (being reworked for real scale) | — | Owner chose real scale with the moving root (2026-12-08). The plan is being rewritten around it before any code. |
+| Flying between stars at real scale | `real-scale` (from main) | `docs/flying-plan.md` (accepted 2026-12-08, RQ1–RQ6 as recommended) | `Root-1` | Starting: step 0a (stock fixes to main), 0b probes, step 2 (the moving root in the product). |
 | Deep sky, other steps | not started | `docs/deep-sky-plan.md` (accepted) | — | Eye look, 3D nebulae, nebula regions, volumetric galaxy map, wormhole looks, central black hole (step 8). |
 
 ## Open fixes
