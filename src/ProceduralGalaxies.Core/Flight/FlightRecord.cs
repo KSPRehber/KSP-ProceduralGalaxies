@@ -238,7 +238,10 @@ namespace ProceduralGalaxies.Core.Flight
         public static string Distance(double distanceM)
         {
             double ly = distanceM / FlightConstants.MetresPerLy;
-            return ly >= 0.01 ? Travel.TravelFormat.LightYears(ly) : Travel.TravelFormat.Distance(distanceM);
+            if (ly >= 0.01) return Travel.TravelFormat.LightYears(ly);
+            // Between stars a tenth of a gigametre is plenty (the trip formatter's four decimals are for in-system).
+            if (Math.Abs(distanceM) >= 1e9) return (distanceM / 1e9).ToString("#,0.0", CultureInfo.InvariantCulture) + " Gm";
+            return Travel.TravelFormat.Distance(distanceM);
         }
 
         /// <summary>The Travel tab's line for a recorded flight: "Kerbal X is flying to Ilos."</summary>

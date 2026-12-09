@@ -63,6 +63,7 @@ namespace ProceduralGalaxies.Flight
         private double lastUt = double.NaN, lastLeft = double.NaN;
         private bool lastWasCheck;
         private bool? lastLoaded;
+        private Vbid lastLoadedStar;
         private float nextSlowTick;
 
         private void Start()
@@ -133,6 +134,7 @@ namespace ProceduralGalaxies.Flight
                 if (Stage != GuardStage.Idle) SetStage(GuardStage.Idle, "no flight record");
                 return;
             }
+            if (Time.unscaledTime >= nextSlowTick) SlowTick(v, r);
             if (Time.unscaledTime < wakeAt) return;
             try
             {
@@ -192,8 +194,6 @@ namespace ProceduralGalaxies.Flight
             lastLeft = g.LeftM;
             lastLeftDistance = d;
             lastWasCheck = true;
-
-            SlowTick(v, r, loaded);
 
             switch (g.Stage)
             {
@@ -372,16 +372,22 @@ namespace ProceduralGalaxies.Flight
             if (t == null || t is StarTarget) FlyThere.SetTarget(v, r.Star, "flight start");
         }
 
-        /// <summary>Once a second: when the record's star loads or leaves, our target follows (the body, or the empty point).</summary>
-        private void SlowTick(Vessel v, FlightRecord r, bool loaded)
+        /// <summary>
+        /// Once a second, asleep or not: when the record's star loads or leaves, our target follows (the body, or the empty
+        /// point) unless the player has targeted something else, and the guard checks again (the stop radius changes).
+        /// </summary>
+        private void SlowTick(Vessel v, FlightRecord r)
         {
-            if (Time.unscaledTime < nextSlowTick) return;
             nextSlowTick = Time.unscaledTime + 1f;
+            bool loaded = StarPlaces.BodyOf(r.Star) != null;
+            if (!r.Star.Equals(lastLoadedStar)) lastLoaded = null;
+            lastLoadedStar = r.Star;
             bool changed = lastLoaded.HasValue && lastLoaded.Value != loaded;
             lastLoaded = loaded;
             if (!changed) return;
+            Wake();
             ITargetable t = FlightGlobals.fetch != null ? FlightGlobals.fetch.VesselTarget : null;
-            if (t == null || t is StarTarget || t is CelestialBody) FlyThere.SetTarget(v, r.Star, loaded ? "star loaded" : "star left KSP");
+            if (t == null || t is StarTarget) FlyThere.SetTarget(v, r.Star, loaded ? "star loaded" : "star left KSP");
         }
 
         /// <summary>For the dev routes: forgets the measures (worst share, throttle time, events).</summary>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using HarmonyLib;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Sky;
 using ProceduralGalaxies.Pool;
@@ -165,6 +166,41 @@ namespace ProceduralGalaxies.Flight
     }
 
     /// <summary>
+    /// Keeps our target through stock's per-frame check. M1-VERIFY (seen in game, fly4 2026-12-09):
+    /// <c>FlightGlobals.UpdateInformation</c> drops a target whose <c>GetOrbitDriver()</c> equals the main body's; the root
+    /// (PGOrigin) has no orbit driver, so in the gap our null driver matched and stock cleared the target every frame (F0.9
+    /// passed inside Kerbol's SOI, where the main body has one). This pair refuses only that automatic clear and only while
+    /// our live <see cref="StarTarget"/> is the target; a player's own clear, or any other target, goes through.
+    /// </summary>
+    [HarmonyPatch(typeof(FlightGlobals), "UpdateInformation")]
+    internal static class StarTarget_InStockCheck
+    {
+        internal static bool Inside;
+
+        private static void Prefix() => Inside = true;
+
+        private static void Finalizer() => Inside = false;
+    }
+
+    /// <summary>See <see cref="StarTarget_InStockCheck"/>.</summary>
+    [HarmonyPatch(typeof(FlightGlobals), nameof(FlightGlobals.SetVesselTarget))]
+    internal static class StarTarget_KeepOnStockClear
+    {
+        /// <summary>Dev: how many automatic clears were refused.</summary>
+        internal static int Refused;
+
+        private static bool Prefix(ITargetable tgt)
+        {
+            if (tgt != null || !StarTarget_InStockCheck.Inside) return true;
+            FlightGlobals f = FlightGlobals.fetch;
+            StarTarget ours = f != null ? f.VesselTarget as StarTarget : null;
+            if (ours == null) return true;   // Unity null too: a destroyed target is cleared as stock means to
+            Refused++;
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Our own map-view marker for a recorded star that is not loaded (F0.9: stock draws none for a custom target): a ring with
     /// the star's name and distance, at the star's real direction, in flight map view. Draws nothing when the active vessel
     /// has no flight record or its star is loaded (stock's own icon shows a loaded star). Main thread.
@@ -183,6 +219,9 @@ namespace ProceduralGalaxies.Flight
         internal static int Repaints { get; private set; }
 
         // UI-VERIFY: an 18 px ring with the name and the distance under it reads as a destination on KSP's map.
+        // No GUILayout here: Unity skips the layout pass for this behaviour (the marker is drawn with GUI.DrawTexture/Label).
+        private void Awake() => useGUILayout = false;
+
         private void OnGUI()
         {
             if (Event.current.type != EventType.Repaint) return;

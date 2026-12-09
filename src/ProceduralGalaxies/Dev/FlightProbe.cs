@@ -96,7 +96,14 @@ namespace ProceduralGalaxies.Dev
                     { "packed", v.packed }, { "loaded", v.loaded }, { "speedMps", v.obt_speed }, { "fromRootM", Reanchor.FromRootM(v) },
                     { "inGap", OriginRoot.IsOrigin(v.mainBody) }, { "refBody", v.orbit?.referenceBody?.bodyName }, { "ecc", v.orbit?.eccentricity },
                     { "sma", v.orbit?.semiMajorAxis }, { "nearbyLoaded", FlightGlobals.VesselsLoaded?.Count },
+                    { "fromMainBodyM", v.mainBody != null ? (v.GetWorldPos3D() - v.mainBody.position).magnitude : double.NaN },
                 };
+                CelestialBody near = OriginRoot.NearestShownStar(v.GetWorldPos3D());
+                if (near != null)
+                    d["nearShown"] = new Dictionary<string, object>
+                    {
+                        { "body", near.bodyName }, { "id", OriginRoot.IdOf(near)?.ToString() }, { "distanceM", (near.position - v.GetWorldPos3D()).magnitude },
+                    };
                 FlightRecord r = FlightRecords.For(v);
                 if (r != null)
                 {
@@ -144,7 +151,7 @@ namespace ProceduralGalaxies.Dev
             ITargetable t = FlightGlobals.fetch != null ? FlightGlobals.fetch.VesselTarget : null;
             var target = new Dictionary<string, object>
             {
-                { "name", t?.GetDisplayName() }, { "type", t?.GetType().Name }, { "isStarTarget", t is StarTarget },
+                { "name", t?.GetDisplayName() }, { "type", t?.GetType().Name }, { "isStarTarget", t is StarTarget }, { "stockClearsRefused", StarTarget_KeepOnStockClear.Refused },
                 { "sas", v != null && v.ActionGroups[KSPActionGroup.SAS] }, { "sasMode", v?.Autopilot?.Mode.ToString() },
             };
             if (t is StarTarget st && st.Star != null)

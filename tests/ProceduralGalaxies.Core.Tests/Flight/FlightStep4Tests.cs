@@ -100,7 +100,7 @@ namespace ProceduralGalaxies.Core.Tests.Flight
         {
             Assert.Equal("Near Ilos", FlightText.NearStar("Ilos"));
             Assert.Equal("In deep space, 0.500 ly from Ilos", FlightText.DeepSpaceStatus("Ilos", 0.5 * FlightConstants.MetresPerLy));
-            Assert.Equal("In deep space, 6,000.0000 Gm from Ilos", FlightText.DeepSpaceStatus("Ilos", 6e12));
+            Assert.Equal("In deep space, 6,000.0 Gm from Ilos", FlightText.DeepSpaceStatus("Ilos", 6e12));
             Assert.Equal("not in KSP", TrackingText.StarTag(StarPlace.Space, double.NaN, 0, 21600, 9201600));
         }
 
