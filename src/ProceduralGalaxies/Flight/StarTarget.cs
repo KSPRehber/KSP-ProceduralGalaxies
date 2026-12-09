@@ -202,8 +202,9 @@ namespace ProceduralGalaxies.Flight
 
     /// <summary>
     /// Our own map-view marker for a recorded star that is not loaded (F0.9: stock draws none for a custom target): a ring with
-    /// the star's name and distance, at the star's real direction, in flight map view. Draws nothing when the active vessel
-    /// has no flight record or its star is loaded (stock's own icon shows a loaded star). Main thread.
+    /// the star's name and distance, at the star's real direction, in flight map view; held at the screen's edge, on the
+    /// star's side, while the star is off screen or behind the camera. Draws nothing when the active vessel has no flight
+    /// record or its star is loaded (stock's own icon shows a loaded star). Main thread.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.Flight, false)]
     internal sealed class StarTargetMarker : MonoBehaviour
@@ -213,8 +214,8 @@ namespace ProceduralGalaxies.Flight
         private static Texture2D tex;
         private GUIStyle label;
 
-        /// <summary>Dev: the marker drawn on the last repaint (star, screen x, y from the top), or null.</summary>
-        internal static (string star, float x, float y)? Last { get; private set; }
+        /// <summary>Dev: the marker drawn on the last repaint (star, screen x, y from the top, held at the edge), or null.</summary>
+        internal static (string star, float x, float y, bool edge)? Last { get; private set; }
 
         internal static int Repaints { get; private set; }
 
@@ -233,18 +234,39 @@ namespace ProceduralGalaxies.Flight
             Camera cam = PlanetariumCamera.Camera;
             if (cam == null || !OriginRoot.WorldOfStar(r.Star, out Vector3d world)) return;
             Vector3 screen = cam.WorldToScreenPoint(ScaledSpace.LocalToScaledSpace(world));
-            if (!(screen.z > 0) || float.IsNaN(screen.x) || float.IsNaN(screen.y)) return;
+            if (float.IsNaN(screen.x) || float.IsNaN(screen.y) || float.IsNaN(screen.z)) return;
             float size = SizePx * Mathf.Max(0.5f, GameSettings.UI_SCALE);
-            float x = screen.x, y = Screen.height - screen.y;
-            if (x < -size || y < -size || x > Screen.width + size || y > Screen.height + size) return;
+            float w = Screen.width, h = Screen.height;
+            float x = screen.x, y = h - screen.y;
+            bool edge = !(screen.z > 0) || x < size || y < size || x > w - size || y > h - size;
+            if (edge)
+            {
+                // A point behind the camera projects mirrored through the centre; then held on the edge along its direction.
+                float cx = w / 2f, cy = h / 2f;
+                float dx = x - cx, dy = y - cy;
+                if (!(screen.z > 0)) { dx = -dx; dy = -dy; }
+                if (Mathf.Abs(dx) < 1e-3f && Mathf.Abs(dy) < 1e-3f) dy = 1f;
+                float k = Mathf.Min(Mathf.Abs(dx) > 1e-3f ? (cx - size) / Mathf.Abs(dx) : float.MaxValue,
+                                    Mathf.Abs(dy) > 1e-3f ? (cy - size) / Mathf.Abs(dy) : float.MaxValue);
+                x = cx + dx * k;
+                y = cy + dy * k;
+            }
+            // UI-VERIFY: the ring held at the edge, at half strength, reads as "this way" rather than "here".
+            Color was = GUI.color;
+            if (edge) GUI.color = new Color(1f, 1f, 1f, 0.6f);
             GUI.DrawTexture(new Rect(x - size / 2f, y - size / 2f, size, size), Marker());
+            GUI.color = was;
             if (label == null)
                 label = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.UpperCenter, fontSize = Mathf.RoundToInt(12 * Mathf.Max(0.5f, GameSettings.UI_SCALE)) };
             label.normal.textColor = new Color(0.95f, 0.85f, 0.45f, 0.95f);
             double d = (world - v.GetWorldPos3D()).magnitude;
             string text = StarPlaces.NameOf(r.Star) + "\n" + Core.Flight.FlightText.Distance(d);
-            GUI.Label(new Rect(x - 120, y + size / 2f + 1, 240, 40), text, label);
-            Last = (r.Star.ToString(), x, y);
+            // The label under the ring, or above it at the bottom edge; kept on screen.
+            float lx = Mathf.Clamp(x - 120f, 0f, Mathf.Max(0f, w - 240f));
+            float ly = y + size / 2f + 1f;
+            if (ly + 36f > h) ly = y - size / 2f - 37f;
+            GUI.Label(new Rect(lx, ly, 240, 40), text, label);
+            Last = (r.Star.ToString(), x, y, edge);
             Repaints++;
         }
 

@@ -65,6 +65,7 @@ namespace ProceduralGalaxies.Flight
         private bool? lastLoaded;
         private Vbid lastLoadedStar;
         private float nextSlowTick;
+        private float noSleepUntil;
 
         private void Start()
         {
@@ -85,7 +86,22 @@ namespace ProceduralGalaxies.Flight
             if (Instance == this) Instance = null;
         }
 
-        private void OnDriveChanged(Vessel v) => Wake();
+        /// <summary>
+        /// A drive engaged, stopped or changed speed: check at once, and keep checking every step for a while (the vessel's
+        /// speed readouts lag a velocity set by a drive by a frame or more; fly4 2026-12-09: a sleep computed from the old
+        /// 10 m/s let a 30 c ship cross a star's SOI unseen).
+        /// </summary>
+        private void OnDriveChanged(Vessel v)
+        {
+            Wake();
+            noSleepUntil = Time.unscaledTime + NoSleepAfterChangeSeconds;
+        }
+
+        /// <summary>Real seconds without sleeping after a drive change.</summary>
+        internal const float NoSleepAfterChangeSeconds = 2f;
+
+        /// <summary>The longest sleep while a drive is engaged (a drive may speed up while the guard sleeps), real seconds.</summary>
+        internal const float MaxSleepWithDriveSeconds = 1f;
 
         private void OnVesselChange(Vessel v)
         {
@@ -158,7 +174,9 @@ namespace ProceduralGalaxies.Flight
             double soi = loaded && body.sphereOfInfluence > 0 && !double.IsInfinity(body.sphereOfInfluence) ? body.sphereOfInfluence : FlightConstants.StarSoiM;
             double d = double.NaN;
             if (!inSystem && StarPlaces.WorldPosition(r.Star, out Vector3d starWorld)) d = (starWorld - v.GetWorldPos3D()).magnitude;
-            double speed = v.obt_speed + WarpDrives.TranslationSpeedMps(v);
+            // The orbit's own speed is current the moment a drive sets a velocity; obt_speed follows a frame or more later.
+            double orbitSpeed = v.orbit != null ? v.orbit.getOrbitalVelocityAtUT(Planetarium.GetUniversalTime()).magnitude : 0;
+            double speed = Math.Max(v.obt_speed, double.IsNaN(orbitSpeed) ? 0 : orbitSpeed) + WarpDrives.TranslationSpeedMps(v);
             bool drive = WarpDrives.EngagedOn(v) != null;
             bool physicsWarp = TimeWarp.WarpMode == TimeWarp.Modes.LOW;
             float[] rates = TimeWarp.fetch != null ? (physicsWarp ? TimeWarp.fetch.physicsWarpRates : TimeWarp.fetch.warpRates) : null;
@@ -210,7 +228,8 @@ namespace ProceduralGalaxies.Flight
                     SetStage(GuardStage.Watching, "watching " + FlightText.Distance(g.LeftM) + " out");
                     double top = rateList[rateList.Count - 1];
                     double s = ApproachGuardRules.SleepSeconds(d, g.StopRadiusM, speed, top, frame);
-                    if (s > 0.25) Sleep((float)Math.Min(s, 30.0));
+                    if (drive) s = Math.Min(s, MaxSleepWithDriveSeconds);
+                    if (s > 0.25 && Time.unscaledTime >= noSleepUntil) Sleep((float)Math.Min(s, 30.0));
                     return;
                 }
                 case GuardStage.Throttling:

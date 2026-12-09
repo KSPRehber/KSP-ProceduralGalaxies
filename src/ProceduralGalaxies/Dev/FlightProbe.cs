@@ -170,7 +170,7 @@ namespace ProceduralGalaxies.Dev
             d["marker"] = new Dictionary<string, object>
             {
                 { "mapEnabled", MapView.MapIsEnabled }, { "drawn", StarTargetMarker.Last.HasValue }, { "star", StarTargetMarker.Last?.star },
-                { "x", StarTargetMarker.Last?.x }, { "y", StarTargetMarker.Last?.y }, { "repaints", StarTargetMarker.Repaints },
+                { "x", StarTargetMarker.Last?.x }, { "y", StarTargetMarker.Last?.y }, { "edge", StarTargetMarker.Last?.edge }, { "repaints", StarTargetMarker.Repaints },
             };
             // WorldOfStar (the empty target's place) against each loaded star's body: the formula agrees where both exist.
             var check = new List<object>();

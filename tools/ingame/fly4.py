@@ -387,6 +387,7 @@ def overshoot():
     m = mark("overshoot")
     st = ensure_flying()
     y = next((s for s in SPARE if s not in groups(st)), None)
+    call("/fly4/drive", {"on": "false"})   # a drive left on would set its own velocity when the guard stops it
     call("/fly4/reset", {})
     call("/fly4/record", {"star": y})
     r0 = (st.get("reload") or {}).get("count", 0)
@@ -413,7 +414,9 @@ def deepspace():
     m = mark("deepspace")
     st = ensure_flying()
     y = R.get("overshoot.star") or st.get("anchorStar")
-    p = call("/fly4/place", {"star": y, "distanceM": 2 * LY})
+    # A ship stopped between stars still moves about the root at the speed it left its system with (km/s); at rest
+    # (under 1 m/s) its orbit about the root is radial and rails positions coarsen (recorded as R14).
+    p = call("/fly4/place", {"star": y, "distanceM": 2 * LY, "lateralMps": 2000})
     log("deepspace.place", p)
     st, _ = wait(in_flight, 30)
     time.sleep(3)
@@ -446,7 +449,7 @@ def formation():
     m = mark("formation")
     st = ensure_flying()
     y = R.get("overshoot.star")
-    call("/fly4/place", {"star": y, "distanceM": 4 * LY})
+    call("/fly4/place", {"star": y, "distanceM": 4 * LY, "lateralMps": 2000})
     st, _ = wait(in_flight, 30)
     time.sleep(2)
     st = f4()
