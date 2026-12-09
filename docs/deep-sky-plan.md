@@ -627,8 +627,8 @@ for the record.
 14. **DS14. The map marks it as it marks home** (`GalaxyMap/GalaxyMapMode.cs:178`, `SetHomeStar`).
 
 ### Step 8: the central black hole
-After step 4 here and the flying plan's step 2 (the root in the product, real positions, the SOI rule). Its Core part is
-built (below); the plugin part waits for the flying plan's step 2.
+After step 4 here and the flying plan's step 2 (the root in the product, real positions, the SOI rule). Core and plugin
+are built and tested in game (below).
 - **Core:**
   - a `GalaxyObjects` resolver (`TryStar`, `Position`, `System`) for home and the centre;
   - `GalacticCentre`: the VBID, the position, and the system data (the black hole and S2);
@@ -692,6 +692,100 @@ plan's step 2.
   - lists: pass `SectorStars.ForCentre` with the sectors in `UI/GalaxyContext.cs` and `UI/Panels/GalaxyPanel.cs` (not to
     `TravelPicks`, whose nearest-star search expects generated sectors).
 
+**Built (plugin, 2026-12-09, branch `central-bh-plugin`, from main with `central-black-hole` merged).**
+- **Lookups:** every site listed above goes through `GalaxyObjects`. New in Core: `PositionOf` (any VBID; unknown ones
+  fall back to `GenerateStar`), `SphereOfInfluenceM` (5e13 m for the centre, Kerbol's for home, the usual cap for the
+  rest), `CatalogName`, `KindText` ("Supermassive black hole"). `MapConstellationLines` and the galaxy map's star
+  positions use `PositionOf`; `GalaxyContext.MapperFor(id)` maps the centre with its own pool limits.
+- **The SOI exception:** `PoolLayout.ProxySphereOfInfluenceFor(star)` (from `GalaxyObjects.PoolFor`) at both ProxyStar
+  sites in `PoolInjector`, in `BodyReskinner.ApplySoi`'s clamp, `TripCheck` and `TravelProbe`.
+- **FD20:** `Swap/SoiGate.cs` lists the shown stars with their own SOIs (`ShownStar.Of` takes `SphereOfInfluenceM`) and
+  asks `SoiSafety.Conflicts`; `SystemLoader.WhyNotNow` refuses a load that would overlap. At real scale it fires only if
+  a star sits within about 5.4e13 m of the centre.
+- **Light (DS12):** `ActiveStar.LightOf`: a pool star that gives no light hands the light to the companion that does
+  (`SystemLight.Source` over its group's star slots): S2 for the centre, and any generated black hole with a shining
+  companion. Scene light, luminosity, `FlightIntegrator.sunBody`, panel tracking and the map light follow it;
+  `LightFor` keeps stock's `GetBodyReferencing` from throwing when the light star is outside the main body's chain.
+- **Galaxy map** (`GalaxyMapMode.Centre.cs`): the centre is marked at every width, named from 30 to 25 000 ly across,
+  picked within 7 px ahead of the core's stars, described ("Black hole", "supermassive black hole"), flown into and
+  loaded like any system.
+- **Navigator:** the Galaxy tab lists it in sector 0.0.0 and in any search, and jumps to its VBID; the Travel tab's
+  destination line reads "Supermassive black hole, <distance> from where you are"; the Tracking Station lists it.
+  Masses from 10 000 M☉ show without decimals ("4,150,000 Msun").
+- **Looks:** Singularity with the centre's disc: `AccretionDiscTexture.CentreEye` (9 000 K, 3–20 horizon radii, dim)
+  and `CentrePhoto` (5 200 K, bright), picked by `PG_SKY { photoLook }` until step 1 brings the looks. Without
+  Singularity, `Pool/CentreDisc.cs` draws the eye or photo ring beside the black body (an additive annulus, 3–20 radii),
+  hidden while Singularity draws.
+- **The flare (owner, 2026-12-09: "sunflare not affected here"):** `Compat/BlackHoleFlare.cs`, after stock's
+  `SunFlare.LateUpdate`. Stock hides the flare in map view only behind bodies of scaled size 1–3 (never a star-sized
+  body) and outside it behind colliders (at most the horizon); Singularity leaves the flare alone. So the light star's
+  flare was drawn on the shadow. Now, for a shown black hole between the eye and the light star: with Singularity's
+  lensing, the flare moves to the star's primary lensed image (point lens) and brightens with its magnification, capped
+  at 3, both faded out at the edge of the sphere Singularity lenses in; the flare fades across the shadow's edge (2.6 R
+  with lensing, R without). Flight, map view and the Tracking Station alike. The scene light is unchanged.
+- **Dev:** `Dev/CentreProbe.cs`: `GET /centre`, `POST /centre/soi-gate`, `/centre/look`, `/centre/navigator`,
+  `/centre/flare`, `/centre/behind`, `/centre/ui`; the probe's teleport takes `shape: state`.
+- **Tests:** `CentreLookupTests` (7): every resolver path with the centre; generated stars and home unchanged;
+  favourites list the centre and S2; the SOI check knows the centre's sphere; S2 is the light; the disc looks; and a
+  source scan that no lookup bypasses the resolver. Core 847 pass; the golden check unchanged.
+
+**In game (2026-12-09, Looks-Singularity with Singularity 0.994, save `pgcentre`, a fresh copy of `pgtravel`; the centre
+"Saimo A*" of seed 92678FBC1719A9CB):** `dsstep8.py setup flare c01 nav c07 c06 c03 c04 c02 c08`: 72 checks pass, 2
+fail (C0.7's far clip, below); 0 exceptions and 0 NaN lines in the session's log. Results and pictures:
+`test-output/deepsky/step8-2026-12-09/run2/` (`dsstep8.json`, `shots/`, `KSP.log`).
+- **C0.1 Apply:** pass. GM 4.8741e24 m³/s², radius 4.6084e9 m, SOI 5e13 m and `hillSphere` 5e13 m, the same after the
+  Space Center and back; S2 around the hole with a = 1.3902e13 m, e = 0.884649, period 1.4752e8 s, where its orbit says;
+  the light body S2; FD20 lets it load; 21 vessels outside group 0 unchanged.
+- **C0.2 Fall:** pass. A probe at rest at 4e13 m (e = 0.99999995) stays finite at 100 000×; from 2e4 s before impact at
+  100 000×, stock drops the warp and unpacks the probe, which crashes "through terrain" 310 km under the radius (one
+  physics step at 4.60e7 m/s, 15.3 % of c). KSPCF is not installed: that variant has not run.
+- **C0.3 Speed:** pass. The crewed traveller (70 parts) off rails at 1.0005e5, 9.9997e5 and 1.4997e7 m/s (5 % of c): no
+  part lost, the orbit steady (at 5 % of c the semi-major axis drifts 6e-7 of itself per second off rails, from the
+  integrator near periapsis), and F5/F9 keeps the orbit within that drift (7e-6 over the ~20 s between readings).
+- **C0.4 Plunge:** pass. A 15 km/s prograde node at 4.5e13 m gives a periapsis of 4.817e10 m (10.5 radii; by hand
+  4.82e10); the post-burn orbit warped at 10 000× through periapsis (nearest sample 13.9 radii, up to 1.23e7 m/s) keeps
+  its elements to 2e-10.
+- **C0.5 Offline** (`GoldenCheck --bench-centre`, `test-output/deepsky/step8-2026-12-09/bench/`): at the centre the near
+  tier tests 287 488 stars in 729 sectors and is capped at 40 000 (faintest kept magnitude 6.17), 523 ms; the far tier
+  bakes 3.97 million points in 1.38 s (home: 2 799 stars, 25 ms; 0.71 s). The centre's sky is about 2.5 times as bright
+  as home's (median 0.131 against 0.052), with 437 stars brighter than magnitude 0 and 56 brighter than −2. From home,
+  the centre is a dust lane: 4 near-tier stars within 5°, far-tier mean 0.170 there. Pictures: `centre-sky-galactic.png`,
+  `centre-sky-far-only.png`, `home-sky-galactic.png`, `home-toward-centre-60x30.png`.
+- **C0.6 Light:** pass. 2e11 m from the hole with S2 at periapsis: S2 is `Sun.sun`, `sunBody` and the luminosity star
+  (5.43e28 W); flux 1 455 W/m² against L / 4πd² = 1 453 (107 % of Kerbin's), the scene light 0.000° off S2, two panels
+  5.18 EC/s. At apoapsis: 6.22 W/m² (0.46 %), 0.024 EC/s, the light at its 0.3 floor. The map light is S2 too.
+- **C0.7 Singularity:** gravity 2.3597e10, one object and one sphere, the eye and photo discs; frame time 5.3–6.7 ms
+  mean, under 8.7 ms p95. **Fail at 1e13 m:** the camera is 1.667e9 scaled units from the hole and stock's scaled camera
+  clips at 1e9 (6e12 m), so nothing of the hole is drawn there, only the map marker (the disc would be about 9 px). At
+  1e12 m it draws. Pictures: `c07-eye-1e12.png`, `c07-photo-1e12.png`, `c07-*-1e13.png`.
+- **C0.8 Jump:** pass. Arrived at 1.9995e11 m on a near-parabolic path (e = 1.0000002) at 6.98e6 m/s (2.33 % of c),
+  periapsis 4.6084e10 m = 10.00 radii; the capture node asks 4.26e6 m/s. Skipped to 1e6 s before the SOI edge and warped
+  across: out at 5.04e13 m, around the root, finite.
+- **Navigator and map:** the centre is row 28 470 of 28 470 in sector 0.0.0 ("Saimo A*", "Black hole · 4,150,000
+  Msun"), found by name from sector 420.0.-2, reached by its VBID; the Travel tab reads "Supermassive black hole, 26,900
+  ly from where you are"; the galaxy map marks it at 2 000 and 200 000 ly across and a click on the marker selects it;
+  the Tracking Station lists it.
+- **Flare:** S2 placed behind the hole, 2e11 m away (shadow 3.43°, Einstein radius 12.0°), at 0 to 8 shadow radii, in the
+  Tracking Station and in flight. Before (stock): the flare on the shadow (`flare-map-1x-before.png`, the owner's view).
+  After: the flare at the lensed image, 12.0° out with S2 straight behind, 13.9° with S2 at the shadow's edge, 28.1° with
+  S2 27.5° out (lensing faded to 0.14 near the sphere's edge), brightness ×3 (cap), ×2.3, ×1.0
+  (`flare-map-*-after.png`, `flare-flight-*-after.png`). S2's disk is 0.015° across from there, so the bright spot is all
+  flare: Singularity draws no lensed image of it to compare with.
+- **C5, the nuclear star cluster: recommended not now.** The generated stars alone already make the centre's sky the
+  richest in the galaxy (`bench/centre-sky-galactic.png`: a dense even field, a dust lane, about 2.5 times home's
+  brightness), but they are not a cluster: within 15 ly of the centre there are 1 474 generated stars (584 M☉) against
+  about ten million real ones (about 2.5e7 M☉), and the near tier is already at its 40 000 cap there. A real cluster
+  would put thousands of stars brighter than Venus in that sky. If wanted, build it after step 1 as a sky-only layer: a
+  diffuse far-tier glow centred on the hole plus a few thousand display-only bright points outside the near tier's cap,
+  not destinations.
+- **Open, from these runs:**
+  - C0.7: at 1e13 m the hole is past the scaled camera's far clip (stock's 1e9 scaled units). Either raise the far clip
+    while an attached black hole lies beyond it, or accept it (the shadow is 1 px and the disc about 9 px there).
+  - The galaxy map's name label for the centre is faint over the core's dense stars at 2 000 ly across.
+  - The Jump's capture node at the centre asks 4.26e6 m/s: today's arrival rule puts the ship on a near-parabolic
+    pass, so it plunges and leaves unless the player brings that much. Expected for this mass (C2); a capture help or a
+    bound arrival is a question for the drives.
+
 ### Owner questions (central black hole)
 Owner (2026-12-08): all accepted as recommended.
 
@@ -701,7 +795,7 @@ Owner (2026-12-08): all accepted as recommended.
 | C2 | KSP mass: true (scaled like every star) or a lighter "gameplay" mass? | True. With the 5e13 m SOI the outer region is gentle, a rocket can set up a plunge orbit with 6–13 km/s, and close passes reach several per cent of light speed. If probe C0.3 fails, a lighter mass is the fallback. |
 | C3 | An accretion disc on the centre (an exception to Q3)? | Yes: dim in the eye look, bright in the photo look. The real one is faint but not empty. |
 | C4 | S2: one star on the real S2's orbit, lighting the system? | Yes. Without it the system is dark and empty. |
-| C5 | The nuclear star cluster (millions of stars within about 15 ly of the real centre) in the centre's sky? | Decide after probe C0.5's image of the sky from the generated stars alone. If added, it is drawn in the sky only and its stars are not destinations. |
+| C5 | The nuclear star cluster (millions of stars within about 15 ly of the real centre) in the centre's sky? | Decide after probe C0.5's image of the sky from the generated stars alone. If added, it is drawn in the sky only and its stars are not destinations. **After C0.5 (2026-12-09): not now** (see step 8's "In game"): the generated stars already give the centre a rich sky, the near tier is at its cap there, and a real cluster needs its own sky layer, best built after step 1's looks. |
 | C6 | A guaranteed wormhole pair to the centre (an exception to W2)? | Yes, when wormholes are built: the other mouth in a system 10–40 ly from home, within rocket reach. Until then Jump and drives reach it. |
 | C7 | Anything else orbiting it (planets, gas clouds)? | Nothing: that is realistic, and there is nothing to land on. Playable nebulae and the like come later. |
 

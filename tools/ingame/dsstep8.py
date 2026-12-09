@@ -25,8 +25,12 @@ Usage: python3 dsstep8.py <case> [<case> ...]
          100 000x: does it crash at the radius? (KSPCF is not installed: that variant is not run)
   c08    Jump: home -> the centre with today's arrival rule (entry 2e11 m, periapsis 10 radii), the readouts, and leaving
          the SOI later by warp
-  nosing (Fly-3, no Singularity) the centre's plain look: the black body and the glowing ring, eye and photo looks
-Order: setup c01 nav c07 c06 c03 c04 c02 c08; nosing on Fly-3 after setup there.
+  flare  the owner's report (2026-12-09): S2 behind the black hole at 0 to 8 shadow radii, in the Tracking Station and in
+         flight: BlackHoleFlare's reading, and pictures with it off (stock) and on
+  nosing (Fly-3, no Singularity) the centre's plain look: the black body and the glowing ring, eye and photo looks; the
+         flare views again (the fade at the black body's edge)
+Order: setup flare c01 nav c07 c06 c03 c04 c02 c08; on Fly-3: setup c01 nosing.
+C0.5 is offline: dotnet run --project tools/ProceduralGalaxies.GoldenCheck -f net8.0 -- --bench-centre <dir>.
 """
 import json, math, os, shutil, sys, time
 
@@ -389,7 +393,13 @@ def c07():
             cam = camera(slot, radii=dist / RADIUS, heading=30, pitch=25)
             time.sleep(3)
             ft = call("/p5/frametime")
-            out["%s.%s" % (look, tag)] = {"camera": cam, "frame": ft, "deepskyCamera": call("/deepsky/camera")}
+            dc = call("/deepsky/camera")
+            out["%s.%s" % (look, tag)] = {"camera": cam, "frame": ft, "deepskyCamera": dc}
+            sphere = e.get("enclosingScaled") or 0
+            verdict("c07.%s.%s.notClipped" % (look, tag), (cam.get("distance") or 0) + sphere < (dc.get("far") or 0),
+                    "camera %.4g scaled from the hole, lensing sphere %.4g, scaled camera's far clip %.4g" %
+                    (cam.get("distance") or 0, sphere, dc.get("far") or 0))
+            verdict("c07.%s.%s.frame" % (look, tag), (ft.get("p95Ms") or 1e9) < 33.3, "frame %s ms mean, %s ms p95" % (ft.get("meanMs"), ft.get("p95Ms")))
             record("c07.%s.%s" % (look, tag), "camera distance %s scaled (asked %.4g): shots/c07-%s-%s.png" % (cam.get("distance"), dist / 6000.0, look, tag))
             shot("c07-%s-%s" % (look, tag), wait=2)
     log("c07.views", out)
@@ -704,7 +714,7 @@ def flare_views(key, slot, flight):
                "magnification %.2f, brightness %.3g -> %.3g; shots/%s-before.png, -after.png" %
                (num(last.get("betaDeg")), beta, num(last.get("shadowDeg")), num(last.get("einsteinDeg")), num(last.get("imageDeg")),
                 num(last.get("fade")), num(last.get("magnification")), num(before.get("brightness")), num(after.get("brightness")), tag))
-    log(key + ".flare", out)
+    log(key + ".flare." + ("flight" if flight else "map"), out)
     return out
 
 
