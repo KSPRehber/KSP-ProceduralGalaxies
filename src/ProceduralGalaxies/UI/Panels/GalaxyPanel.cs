@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using ProceduralGalaxies.Core.Browse;
 using ProceduralGalaxies.Core.Model;
@@ -458,6 +459,33 @@ namespace ProceduralGalaxies.UI
             if (ctx != null && JumpTarget.TryParse(searchText, ctx.Seed, out _)) return;
             SetQuery(query.WithSearch(searchText), true);
         }
+
+#if PG_AGENT_BRIDGE
+        /// <summary>Dev (POST /centre/navigator): types <paramref name="text"/> into the search field, and presses Enter when asked.</summary>
+        internal void DevSearch(string text, bool submit)
+        {
+            if (search != null) search.Text = text ?? ""; // fires OnSearchChanged, as typing does
+            else OnSearchChanged(text);
+            if (submit) OnSearchSubmit(text);
+        }
+
+        /// <summary>Dev: the rows of the list now (name, sub-line, VBID), at most <paramref name="max"/>.</summary>
+        internal List<string[]> DevRows(int max)
+        {
+            var rows = new List<string[]>();
+            StarListSnapshot s = snapshot;
+            if (s == null) return rows;
+            for (int i = 0; i < s.Count && rows.Count < max; i++)
+            {
+                StarRow r = s.GetRow(i);
+                rows.Add(new[] { r.DisplayName, r.SubLine, r.Id.ToString() });
+            }
+            return rows;
+        }
+
+        internal Vbid DevSelected => selected;
+        internal SectorCoord DevFocus => focus;
+#endif
 
         private void OnSearchSubmit(string text)
         {

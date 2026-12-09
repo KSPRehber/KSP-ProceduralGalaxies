@@ -30,9 +30,72 @@ namespace ProceduralGalaxies.Dev
             {
                 case "GET /centre": return State();
                 case "POST /centre/soi-gate": return Gate(body);
+                case "POST /centre/look": return Look(body);
+                case "GET /centre/navigator": return Navigator(null);
+                case "POST /centre/navigator": return Navigator(body);
                 default: return null;
             }
         }
+
+        /// <summary>
+        /// The navigator's Galaxy tab: {search: text, submit: true|false} types into its search field (and presses Enter); with no
+        /// body, only reads. Answers with the tab's focus sector, selection and first list rows.
+        /// </summary>
+        private static object Navigator(IDictionary<string, object> body)
+        {
+            UI.NavigatorController nav = UI.NavigatorController.Current;
+            if (nav == null) return Refuse("The navigator is not built.");
+            UI.GalaxyPanel panel;
+            if (body != null)
+            {
+                nav.SetOpen(true);
+                panel = nav.ShowPanel<UI.GalaxyPanel>();
+                string search = body.TryGetValue("search", out object s) && s != null ? s.ToString() : null;
+                bool submit = body.TryGetValue("submit", out object sub) && sub != null && sub.ToString() == "true";
+                if (search != null && panel != null) panel.DevSearch(search, submit);
+            }
+            else panel = nav.ShowPanel<UI.GalaxyPanel>();
+            if (panel == null) return Refuse("No Galaxy tab.");
+            var rows = new List<object>();
+            foreach (string[] r in panel.DevRows(12)) rows.Add(new Dictionary<string, object> { { "name", r[0] }, { "sub", r[1] }, { "id", r[2] } });
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "open", nav.IsOpen }, { "focus", panel.DevFocus.ToString() }, { "selected", panel.DevSelected?.ToString() }, { "rows", rows },
+                { "destination", Navigation.Destination?.ToString() },
+            };
+        }
+
+        /// <summary>
+        /// Flight: the camera behind the active vessel, looking past it toward the black hole (<c>target</c> bh, default) or S2
+        /// (s2), <c>distance</c> metres from the vessel (default 30).
+        /// </summary>
+        private static object Look(IDictionary<string, object> body)
+        {
+            FlightCamera fc = FlightCamera.fetch;
+            Vessel v = FlightGlobals.ActiveVessel;
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (fc == null || v == null || !HighLogic.LoadedSceneIsFlight || sc == null) return Refuse("Only in flight, with an active vessel.");
+            string target = body != null && body.TryGetValue("target", out object t) && t != null ? t.ToString() : "bh";
+            Vbid id = target == "s2" ? GalacticCentre.S2Id(sc.Seed) : GalacticCentre.Id(sc.Seed);
+            PoolSlot slot = PoolRegistry.FindShowing(id);
+            CelestialBody b = slot?.Body;
+            if (b == null) return Refuse("The galactic centre is not loaded.");
+            double distance = body != null && body.TryGetValue("distance", out object dv) && dv != null &&
+                              double.TryParse(dv.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double dd) ? dd : 30;
+            Vector3d dir = (b.position - v.GetWorldPos3D()).normalized;
+            fc.SetDistance((float)distance);
+            // M1-VERIFY: SetCamCoordsFromPosition sets heading and pitch so the camera sits at that world point, looking at the vessel.
+            fc.SetCamCoordsFromPosition(v.transform.position - (Vector3)(dir * distance));
+            Vector3d look = fc.transform.forward;
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "target", b.bodyName }, { "distance", fc.Distance }, { "hdgDeg", fc.camHdg * 180 / Math.PI },
+                { "pitchDeg", fc.camPitch * 180 / Math.PI }, { "lookOffTargetDeg", Vector3d.Angle(look, dir) },
+                { "targetDistanceM", (b.position - v.GetWorldPos3D()).magnitude },
+            };
+        }
+
+        private static Dictionary<string, object> Refuse(string reason) => new Dictionary<string, object> { { "ok", false }, { "reason", reason } };
 
         private static Dictionary<string, object> State()
         {
