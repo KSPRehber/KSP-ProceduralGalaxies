@@ -427,6 +427,10 @@ material; painted lakes; ground close-ups; quad time).
 **Built:** not yet. **In game:** not yet (rivers on one wet world; one L4 world close up; worker time and memory while a
 system loads).
 
+**Before W39 (owner, 2026-12-09):** complex life gets its own detailed plan, made with the owner when the build reaches
+it: "if we get there, lets plan complex life in greater detail WHEN it comes to that". W38 (gates and microbes) may go
+ahead as planned; W39 and anything beyond microbial life wait for that plan.
+
 ### Wave 6: activity (cosmetic; shader bundle rebuild)
 | Unit | SF | Needs | Unit-specific tests | Preview | Size |
 |---|---|---|---|---|---|
