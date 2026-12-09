@@ -200,8 +200,12 @@ namespace ProceduralGalaxies.Flight
             var rateList = new List<double>();
             if (rates != null) foreach (float f in rates) rateList.Add(f);
             if (rateList.Count == 0) rateList.Add(1);
+            // Judge the step by the rate in effect. Stock lowers warp with a one-second glide ("orbit event imminent":
+            // setRate without instantChange): the index already names 50x while the ship still moves at up to 100,000x,
+            // about 4.5e14 m at 30 c over that second (fly4 arrive after the merge).
+            int stepIndex = ApproachRules.EffectiveRateIndex(rateIndex, TimeWarp.CurrentRate, rateList);
 
-            var input = new GuardInput(d, speed, loaded, inSystem, soi, drive, rateIndex, rateList, frame, rootOn);
+            var input = new GuardInput(d, speed, loaded, inSystem, soi, drive, stepIndex, rateList, frame, rootOn);
             GuardDecision g = ApproachGuardRules.Decide(input);
             Trace(ut, d, speed, v.obt_speed, rateIndex, frame, g, v);
             DistanceM = d;
@@ -251,7 +255,7 @@ namespace ProceduralGalaxies.Flight
                         Message("Slowing time warp: approaching " + StarPlaces.NameOf(r.Star) + ".");
                     }
                     SetStage(GuardStage.Throttling, "warp " + rateList[g.SetRateIndex].ToString(CultureInfo.InvariantCulture) + "×, " + FlightText.Distance(g.LeftM) + " to go");
-                    AddEvent("warp " + rateList[rateIndex].ToString(CultureInfo.InvariantCulture) + "× -> " + rateList[g.SetRateIndex].ToString(CultureInfo.InvariantCulture) +
+                    AddEvent("warp " + TimeWarp.CurrentRate.ToString("0.#", CultureInfo.InvariantCulture) + "× -> " + rateList[g.SetRateIndex].ToString(CultureInfo.InvariantCulture) +
                              "×, " + g.LeftM.ToString("E3", CultureInfo.InvariantCulture) + " m to the stop at " + speed.ToString("E3", CultureInfo.InvariantCulture) +
                              " m/s, frame " + frame.ToString("F4", CultureInfo.InvariantCulture) + " s");
                     SetRate(g.SetRateIndex);
@@ -315,10 +319,18 @@ namespace ProceduralGalaxies.Flight
                 return;
             }
             int now = TimeWarp.CurrentRateIndex;
-            if (now <= allowedIndex) return;
-            AddEvent("warp raised to #" + now + "; held at #" + allowedIndex);
+            bool gliding = TimeWarp.CurrentRate > RateAt(allowedIndex) * 1.001;
+            if (now <= allowedIndex && !gliding) return;
+            AddEvent((now > allowedIndex ? "warp raised to #" + now : "warp gliding down at " + TimeWarp.CurrentRate.ToString("0", CultureInfo.InvariantCulture) + "×") +
+                     "; held at #" + allowedIndex);
             SetRate(allowedIndex);
             Wake();
+        }
+
+        private static double RateAt(int index)
+        {
+            float[] list = TimeWarp.WarpMode == TimeWarp.Modes.LOW ? TimeWarp.fetch.physicsWarpRates : TimeWarp.fetch.warpRates;
+            return list == null || list.Length == 0 ? 1 : list[Math.Max(0, Math.Min(index, list.Length - 1))];
         }
 
         private void Sleep(float seconds)
@@ -331,7 +343,10 @@ namespace ProceduralGalaxies.Flight
 
         private void SetRate(int index)
         {
-            if (index < 0 || TimeWarp.fetch == null || TimeWarp.CurrentRateIndex == index) return;
+            if (index < 0 || TimeWarp.fetch == null) return;
+            // The same index while stock glides down to it still needs the instant switch: the public SetRate passes
+            // forceSwitch, so the rate is assumed at once (Assembly-CSharp:TimeWarp.cs setRate, assumeWarpRate).
+            if (TimeWarp.CurrentRateIndex == index && TimeWarp.CurrentRate <= RateAt(index) * 1.001) return;
             // M1-VERIFY: SetRate(i, instant) takes effect at once and leaves rails at index 0 (Assembly-CSharp:TimeWarp.cs SetRate).
             TimeWarp.SetRate(index, true, false);
             RateChanges++;

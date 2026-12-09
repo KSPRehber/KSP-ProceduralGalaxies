@@ -52,6 +52,20 @@ namespace ProceduralGalaxies.Core.Flight
         /// <summary>The step bound: a frame may cover at most this share of what is left (FD22).</summary>
         public const double StepShare = 0.1;
 
+        /// <summary>
+        /// The warp rate index to judge a step by: the lowest listed rate at or above the rate in effect, never below
+        /// <paramref name="index"/>. Stock lowers warp with a one-second glide (its "orbit event imminent" drop), during
+        /// which the index already names the lower rate while the ship still moves at up to the higher one.
+        /// </summary>
+        public static int EffectiveRateIndex(int index, double rateInEffect, IReadOnlyList<double> warpRates)
+        {
+            if (warpRates == null) throw new ArgumentNullException(nameof(warpRates));
+            if (warpRates.Count == 0) return 0;
+            int k = Math.Max(0, Math.Min(index, warpRates.Count - 1));
+            while (k < warpRates.Count - 1 && warpRates[k] < rateInEffect * 0.999) k++;
+            return k;
+        }
+
         /// <summary>FD7: the approach radius for a star with SOI <paramref name="sphereOfInfluenceM"/> (10 SOIs: 4e13 m for 4e12 m).</summary>
         public static double ApproachRadiusM(double sphereOfInfluenceM)
         {

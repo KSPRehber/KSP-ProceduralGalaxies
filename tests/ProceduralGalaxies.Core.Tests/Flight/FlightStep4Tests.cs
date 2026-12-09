@@ -230,6 +230,28 @@ namespace ProceduralGalaxies.Core.Tests.Flight
             Assert.True(ApproachGuardRules.SleepSeconds(4 * FlightConstants.MetresPerLy, stop, v, top) > 15);
         }
 
+        [Fact]
+        public void Guard_JudgesTheStepByTheRateInEffectDuringStocksGlide()
+        {
+            IReadOnlyList<double> rates = ApproachRules.StockWarpRates;
+            // Stock has set 50x (index 3) but still glides down from 100,000x: judge by 100,000x (index 7).
+            Assert.Equal(7, ApproachRules.EffectiveRateIndex(3, 100000, rates));
+            Assert.Equal(6, ApproachRules.EffectiveRateIndex(3, 9000.5, rates));
+            Assert.Equal(3, ApproachRules.EffectiveRateIndex(3, 50, rates));
+            Assert.Equal(3, ApproachRules.EffectiveRateIndex(3, 49.99, rates)); // float noise
+            Assert.Equal(5, ApproachRules.EffectiveRateIndex(5, 120, rates));   // gliding up: the index is already higher
+            Assert.Equal(7, ApproachRules.EffectiveRateIndex(9, 1, rates));
+            Assert.Equal(0, ApproachRules.EffectiveRateIndex(-1, 1, rates));
+
+            // fly4 after the merge: G's SOI 1.8e13 m ahead at 30 c, stock's index 3 (50x), rate still 100,000x: the guard throttles.
+            double c30 = 30 * 299792458.0;
+            var gliding = new GuardInput(2.2e13, c30, true, false, FlightConstants.StarSoiM, true,
+                ApproachRules.EffectiveRateIndex(3, 100000, rates), rates, ApproachRules.FrameSeconds, true);
+            GuardDecision g = ApproachGuardRules.Decide(gliding);
+            Assert.Equal(GuardStage.Throttling, g.Stage);
+            Assert.True(g.SetRateIndex >= 0 && rates[g.SetRateIndex] * ApproachRules.FrameSeconds * c30 <= ApproachRules.StepShare * g.LeftM * 1.0001);
+        }
+
         // ---------- re-anchor (FD18) ----------
 
         [Fact]
