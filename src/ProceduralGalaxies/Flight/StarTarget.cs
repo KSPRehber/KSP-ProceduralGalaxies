@@ -77,8 +77,10 @@ namespace ProceduralGalaxies.Flight
                 generated = key;
                 try
                 {
-                    if (ctx != null && star.Seed == ctx.Seed && star.StarIndex < ctx.Stars.StarCount(star.Sector))
-                        generated = ctx.Systems.Generate(ctx.Stars.GenerateStar(star.Sector, star.StarIndex)).DisplayName;
+                    // Generated stars and the galactic centre through the shared resolver (deep-sky plan DS9); home is Kerbol.
+                    if (HomeSystem.IsHome(star)) generated = "Kerbol";
+                    else if (ctx != null && star.Seed == ctx.Seed && Core.Systems.GalaxyObjects.TryStar(ctx.Stars, star, out StarRecord record) && record != null)
+                        generated = Core.Systems.GalaxyObjects.CatalogName(record, ctx.Regions);
                 }
                 catch (Exception e)
                 {

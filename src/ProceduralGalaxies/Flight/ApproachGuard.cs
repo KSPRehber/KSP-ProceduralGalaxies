@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using ProceduralGalaxies.Core.Flight;
 using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Systems;
 using ProceduralGalaxies.Pool;
 using ProceduralGalaxies.Swap;
 using UnityEngine;
@@ -174,7 +175,8 @@ namespace ProceduralGalaxies.Flight
             bool loaded = body != null;
             bool rootOn = StarPlaces.RootOn(r.Star);
             bool inSystem = StarPlaces.InSystemOf(v, r.Star);
-            double soi = loaded && body.sphereOfInfluence > 0 && !double.IsInfinity(body.sphereOfInfluence) ? body.sphereOfInfluence : FlightConstants.StarSoiM;
+            // Not loaded: the SOI it will have (the galactic centre's 5e13 m, DS11), so the approach radius lies outside it.
+            double soi = loaded && body.sphereOfInfluence > 0 && !double.IsInfinity(body.sphereOfInfluence) ? body.sphereOfInfluence : GalaxyObjects.SphereOfInfluenceM(r.Star);
             double d = double.NaN;
             if (!inSystem && StarPlaces.WorldPosition(r.Star, out Vector3d starWorld)) d = (starWorld - v.GetWorldPos3D()).magnitude;
             // The orbit's own speed is current the moment a drive sets a velocity; obt_speed follows a frame or more later.
