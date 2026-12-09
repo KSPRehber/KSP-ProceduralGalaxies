@@ -1,6 +1,6 @@
 # Multi-galaxy plan: other galaxies at real scale in one save
 
-> **Status (2026-12-09): proposed, not reviewed by the owner.** Nothing here is built, and nothing should be until the
+> **Status (2026-12-09): accepted by the owner ("recs fine": MQ1-MQ13 as recommended, decisions MG as proposed).** Nothing here is built, and nothing should be until the
 > flying plan's steps 4–6 are merged (see "Order"). Written from research 31 (`docs/research/31-multiple-galaxies.md`),
 > research 10, 19, 26, 29 and 30, `docs/flying-plan.md`, `docs/deep-sky-plan.md`, `docs/surface-features-plan.md` and
 > the code on `main` (982bd57). Nothing was run in game. Anything not confirmed in code or in game is marked UNVERIFIED.
@@ -111,7 +111,7 @@ black hole, sky and map look. The home galaxy does not change by one star.
   names it by VBID, so it already carries the galaxy.
 - **Time:** trips refuse plans past 1e12 s of UT (`Core/Travel/TravelSettings.cs:32`; research 26).
 
-## Decisions (proposed)
+## Decisions (accepted 2026-12-09)
 1. **MG1. A staged path to a Local Group** (research 31 §2, MQ1).
    - **Stage A:** the home galaxy's satellites within about 1e6 ly: a Magellanic-like pair (a barred irregular and a
      small irregular) and dwarf spheroidals.
@@ -231,7 +231,7 @@ black hole, sky and map look. The home galaxy does not change by one star.
     where its seed put it, forever.
 
 ## Owner questions
-Each has a recommendation; most are constants or settings.
+Owner (2026-12-09): "recs fine": every question is answered as recommended.
 
 | # | Question | Recommendation |
 |---|---|---|
