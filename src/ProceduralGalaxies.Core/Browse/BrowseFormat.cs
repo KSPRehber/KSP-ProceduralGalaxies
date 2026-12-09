@@ -99,8 +99,9 @@ namespace ProceduralGalaxies.Core.Browse
             return d >= 360.0 ? 0 : d;
         }
 
-        /// <summary>Stellar mass: "0.71 Msun" (three decimals under 0.1 Msun).</summary>
-        public static string SolarMass(double massSolar) => Number(massSolar, Math.Abs(massSolar) < 0.1 ? 3 : 2) + " Msun";
+        /// <summary>Stellar mass: "0.71 Msun" (three decimals under 0.1 Msun, none from 10,000: the galactic centre's "4,150,000 Msun").</summary>
+        public static string SolarMass(double massSolar) =>
+            Number(massSolar, Math.Abs(massSolar) < 0.1 ? 3 : Math.Abs(massSolar) >= 1e4 ? 0 : 2) + " Msun";
 
         /// <summary>Luminosity: "1.07 Lsun", four decimals under 0.01, scientific under 0.0001.</summary>
         public static string SolarLuminosity(double lum)

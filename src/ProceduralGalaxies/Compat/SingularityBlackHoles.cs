@@ -146,6 +146,18 @@ namespace ProceduralGalaxies.Compat
         internal static bool IsAttached(PoolSlot slot) =>
             slot != null && Wanted.TryGetValue(slot.Definition.Slot, out Entry e) && (e.Object as UnityEngine.Object) != null;
 
+        /// <summary>
+        /// The radius in scaled units of the sphere Singularity lenses within (its <c>enclosingMeshRadius</c>), or NaN when the
+        /// slot is not attached or the field is unknown. <see cref="BlackHoleFlare"/> fades the flare's lensing out at its edge.
+        /// </summary>
+        internal static double LensingRadiusScaled(PoolSlot slot)
+        {
+            if (enclosingRadiusField == null || slot == null || !Wanted.TryGetValue(slot.Definition.Slot, out Entry e) || (e.Object as UnityEngine.Object) == null)
+                return double.NaN;
+            try { return Convert.ToDouble(enclosingRadiusField.GetValue(e.Object), Inv); }
+            catch (Exception) { return double.NaN; }
+        }
+
         /// <summary>The slot is parked or shows something else (from <see cref="ScaledLooks.Restore"/>).</summary>
         internal static void Remove(PoolSlot slot)
         {

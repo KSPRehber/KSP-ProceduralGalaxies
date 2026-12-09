@@ -79,8 +79,18 @@ def s2_slot(c=None):
     return ((c or centre()).get("s2") or {}).get("slot")
 
 
+def num(x):
+    return float("nan") if x is None else x
+
+
 def rel(a, b):
     return abs(a - b) / max(abs(b), 1e-300) if a is not None and b is not None else float("inf")
+
+
+def texts():
+    """Every on-screen uGUI text and control label (the bridge's /ui with texts)."""
+    u = ksp.ui(texts=True)
+    return [t.get("text") for t in u.get("texts") or [] if t.get("text")] + [e.get("label") for e in u.get("elements") or [] if e.get("label")]
 
 
 def shot(name, wait=2.0):
@@ -94,6 +104,31 @@ def errs_check(key, mark):
     nan = [x for x in e if "NaN" in x]
     verdict(key, not ex and not nan, (ex + nan)[:4] if (ex or nan) else "0 exception or NaN lines")
     return e
+
+
+def quiet_view(hide_ui=False):
+    """Before pictures: the navigator closed, the galaxy map's wheel hand-off off (a stray wheel notch over the window
+    opened it once), and with hide_ui the game's UI hidden as F2 does (POST /centre/ui, when the build has it)."""
+    try:
+        call("/travel/ui", {"open": "false"}, tries=3)
+    except Exception:
+        pass
+    call("/gmap/handoff", {"enabled": "false"}, tries=3)
+    if (s2.galaxy() or {}) and (call("/gmap", tries=3) or {}).get("open"):
+        call("/gmap", {"action": "close"}); time.sleep(2)
+    if hide_ui:
+        set_ui(False)
+
+
+def set_ui(shown):
+    try:
+        return call("/centre/ui", {"hidden": "false" if shown else "true"}, tries=2)
+    except Exception as e:
+        print("no /centre/ui in this build:", e, flush=True)
+
+
+def show_ui():
+    set_ui(True)
 
 
 def camera(body, radii=8, heading=30, pitch=20):
@@ -280,13 +315,12 @@ def nav():
     call("/nav", {"select": CENTRE, "open": "true"}); time.sleep(4)
     n = call("/centre/navigator")
     log("nav.select", n)
-    rows = n.get("rows") or []
-    row = next((r for r in rows if r.get("id") == CENTRE), None)
+    row = n.get("centreRow")
     verdict("nav.listed", row is not None and row.get("name") == NAME and "Black hole" in (row.get("sub") or ""),
             "sector %s, row %s" % (n.get("focus"), row))
     verdict("nav.selected", n.get("selected") == CENTRE, n.get("selected"))
-    labels = [e.get("label") for e in (ksp.ui(texts=True).get("elements") or []) if e.get("label")]
-    verdict("nav.detailShown", any(NAME in l for l in labels), [l for l in labels if "A*" in l][:6])
+    labels = texts()
+    verdict("nav.detailShown", any(NAME in l for l in labels), [l for l in labels if "A*" in l or "black hole" in l.lower()][:6])
     shot("nav-galaxy-tab-centre")
     # Search by name from another sector.
     call("/nav", {"select": s2.L, "open": "true"}); time.sleep(4)
@@ -304,7 +338,7 @@ def nav():
     call("/nav", {"destination": CENTRE}); time.sleep(1)
     u = call("/travel/ui", {"open": "true"}); time.sleep(3)
     log("nav.travel", u.get("panel"))
-    labels = [e.get("label") for e in (ksp.ui(texts=True).get("elements") or []) if e.get("label")]
+    labels = texts()
     where = [l for l in labels if "Supermassive black hole" in l]
     verdict("nav.travelTab", bool(where) and any(NAME in l for l in labels), where[:3])
     shot("nav-travel-tab-centre")
@@ -330,7 +364,7 @@ def nav():
     shot("nav-gmap-system")
     call("/gmap", {"action": "close"}); time.sleep(2)
     # Tracking Station list.
-    labels = [e.get("label") for e in (ksp.ui(texts=True).get("elements") or []) if e.get("label")]
+    labels = texts()
     record("nav.tracking", "Tracking Station labels with the centre's name: %s" % [l for l in labels if "Saimo" in l][:4])
     errs_check("nav.noExceptions", mark)
 
@@ -340,6 +374,7 @@ def c07():
     c = load_centre()
     slot = bh_slot(c)
     mark = ksp.mark("ds8-c07")
+    quiet_view(hide_ui=True)
     out = {}
     for look in ("eye", "photo"):
         call("/deepsky/blackholes/settings", {"lensing": "true", "photoLook": "true" if look == "photo" else "false"})
@@ -351,13 +386,14 @@ def c07():
         verdict("c07.%s.gravity" % look, e.get("gravity") is not None and rel(e["gravity"], (RADIUS / 30000.0) ** 2) < 3e-3, "gravity %s" % e.get("gravity"))
         verdict("c07.%s.disc" % look, ("centre-" + look) in (e.get("disc") or ""), e.get("disc"))
         for dist, tag in ((1e13, "1e13"), (1e12, "1e12")):
-            cam = camera(slot, radii=dist / RADIUS, heading=30, pitch=12)
+            cam = camera(slot, radii=dist / RADIUS, heading=30, pitch=25)
             time.sleep(3)
             ft = call("/p5/frametime")
             out["%s.%s" % (look, tag)] = {"camera": cam, "frame": ft, "deepskyCamera": call("/deepsky/camera")}
             record("c07.%s.%s" % (look, tag), "camera distance %s scaled (asked %.4g): shots/c07-%s-%s.png" % (cam.get("distance"), dist / 6000.0, look, tag))
             shot("c07-%s-%s" % (look, tag), wait=2)
     log("c07.views", out)
+    show_ui()
     call("/deepsky/blackholes/settings", {"photoLook": "false"})
     errs_check("c07.noExceptions", mark)
 
@@ -393,7 +429,7 @@ def c06():
         verdict("c06.%s.flux" % where, expected is not None and rel(v.get("solarFlux"), expected) < 0.02,
                 "flux %s W/m2 (L / 4 pi d^2 = %s), %.3g %% of Kerbin's" % (v.get("solarFlux"), expected, 100 * (v.get("solarFlux") or 0) / 1360.0))
         verdict("c06.%s.direction" % where, (l.get("angleToS2Deg") is not None and l["angleToS2Deg"] < 1.0),
-                "scene light %.3f deg off the direction to S2 (%.1f deg off the black hole)" % (l.get("angleToS2Deg") or -1, l.get("angleToBlackHoleDeg") or -1))
+                "scene light %.3f deg off the direction to S2 (%.1f deg off the black hole)" % (num(l.get("angleToS2Deg")), num(l.get("angleToBlackHoleDeg"))))
         record("c06.%s.panels" % where, "%s panels, %s EC/s, direct sunlight %s" % (v.get("panels"), v.get("panelEcPerS"), v.get("directSunlight")))
         r = call("/centre/look", {"target": "s2", "distance": 25})
         log("c06.%s.look" % where, r)
@@ -439,9 +475,15 @@ def c03():
         s2.wait_unpacked(60)
         time.sleep(3)
         after = vessel()
-        verdict("c03.%s.reload" % tag, after.get("mainBody") == before.get("mainBody") and rel(after.get("sma"), before.get("sma")) < 1e-6
-                and abs((after.get("ecc") or 0) - (before.get("ecc") or 0)) < 1e-7 and after.get("parts") == before.get("parts"),
-                "sma %s -> %s, ecc %s -> %s, parts %s -> %s" % (before.get("sma"), after.get("sma"), before.get("ecc"), after.get("ecc"), before.get("parts"), after.get("parts")))
+        # Off rails the orbit drifts a little (the integrator at this speed and pull): the reload may differ by that drift over
+        # the ~20 s between the readings, not more.
+        drift = rel(v1.get("sma"), v0.get("sma")) / 8.0
+        tol = max(1e-6, 3 * 20 * drift)
+        verdict("c03.%s.reload" % tag, after.get("mainBody") == before.get("mainBody") and rel(after.get("sma"), before.get("sma")) < tol
+                and abs((after.get("ecc") or 0) - (before.get("ecc") or 0)) < max(1e-7, tol) and after.get("parts") == before.get("parts"),
+                "sma %s -> %s (%.2g, allowed %.2g: off-rails drift %.2g per s), ecc %s -> %s, parts %s -> %s" %
+                (before.get("sma"), after.get("sma"), rel(after.get("sma"), before.get("sma")), tol, drift, before.get("ecc"), after.get("ecc"),
+                 before.get("parts"), after.get("parts")))
     errs_check("c03.noExceptions", mark)
 
 
@@ -456,13 +498,15 @@ def c04():
     log("c04.start", v)
     n = tp("node", {"dv": "0,0,15000", "dtS": 600, "clear": "true", "keep": "true", "force": "true"})
     log("c04.node", n)
+    time.sleep(3)
     u = call("/travel/ui")
-    patches = u.get("patches")
-    log("c04.patches", patches)
+    log("c04.nodes", {"nodes": u.get("nodes"), "patches": u.get("patches")})
     pe = None
-    for row in n.get("rows") or []:
-        after = row.get("after") or {}
-        pe = after.get("peR") or after.get("periapsisRadius") or pe
+    for node in u.get("nodes") or []:
+        for after in node.get("after") or []:
+            if after.get("body") == slot and after.get("peR") is not None:
+                pe = after["peR"]
+                break
     record("c04.node", "15 km/s prograde at 4.5e13 m: periapsis after the node %s m (%.1f radii); want about 4.6e10 m" % (pe, (pe or 0) / RADIUS))
     if pe is not None:
         verdict("c04.periapsis", 3e10 < pe < 7e10, "periapsis %s m = %.1f radii" % (pe, pe / RADIUS))
@@ -536,14 +580,20 @@ def c02():
         pass
     time.sleep(3)
     log("c02.fall", rows)
-    found, where = s2.find(PROBE)
-    crashed = found is None
-    e = s2.errors_since(mark)
-    crash_lines = [x for x in e if "crash" in x.lower() or "destroy" in x.lower()]
-    passed = any((r.get("trueAnomalyDeg") or 0) > 0 and (r.get("trueAnomalyDeg") or 0) < 179 for r in rows[1:]) and not crashed
-    record("c02.outcome", "%s; samples %d, min r %s, vessel %s" % ("crashed (vessel gone)" if crashed else "stepped through the body" if passed else "still falling",
-                                                                     len(rows), min((r.get("radius") or 1e99) for r in rows), where))
-    verdict("c02.crashed", crashed and not passed, "crash expected at the radius at 100 000x: %s" % ("gone" if crashed else "passed through" if passed else "not resolved"))
+    text = ksp.log_since(mark)
+    crash_lines = [x.strip()[:200] for x in text.splitlines() if "crashed through terrain on " + slot in x or ("Exploded" in x and PROBE in x)]
+    unpacks = [x.strip()[:120] for x in text.splitlines() if ("Unpacking " + PROBE) in x or ("Packing " + PROBE) in x]
+    crashed = any("crashed through terrain" in x for x in crash_lines)
+    # The last readings before the crash (the readout stops changing once the vessel is destroyed).
+    alive = [r for r in rows if r.get("radius") is not None]
+    last = alive[-1] if alive else {}
+    passed = any((r.get("trueAnomalyDeg") or -1) > 0 for r in rows[1:])
+    record("c02.outcome", "%s; %d samples, last r %s m (%.4g m from the radius) at %s m/s (%.3g %% c); stock's warp: %s" %
+           ("crashed" if crashed else "stepped through the body" if passed else "not resolved", len(rows), last.get("radius"),
+            (last.get("radius") or 0) - RADIUS, last.get("speed"), 100 * (last.get("speed") or 0) / C, unpacks[-3:]))
+    log("c02.crashLines", crash_lines)
+    verdict("c02.crashed", crashed and not passed and (last.get("radius") or 0) > RADIUS - 2 * 0.02 * (last.get("speed") or 0),
+            "crash at the radius at 100 000x: %s" % (crash_lines[:2] or ("passed through" if passed else "not resolved")))
     verdict("c02.noNaN", all(r.get("finite") is not False for r in rows), "finite in every sample")
     errs_check("c02.noExceptions", mark)
 
@@ -615,7 +665,74 @@ def nosing():
             camera(slot, radii=dist / RADIUS, heading=30, pitch=14)
             shot("nosing-%s-%s" % (look, tag), wait=3)
     call("/deepsky/blackholes/settings", {"photoLook": "false"})
+    quiet_view(hide_ui=True)
+    flare_views("nosing", slot, flight=False)
+    show_ui()
     errs_check("nosing.noExceptions", mark)
+
+
+def flare_reading():
+    return call("/centre/flare")
+
+
+def flare_views(key, slot, flight):
+    """S2 behind the black hole at several offsets: the flare's reading, and a before (flare as stock draws it) / after pair."""
+    dl = FLARE_DISTANCE
+    shadow_lensed = math.degrees(math.asin(2.598 * RADIUS / dl))
+    out = {}
+    for mult in (0.0, 0.5, 1.0, 1.3, 3.0, 8.0):
+        beta = mult * shadow_lensed
+        tag = "%s-%s-%sx" % (key, "flight" if flight else "map", ("%g" % mult).replace(".", "p"))
+        if flight:
+            st = call("/centre/behind", {"mode": "flight", "distanceM": dl, "betaDeg": beta})
+            tp("teleport", {"shape": "state", "body": st["body"], "px": st["px"], "py": st["py"], "pz": st["pz"],
+                            "vx": st["vx"], "vy": st["vy"], "vz": st["vz"], "watchS": 5})
+            s2.wait_unpacked(40); time.sleep(2)
+            call("/centre/look", {"target": "bh", "distance": 60, "offsetDeg": 12})
+        else:
+            st = call("/centre/behind", {"mode": "map", "distanceM": dl, "betaDeg": beta})
+        time.sleep(3)
+        call("/centre/flare", {"enabled": "false"}); time.sleep(1.5)
+        before = flare_reading()
+        shot(tag + "-before", wait=1)
+        call("/centre/flare", {"enabled": "true"}); time.sleep(1.5)
+        after = flare_reading()
+        shot(tag + "-after", wait=1)
+        out[tag] = {"behind": st, "before": before, "after": after}
+        last = after.get("last") or {}
+        record(key + ".flare." + tag, "S2 %.2f deg off the hole (asked %.2f), shadow %.2f deg, Einstein %.2f deg: image at %.2f deg, fade %.3f, "
+               "magnification %.2f, brightness %.3g -> %.3g; shots/%s-before.png, -after.png" %
+               (num(last.get("betaDeg")), beta, num(last.get("shadowDeg")), num(last.get("einsteinDeg")), num(last.get("imageDeg")),
+                num(last.get("fade")), num(last.get("magnification")), num(before.get("brightness")), num(after.get("brightness")), tag))
+    log(key + ".flare", out)
+    return out
+
+
+FLARE_DISTANCE = 2e11
+
+
+def flare():
+    """The owner's report (2026-12-09): the light star's flare drawn over a black hole. Map view (Tracking Station), then flight."""
+    guard()
+    c = load_centre()
+    slot = bh_slot(c)
+    mark = ksp.mark("ds8-flare")
+    quiet_view(hide_ui=True)
+    call("/deepsky/blackholes/settings", {"lensing": "true", "photoLook": "false"})
+    camera(slot, radii=FLARE_DISTANCE / RADIUS)
+    wait_for(bh_status, lambda d: sing_entry(slot, d).get("attached"), timeout=30)
+    out = flare_views("flare", slot, flight=False)
+    rows = {k: (v["after"].get("last") or {}) for k, v in out.items()}
+    behind = [r for k, r in rows.items() if r and r.get("betaDeg", 99) < 0.5 * r.get("shadowDeg", 0)]
+    verdict("flare.map.reading", bool(rows) and all(r for r in rows.values()), "a reading at every offset: %s" % sorted(rows))
+    verdict("flare.map.behindMoved", all(r.get("lensed") and r.get("imageDeg", 0) > r.get("shadowDeg", 99) for r in behind),
+            [(round(r.get("betaDeg", 0), 2), round(r.get("imageDeg", 0), 2)) for r in behind])
+    show_ui()
+    fly(TRAV)
+    quiet_view(hide_ui=True)
+    flare_views("flare", slot, flight=True)
+    show_ui()
+    errs_check("flare.noExceptions", mark)
 
 
 if __name__ == "__main__":

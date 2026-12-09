@@ -483,6 +483,16 @@ namespace ProceduralGalaxies.UI
             return rows;
         }
 
+        /// <summary>Dev: the list row of <paramref name="id"/> and its name and sub-line, or null when it is not listed.</summary>
+        internal string[] DevRowOf(Vbid id)
+        {
+            StarListSnapshot s = snapshot;
+            int i = s == null || id == null ? -1 : s.IndexOf(id);
+            if (i < 0) return null;
+            StarRow r = s.GetRow(i);
+            return new[] { i.ToString(System.Globalization.CultureInfo.InvariantCulture), r.DisplayName, r.SubLine, s.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        }
+
         internal Vbid DevSelected => selected;
         internal SectorCoord DevFocus => focus;
 #endif

@@ -33,6 +33,10 @@ namespace ProceduralGalaxies.Dev
                 case "POST /centre/look": return Look(body);
                 case "GET /centre/navigator": return Navigator(null);
                 case "POST /centre/navigator": return Navigator(body);
+                case "POST /centre/ui": return SetUi(body);
+                case "GET /centre/flare": return Flare(null);
+                case "POST /centre/flare": return Flare(body);
+                case "POST /centre/behind": return Behind(body);
                 default: return null;
             }
         }
@@ -56,12 +60,15 @@ namespace ProceduralGalaxies.Dev
             }
             else panel = nav.ShowPanel<UI.GalaxyPanel>();
             if (panel == null) return Refuse("No Galaxy tab.");
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            string[] centre = sc != null && sc.IsInitialized ? panel.DevRowOf(GalacticCentre.Id(sc.Seed)) : null;
             var rows = new List<object>();
             foreach (string[] r in panel.DevRows(12)) rows.Add(new Dictionary<string, object> { { "name", r[0] }, { "sub", r[1] }, { "id", r[2] } });
             return new Dictionary<string, object>
             {
                 { "ok", true }, { "open", nav.IsOpen }, { "focus", panel.DevFocus.ToString() }, { "selected", panel.DevSelected?.ToString() }, { "rows", rows },
                 { "destination", Navigation.Destination?.ToString() },
+                { "centreRow", centre == null ? null : new Dictionary<string, object> { { "index", centre[0] }, { "name", centre[1] }, { "sub", centre[2] }, { "of", centre[3] } } },
             };
         }
 
@@ -83,6 +90,10 @@ namespace ProceduralGalaxies.Dev
             double distance = body != null && body.TryGetValue("distance", out object dv) && dv != null &&
                               double.TryParse(dv.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double dd) ? dd : 30;
             Vector3d dir = (b.position - v.GetWorldPos3D()).normalized;
+            // offsetDeg: the camera's line turned that far off the target, so the target sits off the screen's centre (the
+            // vessel would hide it there).
+            double offset = Num(body, "offsetDeg", 0) * Math.PI / 180;
+            if (offset != 0) dir = Turn(dir, Perpendicular(dir), offset);
             fc.SetDistance((float)distance);
             // M1-VERIFY: SetCamCoordsFromPosition sets heading and pitch so the camera sits at that world point, looking at the vessel.
             fc.SetCamCoordsFromPosition(v.transform.position - (Vector3)(dir * distance));
@@ -93,6 +104,94 @@ namespace ProceduralGalaxies.Dev
                 { "pitchDeg", fc.camPitch * 180 / Math.PI }, { "lookOffTargetDeg", Vector3d.Angle(look, dir) },
                 { "targetDistanceM", (b.position - v.GetWorldPos3D()).magnitude },
             };
+        }
+
+        private static double Num(IDictionary<string, object> body, string key, double fallback) =>
+            body != null && body.TryGetValue(key, out object o) && o != null &&
+            double.TryParse(o.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double x) ? x : fallback;
+
+        private static string Str(IDictionary<string, object> body, string key) =>
+            body != null && body.TryGetValue(key, out object o) && o != null ? o.ToString() : null;
+
+        /// <summary>A unit vector perpendicular to <paramref name="d"/>, as level as possible (the turn is then mostly sideways).</summary>
+        private static Vector3d Perpendicular(Vector3d d) => Vector3d.Cross(d, Math.Abs(d.y) < 0.9 ? Vector3d.up : Vector3d.right).normalized;
+
+        /// <summary><paramref name="d"/> turned by <paramref name="angle"/> about the unit axis <paramref name="axis"/> (Rodrigues).</summary>
+        private static Vector3d Turn(Vector3d d, Vector3d axis, double angle) =>
+            (d * Math.Cos(angle) + Vector3d.Cross(axis, d) * Math.Sin(angle) + axis * Vector3d.Dot(axis, d) * (1 - Math.Cos(angle))).normalized;
+
+        /// <summary>{hidden: true|false}: the game's UI hidden or shown, as F2 does (for pictures).</summary>
+        private static object SetUi(IDictionary<string, object> body)
+        {
+            bool hide = Str(body, "hidden") == "true";
+            if (hide) GameEvents.onHideUI.Fire();
+            else GameEvents.onShowUI.Fire();
+            return new Dictionary<string, object> { { "ok", true }, { "hidden", hide } };
+        }
+
+        /// <summary>
+        /// The light star's flare against the black holes (<see cref="BlackHoleFlare"/>): {enabled, followImage} switch it (dev,
+        /// for before/after pictures); answers with its last reading and the flare as drawn.
+        /// </summary>
+        private static object Flare(IDictionary<string, object> body)
+        {
+            if (Str(body, "enabled") != null) BlackHoleFlare.Enabled = Str(body, "enabled") == "true";
+            if (Str(body, "followImage") != null) BlackHoleFlare.FollowImage = Str(body, "followImage") == "true";
+            SunFlare f = SunFlare.Instance;
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "enabled", BlackHoleFlare.Enabled }, { "followImage", BlackHoleFlare.FollowImage }, { "last", BlackHoleFlare.Last },
+                { "sun", f != null && f.sun != null ? f.sun.bodyName : null }, { "flareEnabled", f != null && f.sunFlare != null && f.sunFlare.enabled },
+                { "brightness", f != null && f.sunFlare != null ? (object)f.sunFlare.brightness : null },
+                { "mapView", MapView.MapIsEnabled }, { "scene", HighLogic.LoadedScene.ToString() },
+            };
+        }
+
+        /// <summary>
+        /// Puts the eye on the far side of the black hole from S2, <c>distanceM</c> from the hole, with S2 <c>betaDeg</c> off the
+        /// hole's centre as seen from there. mode "map" (Tracking Station or map view): KSP's map camera on the hole. mode
+        /// "flight": answers the vessel's state there (position and a circular velocity, orbit frame) for POST
+        /// /travel/probe/teleport {shape: state}; then POST /centre/look {target: bh, offsetDeg}.
+        /// </summary>
+        private static object Behind(IDictionary<string, object> body)
+        {
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (sc == null || !sc.IsInitialized) return Refuse("No galaxy in this save.");
+            PoolSlot hs = PoolRegistry.FindShowing(GalacticCentre.Id(sc.Seed)), ss = PoolRegistry.FindShowing(GalacticCentre.S2Id(sc.Seed));
+            CelestialBody hole = hs?.Body, star = ss?.Body;
+            if (hole == null || star == null || star.orbit == null) return Refuse("The galactic centre is not loaded.");
+            double dL = Num(body, "distanceM", 1e12), beta = Num(body, "betaDeg", 0) * Math.PI / 180;
+            double now = Planetarium.GetUniversalTime();
+            // The turn of the line of sight off the hole-to-S2 line that puts S2 beta off the hole: D sin(g - beta) = dL sin(beta).
+            double D = star.orbit.getRelativePositionAtUT(now).magnitude;
+            double gamma = beta + Math.Asin(Math.Max(-1, Math.Min(1, dL * Math.Sin(beta) / D)));
+            var d = new Dictionary<string, object> { { "ok", true }, { "gammaDeg", gamma * 180 / Math.PI }, { "holeToStarM", D } };
+            if (Str(body, "mode") == "flight")
+            {
+                Vector3d u = star.orbit.getRelativePositionAtUT(now).normalized;
+                Vector3d axis = Perpendicular(u);
+                Vector3d look = Turn(u, axis, gamma);
+                Vector3d pos = look * -dL;
+                Vector3d vel = Vector3d.Cross(axis, pos.normalized).normalized * Math.Sqrt(hole.gravParameter / dL);
+                d["body"] = hole.bodyName;
+                d["px"] = pos.x; d["py"] = pos.y; d["pz"] = pos.z;
+                d["vx"] = vel.x; d["vy"] = vel.y; d["vz"] = vel.z;
+                return d;
+            }
+            PlanetariumCamera pc = PlanetariumCamera.fetch;
+            if (pc == null || hole.MapObject == null) return Refuse("No map camera.");
+            Vector3d uw = (star.position - hole.position).normalized;
+            Vector3d fwd = Turn(uw, Perpendicular(uw), gamma);
+            pc.SetTarget(hole.MapObject);
+            pc.SetDistance(Mathf.Clamp((float)(dL * ScaledSpace.InverseScaleFactor), pc.minDistance, pc.maxDistance));
+            // KSP's map camera looks along (sin h cos p, -sin p, cos h cos p) after InverseRotAngle (as /map-camera's sunRelative).
+            pc.camHdg = (float)(Math.Atan2(fwd.x, fwd.z) - Planetarium.InverseRotAngle * Math.PI / 180);
+            pc.camPitch = Mathf.Clamp((float)Math.Asin(Math.Max(-1, Math.Min(1, -fwd.y))), pc.minPitch, pc.maxPitch);
+            d["target"] = hole.bodyName;
+            d["distanceScaled"] = pc.Distance;
+            d["hdgDeg"] = pc.camHdg * 180 / Math.PI;
+            d["pitchDeg"] = pc.camPitch * 180 / Math.PI;
+            return d;
         }
 
         private static Dictionary<string, object> Refuse(string reason) => new Dictionary<string, object> { { "ok", false }, { "reason", reason } };
