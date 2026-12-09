@@ -352,6 +352,8 @@ namespace ProceduralGalaxies
             // Flying plan FD16/FD14: the save's layout (or the migration of a save made before the root), unless
             // FlightState.Load applied it already for this game.
             Pool.OriginRoot.OnScenarioLoad(node);
+            // Flying plan step 4 (FD8): which vessels fly to which stars.
+            Flight.FlightRecords.Load(node);
         }
 
         private void LoadPoolState(ConfigNode node)
@@ -524,6 +526,7 @@ namespace ProceduralGalaxies
             }
             SavePoolState(node);
             Pool.OriginRoot.SaveLayout(node);
+            Flight.FlightRecords.Save(node);
         }
 
         private void SavePoolState(ConfigNode node)
