@@ -22,11 +22,11 @@ Design lives in the plan docs; results live in the results docs; this file only 
 | One sky frame for every system, Kerbol in other skies (flying plan step 3) | `docs/flying-plan.md` | Merged 2026-12-08 (PR #13) |
 | Hiding non-travel bodies (cheat menu, display names, Blueshift, MechJeb) | `docs/how-it-works.md` | Merged 2026-12-08 (PR #14) |
 | Central black hole: the galactic centre as a destination, S2's light, black-hole flare | `docs/deep-sky-plan.md` step 8 | Merged 2026-12-09 (PR #19); open R14, R15 |
+| Flying step 4: unloaded destinations (flight records, approach guard, empty-point targets, re-anchor, drifters) | `docs/flying-plan.md` step 4 | Merged 2026-12-09 (PR #22); open R16, R17 |
 
 ## Active workstreams
 | Workstream | Branch | Plan or research | KSP install | State |
 |---|---|---|---|---|
-| Flying step 4: unloaded destinations | `flying-step4` (from main; main 7080b57 merged in) | `docs/flying-plan.md` step 4 (Built, In game) | `Fly-2` | Built 2026-12-09, pushed, not merged. Flight records, the approach guard (FD22's throttle judged by the warp rate in effect, a warp hold between checks, the load and root move by reload, the stop at the SOI edge, overshoot by reload), empty-point targets kept in the gap with a map marker, the kept-group warning, re-anchor (FD18, R6), drifters in the Tracking Station, a dev drive. Core 867 pass. On the merged build: fly4 65/0, fly2 129/0, p4step2 trips 75/0, p4exit setup pick round 158/0, r12 copy trip2 34/0. Found in game: stock clears a custom target in the gap; stock lowers warp with a one-second glide. New limits R16, R17. Not exercised: the undock hold, the galactic centre as a destination. |
 | Deep sky, other steps | not started | `docs/deep-sky-plan.md` (accepted) | — | Eye look, 3D nebulae, nebula regions, wormhole looks (the volumetric map is on main). |
 | Surface features investigation (research 30 and a plan for a later ultracode build) | `surface-features-plan` (docs only) | `docs/research/30-surface-features.md`, `docs/surface-features-plan.md` | none (offline) | Done 2026-12-09: baseline 836 effective large-feature looks over 67,454 bodies (seven archetypes 84 %, 15.5 % break physics); catalog of 202 features (SF-01 to SF-202), planet state layer, consistency rules, compatibility matrix; plan of 44 units in 8 waves. Owner 2026-12-09: SQ1-SQ12 as recommended; docs merged; the build is a later ultracode session, starting with wave 0 alone. |
 | Multiple galaxies at real scale (research 31 and a plan) | `multi-galaxy-plan` (docs only) | `docs/research/31-multiple-galaxies.md`, `docs/multi-galaxy-plan.md` | none (offline) | Written 2026-12-09: staged scope (A the home galaxy's satellites, B a Local Group, about 80 galaxies; no endless universe); home stays byte-identical; travel between galaxies by Jump, then wormholes (time is the blocker: UT cap 1e12 s); build after flying steps 4-6. Owner 2026-12-09: MQ1-MQ13 as recommended; docs merged. |
@@ -98,7 +98,7 @@ may run at once (owner 2026-12-09, counting the owner's own game): near stock, w
 | `Looks-Singularity` | `central-bh-plugin` worktree (merged; save `pgcentre` for a preview) | Central black hole (deep-sky step 8) and owner previews, with Singularity 0.994 |
 | `Sky-2` | `flying-sky-frame` worktree | Flying step 3 (sky frame) |
 | `Root-1` | whichever worktree is being tested (now `real-scale`) | Moving-root experiments; has Blueshift 1.19.1, FireflyAPI and ModuleManager for warp-drive tests (flying plan step 5) |
-| `Fly-2` | `flying-step4` worktree | Flying step 4 (was real-scale step 2) |
+| `Fly-2` | `flying-step4` worktree (merged) | Flying step 4; next: step 5 tests if no Blueshift is needed |
 | `Map-1` | `deep-sky-volumetric-map` worktree | Volumetric galaxy map |
 | `Looks-EVE`, `Looks-Scatterer`, `Looks-Volumetric` | the main checkout | Visual mod checks (looks phase) |
 
