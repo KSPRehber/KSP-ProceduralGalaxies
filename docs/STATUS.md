@@ -26,7 +26,7 @@ Design lives in the plan docs; results live in the results docs; this file only 
 | Workstream | Branch | Plan or research | KSP install | State |
 |---|---|---|---|---|
 | Flying step 4: unloaded destinations | `flying-step4` (from main) | `docs/flying-plan.md` step 4 | `Fly-2` | Started 2026-12-09: flight records, the approach load with the warp throttle, the kept-group warning, re-anchor in deep space (FD18), targets for empty positions, drifters. |
-| Central black hole (deep-sky step 8) | `central-black-hole` (from main) | `docs/deep-sky-plan.md` "Central black hole" (C1–C7 accepted) | — | Core built (bf6b8b5): the centre's VBID and name, the black hole and S2, the `GalaxyObjects` resolver, S2 as the light, list and detail data; 790 Core tests, golden unchanged. Plugin part and probes C0.1–C0.8 not started (real-scale step 2 is on main). Preview (`preview-central-bh` 5ebf36a, throwaway) loaded it in the Tracking Station; refocus failed because the galaxy map placed the centre as a sector star about 57 ly off and its nearest-star search skipped it; fixed there in `GalaxyMapMode`. The plugin part must carry that fix, the other `GenerateStar` call sites, a proper SOI exception and `TestSystems` through `GalaxyObjects`. |
+| Central black hole (deep-sky step 8) | `central-black-hole` (Core), `central-bh-plugin` (plugin, from main, started 2026-12-09) | `docs/deep-sky-plan.md` "Central black hole" (C1–C7 accepted) | — | Core built (bf6b8b5): the centre's VBID and name, the black hole and S2, the `GalaxyObjects` resolver, S2 as the light, list and detail data; 790 Core tests, golden unchanged. Plugin part and probes C0.1–C0.8 not started (real-scale step 2 is on main). Preview (`preview-central-bh` 5ebf36a, throwaway) loaded it in the Tracking Station; refocus failed because the galaxy map placed the centre as a sector star about 57 ly off and its nearest-star search skipped it; fixed there in `GalaxyMapMode`. The plugin part must carry that fix, the other `GenerateStar` call sites, a proper SOI exception and `TestSystems` through `GalaxyObjects`. |
 | Deep sky, other steps | not started | `docs/deep-sky-plan.md` (accepted) | — | Eye look, 3D nebulae, nebula regions, wormhole looks (the volumetric map is on main). |
 | Finished experiments | `exp-root`, `exp-far-precision` (fa90ddf) | research 29 | — | Both done; `exp-root` became the moving root on main (PR #12). Kept for reference. |
 
@@ -87,7 +87,7 @@ may run at once (temporarily two, owner 2026-12-08 evening): near stock, windowe
 | Install | Mod build from | Used for |
 |---|---|---|
 | `Almost-Stock` | the main checkout's `GameData` (symlink) | Normal tests and the owner's play. Window 1920×1080, Terrain Detail 3, fps 120, vsync on: put back after any test. |
-| `Looks-Singularity` | `deep-sky-blackholes` worktree | Black holes and owner previews, with Singularity 0.994 |
+| `Looks-Singularity` | `central-bh-plugin` worktree | Central black hole (deep-sky step 8) and owner previews, with Singularity 0.994 |
 | `Sky-2` | `flying-sky-frame` worktree | Flying step 3 (sky frame) |
 | `Root-1` | whichever worktree is being tested (now `real-scale`) | Moving-root experiments; has Blueshift 1.19.1, FireflyAPI and ModuleManager for warp-drive tests (flying plan step 5) |
 | `Fly-2` | `flying-step4` worktree | Flying step 4 (was real-scale step 2) |
