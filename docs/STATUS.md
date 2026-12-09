@@ -21,14 +21,14 @@ Design lives in the plan docs; results live in the results docs; this file only 
 | Real scale: moving root, stars at real light-year distances (flying plan steps 1–2) | `docs/flying-plan.md` | Merged 2026-12-08 (PR #12); R12 fix (PR #17), R13 fix (PR #16), black-hole marker (PR #15) |
 | One sky frame for every system, Kerbol in other skies (flying plan step 3) | `docs/flying-plan.md` | Merged 2026-12-08 (PR #13) |
 | Hiding non-travel bodies (cheat menu, display names, Blueshift, MechJeb) | `docs/how-it-works.md` | Merged 2026-12-08 (PR #14) |
+| Central black hole: the galactic centre as a destination, S2's light, black-hole flare | `docs/deep-sky-plan.md` step 8 | Merged 2026-12-09 (PR #19); open R14, R15 |
 
 ## Active workstreams
 | Workstream | Branch | Plan or research | KSP install | State |
 |---|---|---|---|---|
 | Flying step 4: unloaded destinations | `flying-step4` (from main) | `docs/flying-plan.md` step 4 | `Fly-2` | Started 2026-12-09: flight records, the approach load with the warp throttle, the kept-group warning, re-anchor in deep space (FD18), targets for empty positions, drifters. |
-| Central black hole (deep-sky step 8) | `central-bh-plugin` (d47b687, from main; Core from `central-black-hole`) | `docs/deep-sky-plan.md` step 8 (Built, In game) | `Looks-Singularity`, `Fly-3` | Done, not merged. Probes on Looks-Singularity 72 pass, 2 fail (C0.7 at 1e13 m: stock's scaled camera stops drawing at about 6e12 m, R14); without Singularity 16/16; regressions dsstep4 32/1 (stale picture name, script fixed), p4step2 trips 75/75, fly2 setup scenes trips 88/88; Core 847. Owner's flare item fixed (`Compat/BlackHoleFlare.cs`: flare fades behind the shadow and moves to the lensed image, up to 3x). C5 (nuclear star cluster): not now. |
 | Deep sky, other steps | not started | `docs/deep-sky-plan.md` (accepted) | — | Eye look, 3D nebulae, nebula regions, wormhole looks (the volumetric map is on main). |
-| Surface features investigation (research 30 and a plan for a later ultracode build) | `surface-features-plan` (from main, docs only) | `docs/research/30-surface-features.md`, `docs/surface-features-plan.md` (on the branch) | none (offline) | Started 2026-12-09: today's generators and planet model mapped, repetition measured, feature catalog with consistency rules and a compatibility matrix, critics, then the build plan. |
+| Surface features investigation (research 30 and a plan for a later ultracode build) | `surface-features-plan` (docs only) | `docs/research/30-surface-features.md`, `docs/surface-features-plan.md` | none (offline) | Done 2026-12-09: baseline 836 effective large-feature looks over 67,454 bodies (seven archetypes 84 %, 15.5 % break physics); catalog of 202 features (SF-01 to SF-202), planet state layer, consistency rules, compatibility matrix; plan of 44 units in 8 waves. Owner 2026-12-09: SQ1-SQ12 as recommended; docs merged; the build is a later ultracode session, starting with wave 0 alone. |
 | Finished experiments | `exp-root`, `exp-far-precision` (fa90ddf) | research 29 | — | Both done; `exp-root` became the moving root on main (PR #12). Kept for reference. |
 
 ## Next (owner, 2026-12-09)
@@ -90,7 +90,7 @@ may run at once (temporarily two, owner 2026-12-08 evening): near stock, windowe
 | Install | Mod build from | Used for |
 |---|---|---|
 | `Almost-Stock` | the main checkout's `GameData` (symlink) | Normal tests and the owner's play. Window 1920×1080, Terrain Detail 3, fps 120, vsync on: put back after any test. |
-| `Looks-Singularity` | `central-bh-plugin` worktree | Central black hole (deep-sky step 8) and owner previews, with Singularity 0.994 |
+| `Looks-Singularity` | `central-bh-plugin` worktree (merged; save `pgcentre` for a preview) | Central black hole (deep-sky step 8) and owner previews, with Singularity 0.994 |
 | `Sky-2` | `flying-sky-frame` worktree | Flying step 3 (sky frame) |
 | `Root-1` | whichever worktree is being tested (now `real-scale`) | Moving-root experiments; has Blueshift 1.19.1, FireflyAPI and ModuleManager for warp-drive tests (flying plan step 5) |
 | `Fly-2` | `flying-step4` worktree | Flying step 4 (was real-scale step 2) |
