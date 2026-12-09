@@ -79,6 +79,7 @@ namespace ProceduralGalaxies.Dev
             d["selected"] = list.SelectedKey;
             d["parkedSelected"] = list.ParkedSelection?.Key;
             d["flyBusy"] = list.FlyBusy;
+            d["infoNote"] = list.InfoNoteForDev;
             d["scroll"] = list.ScrollForDev;
             TrackingView view = list.View;
             if (view == null) return d;

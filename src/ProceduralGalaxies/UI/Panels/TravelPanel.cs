@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Text;
 using System.Threading;
 using ProceduralGalaxies.Core.Browse;
+using ProceduralGalaxies.Core.Flight;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Sky;
 using ProceduralGalaxies.Core.Travel;
+using ProceduralGalaxies.Flight;
 using ProceduralGalaxies.Swap;
 using UnityEngine;
 
@@ -24,6 +26,9 @@ namespace ProceduralGalaxies.UI
     /// <item>Review trip: opens <see cref="TravelConfirmPanel"/>; disabled with the reason as its caption.</item>
     /// <item>Maneuver helpers (P4 step 6): "Departure" (cruise) plans the escape burn as a stock node; "Capture" (after an
     /// arrival, destination or not) plans the burn to a circular orbit at the arrival's periapsis.</item>
+    /// <item>Fly there (flying plan step 4, flight): "Point at target" writes the flight record, targets the star and loads
+    /// it when a slot group is free (FD7); "Load now" otherwise, with what it replaces and who flies there (FD8).</item>
+    /// <item>Deep space (FD18): "Re-anchor here" far out in the gap.</item>
     /// </list>
     /// The hierarchy is rebuilt only when its shape changes (destination, mode, scene, which rows pass, the fix buttons, the
     /// reasons); the numbers and row details are set in place between rebuilds.
@@ -168,6 +173,7 @@ namespace ProceduralGalaxies.UI
             sb.Append(HighLogic.LoadedScene).Append('|').Append(Navigation.Destination).Append('|').Append(Mode).Append('|').Append(ArriveAt).Append('|');
             foreach (string planet in Planets()) sb.Append(planet).Append(',');
             sb.Append(check?.Plan?.Target != null).Append('|');
+            if (HighLogic.LoadedSceneIsFlight) sb.Append(FlyShape()).Append('|');
             sb.Append(capture != null).Append('|').Append(HasNodeNear(capture)).Append('|');
             if (departure != null)
                 sb.Append(departure.Problem).Append('|').Append(departure.Escaping).Append('|').Append(departure.Burn != null).Append('|')
@@ -258,13 +264,19 @@ namespace ProceduralGalaxies.UI
             UIF.ScrollView(Host, out El col, "travel").Flex(1f, 1f);
 
             Vbid dest = Navigation.Destination;
-            if (HighLogic.LoadedSceneIsFlight) BuildCapture(col);
+            if (HighLogic.LoadedSceneIsFlight)
+            {
+                BuildReanchor(col);
+                BuildCapture(col);
+            }
             if (dest == null)
             {
+                if (HighLogic.LoadedSceneIsFlight) BuildFlyThere(col, null);
                 BuildPicks(col);
                 return;
             }
             BuildDestination(col, ctx, dest);
+            if (HighLogic.LoadedSceneIsFlight) BuildFlyThere(col, dest);
             BuildMode(col);
             if (HighLogic.LoadedSceneIsFlight) BuildArriveAt(col);
             if (HighLogic.LoadedSceneIsFlight)
@@ -600,6 +612,7 @@ namespace ProceduralGalaxies.UI
         private void UpdateLive()
         {
             double now = HighLogic.LoadedSceneIsFlight ? Planetarium.GetUniversalTime() : 0;
+            if (HighLogic.LoadedSceneIsFlight) UpdateFlyThere();
             if (capture != null)
             {
                 Set("capDv", TravelFormat.DeltaV(capture.DeltaVMps));
@@ -652,6 +665,122 @@ namespace ProceduralGalaxies.UI
         private void Set(string key, string text)
         {
             if (fields.TryGetValue(key, out Lbl l) && l.Text != text) l.Set(text);
+        }
+
+        // ------------------------------------------------------------------ fly there and deep space (flying plan step 4)
+
+        /// <summary>What decides the Fly there and Deep space cards' hierarchy.</summary>
+        private static string FlyShape()
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (v == null) return "no vessel";
+            FlightRecord r = FlightRecords.For(v);
+            Vbid star = Navigation.Destination ?? r?.Star;
+            var sb = new StringBuilder();
+            sb.Append(r?.Star).Append(',').Append(r?.VesselName).Append(',').Append(Reanchor.Offered(v)).Append(',').Append(FlightReload.WhyNot(v)).Append(',');
+            if (star != null)
+                sb.Append(StarPlaces.InSystemOf(v, star)).Append(',').Append(StarPlaces.IsLoaded(star)).Append(',').Append(FlyThere.LoadLine(star)).Append(',')
+                  .Append(SystemLoader.WhyNot(star) == null).Append(',').Append(FlyThere.Loading != null && FlyThere.Loading.Pending);
+            return sb.ToString();
+        }
+
+        private void BuildFlyThere(El col, Vbid dest)
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (v == null) return;
+            FlightRecord r = FlightRecords.For(v);
+            if (r == null && dest == null) return;
+            Vbid star = dest ?? r.Star;
+            string name = StarPlaces.NameOf(star);
+            bool inSystem = StarPlaces.InSystemOf(v, star);
+            if (r == null && inSystem) return;
+            var card = UIF.Card(col, "FlyThere").Column(Theme.Space2).Pad(Theme.Space3);
+            UIF.Label(card, "Fly there", Theme.FontSm).Bold();
+            if (r != null)
+            {
+                UIF.Label(card, FlightText.Flying(r.VesselName, StarPlaces.NameOf(r.Star)), Theme.FontXs).Body();
+                Grid(card, ("Distance", "flyDistance"), ("Speed", "flySpeed"));
+            }
+            if (r == null || !r.Star.Equals(star))
+                UIF.Muted(card, "Point at target aims the vessel at " + name + " and records this flight: " + name +
+                                " stays in KSP for it, or loads again when the vessel gets near.").Body();
+            if (!inSystem)
+                UIF.Button(card, "Point at target", () => PointAtTarget(), BtnStyle.Secondary, 28);
+            if (!inSystem && !StarPlaces.IsLoaded(star))
+            {
+                UIF.Muted(card, FlyThere.LoadLine(star)).Body();
+                bool can = SystemLoader.WhyNot(star) == null && !(FlyThere.Loading != null && FlyThere.Loading.Pending);
+                UIF.Button(card, "Load now", LoadNowClicked, BtnStyle.Ghost, 28).Interactable(can);
+            }
+            else if (!inSystem)
+                UIF.Muted(card, name + " is loaded in KSP.").Body();
+        }
+
+        private void UpdateFlyThere()
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            FlightRecord r = FlightRecords.For(v);
+            if (r == null) return;
+            if (StarPlaces.WorldPosition(r.Star, out Vector3d at)) Set("flyDistance", FlightText.Distance((at - v.GetWorldPos3D()).magnitude));
+            double speed = v.obt_speed + WarpDrives.TranslationSpeedMps(v);
+            Set("flySpeed", speed >= 0.01 * TravelSettings.SpeedOfLight ? TravelFormat.FractionOfC(speed / TravelSettings.SpeedOfLight) : TravelFormat.Speed(speed));
+        }
+
+        private void BuildReanchor(El col)
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (!Reanchor.Offered(v)) return;
+            double from = Reanchor.FromRootM(v);
+            var card = UIF.Card(col, "DeepSpace").Column(Theme.Space2).Pad(Theme.Space3);
+            UIF.Label(card, "Deep space", Theme.FontSm).Bold();
+            UIF.Muted(card, "This far out, KSP places vessels only to within " + TravelFormat.Distance(ReanchorRules.StepAtM(from)) +
+                            ". Re-anchor here reloads the flight (a few seconds) so places near this vessel are exact again. " +
+                            "It happens on its own before you undock, or when another vessel comes near.").Body();
+            string why = FlightReload.WhyNot(v);
+            UIF.Button(card, why == null ? "Re-anchor here" : why, ReanchorClicked, BtnStyle.Secondary, 28).Interactable(why == null);
+        }
+
+        /// <summary>"Point at target": null when done, else why not.</summary>
+        internal string PointAtTarget()
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            string why = FlyThere.PointAtTarget(v, Navigation.Destination ?? FlightRecords.For(v)?.Star, out string done);
+            if (why != null) Owner?.Toast("Cannot point at the target", why);
+            else Owner?.Toast("Pointing at the target", done);
+            MarkDirty();
+            return why;
+        }
+
+        private void LoadNowClicked()
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            Vbid star = Navigation.Destination ?? FlightRecords.For(v)?.Star;
+            string why = FlyThere.LoadNow(star);
+            if (why != null) Owner?.Toast("Cannot load", why);
+            else Owner?.Toast("Loading", "Loading " + StarPlaces.NameOf(star) + " into KSP.");
+            MarkDirty();
+        }
+
+        private void ReanchorClicked()
+        {
+            string why = Reanchor.Now(FlightGlobals.ActiveVessel, "Re-anchor here");
+            if (why != null) Owner?.Toast("Cannot re-anchor", why);
+            MarkDirty();
+        }
+
+        /// <summary>What the Fly there and Deep space cards show, for the dev routes.</summary>
+        private static Dictionary<string, object> DescribeFly()
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (v == null) return null;
+            FlightRecord r = FlightRecords.For(v);
+            Vbid star = Navigation.Destination ?? r?.Star;
+            return new Dictionary<string, object>
+            {
+                { "record", r?.Star?.ToString() }, { "recordShip", r?.VesselName }, { "star", star?.ToString() },
+                { "loadLine", star != null ? FlyThere.LoadLine(star) : null }, { "free", star != null && FlyThere.GroupFree(star, v.id) },
+                { "reanchorOffered", Reanchor.Offered(v) }, { "fromRootM", Reanchor.FromRootM(v) },
+            };
         }
 
         // ------------------------------------------------------------------ actions
@@ -734,6 +863,7 @@ namespace ProceduralGalaxies.UI
                     rows.Add(new Dictionary<string, object> { { "id", r.Id.ToString() }, { "label", r.Label }, { "passed", r.Passed }, { "detail", r.Detail }, { "fix", r.FixLabel } });
             d["rows"] = rows;
             d["reasons"] = OtherReasons();
+            if (HighLogic.LoadedSceneIsFlight) d["fly"] = DescribeFly();
             var shown = new Dictionary<string, object>();
             foreach (var kv in fields) shown[kv.Key] = kv.Value.Text;
             d["fields"] = shown;
