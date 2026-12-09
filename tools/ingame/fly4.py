@@ -315,7 +315,8 @@ def savereload():
     verdict("savereload.driveEngaged", (st.get("drive") or {}).get("engaged") is True and abs((a.get("speedMps") or 0) / (30 * C) - 1) < 0.01,
             {"drive": st.get("drive"), "speed": a.get("speedMps")})
     verdict("savereload.targetSetAgain", t2 is not None and (st.get("target") or {}).get("star") == G, st.get("target"))
-    verdict("savereload.targetDirection", ((st.get("target") or {}).get("directionErrorRad") or 1) < 1e-5, st.get("target"))
+    err = (st.get("target") or {}).get("directionErrorRad")
+    verdict("savereload.targetDirection", err is not None and err < 1e-5, st.get("target"))   # 0 is a pass
     call("/map", {"on": "true"}); time.sleep(3)
     st = f4()
     log("savereload.marker", st.get("marker"))
@@ -455,8 +456,11 @@ def deepspace():
                             "reloadSeconds": (st.get("reload") or {}).get("lastSeconds")})
     verdict("deepspace.rootOnShip", took is not None and st.get("anchorStar") is None and 0.5e13 < (a.get("fromRootM") or 0) < 1.5e13,
             {"anchor": st.get("anchor"), "fromRootM": a.get("fromRootM")})
-    verdict("deepspace.placeKept", near0.get("id") == near1.get("id") and abs((near0.get("distanceM") or 0) - (near1.get("distanceM") or 0)) < 100,
-            "%s -> %s" % (near0, near1))
+    # The star and the ship are each placed by an orbit about the root, one of them about 2e16 m out on either side of the
+    # re-anchor: orbit math there holds about 1e-14 of the distance (28-100 m seen at 1.9e16 m), not the 4 m double step.
+    d0, d1 = near0.get("distanceM") or 0, near1.get("distanceM") or 0
+    verdict("deepspace.placeKept", near0.get("id") == near1.get("id") and abs(d0 - d1) < 1e-14 * max(d0, d1),
+            "%.1f m change at %.4g m: %s -> %s" % (abs(d0 - d1), d0, near0, near1))
     ui(open="false")
     no_errors("deepspace", m)
 
