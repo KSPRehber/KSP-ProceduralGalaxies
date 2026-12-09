@@ -70,6 +70,14 @@ namespace ProceduralGalaxies.Pool
         public static PoolLimits Limits => PoolTable.Limits(Slots, 0, ProxySphereOfInfluenceM);
 
         /// <summary>
+        /// The ProxyStar SOI for a slot showing <paramref name="star"/>'s system (null: nothing assigned yet, as at spawn):
+        /// <see cref="ProxySphereOfInfluenceM"/>, or the galactic centre's 5e13 m exception (deep-sky plan DS11, flying plan
+        /// FD20). Every ProxyStar SOI the plugin writes or clamps to goes through here.
+        /// </summary>
+        public static double ProxySphereOfInfluenceFor(Core.Model.Vbid star) =>
+            Core.Systems.GalaxyObjects.PoolFor(star, Limits).ProxySphereOfInfluenceM;
+
+        /// <summary>
         /// Whether a save made with layout <paramref name="savedVersion"/> uses the same slots, in the same order, as the
         /// first slots of this one: its vessel references then still point at the right bodies (v1 and v2 saves under v3).
         /// </summary>

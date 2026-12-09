@@ -425,9 +425,11 @@ namespace ProceduralGalaxies.Dev
             {
                 Vbid sys = sc.SystemIn(group);
                 if (sys == null || Core.Sky.HomeSystem.IsHome(sys)) continue;
+                // Generated stars and the galactic centre through the shared resolver, as MapWorker maps them (DS9).
                 var gen = new Core.Generation.SectorGenerator(sc.Seed, p);
-                var spec = new Core.Ksp.KspMapper(Core.Ksp.ScaleProfile.Stock, Core.Ksp.PoolLimits.Default)
-                    .Map(new Core.Systems.SystemGenerator(p).Generate(gen.GenerateStar(sys.Sector, sys.StarIndex)));
+                if (!Core.Systems.GalaxyObjects.TrySystem(gen, new Core.Systems.SystemGenerator(p), new Core.Generation.RegionMap(sc.Seed, p), sys,
+                        out Core.Systems.StarSystemData system) || system == null) continue;
+                var spec = new Core.Ksp.KspMapper(Core.Ksp.ScaleProfile.Stock, Core.Systems.GalaxyObjects.PoolFor(sys, Core.Ksp.PoolLimits.Default)).Map(system);
                 Core.Sky.SkyRotation frame = Core.Sky.SkyFrame.ForSystem(sys);
                 MapSystemGeometry geo = MapWorker.GeometryFor(spec, sys);
                 foreach (Pool.PoolSlot slot in Pool.PoolRegistry.SlotsOf(group))

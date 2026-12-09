@@ -4,6 +4,7 @@ using System.Threading;
 using ProceduralGalaxies.Core.Browse;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Orbits;
+using ProceduralGalaxies.Core.Systems;
 using UnityEngine;
 
 namespace ProceduralGalaxies.UI
@@ -277,7 +278,9 @@ namespace ProceduralGalaxies.UI
                 loading = false;
                 return;
             }
-            if (star.Seed != ctx.Seed || star.StarIndex >= ctx.Stars.StarCount(star.Sector))
+            // A generated star or the galactic centre (the shared resolver, deep-sky plan DS9).
+            GalaxyObjectKind kind = GalaxyObjects.KindOf(ctx.Stars, star);
+            if (kind != GalaxyObjectKind.Generated && kind != GalaxyObjectKind.Centre)
             {
                 Log.Warn("System tab: " + star + " is not a star of this galaxy");
                 view = null;
@@ -290,15 +293,15 @@ namespace ProceduralGalaxies.UI
             var edits = ctx.Edits;
             var stars = ctx.Stars;
             var systems = ctx.Systems;
-            var mapper = ctx.Mapper;
+            var mapper = ctx.MapperFor(star);
+            var regions = ctx.Regions;
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
                 {
                     if (gen != results.Current) return;
-                    var record = stars.GenerateStar(star.Sector, star.StarIndex);
-                    var system = systems.Generate(record);
+                    if (!GalaxyObjects.TrySystem(stars, systems, regions, star, out StarSystemData system) || system == null) return;
                     results.Offer(gen, SystemView.Build(system, mapper.Map(system), edits));
                 }
                 catch (Exception e)

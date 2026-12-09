@@ -263,9 +263,8 @@ namespace ProceduralGalaxies.Rendering
             v.Building = Task.Run(() =>
             {
                 var p = new GalaxyParameters(densityPerMille: density);
-                GalaxyPosition origin = HomeSystem.IsHome(id)
-                    ? HomeSystem.Position(p)
-                    : GalaxyPosition.Of(new SectorGenerator(seed, p).GenerateStar(id.Sector, id.StarIndex));
+                // Home, the galactic centre and generated stars through the shared resolver (deep-sky plan DS9).
+                GalaxyPosition origin = Core.Systems.GalaxyObjects.PositionOf(new SectorGenerator(seed, p), id);
                 return SkyData.Build(seed, density, id, origin, nebulae, ct);
             }, ct);
             Log.Info("Sky (" + v.Label + "): building for " + id);

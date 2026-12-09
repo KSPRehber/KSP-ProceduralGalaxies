@@ -29,7 +29,8 @@ namespace ProceduralGalaxies.Compat
     /// (<c>SingularityObject.cs:65</c>: √gravity × 5 scaled units), so gravity = (R / 30 km)² puts it on the body's
     /// radius; its lensing sphere is 24 times that. A 10 km black hole lenses within 240 km.</item>
     /// <item>No accretion disc unless <see cref="SkySettings.AccretionDiscs"/> (Q3); then a dim generated one
-    /// (<see cref="AccretionDiscTexture"/>) from 3 to 15 horizon radii.</item>
+    /// (<see cref="AccretionDiscTexture"/>) from 3 to 15 horizon radii. The galactic centre always gets one, from 3 to 20 radii:
+    /// faint in the eye look, bright in the photo look (<see cref="SkySettings.PhotoLook"/>; deep-sky plan DS13).</item>
     /// <item>Attached only while the camera is in the black hole's slot group (the same view star the sky follows): each
     /// object allocates a cube render texture at Singularity's <c>objectCubemapResolution</c> (about 185 MB at its default
     /// 2048) when it is made, and the lensing shows only within a few hundred km anyway.</item>
@@ -45,7 +46,8 @@ namespace ProceduralGalaxies.Compat
     internal static class SingularityBlackHoles
     {
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
-        private static readonly string DiscRelativePath = "ProceduralGalaxies/PluginData/BlackHoles/disc-v" + AccretionDiscTexture.Version + ".png";
+        private const string DiscFolder = "ProceduralGalaxies/PluginData/BlackHoles/";
+        private static readonly string DiscRelativePath = DiscFolder + AccretionDiscTexture.Dim.FileName;
 
         private static bool detected, present, failed;
         private static Type mainType, objectType;
@@ -62,6 +64,10 @@ namespace ProceduralGalaxies.Compat
             public Component Object;
             public float Gravity;
             public int NotBeforeFrame;
+            /// <summary>The galactic centre (deep-sky step 8): always a disc, by the look (DS13).</summary>
+            public bool Centre;
+            /// <summary>The disc image given at the last attach (path under GameData), or null for none.</summary>
+            public string DiscPath;
         }
 
         /// <summary>Black-hole star slots now, by slot index; attached or waiting.</summary>
@@ -133,7 +139,23 @@ namespace ProceduralGalaxies.Compat
             if (slot == null) return;
             Remove(slot);
             if (spec?.Star == null || spec.Star.Kind != StarKind.BlackHole || !Present || failed) return;
-            Wanted[slot.Definition.Slot] = new Entry { Slot = slot, RadiusM = spec.RadiusM, NotBeforeFrame = Time.frameCount + 1 };
+            Wanted[slot.Definition.Slot] = new Entry { Slot = slot, RadiusM = spec.RadiusM, NotBeforeFrame = Time.frameCount + 1, Centre = GalacticCentre.IsCentre(spec.Id) };
+        }
+
+        /// <summary>True while Singularity draws the slot's black hole (its lensing and disc replace the plain look).</summary>
+        internal static bool IsAttached(PoolSlot slot) =>
+            slot != null && Wanted.TryGetValue(slot.Definition.Slot, out Entry e) && (e.Object as UnityEngine.Object) != null;
+
+        /// <summary>
+        /// The radius in scaled units of the sphere Singularity lenses within (its <c>enclosingMeshRadius</c>), or NaN when the
+        /// slot is not attached or the field is unknown. <see cref="BlackHoleFlare"/> fades the flare's lensing out at its edge.
+        /// </summary>
+        internal static double LensingRadiusScaled(PoolSlot slot)
+        {
+            if (enclosingRadiusField == null || slot == null || !Wanted.TryGetValue(slot.Definition.Slot, out Entry e) || (e.Object as UnityEngine.Object) == null)
+                return double.NaN;
+            try { return Convert.ToDouble(enclosingRadiusField.GetValue(e.Object), Inv); }
+            catch (Exception) { return double.NaN; }
         }
 
         /// <summary>The slot is parked or shows something else (from <see cref="ScaledLooks.Restore"/>).</summary>
@@ -241,7 +263,7 @@ namespace ProceduralGalaxies.Compat
                 cn.AddValue("hideCelestialBody", "True");
                 cn.AddValue("scaleEnclosingMesh", "1");
                 cn.AddValue("depthWrite", "True");
-                AddDisc(cn, e.RadiusM);
+                e.DiscPath = AddDisc(cn, e.RadiusM, DiscFor(e));
                 list = (IList)loadedObjectsField.GetValue(inst);
                 c = scaled.AddComponent(objectType);
                 list.Add(c);
@@ -293,29 +315,40 @@ namespace ProceduralGalaxies.Compat
             return (float)(r * r);
         }
 
-        private static void AddDisc(ConfigNode cn, double radiusM)
+        /// <summary>
+        /// The disc a black hole gets: the galactic centre always one, by the look (deep-sky plan DS13: a faint glow by eye,
+        /// the bright ring in the photo look); a generated black hole the dim one when <see cref="SkySettings.AccretionDiscs"/>.
+        /// </summary>
+        private static AccretionDiscTexture.Look DiscFor(Entry e) =>
+            e.Centre ? (SkySettings.PhotoLook ? AccretionDiscTexture.CentrePhoto : AccretionDiscTexture.CentreEye)
+            : SkySettings.AccretionDiscs ? AccretionDiscTexture.Dim : null;
+
+        /// <summary>Adds the disc to <paramref name="cn"/>; returns the image's path under GameData, or null for no disc.</summary>
+        private static string AddDisc(ConfigNode cn, double radiusM, AccretionDiscTexture.Look look)
         {
-            if (!SkySettings.AccretionDiscs || !EnsureDiscTexture()) return;
+            if (look == null || !EnsureDiscTexture(look)) return null;
+            string path = DiscPathOverride ?? DiscFolder + look.FileName;
             cn.AddValue("useAccretionDisk", "True");
-            cn.AddValue("accretionDiskTexturePath", DiscPathOverride ?? DiscRelativePath);
+            cn.AddValue("accretionDiskTexturePath", path);
             cn.AddValue("useRadialTextureMapping", "True");
             cn.AddValue("accretionDiskNormal", "0,1,0");
             cn.AddValue("accretionDiskInnerRadius", (3 * radiusM).ToString("R", Inv)); // metres: the innermost stable orbit
-            cn.AddValue("accretionDiskOuterRadius", (3 * AccretionDiscTexture.RadiusRatio * radiusM).ToString("R", Inv));
+            cn.AddValue("accretionDiskOuterRadius", (3 * look.RadiusRatio * radiusM).ToString("R", Inv));
             cn.AddValue("accretionDiskRotationSpeed", "6");
+            return path;
         }
 
-        /// <summary>Writes the generated disc image once per install (Singularity loads it from a path under GameData).</summary>
-        private static bool EnsureDiscTexture()
+        /// <summary>Writes a generated disc image once per install (Singularity loads it from a path under GameData).</summary>
+        private static bool EnsureDiscTexture(AccretionDiscTexture.Look look)
         {
-            string path = Path.Combine(KSPUtil.ApplicationRootPath, "GameData", DiscRelativePath);
+            string path = Path.Combine(KSPUtil.ApplicationRootPath, "GameData", DiscFolder + look.FileName);
             if (File.Exists(path)) return true;
             Texture2D t = null;
             try
             {
                 const int W = 256, H = 64;
                 t = new Texture2D(W, H, TextureFormat.RGBA32, false);
-                t.LoadRawTextureData(AccretionDiscTexture.Build(W, H));
+                t.LoadRawTextureData(AccretionDiscTexture.Build(look, W, H));
                 t.Apply(false);
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 File.WriteAllBytes(path, t.EncodeToPNG());
@@ -413,6 +446,7 @@ namespace ProceduralGalaxies.Compat
                     { "attached", attached }, { "gravity", attached ? (object)e.Gravity : null }, { "enclosingScaled", enclosing },
                     { "scaledMeshShown", mr != null ? (object)mr.enabled : null },
                     { "shaderFade", attached ? ShaderFade(e.Object) : null },
+                    { "centre", e.Centre }, { "disc", e.DiscPath },
                 });
             }
             int spheres = 0;
@@ -423,7 +457,7 @@ namespace ProceduralGalaxies.Compat
             return new Dictionary<string, object>
             {
                 { "present", Present }, { "active", Active }, { "failure", Failure }, { "ready", inst != null },
-                { "lensing", SkySettings.BlackHoleLensing }, { "discs", SkySettings.AccretionDiscs },
+                { "lensing", SkySettings.BlackHoleLensing }, { "discs", SkySettings.AccretionDiscs }, { "photoLook", SkySettings.PhotoLook },
                 { "loadedObjects", listed }, { "spheres", spheres }, { "slots", slots },
                 { "viewStar", view != null ? view.bodyName : null }, { "viewGroup", view != null ? PoolRegistry.GroupOf(view) : -1 },
                 { "attaches", Attaches }, { "detaches", Detaches }, { "captures", Captures }, { "lastCaptureMs", LastCaptureMs },

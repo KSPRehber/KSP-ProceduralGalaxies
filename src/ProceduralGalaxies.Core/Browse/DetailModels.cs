@@ -241,7 +241,8 @@ namespace ProceduralGalaxies.Core.Browse
                 new DetailField("Luminosity", BrowseFormat.SolarLuminosity(lum)),
                 new DetailField("Surface temperature", BrowseFormat.Kelvin(temp)),
             };
-            if (remnant) main.Add(new DetailField("Formed as", BrowseFormat.FormedAs(star.SpectralClass, star.MassSolar)));
+            // The galactic centre's black hole did not form from one star.
+            if (remnant && !GalacticCentre.IsCentre(star.Id)) main.Add(new DetailField("Formed as", BrowseFormat.FormedAs(star.SpectralClass, star.MassSolar)));
             if (system != null)
             {
                 int moons = 0;

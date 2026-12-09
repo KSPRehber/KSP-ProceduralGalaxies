@@ -149,8 +149,16 @@ namespace ProceduralGalaxies.Core.Browse
                     hidden++;
                     continue;
                 }
-                if (!counts.TryGetValue(id.Sector, out int count)) counts[id.Sector] = count = stars.StarCount(id.Sector);
-                if (id.StarIndex >= count)
+                // Generated stars by their sector's count (kept per sector); the special systems through the resolver (DS9): the
+                // galactic centre is listed, home (stock Kerbol, not a listed star) is not.
+                bool exists;
+                if (GalaxyObjects.IsSpecial(id)) exists = GalaxyObjects.KindOf(stars, id) == GalaxyObjectKind.Centre;
+                else
+                {
+                    if (!counts.TryGetValue(id.Sector, out int count)) counts[id.Sector] = count = stars.StarCount(id.Sector);
+                    exists = id.StarIndex < count;
+                }
+                if (!exists)
                 {
                     hidden++;
                     continue;
@@ -198,20 +206,22 @@ namespace ProceduralGalaxies.Core.Browse
             BrowseEdits edits)
         {
             StarSystemData? system = null;
-            StarRecord star = stars.GenerateStar(id.Sector, id.StarIndex);
+            if (!GalaxyObjects.TryStar(stars, id, out StarRecord? found) || found == null) return null;
+            StarRecord star = found;
+            bool centre = GalacticCentre.IsCentre(id);
+            RegionMap? regions = centre ? new RegionMap(stars.Seed, stars.Parameters) : null;
             var (x, y, z) = GalaxyPosition.Of(star).Galactocentric(stars.Parameters);
-            if (systems != null)
+            if (systems != null && !cache.TryGetValue(star.Id, out system))
             {
-                if (!cache.TryGetValue(star.Id, out system))
-                {
-                    system = systems.Generate(star);
-                    cache[star.Id] = system;
-                }
+                system = centre ? GalacticCentre.System(stars.Seed, regions!) : systems.Generate(star);
+                cache[star.Id] = system;
             }
-            string starName = edits.DisplayName(star.Id, system?.DisplayName ?? star.CatalogName);
+            string starName = edits.DisplayName(star.Id, system?.DisplayName ?? (regions != null ? GalaxyObjects.CatalogName(star, regions) : star.CatalogName));
             if (id.Depth == 0)
             {
-                string sub = "Star" + BrowseFormat.Dot + BrowseFormat.ClassShort(star.SpectralClass) + BrowseFormat.Dot + BrowseFormat.SolarMass(star.MassSolar);
+                string sub = centre
+                    ? BrowseFormat.StarBadge(star.SpectralClass, StarKind.BlackHole) + BrowseFormat.Dot + BrowseFormat.SolarMass(star.MassSolar)
+                    : "Star" + BrowseFormat.Dot + BrowseFormat.ClassShort(star.SpectralClass) + BrowseFormat.Dot + BrowseFormat.SolarMass(star.MassSolar);
                 return new FavoriteRow(id, star, starName, sub, null, 0, x, y, z);
             }
             if (system == null) return null;
