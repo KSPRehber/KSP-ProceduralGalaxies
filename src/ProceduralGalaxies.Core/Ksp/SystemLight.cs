@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ProceduralGalaxies.Core.Astro;
 
 namespace ProceduralGalaxies.Core.Ksp
@@ -15,8 +16,15 @@ namespace ProceduralGalaxies.Core.Ksp
         public static KspBodySpec? Source(MaterializeSpec spec)
         {
             if (spec == null) throw new ArgumentNullException(nameof(spec));
+            return Source(spec.Bodies);
+        }
+
+        /// <summary>As <see cref="Source(MaterializeSpec)"/>, for the bodies of a system as stored (a slot group's specs).</summary>
+        public static KspBodySpec? Source(IEnumerable<KspBodySpec> bodies)
+        {
+            if (bodies == null) throw new ArgumentNullException(nameof(bodies));
             KspBodySpec? primary = null, companion = null;
-            foreach (KspBodySpec b in spec.Bodies)
+            foreach (KspBodySpec b in bodies)
             {
                 if (b.Role == KspBodyRole.Star) primary = b;
                 else if (b.Role == KspBodyRole.CompanionStar) companion = b;

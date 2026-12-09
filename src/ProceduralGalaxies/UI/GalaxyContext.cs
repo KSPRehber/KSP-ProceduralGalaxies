@@ -69,6 +69,17 @@ namespace ProceduralGalaxies.UI
         public SystemGenerator Systems { get; }
         public RegionMap Regions { get; }
         public KspMapper Mapper { get; }
+
+        /// <summary>The galactic centre's mapper: the same, with its 5e13 m SOI (deep-sky plan DS11), so S2 is kept.</summary>
+        private KspMapper centreMapper;
+
+        /// <summary>
+        /// The mapper for <paramref name="id"/>'s system (<see cref="GalaxyObjects.PoolFor"/>): <see cref="Mapper"/>, or the
+        /// centre's own. Main thread; the mapper itself is safe to hand to a worker.
+        /// </summary>
+        public KspMapper MapperFor(Vbid id) =>
+            !GalacticCentre.IsCentre(id) ? Mapper : centreMapper ?? (centreMapper = new KspMapper(ScaleProfile.Stock, GalaxyObjects.PoolFor(id, PoolLimits.Default)));
+
         public GalacticOrbitModel Model => GalacticOrbitModel.Default;
 
         /// <summary>The scenario's live layer, for EditActions. Main thread only.</summary>
@@ -124,6 +135,14 @@ namespace ProceduralGalaxies.UI
 
         /// <summary>Region name at a sector's centre ("Kerdun Arm, outer reach"). Pure, cheap; main thread is fine.</summary>
         public string RegionName(SectorCoord sector) => Regions.Classify(sector).FullName;
+
+        private SectorStars centreStars;
+
+        /// <summary>
+        /// The galactic centre as a one-row list source (deep-sky plan step 8): listed beside sector (0, 0, 0) and in
+        /// searches. Thread-safe (built once; a race builds the same value twice).
+        /// </summary>
+        public SectorStars CentreStars => centreStars ?? (centreStars = SectorStars.ForCentre(Stars, Regions));
 
         /// <summary>
         /// The generated stars of a sector, from the cache or generated now. Thread-safe: call it on a worker
@@ -203,14 +222,14 @@ namespace ProceduralGalaxies.UI
             originFor = cs;
             OriginRevision++;
 
-            if (cs != null && cs.Seed == Seed && cs.Depth == 0 && cs.StarIndex < Stars.StarCount(cs.Sector))
+            // A generated star or the galactic centre (the shared resolver, deep-sky plan DS9).
+            if (cs != null && cs.Depth == 0 && GalaxyObjects.TryStar(Stars, cs, out StarRecord star) && star != null)
             {
-                StarRecord star = Stars.GenerateStar(cs.Sector, cs.StarIndex);
                 originStar = cs;
-                originCatalogName = star.CatalogName;
+                originCatalogName = GalaxyObjects.CatalogName(star, Regions);
                 Origin = BrowseOrigin.AtStar(star, Parameters);
                 HomeSector = cs.Sector;
-                OriginLabel = "Distances from " + Edits.DisplayName(cs, star.CatalogName);
+                OriginLabel = "Distances from " + Edits.DisplayName(cs, originCatalogName);
                 return;
             }
 

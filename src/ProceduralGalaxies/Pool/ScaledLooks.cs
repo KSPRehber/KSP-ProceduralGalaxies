@@ -432,6 +432,7 @@ namespace ProceduralGalaxies.Pool
             Log.Info("Looks " + slot.Definition.InternalName + ": star coloured for " + spec.Star.TemperatureK.ToString("F0") + " K (" + spec.Star.Kind + ")");
             // With Singularity installed, a black hole also gets its lensing (or loses it when the slot shows another star).
             Compat.SingularityBlackHoles.Set(slot, spec);
+            CentreDisc.Set(slot, spec); // the galactic centre's glowing ring where Singularity does not draw it (deep-sky DS13)
             // And on KSP's own map, a black hole keeps the galaxy map's marker (owner, 2026-12-08).
             GalaxyMap.DarkStarMapMarkers.Set(slot, spec);
         }
@@ -466,6 +467,7 @@ namespace ProceduralGalaxies.Pool
             Compat.EveClouds.Remove(slot);
             Compat.ScattererAtmo.Remove(slot);
             Compat.SingularityBlackHoles.Remove(slot);
+            CentreDisc.Remove(slot);
             GalaxyMap.DarkStarMapMarkers.Remove(slot);
             Material m = MaterialOf(slot);
             if (StarBaselines.TryGetValue(key, out StarBaseline sb))

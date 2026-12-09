@@ -473,7 +473,9 @@ namespace ProceduralGalaxies.UI
             query = query.WithSearch("");
             if (search != null) search.Text = ""; // fires OnSearchChanged with "", which requests the list
 
-            if (target.Id != null && target.StarId != null && target.StarId.StarIndex >= ctx.Stars.StarCount(target.Sector))
+            // A generated star or the galactic centre (the shared resolver, deep-sky plan DS9).
+            Core.Systems.GalaxyObjectKind kind = target.StarId != null ? Core.Systems.GalaxyObjects.KindOf(ctx.Stars, target.StarId) : Core.Systems.GalaxyObjectKind.Unknown;
+            if (target.Id != null && target.StarId != null && kind != Core.Systems.GalaxyObjectKind.Generated && kind != Core.Systems.GalaxyObjectKind.Centre)
             {
                 Owner?.Toast("No such star", target.StarId + " does not exist at this save's star density.");
                 Focus(target.Sector);
@@ -544,7 +546,10 @@ namespace ProceduralGalaxies.UI
                     if (gen != results.Current) return; // superseded before it started
                     SectorStars stars = context.Sector(sector);
                     if (gen != results.Current) return;
-                    var snap = StarListSnapshot.Build(new[] { stars }, q, edits, origin, model, ut, gen);
+                    // The galactic centre is listed with its own sector, and found by a search from any sector (deep-sky step 8).
+                    SectorStars[] sources = sector == Core.Systems.GalacticCentre.Sector || q.Search.Length > 0
+                        ? new[] { stars, context.CentreStars } : new[] { stars };
+                    var snap = StarListSnapshot.Build(sources, q, edits, origin, model, ut, gen);
                     results.Offer(gen, snap);
                 }
                 catch (Exception e)
@@ -556,8 +561,15 @@ namespace ProceduralGalaxies.UI
 
         private bool SnapshotMatchesFocus(StarListSnapshot s)
         {
+            // The focused sector, perhaps with the galactic centre's own source beside it (RequestList).
             var sectors = s.Sectors;
-            return sectors.Count == 1 && sectors[0] == focus;
+            bool hasFocus = false;
+            foreach (SectorCoord c in sectors)
+            {
+                if (c == focus) hasFocus = true;
+                else if (c != Core.Systems.GalacticCentre.Sector) return false;
+            }
+            return hasFocus && sectors.Count <= 2;
         }
 
         private void ShowLoading()

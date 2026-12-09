@@ -3,7 +3,7 @@ namespace ProceduralGalaxies.Rendering
     /// <summary>
     /// Settings of the generated sky (docs/p5-plan.md step 4). Override with a node anywhere in GameData:
     /// <code>PG_SKY { enabled = true  constellations = false  stockBackground = false  nebulae = false
-    ///          blackHoleLensing = true  accretionDiscs = false }</code>
+    ///          blackHoleLensing = true  accretionDiscs = false  photoLook = false }</code>
     /// The dev routes change them at runtime. A settings screen comes with the UI work (P6).
     /// </summary>
     internal static class SkySettings
@@ -17,6 +17,7 @@ namespace ProceduralGalaxies.Rendering
         private static bool nebulae;
         private static bool blackHoleLensing = true;
         private static bool accretionDiscs;
+        private static bool photoLook;
 
         /// <summary>Draw the generated sky at all. Off: the stock sky, untouched.</summary>
         public static bool Enabled { get { EnsureLoaded(); return enabled; } set { enabled = value; } }
@@ -46,6 +47,14 @@ namespace ProceduralGalaxies.Rendering
         /// </summary>
         public static bool AccretionDiscs { get { EnsureLoaded(); return accretionDiscs; } set { accretionDiscs = value; } }
 
+        /// <summary>
+        /// The photo look (deep-sky plan C3) instead of the eye look, for what has both. For now only the galactic centre's
+        /// disc: a faint glow by eye (default), the bright ring of the event-horizon pictures in the photo look. The disc is
+        /// always shown at the centre, whatever <see cref="AccretionDiscs"/> says. Takes effect at the next system load or
+        /// scene. Until deep-sky step 1 adds the look switch to the settings screen, set it in <c>PG_SKY</c>.
+        /// </summary>
+        public static bool PhotoLook { get { EnsureLoaded(); return photoLook; } set { photoLook = value; } }
+
         /// <summary>Stars brighter than the sprite limit within this distance are drawn as points; the far tier bakes the rest.</summary>
         public const double ResolveRadiusLy = 256;
 
@@ -69,9 +78,10 @@ namespace ProceduralGalaxies.Rendering
                 node.TryGetValue("nebulae", ref nebulae);
                 node.TryGetValue("blackHoleLensing", ref blackHoleLensing);
                 node.TryGetValue("accretionDiscs", ref accretionDiscs);
+                node.TryGetValue("photoLook", ref photoLook);
             }
             Log.Info("Sky settings: enabled=" + enabled + ", constellations=" + constellations + ", stockBackground=" + stockBackground + ", nebulae=" + nebulae +
-                     ", blackHoleLensing=" + blackHoleLensing + ", accretionDiscs=" + accretionDiscs);
+                     ", blackHoleLensing=" + blackHoleLensing + ", accretionDiscs=" + accretionDiscs + ", photoLook=" + photoLook);
         }
     }
 }

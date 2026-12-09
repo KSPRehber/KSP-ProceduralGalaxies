@@ -97,7 +97,7 @@ namespace ProceduralGalaxies.Pool
         {
             string key = id.ToString();
             if (positions.TryGetValue(key, out GalaxyPosition p)) return p;
-            p = HomeSystem.IsHome(id) ? HomeSystem.Position(galaxy) : GalaxyPosition.Of(new SectorGenerator(seed, galaxy).GenerateStar(id.Sector, id.StarIndex));
+            p = Core.Systems.GalaxyObjects.PositionOf(new SectorGenerator(seed, galaxy), id); // home, the galactic centre, generated stars (DS9)
             positions[key] = p;
             return p;
         }

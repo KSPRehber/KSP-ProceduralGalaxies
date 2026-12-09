@@ -41,7 +41,7 @@ namespace ProceduralGalaxies.Stars
                 MapObject t = pc != null ? pc.target : null;
                 CelestialBody b = t == null ? null : t.celestialBody != null ? t.celestialBody : t.vessel != null ? t.vessel.mainBody : null;
                 if (b == null || Sun.Instance == null) return;
-                CelestialBody star = ActiveStar.StarOf(b);
+                CelestialBody star = ActiveStar.LightOf(ActiveStar.StarOf(b)); // S2 for the galactic centre (deep-sky DS12)
                 Current = star;
                 if (star == null) return;
                 // The flare's brightness and colour follow the map's star too. Keyed on the star's spec, found in the star's

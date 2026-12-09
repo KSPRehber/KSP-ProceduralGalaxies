@@ -706,10 +706,12 @@ namespace ProceduralGalaxies.Pool
             double hill = spec.HillSphereM;
             if (slot.Definition.Role == SlotRole.ProxyStar)
             {
-                if (!(soi > 0) || soi > PoolLayout.ProxySphereOfInfluenceM)
+                // 4e12 m for every star, the galactic centre's 5e13 m exception (deep-sky plan DS11, flying plan FD20).
+                double cap = PoolLayout.ProxySphereOfInfluenceFor(spec.Id);
+                if (!(soi > 0) || soi > cap)
                 {
-                    Log.Warn("Pool: ProxyStar SOI " + F(soi) + " clamped to " + F(PoolLayout.ProxySphereOfInfluenceM) + ".");
-                    soi = PoolLayout.ProxySphereOfInfluenceM;
+                    Log.Warn("Pool: ProxyStar SOI " + F(soi) + " clamped to " + F(cap) + ".");
+                    soi = cap;
                 }
             }
             if (double.IsInfinity(hill) || double.IsNaN(hill) || hill <= 0)

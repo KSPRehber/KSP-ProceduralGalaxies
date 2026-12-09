@@ -35,6 +35,7 @@ namespace ProceduralGalaxies.Dev
                 case "POST /deepsky/blackholes/settings":
                     if (Str(body, "lensing") != null) SkySettings.BlackHoleLensing = Str(body, "lensing") == "true";
                     if (Str(body, "discs") != null) SkySettings.AccretionDiscs = Str(body, "discs") == "true";
+                    if (Str(body, "photoLook") != null) SkySettings.PhotoLook = Str(body, "photoLook") == "true";
                     if (Str(body, "autoCapture") != null) SingularityBlackHoles.AutoCapture = Str(body, "autoCapture") == "true";
                     if (Str(body, "captureGain") != null) SingularityBlackHoles.CaptureGain = (float)Num(body, "captureGain", 1);
                     if (Str(body, "discPath") != null) SingularityBlackHoles.DiscPathOverride = Str(body, "discPath") == "ours" ? null : Str(body, "discPath");

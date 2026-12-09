@@ -267,8 +267,10 @@ namespace ProceduralGalaxies.Pool
                 cb.isStar = true;
                 if (def.Role == SlotRole.ProxyStar)
                 {
-                    cb.sphereOfInfluence = PoolLayout.ProxySphereOfInfluenceM;
-                    cb.hillSphere = PoolLayout.ProxySphereOfInfluenceM;
+                    // Through the one ProxyStar SOI rule (the galactic centre's exception, DS11); no system is assigned yet.
+                    double soi = PoolLayout.ProxySphereOfInfluenceFor(null);
+                    cb.sphereOfInfluence = soi;
+                    cb.hillSphere = soi;
                 }
                 if (pb.scaledVersion != null)
                 {
@@ -614,8 +616,9 @@ namespace ProceduralGalaxies.Pool
             // Explicit SOI/Hill (stock may have computed its own from mass).
             if (def.Role == SlotRole.ProxyStar)
             {
-                b.sphereOfInfluence = PoolLayout.ProxySphereOfInfluenceM;
-                b.hillSphere = PoolLayout.ProxySphereOfInfluenceM;
+                double soi = PoolLayout.ProxySphereOfInfluenceFor(slot.CurrentId); // the centre's exception (DS11); none assigned at spawn
+                b.sphereOfInfluence = soi;
+                b.hillSphere = soi;
                 if (!b.isStar) Log.Warn("Pool: " + n + " lost isStar during spawn.");
             }
             else if (b.orbit != null && parent != null)

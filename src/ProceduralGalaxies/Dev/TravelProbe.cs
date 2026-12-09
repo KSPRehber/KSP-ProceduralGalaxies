@@ -1077,14 +1077,14 @@ namespace ProceduralGalaxies.Dev
         }
 
         private static GalaxyPosition PositionOf(GalaxyScenario sc, Vbid star, GalaxyParameters p) =>
-            HomeSystem.IsHome(star) ? HomeSystem.Position(p) : GalaxyPosition.Of(new SectorGenerator(sc.Seed, p).GenerateStar(star.Sector, star.StarIndex));
+            Core.Systems.GalaxyObjects.PositionOf(new SectorGenerator(sc.Seed, p), star);
 
         /// <summary>The loaded system as a trip destination, from its stored specs (P4 step 1 note 3).</summary>
         private static TripStar ProxyTripStar(GalaxyScenario sc, GalaxyParameters p)
         {
             var specs = new List<KspBodySpec>();
             foreach (SlotAssignment s in sc.Materialized.Bodies) specs.Add(s.Spec);
-            return TripStar.FromSpecs(specs[0], PositionOf(sc, sc.Materialized.SystemId, p), specs, PoolLayout.ProxySphereOfInfluenceM);
+            return TripStar.FromSpecs(specs[0], PositionOf(sc, sc.Materialized.SystemId, p), specs, PoolLayout.ProxySphereOfInfluenceFor(sc.Materialized.SystemId));
         }
 
         /// <summary>Home as a trip destination: Kerbol with an infinite SOI and every stock body from KSP's own orbits, parents first.</summary>
