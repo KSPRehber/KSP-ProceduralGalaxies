@@ -676,7 +676,7 @@ def nosing():
             shot("nosing-%s-%s" % (look, tag), wait=3)
     call("/deepsky/blackholes/settings", {"photoLook": "false"})
     quiet_view(hide_ui=True)
-    flare_views("nosing", slot, flight=False)
+    flare_views("nosing", slot, flight=False, mults=(0.0, 0.3, 0.385, 0.45, 1.0))  # the black body is 1/2.6 of the lensed shadow
     show_ui()
     errs_check("nosing.noExceptions", mark)
 
@@ -685,12 +685,12 @@ def flare_reading():
     return call("/centre/flare")
 
 
-def flare_views(key, slot, flight):
+def flare_views(key, slot, flight, mults=(0.0, 0.5, 1.0, 1.3, 3.0, 8.0)):
     """S2 behind the black hole at several offsets: the flare's reading, and a before (flare as stock draws it) / after pair."""
     dl = FLARE_DISTANCE
     shadow_lensed = math.degrees(math.asin(2.598 * RADIUS / dl))
     out = {}
-    for mult in (0.0, 0.5, 1.0, 1.3, 3.0, 8.0):
+    for mult in mults:
         beta = mult * shadow_lensed
         tag = "%s-%s-%sx" % (key, "flight" if flight else "map", ("%g" % mult).replace(".", "p"))
         if flight:

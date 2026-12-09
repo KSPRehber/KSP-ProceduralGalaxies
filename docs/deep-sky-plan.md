@@ -771,6 +771,13 @@ fail (C0.7's far clip, below); 0 exceptions and 0 NaN lines in the session's log
   S2 27.5° out (lensing faded to 0.14 near the sphere's edge), brightness ×3 (cap), ×2.3, ×1.0
   (`flare-map-*-after.png`, `flare-flight-*-after.png`). S2's disk is 0.015° across from there, so the bright spot is all
   flare: Singularity draws no lensed image of it to compare with.
+- **Without Singularity** (Fly-3, `setup c01 nosing`, 16 pass, 0 fail, 0 exceptions): C0.1 as above; the eye and photo
+  rings drawn (`Legacy Shaders/Particles/Additive`) beside the black body (`nosing-*-3e11.png`, `-1e12.png`). The flare
+  with S2 behind the black body (radius 1.32° from 2e11 m): brightness 1.82 → 0 at 0° and 1.03°, 0.92 at the edge,
+  unchanged outside (`nosing-map-*-before.png`, `-after.png`).
+- **Regressions with this build** (Looks-Singularity, fresh save copies): `dsstep4.py setup look live flight disc` 32
+  pass, 1 fail (its check looked for `disc.png`; the disc is `disc-v2.png` since B-5: fixed in the script);
+  `p4step2.py trips` 75 pass; `fly2.py setup scenes trips` 88 pass. 0 exceptions and 0 NaN lines in the whole session.
 - **C5, the nuclear star cluster: recommended not now.** The generated stars alone already make the centre's sky the
   richest in the galaxy (`bench/centre-sky-galactic.png`: a dense even field, a dust lane, about 2.5 times home's
   brightness), but they are not a cluster: within 15 ly of the centre there are 1 474 generated stars (584 M☉) against
