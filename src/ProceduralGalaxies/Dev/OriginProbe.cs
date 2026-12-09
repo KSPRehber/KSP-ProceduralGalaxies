@@ -23,6 +23,18 @@ namespace ProceduralGalaxies.Dev
     /// <item>GET /origin/axis: for each shown star, the angle between where its body is and where the sky draws it, seen from
     /// Kerbol (the layout's frame against KSP's and the sky cube's), plus the raw directions.</item>
     /// </list>
+    /// Probe M0.1 of docs/multi-galaxy-plan.md (Kerbol far from the root; <c>tools/ingame/mg01.py</c>):
+    /// <list type="bullet">
+    /// <item>POST /origin/move-far {distanceM, dir?: "x,y,z" galactic}: the root moved to a point anchor that far from Kerbol,
+    /// given as home's sector plus a large whole-sector offset (<c>SectorCoord</c> is long), so Kerbol, its planets and every
+    /// shown star sit about that far from the root, as they would with the player in another galaxy (Tracking Station only).</item>
+    /// <item>POST /origin/place-at-anchor {names: "A,B", upM, sideM, spacingM}: the named vessels into the gap near the anchor
+    /// point (upM along the root-to-anchor line, sideM and spacingM across it), moving with it (Tracking Station only).</item>
+    /// <item>GET /origin/far: what Unity holds for far bodies: non-finite positions (local, scaled, orbit), Kerbol's scaled
+    /// position and renderer bounds, scaled renderers drawn, the cameras.</item>
+    /// <item>POST /origin/focus {vessel, distance?}: the map camera on a vessel (the Tracking Station then moves the root to it).</item>
+    /// <item>POST /origin/f5, POST /origin/f9 {name?}: stock's quicksave and quickload in flight (F5, F9).</item>
+    /// </list>
     /// </summary>
     internal static class OriginProbe
     {
@@ -34,6 +46,12 @@ namespace ProceduralGalaxies.Dev
                 case "POST /origin/move": return Move(body);
                 case "POST /origin/place-gap": return PlaceGap(body);
                 case "GET /origin/axis": return Axis();
+                case "POST /origin/move-far": return MoveFar(body);
+                case "POST /origin/place-at-anchor": return PlaceAtAnchor(body);
+                case "GET /origin/far": return Far();
+                case "POST /origin/focus": return Focus(body);
+                case "POST /origin/f5": return QuickSave();
+                case "POST /origin/f9": return QuickLoad(body);
                 default: return null;
             }
         }
@@ -108,9 +126,12 @@ namespace ProceduralGalaxies.Dev
                     if (v != null && v.orbit != null && v.orbit.referenceBody == origin)
                     {
                         CelestialBody near = OriginRoot.NearestShownStar(v.GetWorldPos3D());
+                        Vector3d posRoot = OriginRoot.ReadPos(v.orbit, ut);
                         var row = new Dictionary<string, object>
                         {
-                            { "name", v.vesselName }, { "pid", v.id.ToString("N") }, { "fromRootM", OriginRoot.ReadPos(v.orbit, ut).magnitude },
+                            { "name", v.vesselName }, { "pid", v.id.ToString("N") }, { "fromRootM", posRoot.magnitude },
+                            // M0.1: the place about the root itself, exact near the anchor, so two ships' separation can be read there.
+                            { "posRoot", new[] { posRoot.x, posRoot.y, posRoot.z } },
                             { "sunBody", Stars.ActiveStar.ForVessel(v)?.bodyName },
                             { "nearestStar", near?.bodyName },
                             { "nearestStarM", NearestM(v.GetWorldPos3D()) },
@@ -213,6 +234,218 @@ namespace ProceduralGalaxies.Dev
                 i++;
             }
             return new Dictionary<string, object> { { "ok", true }, { "placed", placed } };
+        }
+
+        /// <summary>
+        /// M0.1: a point anchor <c>distanceM</c> from Kerbol along a galactic direction. Its base is home's own position moved
+        /// by whole sectors (64 ly each; long coordinates), so the offset from it to every home-galaxy star is an exact
+        /// integer number of light-years before the turn into the layout frame, as a star of another galaxy would see them.
+        /// </summary>
+        private static Dictionary<string, object> MoveFar(IDictionary<string, object> body)
+        {
+            string why = OriginRoot.WhyNotMove();
+            if (why != null) return Refuse(why);
+            LayoutAnchor home = OriginRoot.HomeAnchorOrNull();
+            if (home == null) return Refuse("No home anchor (no galaxy in this game).");
+            double distance = Num(body, "distanceM", 1.5e21);
+            double[] dir = Doubles(Str(body, "dir")) ?? new[] { 0.25, -0.35, -0.9 };
+            double n = Math.Sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+            if (!(n > 0) || !(distance >= 0)) return Refuse("dir must be a non-zero galactic vector and distanceM >= 0.");
+            GalaxyLayout homeLayout = OriginRoot.Layout(home);
+            double sector = homeLayout.Parameters.SectorSizeLy;
+            double sectors = distance / FlightConstants.MetresPerLy / sector;
+            long sx = (long)Math.Round(dir[0] / n * sectors), sy = (long)Math.Round(dir[1] / n * sectors), sz = (long)Math.Round(dir[2] / n * sectors);
+            GalaxyPosition hp = home.Position;
+            var basePos = new GalaxyPosition(new SectorCoord(hp.Sector.X + sx, hp.Sector.Y + sy, hp.Sector.Z + sz), hp.LocalXLy, hp.LocalYLy, hp.LocalZLy);
+            LayoutAnchor anchor = LayoutAnchor.AtPoint(basePos, Double3.Zero);
+            double ut = Planetarium.GetUniversalTime();
+            string result = OriginRoot.MoveTo(anchor, HighLogic.CurrentGame?.flightState?.protoVessels, "M0.1 far " + OriginRoot.F(distance) + " m");
+            Double3 kerbolWant = OriginRoot.Layout(anchor).PositionM(hp);
+            Dictionary<string, object> d = State();
+            d["ok"] = true;
+            d["moved"] = result != null;
+            d["result"] = result;
+            d["sectorOffset"] = new[] { sx, sy, sz };
+            d["kerbolWantFromRootM"] = kerbolWant.Length;
+            d["kerbolNowFromRootM"] = OriginRoot.ReadPos(FlightGlobals.Bodies[0].orbit, ut).magnitude;
+            return d;
+        }
+
+        /// <summary>M0.1: the named vessels near the anchor point, upM out along the root-to-anchor line and spread across it.</summary>
+        private static Dictionary<string, object> PlaceAtAnchor(IDictionary<string, object> body)
+        {
+            string why = OriginRoot.WhyNotMove();
+            if (why != null) return Refuse(why);
+            double up = Num(body, "upM", 5e12), sideAt = Num(body, "sideM", 0), spacing = Num(body, "spacingM", 100);
+            double ut = Planetarium.GetUniversalTime();
+            Vector3d ap = new Vector3d(GalaxyLayout.AnchorPositionM.X, GalaxyLayout.AnchorPositionM.Y, GalaxyLayout.AnchorPositionM.Z);
+            Vector3d out1 = ap.normalized;
+            Vector3d side = Vector3d.Cross(new Vector3d(0, 0, 1), out1).normalized;
+            Vector3d vel = OriginRoot.Circular(ap);
+            var placed = new List<object>();
+            int i = 0;
+            foreach (string name in (Str(body, "names") ?? "").Split(','))
+            {
+                Vessel v = FlightGlobals.Vessels.Find(x => x != null && x.vesselName == name.Trim());
+                if (v == null || v.orbit == null) { placed.Add(name + ": not found"); continue; }
+                Vector3d pos = ap + out1 * up + side * (sideAt + spacing * i);
+                v.orbit.UpdateFromFixedVectors(pos, vel, OriginRoot.Body, ut);
+                if (v.orbitDriver != null) v.orbitDriver.updateFromParameters();
+                if (v.protoVessel != null) v.protoVessel.orbitSnapShot = new OrbitSnapshot(v.orbit);
+                Vector3d back = OriginRoot.ReadPos(v.orbit, ut);
+                placed.Add(new Dictionary<string, object>
+                {
+                    { "name", v.vesselName }, { "fromRootM", pos.magnitude }, { "readBackOffM", (back - pos).magnitude },
+                    { "ref", v.orbit.referenceBody.bodyName },
+                });
+                i++;
+            }
+            return new Dictionary<string, object> { { "ok", true }, { "anchor", OriginRoot.Anchor?.ToString() }, { "placed", placed } };
+        }
+
+        /// <summary>
+        /// M0.1: what Unity holds for bodies far from the root. Bodies or vessels with a non-finite local, scaled or orbit
+        /// position; Kerbol's place about the root and in scaled space with its scaled renderers' bounds; how many scaled
+        /// renderers are on and how many Unity drew last frame; the cameras' positions and far clips.
+        /// </summary>
+        private static Dictionary<string, object> Far()
+        {
+            double ut = Planetarium.GetUniversalTime();
+            var bad = new List<object>();
+            int scaledOn = 0, scaledVisible = 0;
+            double farthestScaled = 0;
+            string farthestName = null;
+            foreach (CelestialBody b in FlightGlobals.Bodies)
+            {
+                if (b == null) continue;
+                Vector3d p = b.position;
+                if (!Finite(p)) bad.Add(b.bodyName + " position " + p);
+                if (b.orbit != null && !OriginRoot.IsOrigin(b))
+                {
+                    Vector3d rp = b.orbit.getRelativePositionAtUT(ut);
+                    if (!Finite(rp)) bad.Add(b.bodyName + " orbit position " + rp);
+                }
+                if (b.scaledBody == null) continue;
+                Vector3 sp = b.scaledBody.transform.position;
+                if (!Finite(sp)) bad.Add(b.bodyName + " scaled " + sp);
+                double sm = new Vector3d(sp.x, sp.y, sp.z).magnitude;
+                if (sm > farthestScaled) { farthestScaled = sm; farthestName = b.bodyName; }
+                foreach (Renderer r in b.scaledBody.GetComponentsInChildren<Renderer>(false))
+                {
+                    if (r == null || !r.enabled) continue;
+                    scaledOn++;
+                    if (r.isVisible) scaledVisible++;
+                }
+            }
+            foreach (Vessel v in FlightGlobals.Vessels)
+            {
+                if (v == null) continue;
+                if (!Finite(v.GetWorldPos3D())) bad.Add("vessel " + v.vesselName + " " + v.GetWorldPos3D());
+            }
+            CelestialBody kerbol = FlightGlobals.Bodies[0];
+            var k = new Dictionary<string, object>
+            {
+                { "fromRootM", kerbol.orbit != null ? OriginRoot.ReadPos(kerbol.orbit, ut).magnitude : double.NaN },
+                { "worldM", kerbol.position.magnitude },
+            };
+            if (kerbol.scaledBody != null)
+            {
+                Vector3 sp = kerbol.scaledBody.transform.position;
+                k["scaledPos"] = new[] { (double)sp.x, sp.y, sp.z };
+                k["scaledMag"] = new Vector3d(sp.x, sp.y, sp.z).magnitude;
+                k["scaledSqrMagFloat"] = (double)sp.sqrMagnitude;
+                k["scaledActive"] = kerbol.scaledBody.activeInHierarchy;
+                var bounds = new List<object>();
+                foreach (Renderer r in kerbol.scaledBody.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null) continue;
+                    Bounds bb = r.bounds;
+                    bounds.Add(new Dictionary<string, object>
+                    {
+                        { "name", r.gameObject.name }, { "enabled", r.enabled }, { "visible", r.isVisible },
+                        { "center", bb.center.ToString("E3") }, { "extents", bb.extents.ToString("E3") },
+                        { "finite", Finite(bb.center) && Finite(bb.extents) },
+                    });
+                }
+                k["renderers"] = bounds;
+            }
+            var cams = new List<object>();
+            foreach (Camera c in Camera.allCameras)
+            {
+                if (c == null) continue;
+                Vector3 p = c.transform.position;
+                cams.Add(c.name + " pos " + p.ToString("E3") + " far " + c.farClipPlane.ToString("E3") + (Finite(p) ? "" : " NON-FINITE"));
+            }
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "scene", HighLogic.LoadedScene.ToString() }, { "anchor", OriginRoot.Anchor?.ToString() },
+                { "nonFinite", bad }, { "kerbol", k }, { "scaledRenderersOn", scaledOn }, { "scaledRenderersVisible", scaledVisible },
+                { "farthestScaled", farthestName }, { "farthestScaledUnits", farthestScaled }, { "cameras", cams },
+                { "map", HighLogic.LoadedSceneIsFlight && MapView.MapIsEnabled },
+                { "floatingOriginOffset", FloatingOrigin.fetch != null ? (object)FloatingOrigin.Offset.magnitude : null },
+            };
+        }
+
+        /// <summary>M0.1: the map camera (Tracking Station, or map view in flight) focused on a vessel by name, as a click would.</summary>
+        private static Dictionary<string, object> Focus(IDictionary<string, object> body)
+        {
+            PlanetariumCamera pc = PlanetariumCamera.fetch;
+            if (pc == null) return Refuse("No map camera.");
+            string name = Str(body, "vessel");
+            Vessel v = FlightGlobals.Vessels.Find(x => x != null && x.vesselName == name);
+            if (v == null) return Refuse("No vessel '" + name + "'.");
+            if (v.mapObject == null) return Refuse("Vessel '" + name + "' has no map object.");
+            pc.SetTarget(v.mapObject);
+            pc.SetDistance(Mathf.Clamp((float)Num(body, "distance", 5000), pc.minDistance, pc.maxDistance));
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "target", pc.target != null ? pc.target.name : null }, { "anchor", OriginRoot.Anchor?.ToString() },
+            };
+        }
+
+        /// <summary>
+        /// M0.1: stock's own F5 (<c>QuickSaveLoad.QuickSave</c>), which saves the game with flight as its start scene, so that
+        /// F9 loads straight back into flight (the bridge's save keeps the Space Center as the start scene).
+        /// </summary>
+        private static Dictionary<string, object> QuickSave()
+        {
+            if (!HighLogic.LoadedSceneIsFlight) return Refuse("Only in flight.");
+            if (QuickSaveLoad.fetch == null) return Refuse("No QuickSaveLoad in this scene.");
+            QuickSaveLoad.QuickSave();
+            return new Dictionary<string, object> { { "ok", true }, { "saved", "quicksave" } };
+        }
+
+        /// <summary>
+        /// M0.1: stock's own F9 in flight (the private <c>QuickSaveLoad.quickLoad</c>: the quicksave read, then
+        /// <c>FlightDriver.StartAndFocusVessel</c> straight into flight), which the bridge's quickload (to the Space Center or
+        /// the Tracking Station) does not take.
+        /// </summary>
+        private static Dictionary<string, object> QuickLoad(IDictionary<string, object> body)
+        {
+            if (!HighLogic.LoadedSceneIsFlight) return Refuse("Only in flight.");
+            if (QuickSaveLoad.fetch == null) return Refuse("No QuickSaveLoad in this scene.");
+            System.Reflection.MethodInfo m = HarmonyLib.AccessTools.Method(typeof(QuickSaveLoad), "quickLoad", new[] { typeof(string), typeof(string) });
+            if (m == null) return Refuse("QuickSaveLoad.quickLoad(string, string) not found.");
+            string name = Str(body, "name") ?? "quicksave";
+            m.Invoke(QuickSaveLoad.fetch, new object[] { name, HighLogic.SaveFolder });
+            return new Dictionary<string, object> { { "ok", true }, { "loading", name } };
+        }
+
+        private static bool Finite(double x) => !double.IsNaN(x) && !double.IsInfinity(x);
+
+        private static bool Finite(Vector3d v) => Finite(v.x) && Finite(v.y) && Finite(v.z);
+
+        private static bool Finite(Vector3 v) => Finite(new Vector3d(v.x, v.y, v.z));
+
+        private static double[] Doubles(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            string[] parts = text.Split(',');
+            if (parts.Length != 3) return null;
+            var d = new double[3];
+            for (int i = 0; i < 3; i++)
+                if (!double.TryParse(parts[i].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out d[i])) return null;
+            return d;
         }
 
         /// <summary>

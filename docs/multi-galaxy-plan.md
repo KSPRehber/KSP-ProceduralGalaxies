@@ -275,7 +275,72 @@ No product code; dev routes and throwaway tools only.
 - **M0.5 Determinism.** The draft density models under .NET and Mono, bit-identical.
 - **Owner decisions after step 0:** MQ1–MQ13 if still open; the type sheets (taste).
 
-**Built:** not yet. **In game:** not yet.
+**Built:** M0.1's dev routes (`Dev/OriginProbe.cs`: `/origin/move-far`, `place-at-anchor`, `far`, `focus`, `f5`, `f9`)
+and `tools/ingame/mg01.py`, on branch `mg-probe-m01`; M0.2–M0.5 not yet. **In game:** M0.1 run 2026-12-09 (below).
+
+#### M0.1 in game (2026-12-09)
+Fly-3, build of `main` at `dd24b74` (before flying step 4) plus the probe routes; save `pgm01` (a `pgfly` copy); output
+`test-output/multi-galaxy-2026-12-09/m01/run2/` (`mg01.json`, `console.log`, `shots/`). Per case: the root moved so
+Kerbol is D from it (the anchor lands on a whole 64 ly sector: 8.56e17 m for the asked 1e18), a ship and a 100 m pair
+placed 5e12 m from the anchor, then flight (FD18 self-anchor), map view, stock F5/F9, Tracking Station focus, Space
+Center, VAB, a main-menu reload, the root home, and the saves and re-flown readings against before. `home` ran first and
+`home2` last; `d1e18` is a control inside the home galaxy.
+
+| | home | 1e18 | 1.5e21 | 2.4e22 | 1e24 | home2 |
+|---|---|---|---|---|---|---|
+| Exceptions, NaN, invalid bounding box, Infinity | 0 | 0 | 0 | 0 | 0 | 0 |
+| Errors (the known three: Blueshift scenario, null scenario module, screen position out of frustum) | 60 | 64 | 70 | 70 | 70 | 61 |
+| Look rotation lines (4 per Tracking Station load after a flight) | 12 | 8 | 20 | 24 | 12 | 4 |
+| Frame time p50, ms: flight / map / TS / SC / VAB | 4.1 / 21 / 22 / 4.5 / 15 | 3.6 / 20 / 9.4 / 4.5 / 12 | 3.7 / 13 / 9.6 / 4.4 / 16 | 3.4 / 14 / 8.9 / 4.0 / 15 | 7.2 / 21 / 9.0 / 4.0 / 26 | 3.6 / 22 / 23 / 12 / 29 |
+| Flight, map, TS, SC, VAB, F9, menu reload | pass | pass | pass | pass | pass | pass |
+| Saved orbits after the round trip (23 vessels, 7 elements) | exact | exact | exact | exact | **6 damaged** | exact |
+| Saved landed places | exact | exact | exact | exact | exact | exact |
+| L lander re-flown, height change | −0.25 cm | −0.32 cm | −0.27 cm | −0.78 cm | +0.28 cm | −0.05 cm |
+| Gap pair near L (spacing; steady while flown) | 100.0012 m; 0.02 mm | 100.0009; 0.04 mm | 100.0083; 0.02 mm | 100.0056; 0.12 mm | 100.0108; 0.13 mm | 100.0099; 0.03 mm |
+| Pair at the anchor: after flight start, then back home | 99.997, 100.000 m | 99.996, **0** m | **0.003 m, 227 km** | **0 m, 6,632 km** | **0.012 m, 4.85e8 m** | 100.004, 100.004 m |
+
+- Drawing and scenes need nothing at these distances. Every scene passes, F9 keeps the point anchor exactly, the
+  menu reload applies the saved point layout. At 1e24 m Kerbol's scaled position (1.67e20 units) has a float square
+  past the float range, yet its renderers keep finite bounds and nothing is logged. Frame time is flat to 2.4e22 m; the
+  1e24 m flight (7.2 ms against 3.4–4.1) was not re-measured, and the host was shared with a 30-core build, so it is
+  unconfirmed (`mg01.py ftcheck` alternates home and 1e24 three times; not run). The home rover on the runway re-flies
+  up to 3.5 cm off at home too: it settles on unpack (its saved place is exact).
+- **Proposed R18: stock's SOI test in world coordinates.** With the root D away, a world position carries a step of
+  2^(⌊log2 D⌋−52) m per axis: 65–262 km at 1.5e21, 1–4.2e6 m at 2.4e22, 3.4e7–1.3e8 m at 1e24. Stock tests on-rails
+  vessels against spheres of influence in world coordinates: `OrbitDriver.UpdateOrbit` (UPDATE) →
+  `CheckDominantBody(referenceBody.position + pos)` → `FlightGlobals.getMainBody`, which our prefix
+  (`OriginRoot.GetMainBodyPrefix`, OriginRoot.cs:455 at `dd24b74`) walks with stock's `inSOI` from the root:
+  `(pos − body.position).sqrMagnitude < SOI²` → `RecalculateOrbit`, which rewrites the orbit from those state vectors.
+  At 1e24 L's planet (`PGSlot01`, SOI 5.0e6 m) and its moon (`PGSlot20`, SOI 4.1e5 m) fall on one world point, so
+  all six orbiters of L (973.8 km) went hyperbolic about the moon 40 ms after the move ("On-Rails SOI Transition from
+  PGSlot01 to PGSlot20"), flipped back at every later move (48 transitions in the case), and kept the damage: SMA
+  −1.9 % to +3.3 %, eccentricity 0.067–0.086. None at 1.5e21 or 2.4e22, but this save has no orbiter of a small sphere:
+  Gilly (126 km) sits under the 1.5e21 step and Mun, Minmus, Ike, Pol and Bop (1.0–2.4e6 m) under the 2.4e22 one, so
+  orbiters there are exposed in stages A and B. The same holds inside the home galaxy whenever FD17 puts the root
+  1e20–1e21 m from Kerbol (a flight to a far star). Not measured yet: `mg01.py smallsoi` adds orbiters of Gilly, Ike,
+  Mun and L's moon; not run.
+- **Proposed R19: a gap ship near a far point anchor is carried relative to a star D away.** On the build tested a
+  scene-change relayout captures gap ships relative to the nearest shown star (`GapCarry.Capture`, GapCarry.cs:77–84,
+  from `OriginRoot.Relayout` :751/:765 through `MoveTo` :663), so their place is rounded to D's step. The 100 m pair fell
+  onto one point at flight start (a collision if both were loaded) and came home 227 km, 6,632 km and 4.85e8 m apart;
+  the 1e18 control kept 100 m at the anchor and lost it on the way home (128 m step). Flying step 4 (PR #22, merged
+  during the probe) now passes the anchor ship at flight start (`CaptureWithAnchorShip`), which should keep the pair
+  there; the Tracking Station focus (`OnTarget` → `MoveTo`, OriginRoot.cs:1126) and the move home (:1100, :1107) still
+  have no anchor ship. `GapCarry.SelfAnchor` (GapCarry.cs:112–117) also bases the point on the nearest star with an
+  offset of D metres, so each re-anchor moves a lone ship's galactic place by a few steps (2.5e7 m between flight and the
+  Tracking Station at 2.4e22). Fix to propose: a point anchor as a capture reference (ships nearer the anchor place
+  than to any star carried relative to it, their records keyed to the point), and `SelfAnchor` based on the current
+  point anchor while the ship is nearer to it than to any star.
+- **MG12, as M0.1 leaves it.** Drawing works across galaxies unchanged: no dormant renderers or orbit lines are needed
+  for errors or cost (to 2.4e22 m at least). The dormant rule is about orbits instead: while the root is far from a
+  system, its on-rails vessels must not take stock's world-space SOI test. Proposed: a prefix on
+  `OrbitDriver.CheckDominantBody` for vessels on rails that tests in the reference body's own frame (leave when
+  `|orbit.pos|` passes the body's SOI, enter a child when `|orbit.pos − child.orbit.pos|` at the same UT is inside the
+  child's), exact at any distance. Fallback if that patch proves fragile: skip the test for vessels whose star is more
+  than 1e19 m (a 2 km step) from the root, and let it run when the root comes back.
+- Test notes. The bridge's save keeps the Space Center as the start scene, so stock F9 after it loads the Space Center;
+  the probe saves with stock's F5 (`/origin/f5`). The look rotation lines come at Tracking Station loads after a flight,
+  at home as at 1e24 (two pairs 0.1 s apart).
 
 ### Step 1: Core: the universe
 - `Core/Universe/`: `Universe` (the catalogue from the seed and `Universe.Version`), `GalaxyDescriptor` (index, seed,
@@ -486,7 +551,9 @@ the owner or by anyone else.
   `otherGalaxies` switch locked so no vessel is stranded.
 
 **Not fixed: open until a step or a source settles them.**
-1. **Kerbol 1.5e21–5e22 m from the root is untested.** MG12's "unchanged" is an expectation; probe M0.1 decides it.
+1. **Kerbol 1.5e21–5e22 m from the root.** Probe M0.1 (step 0) ran it: drawing and scenes need nothing; on-rails
+   orbits in far systems do (proposed R18, and the MG12 rule proposed there), and so do gap ships near a far point
+   anchor (proposed R19). Orbiters of small spheres (Gilly, Mun) at 1.5e21 and 2.4e22 are still unmeasured.
 2. **Model coefficients from memory:** the Prugniel–Simien and Lima Neto coefficients, the ellipticals' Sérsic spread and
    [Fe/H], and M32's black-hole mass (about 2.5e6 M☉ in the literature against 1.3e6 from Kormendy & Ho) are
    UNVERIFIED; step 2 checks them before a model ships, since shipped models are frozen.
