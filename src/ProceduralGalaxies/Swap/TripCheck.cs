@@ -153,6 +153,14 @@ namespace ProceduralGalaxies.Swap
                 OrbitsCurrentStar = body != null && body == star,
                 ReferenceBodyName = body != null && body != star ? Clean(body.displayName) : null,
             };
+            // Flying plan FD13: the row "Warp drive off" when the vessel carries a drive the mod can read.
+            Flight.WarpDriveState drive = Flight.WarpDrives.Describe(v);
+            if (drive != null)
+            {
+                input.WarpDriveName = drive.Name;
+                input.WarpDriveEngaged = drive.Engaged;
+                input.WarpDriveCourseLocked = drive.CourseLocked;
+            }
             if (c.Route != null && c.Route.IsRefused)
             {
                 input.DestinationValid = false;

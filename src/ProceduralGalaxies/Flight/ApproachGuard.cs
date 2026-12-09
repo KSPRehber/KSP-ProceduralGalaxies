@@ -69,6 +69,13 @@ namespace ProceduralGalaxies.Flight
         private float noSleepUntil;
         private int allowedIndex = -1;
         private Vessel allowedFor;
+        // FD12 stops a drive once per approach: the vessel and star the SOI stop was made for (cleared once the ship is
+        // clearly away from the edge, or arrives).
+        private Guid soiStopVessel;
+        private Vbid soiStopStar;
+
+        /// <summary>Beyond this many SOIs from the star a past SOI stop no longer counts: coming back, the drive stops again.</summary>
+        internal const double SoiStopForgetMultiple = 1.5;
 
         private void Start()
         {
@@ -205,7 +212,10 @@ namespace ProceduralGalaxies.Flight
             // about 4.5e14 m at 30 c over that second (fly4 arrive after the merge).
             int stepIndex = ApproachRules.EffectiveRateIndex(rateIndex, TimeWarp.CurrentRate, rateList);
 
-            var input = new GuardInput(d, speed, loaded, inSystem, soi, drive, stepIndex, rateList, frame, rootOn);
+            if (soiStopStar != null && (soiStopVessel != v.id || !soiStopStar.Equals(r.Star) || inSystem || !(d < soi * SoiStopForgetMultiple)))
+                soiStopStar = null;
+            bool soiStopDone = soiStopStar != null;
+            var input = new GuardInput(d, speed, loaded, inSystem, soi, drive, stepIndex, rateList, frame, rootOn, soiStopDone);
             GuardDecision g = ApproachGuardRules.Decide(input);
             Trace(ut, d, speed, v.obt_speed, rateIndex, frame, g, v);
             DistanceM = d;
@@ -264,7 +274,18 @@ namespace ProceduralGalaxies.Flight
                     SetRate(target);
                     return;
                 }
+                case GuardStage.FlyingIn:
+                    if (g.SetRateIndex >= 0)
+                    {
+                        AddEvent("flying in with the drive on: warp " + TimeWarp.CurrentRate.ToString("0.#", CultureInfo.InvariantCulture) + "× -> 1×, " +
+                                 g.LeftM.ToString("E3", CultureInfo.InvariantCulture) + " m to the SOI edge");
+                        SetRate(0);
+                    }
+                    SetStage(GuardStage.FlyingIn, "flying in at 1×, " + FlightText.Distance(g.LeftM) + " to the SOI edge");
+                    return;
                 case GuardStage.StopAtSoi:
+                    soiStopVessel = v.id;
+                    soiStopStar = r.Star;
                     SetRate(0);
                     EndThrottleClock();
                     WarpDrives.DisengageAll(v, "the SOI edge of " + StarPlaces.NameOf(r.Star) + " (FD12)");

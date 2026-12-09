@@ -55,7 +55,9 @@ namespace ProceduralGalaxies.Flight
             if (!HighLogic.LoadedSceneIsFlight || v == null) return "Only in flight.";
             if (star == null) return "Choose a destination first.";
             if (StarPlaces.InSystemOf(v, star)) return "The vessel is already in " + StarPlaces.NameOf(star) + "'s system.";
-            bool free = GroupFree(star, v.id);
+            // A load stops a warp drive (FD13): while one is engaged the star loads at the approach radius instead.
+            bool driving = WarpDrives.EngagedOn(v) != null;
+            bool free = !driving && GroupFree(star, v.id);
             FlightRecords.Point(v, star, FlightRecord.SourcePoint);
             SetTarget(v, star, "point at target");
             bool sas = HoldTarget(v);
@@ -67,7 +69,7 @@ namespace ProceduralGalaxies.Flight
                 done += why == null ? " Loading " + name + " into KSP." : " " + why;
             }
             else if (!StarPlaces.IsLoaded(star))
-                done += " " + name + " loads when the vessel gets near.";
+                done += " " + name + " loads when the vessel gets near" + (driving ? " (a load now would stop the warp drive)." : ".");
             return null;
         }
 
