@@ -4,7 +4,7 @@ What is being worked on, what is broken, and what waits on the owner. Updated by
 included): when a workstream starts, finishes or finds something, edit its row and the fix list in the same commit.
 Design lives in the plan docs; results live in the results docs; this file only points at them.
 
-**Updated:** 2026-12-08.
+**Updated:** 2026-12-09.
 
 ## On main
 | Phase | Docs | Notes |
@@ -25,21 +25,16 @@ Design lives in the plan docs; results live in the results docs; this file only 
 ## Active workstreams
 | Workstream | Branch | Plan or research | KSP install | State |
 |---|---|---|---|---|
-| Moving root (real-scale galaxy) | `exp-root` | `docs/research/29-full-scale-galaxy.md` ("Experiment: moving the root") | `Root-1` | Prototype works out to 8e20 m when the root follows the player (behind `PG_ORIGIN_ROOT=1`). Fixing R1–R7 below. |
-| Precision patches, Kerbol as root | `exp-far-precision` (fa90ddf) | research 29 ("Experiment: precision patches, Kerbol as root") | `Far-1` | Done. With Kerbol as root, everything near a system (landed, orbit, scene starts, F9, reload, warp, SOI entry) is the same at 1e17 m (10 ly) as at 1e13 m; ships in the gap jump and drift by one double spacing (16 m at 1e17 m). The "busy game" at 1e16 m was a freeze in stock's `UtilMath.ClampRadians` (fix F-1). |
-| Flying between stars at real scale | `real-scale` (step 1 Core, step 2 the root in the product, c7a89dd) | `docs/flying-plan.md` (accepted 2026-12-08) | `Root-1`, `Fly-2` | Step 2 done on `real-scale` (d3d0bed), ready to merge: on the clean `Fly-2` the Space Center straight from the main menu 6/6, `fly2.py` all cases 124 pass (round 2; its 5 failures were F-3 once and the spawn probe, both fixed, round 3 trips and career 94/0), `p4step2.py trips` 75/0, `p4exit.py setup pick round` 158/0. Next: steps 3 and 4 and the hiding job (STATUS "Next"). Merge smoke test on Fly-2 (9c1d2c7, main's black holes and volumetric map with the root): Space Center from the main menu (sandbox, career), the volumetric galaxy map (shown far, faded at home), a black hole loaded with the black look, the root following it, its system view and the hand-off to KSP's map, Jumps home -> L -> home, fly2 scenes and reload: all pass, no exceptions or NaN; only gap carry fails (R12). |
-| Flying step 3: one sky frame | `flying-sky-frame` (41a8505, from `real-scale`) | `docs/flying-plan.md` step 3 | `Sky-2` | Done, not merged: every system's sky in home's frame (FD10), Kerbol drawn in other skies (FD11). In game every shown star's sky point is within 0.000001° of its body from home, G and L (before FD10: 95–113° off); a Jump arrives from the origin star's direction (4.47°). No generated output changes. |
-| Central black hole (deep-sky step 8) | `central-black-hole` (from main) | `docs/deep-sky-plan.md` "Central black hole" (C1–C7 accepted) | — | Core built (bf6b8b5): the centre's VBID and name, the black hole and S2, the `GalaxyObjects` resolver, S2 as the light, list and detail data; 790 Core tests, golden unchanged. Plugin part and probes C0.1–C0.8 wait for the real-scale step 2. Preview (`preview-central-bh` 5ebf36a, throwaway) loaded it in the Tracking Station; refocus failed because the galaxy map placed the centre as a sector star about 57 ly off and its nearest-star search skipped it; fixed there in `GalaxyMapMode`. The plugin part (after real-scale step 2) must carry that fix, the other `GenerateStar` call sites, a proper SOI exception and `TestSystems` through `GalaxyObjects`. |
-| Hiding non-travel bodies | `hide-nontravel-bodies` (from `real-scale`) | `docs/how-it-works.md` (branch) | `Hide-1`, `Root-1` | Built: the root and parked slots kept out of the cheat menu pickers, Blueshift and MechJeb2 lists; parked slots named "PG unused slot NN". In game: Hide-1 (MechJeb2 2.15.4.0) names 21/21, cheat menu 10/10, MechJeb 3/3; Root-1 (Blueshift 1.19.1) Blueshift 6/6 (stars only Sun and the shown star; with the filter off it took PGSlot02, PGSlot40, PGSlot42 for stars), names 22/22. Not merged. |
-| Volumetric galaxy map (deep-sky step 5, probe D0.4) | `deep-sky-volumetric-map` (bb1b637) | `docs/deep-sky-plan.md` step 5 (Built, In game) | `Map-1` | Done, not merged. The map draws the galaxy as a ray-marched volume (face-on as the old image, real depth tilted, a 3D edge-on galaxy with bulge and dust lane); it fades out up close as the old image did, and the old image stays as the fallback (`PG_MAP { volume = false }`). Owner's two fixes done: no vertical mirror on D3D11 (checked against the map's labels on D3D11 and OpenGL), gone once the stars resolve. March 0.9 to 1.5 ms at half of 1080p, 64 steps (budget 2 ms). Dust options pictured for the owner. |
-| Deep sky, other steps | not started | `docs/deep-sky-plan.md` (accepted) | — | Eye look, 3D nebulae, nebula regions, volumetric galaxy map, wormhole looks. |
+| Flying step 4: unloaded destinations | `flying-step4` (from main) | `docs/flying-plan.md` step 4 | `Fly-2` | Started 2026-12-09: flight records, the approach load with the warp throttle, the kept-group warning, re-anchor in deep space (FD18), targets for empty positions, drifters. |
+| Central black hole (deep-sky step 8) | `central-black-hole` (from main) | `docs/deep-sky-plan.md` "Central black hole" (C1–C7 accepted) | — | Core built (bf6b8b5): the centre's VBID and name, the black hole and S2, the `GalaxyObjects` resolver, S2 as the light, list and detail data; 790 Core tests, golden unchanged. Plugin part and probes C0.1–C0.8 not started (real-scale step 2 is on main). Preview (`preview-central-bh` 5ebf36a, throwaway) loaded it in the Tracking Station; refocus failed because the galaxy map placed the centre as a sector star about 57 ly off and its nearest-star search skipped it; fixed there in `GalaxyMapMode`. The plugin part must carry that fix, the other `GenerateStar` call sites, a proper SOI exception and `TestSystems` through `GalaxyObjects`. |
+| Deep sky, other steps | not started | `docs/deep-sky-plan.md` (accepted) | — | Eye look, 3D nebulae, nebula regions, wormhole looks (the volumetric map is on main). |
+| Finished experiments | `exp-root`, `exp-far-precision` (fa90ddf) | research 29 | — | Both done; `exp-root` became the moving root on main (PR #12). Kept for reference. |
 
-## Next (owner, 2026-12-08)
-1. When real-scale step 2's regressions pass on a clean install: merge `real-scale` into `main` (PR).
-2. Then in parallel, each on its own install copy: flying plan step 4 (unloaded destinations, approach loads, re-anchor in
-   deep space, targets for empty positions, drifters); step 3 (one sky frame, loaded stars drawn where they are); hiding
-   non-travel bodies (cheat menu, display names, Blueshift's star list and R10, MechJeb).
-3. Then step 5 (warp drives) and the central black hole's plugin part (deep-sky step 8); then step 6 (exit tests).
+## Next (owner, 2026-12-09)
+1. Flying plan step 4 (unloaded destinations, approach loads, re-anchor in deep space, targets for empty positions,
+   drifters) on `flying-step4`.
+2. Then step 5 (warp drives, Blueshift first) and the central black hole's plugin part (deep-sky step 8); then step 6
+   (exit tests).
 
 ## Open fixes
 | # | Area | Problem | Found | State |
@@ -95,7 +90,7 @@ may run at once (temporarily two, owner 2026-12-08 evening): near stock, windowe
 | `Looks-Singularity` | `deep-sky-blackholes` worktree | Black holes and owner previews, with Singularity 0.994 |
 | `Sky-2` | `flying-sky-frame` worktree | Flying step 3 (sky frame) |
 | `Root-1` | whichever worktree is being tested (now `real-scale`) | Moving-root experiments; has Blueshift 1.19.1, FireflyAPI and ModuleManager for warp-drive tests (flying plan step 5) |
-| `Fly-2` | `real-scale` worktree | Real-scale step 2 |
+| `Fly-2` | `flying-step4` worktree | Flying step 4 (was real-scale step 2) |
 | `Map-1` | `deep-sky-volumetric-map` worktree | Volumetric galaxy map |
 | `Looks-EVE`, `Looks-Scatterer`, `Looks-Volumetric` | the main checkout | Visual mod checks (looks phase) |
 
