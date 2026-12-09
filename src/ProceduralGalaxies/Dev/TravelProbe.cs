@@ -1077,14 +1077,14 @@ namespace ProceduralGalaxies.Dev
         }
 
         private static GalaxyPosition PositionOf(GalaxyScenario sc, Vbid star, GalaxyParameters p) =>
-            HomeSystem.IsHome(star) ? HomeSystem.Position(p) : GalaxyPosition.Of(new SectorGenerator(sc.Seed, p).GenerateStar(star.Sector, star.StarIndex));
+            Core.Systems.GalaxyObjects.PositionOf(new SectorGenerator(sc.Seed, p), star);
 
         /// <summary>The loaded system as a trip destination, from its stored specs (P4 step 1 note 3).</summary>
         private static TripStar ProxyTripStar(GalaxyScenario sc, GalaxyParameters p)
         {
             var specs = new List<KspBodySpec>();
             foreach (SlotAssignment s in sc.Materialized.Bodies) specs.Add(s.Spec);
-            return TripStar.FromSpecs(specs[0], PositionOf(sc, sc.Materialized.SystemId, p), specs, PoolLayout.ProxySphereOfInfluenceM);
+            return TripStar.FromSpecs(specs[0], PositionOf(sc, sc.Materialized.SystemId, p), specs, PoolLayout.ProxySphereOfInfluenceFor(sc.Materialized.SystemId));
         }
 
         /// <summary>Home as a trip destination: Kerbol with an infinite SOI and every stock body from KSP's own orbits, parents first.</summary>
@@ -1726,8 +1726,29 @@ namespace ProceduralGalaxies.Dev
                              Bool(body, "afterSwap", true), hold, Num(body, "watchS", 60), recentre, !legacyPack, o.eccentricity, o.LAN, o.argumentOfPeriapsis))
                     d[kv.Key] = kv.Value;
             }
-            else return Refuse("shape must be arrival, circular, escape, ellipse or gap.");
-            if (shape != "escape" && shape != "ellipse" && shape != "gap")
+            else if (shape == "state")
+            {
+                // Deep-sky step 8 (dsstep8.py, the flare): a position and velocity relative to a body, in the orbit frame
+                // (Orbit.getRelativePositionAtUT's axes), as POST /centre/behind computes them.
+                circle = BodyByName(Str(body, "body"));
+                if (circle == null) return Refuse("No body '" + Str(body, "body") + "'.");
+                var pos = new Vector3d(Num(body, "px", 0), Num(body, "py", 0), Num(body, "pz", 0));
+                var vel = new Vector3d(Num(body, "vx", 0), Num(body, "vy", 0), Num(body, "vz", 0));
+                if (!(pos.magnitude > circle.Radius) || pos.magnitude >= circle.sphereOfInfluence)
+                    return Refuse("The position must be above " + circle.bodyName + "'s surface and inside its SOI.");
+                var o = new Orbit();
+                o.UpdateFromStateVectors(pos, vel, circle, Now);
+                d["state"] = new Dictionary<string, object>
+                {
+                    { "body", circle.bodyName }, { "sma", o.semiMajorAxis }, { "ecc", o.eccentricity }, { "inc", o.inclination },
+                    { "lan", o.LAN }, { "argPe", o.argumentOfPeriapsis }, { "meanAnomaly", o.meanAnomalyAtEpoch },
+                };
+                foreach (KeyValuePair<string, object> kv in DoTeleport(v, null, circle, o.semiMajorAxis, o.inclination, o.meanAnomalyAtEpoch * 180 / Math.PI,
+                             Bool(body, "afterSwap", true), hold, Num(body, "watchS", 60), recentre, !legacyPack, o.eccentricity, o.LAN, o.argumentOfPeriapsis))
+                    d[kv.Key] = kv.Value;
+            }
+            else return Refuse("shape must be arrival, circular, escape, ellipse, gap or state.");
+            if (shape != "escape" && shape != "ellipse" && shape != "gap" && shape != "state")
                 foreach (KeyValuePair<string, object> kv in DoTeleport(v, a, circle, radius, Num(body, "inclinationDeg", 0), Num(body, "meanAnomalyDeg", 0),
                              Bool(body, "afterSwap", true), hold, Num(body, "watchS", 60), recentre, !legacyPack))
                     d[kv.Key] = kv.Value;

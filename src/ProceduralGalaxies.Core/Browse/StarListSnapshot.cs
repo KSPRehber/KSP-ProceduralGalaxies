@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using ProceduralGalaxies.Core.Delta;
 using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Systems;
 
 namespace ProceduralGalaxies.Core.Browse
 {
@@ -48,8 +49,10 @@ namespace ProceduralGalaxies.Core.Browse
 
         /// <summary>Secondary line: "K · 0.71 Msun · #17".</summary>
         public string SubLine =>
-            BrowseFormat.ClassShort(Class) + BrowseFormat.Dot + BrowseFormat.SolarMass(MassSolar) + BrowseFormat.Dot + "#" +
-            StarIndex.ToString(CultureInfo.InvariantCulture);
+            GalacticCentre.IsCentre(Id)
+                ? BrowseFormat.StarBadge(Class, StarKind.BlackHole) + BrowseFormat.Dot + BrowseFormat.SolarMass(MassSolar)
+                : BrowseFormat.ClassShort(Class) + BrowseFormat.Dot + BrowseFormat.SolarMass(MassSolar) + BrowseFormat.Dot + "#" +
+                  StarIndex.ToString(CultureInfo.InvariantCulture);
     }
 
     /// <summary>
@@ -167,20 +170,22 @@ namespace ProceduralGalaxies.Core.Browse
                 int n = src.Count, offset = offsets[s];
                 for (int i = 0; i < n; i++)
                 {
-                    if (!classes.Allows(src.Class[i])) continue;
+                    // A special system has no spectral class: it shows only while no class filter is set.
+                    if (src.IsSpecial ? !classes.IsAll : !classes.Allows(src.Class[i])) continue;
+                    int starIndex = src.IsSpecial ? src.StarIndexAt(i) : i;
                     BodyEdit? edit = null;
-                    if (sectorEdits != null && sectorEdits.TryGetValue(i, out BodyEdit? e)) edit = e;
+                    if (sectorEdits != null && sectorEdits.TryGetValue(starIndex, out BodyEdit? e)) edit = e;
                     bool fav = edit != null && edit.Favorite;
                     if (query.FavoritesOnly && !fav) continue;
                     string? custom = edit?.CustomName;
                     if (searching)
                     {
                         bool hit;
-                        if (exactIndex >= 0) hit = i == exactIndex;
+                        if (exactIndex >= 0) hit = starIndex == exactIndex;
                         else
                             hit = src.CatalogNames[i].IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0
                                   || (custom != null && custom.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0)
-                                  || (vbidPrefix != null && (vbidPrefix + i.ToString(CultureInfo.InvariantCulture)).IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0);
+                                  || (vbidPrefix != null && (vbidPrefix + starIndex.ToString(CultureInfo.InvariantCulture)).IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0);
                         if (!hit) continue;
                     }
                     int id = offset + i;
@@ -229,8 +234,17 @@ namespace ProceduralGalaxies.Core.Browse
             {
                 SectorStars src = _sources[s];
                 if (src.Seed != id.Seed || src.Sector != id.Sector) continue;
-                if (id.StarIndex >= src.Count) return -1;
-                int rowId = _offsets[s] + id.StarIndex;
+                if (src.IsSpecial != GalaxyObjects.IsReservedIndex(id.StarIndex)) continue;
+                int row = id.StarIndex;
+                if (src.IsSpecial)
+                {
+                    row = -1;
+                    for (int i = 0; i < src.Count; i++)
+                        if (src.StarIndexAt(i) == id.StarIndex) row = i;
+                    if (row < 0) continue;
+                }
+                else if (row >= src.Count) return -1;
+                int rowId = _offsets[s] + row;
                 for (int k = 0; k < _view.Length; k++)
                     if (_view[k] == rowId) return k;
                 return -1;
@@ -272,7 +286,7 @@ namespace ProceduralGalaxies.Core.Browse
                 if (s == null) throw new ArgumentException("Null sector.", nameof(sectors));
                 bool dup = false;
                 foreach (var t in list)
-                    if (t.Seed == s.Seed && t.Sector == s.Sector) { dup = true; break; }
+                    if (t.Seed == s.Seed && t.Sector == s.Sector && t.IsSpecial == s.IsSpecial) { dup = true; break; }
                 if (!dup) list.Add(s);
             }
             list.Sort((a, b) => CompareSector(a, b));
@@ -286,7 +300,9 @@ namespace ProceduralGalaxies.Core.Browse
             c = a.Sector.X.CompareTo(b.Sector.X);
             if (c != 0) return c;
             c = a.Sector.Y.CompareTo(b.Sector.Y);
-            return c != 0 ? c : a.Sector.Z.CompareTo(b.Sector.Z);
+            if (c != 0) return c;
+            c = a.Sector.Z.CompareTo(b.Sector.Z);
+            return c != 0 ? c : a.IsSpecial.CompareTo(b.IsSpecial);
         }
 
         private static Comparison<int> MakeComparison(StarListQuery q, SectorStars[] sources, int[] offsets, string?[] customNames, bool[] favorite, double[] dist)
@@ -302,6 +318,7 @@ namespace ProceduralGalaxies.Core.Browse
                     // sector prefix, then by index, so that case skips string comparison; renamed rows compare as text.
                     var names = new string[dist.Length];
                     var source = new int[dist.Length];
+                    var catalogue = new bool[dist.Length]; // an unrenamed generated star: "PG <sector>-<index>"
                     var sourceRank = SourceRanks(sources);
                     for (int s = 0; s < sources.Length; s++)
                     {
@@ -311,13 +328,14 @@ namespace ProceduralGalaxies.Core.Browse
                         {
                             names[off + i] = customNames[off + i] ?? cats[i];
                             source[off + i] = s;
+                            catalogue[off + i] = customNames[off + i] == null && !sources[s].IsSpecial;
                         }
                     }
                     return (a, b) =>
                     {
                         int c = FavRank(favFirst, favorite, a, b);
                         if (c != 0) return c;
-                        if (customNames[a] == null && customNames[b] == null)
+                        if (catalogue[a] && catalogue[b])
                         {
                             int sa = source[a], sb = source[b];
                             c = sa == sb ? (a - offsets[sa]).CompareTo(b - offsets[sb]) : sourceRank[sa].CompareTo(sourceRank[sb]);

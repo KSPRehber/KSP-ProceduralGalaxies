@@ -133,6 +133,9 @@ namespace ProceduralGalaxies.Core.Flight
         public Vbid Id { get; }
         public GalaxyPosition Position { get; }
         public double SphereOfInfluenceM { get; }
+
+        /// <summary>A star with the SOI KSP gives it (<see cref="Systems.GalaxyObjects.SphereOfInfluenceM"/>: the centre's exception included).</summary>
+        public static ShownStar Of(Vbid id, GalaxyPosition position) => new ShownStar(id, position, Systems.GalaxyObjects.SphereOfInfluenceM(id));
     }
 
     /// <summary>Numbers shared by the real-scale layout (docs/flying-plan.md FD7, FD16, FD18, FD20).</summary>
@@ -153,8 +156,8 @@ namespace ProceduralGalaxies.Core.Flight
         /// <summary>Kerbol's SOI, re-asserted after spawn (FD20).</summary>
         public const double KerbolSoiM = 4e12;
 
-        /// <summary>The central black hole's SOI exception (deep-sky plan, central black hole).</summary>
-        public const double CentralBlackHoleSoiM = 5e13;
+        /// <summary>The central black hole's SOI exception (deep-sky plan DS11; <see cref="Systems.GalacticCentre.SphereOfInfluenceM"/>).</summary>
+        public const double CentralBlackHoleSoiM = Systems.GalacticCentre.SphereOfInfluenceM;
 
         /// <summary>A ship farther than this from the root (positions coarsen to about 2 m) is re-anchored on itself (FD18).</summary>
         public const double DeepSpaceReanchorM = 1e16;

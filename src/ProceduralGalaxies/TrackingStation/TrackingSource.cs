@@ -85,14 +85,18 @@ namespace ProceduralGalaxies.TrackingStation
         private void Start(Vbid system, string key)
         {
             UI.GalaxyContext ctx = UI.GalaxyContext.Get();
-            if (ctx == null || system.Seed != ctx.Seed || HomeSystem.IsHome(system) || system.StarIndex >= ctx.Stars.StarCount(system.Sector))
+            // Generated stars and the galactic centre through the shared resolver (deep-sky plan DS9); home has stock names.
+            Core.Systems.GalaxyObjectKind kind = ctx != null ? Core.Systems.GalaxyObjects.KindOf(ctx.Stars, system) : Core.Systems.GalaxyObjectKind.Unknown;
+            if (kind != Core.Systems.GalaxyObjectKind.Generated && kind != Core.Systems.GalaxyObjectKind.Centre)
             {
                 done[key] = null; // not this galaxy's star: designations only
                 return;
             }
             Core.Generation.SectorGenerator stars = ctx.Stars;
             Core.Systems.SystemGenerator systems = ctx.Systems;
-            pending[key] = Task.Run(() => TrackingNames.Collect(systems.Generate(stars.GenerateStar(system.Sector, system.StarIndex))));
+            Core.Generation.RegionMap regions = ctx.Regions;
+            pending[key] = Task.Run(() => Core.Systems.GalaxyObjects.TrySystem(stars, systems, regions, system, out Core.Systems.StarSystemData sys) && sys != null
+                ? TrackingNames.Collect(sys) : null);
         }
 
         /// <summary>Takes finished generations; true when any finished (names changed).</summary>

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using ProceduralGalaxies.Core.Browse;
 using ProceduralGalaxies.Core.Model;
@@ -459,6 +460,43 @@ namespace ProceduralGalaxies.UI
             SetQuery(query.WithSearch(searchText), true);
         }
 
+#if PG_AGENT_BRIDGE
+        /// <summary>Dev (POST /centre/navigator): types <paramref name="text"/> into the search field, and presses Enter when asked.</summary>
+        internal void DevSearch(string text, bool submit)
+        {
+            if (search != null) search.Text = text ?? ""; // fires OnSearchChanged, as typing does
+            else OnSearchChanged(text);
+            if (submit) OnSearchSubmit(text);
+        }
+
+        /// <summary>Dev: the rows of the list now (name, sub-line, VBID), at most <paramref name="max"/>.</summary>
+        internal List<string[]> DevRows(int max)
+        {
+            var rows = new List<string[]>();
+            StarListSnapshot s = snapshot;
+            if (s == null) return rows;
+            for (int i = 0; i < s.Count && rows.Count < max; i++)
+            {
+                StarRow r = s.GetRow(i);
+                rows.Add(new[] { r.DisplayName, r.SubLine, r.Id.ToString() });
+            }
+            return rows;
+        }
+
+        /// <summary>Dev: the list row of <paramref name="id"/> and its name and sub-line, or null when it is not listed.</summary>
+        internal string[] DevRowOf(Vbid id)
+        {
+            StarListSnapshot s = snapshot;
+            int i = s == null || id == null ? -1 : s.IndexOf(id);
+            if (i < 0) return null;
+            StarRow r = s.GetRow(i);
+            return new[] { i.ToString(System.Globalization.CultureInfo.InvariantCulture), r.DisplayName, r.SubLine, s.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        }
+
+        internal Vbid DevSelected => selected;
+        internal SectorCoord DevFocus => focus;
+#endif
+
         private void OnSearchSubmit(string text)
         {
             if (ctx == null || !JumpTarget.TryParse(text, ctx.Seed, out JumpTarget target) || target == null) return;
@@ -473,7 +511,9 @@ namespace ProceduralGalaxies.UI
             query = query.WithSearch("");
             if (search != null) search.Text = ""; // fires OnSearchChanged with "", which requests the list
 
-            if (target.Id != null && target.StarId != null && target.StarId.StarIndex >= ctx.Stars.StarCount(target.Sector))
+            // A generated star or the galactic centre (the shared resolver, deep-sky plan DS9).
+            Core.Systems.GalaxyObjectKind kind = target.StarId != null ? Core.Systems.GalaxyObjects.KindOf(ctx.Stars, target.StarId) : Core.Systems.GalaxyObjectKind.Unknown;
+            if (target.Id != null && target.StarId != null && kind != Core.Systems.GalaxyObjectKind.Generated && kind != Core.Systems.GalaxyObjectKind.Centre)
             {
                 Owner?.Toast("No such star", target.StarId + " does not exist at this save's star density.");
                 Focus(target.Sector);
@@ -544,7 +584,10 @@ namespace ProceduralGalaxies.UI
                     if (gen != results.Current) return; // superseded before it started
                     SectorStars stars = context.Sector(sector);
                     if (gen != results.Current) return;
-                    var snap = StarListSnapshot.Build(new[] { stars }, q, edits, origin, model, ut, gen);
+                    // The galactic centre is listed with its own sector, and found by a search from any sector (deep-sky step 8).
+                    SectorStars[] sources = sector == Core.Systems.GalacticCentre.Sector || q.Search.Length > 0
+                        ? new[] { stars, context.CentreStars } : new[] { stars };
+                    var snap = StarListSnapshot.Build(sources, q, edits, origin, model, ut, gen);
                     results.Offer(gen, snap);
                 }
                 catch (Exception e)
@@ -556,8 +599,15 @@ namespace ProceduralGalaxies.UI
 
         private bool SnapshotMatchesFocus(StarListSnapshot s)
         {
+            // The focused sector, perhaps with the galactic centre's own source beside it (RequestList).
             var sectors = s.Sectors;
-            return sectors.Count == 1 && sectors[0] == focus;
+            bool hasFocus = false;
+            foreach (SectorCoord c in sectors)
+            {
+                if (c == focus) hasFocus = true;
+                else if (c != Core.Systems.GalacticCentre.Sector) return false;
+            }
+            return hasFocus && sectors.Count <= 2;
         }
 
         private void ShowLoading()

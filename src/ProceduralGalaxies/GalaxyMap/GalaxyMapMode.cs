@@ -28,7 +28,7 @@ namespace ProceduralGalaxies.GalaxyMap
     /// </list>
     /// </summary>
     [KSPAddon(KSPAddon.Startup.Instantly, true)]
-    internal sealed class GalaxyMapMode : MonoBehaviour
+    internal sealed partial class GalaxyMapMode : MonoBehaviour
     {
         public const string LockId = "PG_GalaxyMap";
         private const float DragThresholdPx = 4;
@@ -473,7 +473,8 @@ namespace ProceduralGalaxies.GalaxyMap
                 Log.Info("Galaxy map: picked body " + sys.Geometry.Bodies[body].DisplayName + (doubleClick ? " (fly to)" : ""));
                 return;
             }
-            MapStarPick pick = Pick(s, at);
+            // The galactic centre's marker wins over the core's stars around it (it is picked below, with the black holes).
+            MapStarPick pick = PickCentre(s, at) != null ? MapStarPick.None : Pick(s, at);
             if (pick.Found)
             {
                 Navigation.Select(pick.Id, "map", true);
@@ -554,6 +555,7 @@ namespace ProceduralGalaxies.GalaxyMap
                 ? new List<MapDarkMarker>()
                 : MapScreenPicker.DarkMarkers(s, resolved, GalaxyMapScene.StarLimit(s.DistanceLy, Exposure), GalaxyMapHud.MaxDarkMarkers);
             AddSystemDarkStar(s, list);
+            AddCentreMarker(s, list); // at every width, as home's star (deep-sky step 8)
             return list;
         }
 
@@ -582,6 +584,8 @@ namespace ProceduralGalaxies.GalaxyMap
         /// <summary>The marked black hole under the cursor, if any (the same rule as <see cref="DarkMarkers"/>).</summary>
         internal MapDarkMarker? PickDark(MapCameraSnapshot s, Vector2 at)
         {
+            MapDarkMarker? centre = PickCentre(s, at); // marked at every width (deep-sky step 8)
+            if (centre != null) return centre;
             if (resolved.Count == 0 || view.ViewWidthLy > DarkMarkersMaxViewWidthLy || GalaxyMapScene.Fades.For(view.ViewWidthLy).Stars < 0.05f) return null;
             return MapScreenPicker.PickDark(s, resolved, at.x, at.y, GalaxyMapScene.StarLimit(s.DistanceLy, Exposure), PickRadiusPx);
         }
@@ -645,7 +649,7 @@ namespace ProceduralGalaxies.GalaxyMap
             routeFrom = from;
             if (to == null || from == null) { scene.SetRoute(null, null); return; }
             GalaxyPosition a = PositionOf(from);
-            GalaxyPosition b = GalaxyPosition.Of(worker.Generator.GenerateStar(to.Sector, to.StarIndex));
+            GalaxyPosition b = StarPosition(to);
             scene.SetRoute(a, b);
         }
 
@@ -781,6 +785,7 @@ namespace ProceduralGalaxies.GalaxyMap
                     if (d < bestD) { bestD = d; best = s.DarkIdOf(i); }
                 }
             }
+            NearestCentre(at, ref best, ref bestD); // the galactic centre is in no sector's photometry (deep-sky step 8)
             return best;
         }
 
@@ -811,7 +816,7 @@ namespace ProceduralGalaxies.GalaxyMap
                 colors[i] = b.IsStar && b.Spec?.Star != null ? StarColorOf(b.Spec.Star)
                           : b.Spec != null ? Pool.BodyReskinner.BodyColor(b.Spec) : Color.grey;
             }
-            GalaxyPosition at = GalaxyPosition.Of(worker.Generator.GenerateStar(m.StarId.Sector, m.StarId.StarIndex));
+            GalaxyPosition at = StarPosition(m.StarId);
             scene.System?.Dispose();
             KspStarSpec primary = m.Spec != null && m.Spec.Bodies.Count > 0 ? m.Spec.Bodies[0].Star : null;
             bool dark = IsDarkStar(m.StarId, primary);
@@ -856,7 +861,7 @@ namespace ProceduralGalaxies.GalaxyMap
             if (root == null) return false;
             MapSystemGeometry geo = KspSystem(root, SkyFrame.ForSystem(star), b => Pool.PoolRegistry.Find(b) is Pool.PoolSlot s && !s.IsParked,
                 b => Pool.PoolRegistry.Find(b) is Pool.PoolSlot s ? sc.SlotVbid(s.Definition.Slot) : null, out Color[] colors, out List<CelestialBody> bodies);
-            var at = GalaxyPosition.Of(worker.Generator.GenerateStar(star.Sector, star.StarIndex));
+            var at = StarPosition(star);
             // The star's colour from its temperature, as for any other star (its scaled material's emissive colour is white).
             KspBodySpec starSpec = PoolSpec(root);
             bool dark = IsDarkStar(star, starSpec?.Star);
@@ -942,6 +947,7 @@ namespace ProceduralGalaxies.GalaxyMap
                 foreach (MapLabel l in constellationLabels) list.Add((l.Text, l.Position, new Color(0.45f, 0.58f, 0.85f, 1)));
             if (regionLabels != null && w > 25000)
                 foreach (MapLabel l in regionLabels) list.Add((l.Text, l.Position, new Color(0.85f, 0.85f, 0.9f, 0.9f)));
+            AddCentreLabel(list, w);
             return list;
         }
 
@@ -966,7 +972,7 @@ namespace ProceduralGalaxies.GalaxyMap
                     if (kv.Value <= 0 || !Vbid.TryParse(kv.Key, out Vbid id)) continue;
                     GalaxyPosition at;
                     if (HomeSystem.IsHome(id)) at = HomeSystem.Position(view.Parameters);
-                    else if (id.StarIndex < worker.Generator.StarCount(id.Sector)) at = GalaxyPosition.Of(worker.Generator.GenerateStar(id.Sector, id.StarIndex));
+                    else if (Core.Systems.GalaxyObjects.TryPosition(worker.Generator, id, out GalaxyPosition found)) at = found; // generated stars and the galactic centre (DS9)
                     else continue;
                     countLabels.Add((Core.Tracking.TrackingText.VesselCount(kv.Value), at, CountColor));
                 }
@@ -1056,7 +1062,7 @@ namespace ProceduralGalaxies.GalaxyMap
             view.FlyTo(to, widthLy);
         }
 
-        private GalaxyPosition StarPosition(Vbid star) => GalaxyPosition.Of(worker.Generator.GenerateStar(star.Sector, star.StarIndex));
+        private GalaxyPosition StarPosition(Vbid star) => Core.Systems.GalaxyObjects.PositionOf(worker.Generator, star); // home, the galactic centre, generated stars (DS9)
 
         /// <summary>Builds a star's system in the background (on selection), so a later double-click knows its scale.</summary>
         private void Prefetch(Vbid star)
@@ -1844,11 +1850,12 @@ namespace ProceduralGalaxies.GalaxyMap
 
         /// <summary>A star's position (home's for home or null).</summary>
         internal GalaxyPosition PositionOf(Vbid star) =>
-            star == null || HomeSystem.IsHome(star) ? HomeSystem.Position(view.Parameters) : GalaxyPosition.Of(worker.Generator.GenerateStar(star.Sector, star.StarIndex));
+            star == null || HomeSystem.IsHome(star) ? HomeSystem.Position(view.Parameters) : StarPosition(star);
 
         internal StarRecordInfo Describe(Vbid id)
         {
             if (id == null || worker == null) return null;
+            if (Core.Systems.GalacticCentre.IsCentre(id)) return DescribeCentre(); // deep-sky step 8
             var star = worker.Generator.GenerateStar(id.Sector, id.StarIndex);
             GalaxyPosition here = HerePosition();
             // What it is now, as the map draws it: an old massive star may be a remnant (a black hole draws no light).

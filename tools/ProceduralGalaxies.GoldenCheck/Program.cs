@@ -16,6 +16,7 @@ namespace ProceduralGalaxies.GoldenCheck
             if (args.Length >= 1 && args[0] == "--census") return Census.Run(args);
             if (args.Length >= 1 && args[0] == "--layout") return LayoutReport.Run(args);
             if (args.Length >= 1 && args[0] == "--bench-farsky") return FarSkyBench.Run(args);
+            if (args.Length >= 1 && args[0] == "--bench-centre") return CentreSkyBench.Run(args);
             if (args.Length >= 1 && args[0] == "--bench-terrain")
                 return SurfaceDigest.Bench(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 2000);
             if (args.Length >= 1 && args[0] == "--bench-sky") return SkyBench.Run(args);

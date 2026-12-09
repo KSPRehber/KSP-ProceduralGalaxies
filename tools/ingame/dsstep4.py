@@ -378,7 +378,7 @@ def disc():
     camera("PGSlot00", radii=14, heading=30, pitch=12)
     d, ok = wait_for(lambda d: entry("PGSlot00", d).get("attached"), timeout=20)
     verdict("disc.attached", ok, d.get("singularity"))
-    disc_png = os.path.join(ksp.root, "GameData", "ProceduralGalaxies", "PluginData", "BlackHoles", "disc.png")
+    disc_png = os.path.join(ksp.root, "GameData", "ProceduralGalaxies", "PluginData", "BlackHoles", "disc-v2.png")  # versioned since B-5
     verdict("disc.image", os.path.isfile(disc_png), disc_png)
     for r, p in ((14, 12), (30, 25)):
         camera("PGSlot00", radii=r, heading=30, pitch=p)

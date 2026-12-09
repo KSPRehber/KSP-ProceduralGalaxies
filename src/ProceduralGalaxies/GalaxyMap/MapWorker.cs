@@ -202,9 +202,10 @@ namespace ProceduralGalaxies.GalaxyMap
                 var m = new SystemMessage { StarId = star };
                 try
                 {
-                    StarRecord rec = generator.GenerateStar(star.Sector, star.StarIndex);
-                    StarSystemData sys = new SystemGenerator(parameters).Generate(rec);
-                    MaterializeSpec spec = new KspMapper(ScaleProfile.Stock, PoolLimits.Default, surfaceVersion: surfaceVersion).Map(sys);
+                    // Generated stars and the galactic centre through the shared resolver, each with its pool limits (DS9, DS11).
+                    if (!GalaxyObjects.TrySystem(generator, new SystemGenerator(parameters), new RegionMap(generator.Seed, parameters), star, out StarSystemData sys) || sys == null)
+                        sys = new SystemGenerator(parameters).Generate(generator.GenerateStar(star.Sector, star.StarIndex));
+                    MaterializeSpec spec = new KspMapper(ScaleProfile.Stock, GalaxyObjects.PoolFor(star, PoolLimits.Default), surfaceVersion: surfaceVersion).Map(sys);
                     m.Spec = spec;
                     m.Geometry = GeometryFor(spec, star);
                     KspBodySpec primary = spec.Bodies.Count > 0 ? spec.Bodies[0] : null;
