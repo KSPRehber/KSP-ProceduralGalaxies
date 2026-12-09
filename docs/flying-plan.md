@@ -513,7 +513,8 @@ pictures KSP's own map icon for Kerbol covers its faint sky dot, so the numbers 
   ship and G loads again on approach; the overshoot case; a stop in deep space, re-anchor, a second ship docks; a save
   and reload mid-flight.
 
-**Built (2026-12-09, branch `flying-step4` from `main`, 8533586 … d5b2c4b; not merged; Core 845 tests pass).**
+**Built (2026-12-09, branch `flying-step4` from `main`, 8533586 onwards; main 7080b57 merged in as 627db2c; not merged
+into main; Core 867 tests pass, 20 of them step 4's).**
 - **Core (`Core/Flight`):** `FlightRecord` and `FlightRecordBook` (one record per vessel: the star, the source, the drive's
   saved state; saved as `FLIGHTS` in `GalaxyScenario`); `FlightText` (the kept-group warning, "Near Ilos", the deep-space
   status); `ApproachGuardRules` (`Decide`: Idle, Watching, Throttling, StopAtSoi, LoadStar, Overshoot, Arrived;
@@ -535,9 +536,10 @@ pictures KSP's own map icon for Kerbol covers its faint sky dot, so the numbers 
     the warp at the highest rate its last check allowed: a raise (the player's key) or a glide above it is cut in
     `LateUpdate` with an instant `SetRate`, before the next step moves the ship.
   - **Where it stops:** a star that is not loaded, or loaded with the root elsewhere, stops the ship at the approach
-    radius (10 × SOI, 4e13 m): 1×, the drive off (FD13), a split load if needed, then a reload that moves the root to the
-    nearest shown star, the destination (FD17). A loaded star with the root on it and a drive engaged: the SOI edge, the
-    drive off, and stock takes the SOI entry (FD12). Without a drive the guard only watches.
+    radius (10 × SOI, 4e13 m; an unloaded star's SOI from `GalaxyObjects`, so 5e14 m for the galactic centre): 1×, the
+    drive off (FD13), a split load if needed, then a reload that moves the root to the nearest shown star, the
+    destination (FD17). A loaded star with the root on it and a drive engaged: the SOI edge, the drive off, and stock
+    takes the SOI entry (FD12). Without a drive the guard only watches.
   - **Overshoot** (inside the SOI when the star appears): always by reload, the ship's orbit rewritten about the star
     (`FlightReload.IntoStarFrame`).
   - **Loop guard:** a second approach reload for the same star within 60 s that did not centre the root on it is refused
@@ -562,9 +564,12 @@ pictures KSP's own map icon for Kerbol covers its faint sky dot, so the numbers 
     when it is not loaded.
   - **FD21/R7** was already built in `ActiveStar` (a gap ship is lit by its nearest shown star); step 4 adds nothing.
 
-**In game (2026-12-09, `Fly-2`, `tools/ingame/fly4.py`; results in `test-output/flying/step4-2026-12-09/fly4-final/`).**
-58 pass, 2 fail, both the test's own (an exact 0 read as missing; a 100 m tolerance against orbit precision at 2e16 m;
-both checks fixed in the script). G is 39.85 ly from home at real scale, not about 4 ly: the first leg flies at 300 c.
+**In game (2026-12-09, `Fly-2`, `tools/ingame/fly4.py`; results in `test-output/flying/step4-2026-12-09/`).**
+On the build merged with main (7080b57, the central black hole's plugin part): 65 pass, 0 fail (`fly4-final-merged/`).
+The first merged run failed the arrival (stock's warp glide, below) and two checks of the test's own; before the merge
+58 pass, 2 fail (`fly4-final/`), both the test's (an exact 0 read as missing; a 100 m tolerance against orbit
+precision at 2e16 m). Numbers are from both runs; with another agent's KSP running on the machine (load 8.8) the
+merged run's reloads were slower. G is 39.85 ly from home at real scale, not about 4 ly: the first leg flies at 300 c.
 - **Point at target** (P4T2-home placed 6e12 m from Kerbol): the record, our empty-point target, G loaded at once into
   the free group 1 (1.1 s, split), the target then G's body.
 - **Tracking Station:** the ship listed "Near The Sun", "In deep space, 6,000.0 Gm from The Sun"; after the save,
@@ -580,23 +585,27 @@ both checks fixed in the script). G is 39.85 ly from home at real scale, not abo
 - **The approach (2.7 ly at 30 c):** the guard took warp from 100,000× to 1× in 7.05 s real (each level about 1.7 s:
   the step stays under a tenth of what is left, so each tenfold rate lasts about 90 frames, not FD22's estimate of 9);
   worst step 0.0991 of what was left; stopped 4.0002e13 m from G; G loaded in 2.2 s (split, in place of the system that
-  had replaced it), then the reload (2.8–8.7 s over the runs) with the root on G.
+  had replaced it), then the reload (2.8–12.3 s over the runs) with the root on G.
 - **Arrival:** the drive again (keeping 100 km/s): stock itself capped warp at 50× ("orbit event imminent", with the root
   on G its patched conics see the encounter); the guard took 50× to 1× in 1.9 s and stopped 1.7e9 m outside G's SOI
   (worst step 0.091); stock's SOI entry 18 s later; the record cleared ("arrived").
+- **Stock's glide (`glide`, added after the merge):** the drive at 30 c 4.4e13 m from G, then 100,000× and stock's
+  kind of drop to 50× in one call: the hold cut the glide at once ("warp gliding down at 100000×; held at #3"), then
+  50× to 1× in 1.9 s, stopped 1.5e9 m outside the SOI, worst step 0.092.
 - **Overshoot:** placed 2e12 m from an unloaded star at 30 km/s: loaded in 1.2 s, the reload converted the ship into its
-  frame (2e12 m and 30,000 m/s kept), the record cleared. 6.7 s passed between the load and the reload's start (1.3 s
-  in the approach), not chased.
-- **Deep space:** 1.9e16 m from the root, "Re-anchor here": reload 3.5 s, the ship 1e13 m from the root, its distance to
-  the nearest star changed by 28–100 m over three runs (orbit math about the root at 1.9e16 m holds about 5e-15 of the
-  distance, more than the 4 m double step).
+  frame (2e12 m and 30,000 m/s kept), the record cleared. 4.8–6.7 s passed between the load and the reload's start
+  (0.8–1.3 s in the approach), not chased. A ship put there by a teleport while the guard sleeps far out (up to 30 s
+  without a drive) is seen that much later (30 s in the merged run): only cheats and dev routes move a ship that way.
+- **Deep space:** 1.9e16 m from the root, "Re-anchor here": reload 3.2–12.0 s, the ship 1e13 m from the root, its
+  distance to the nearest star changed by 28–160 m over four runs (orbit math about the root at 1.9e16 m holds about
+  1e-14 of the distance, more than the 4 m double step).
 - **Formation:** 4 ly from a star (1.9e16 m from the root left by the deep-space case), a crewless copy spawned 60 m
   away: the automatic re-anchor 7.6 s later ("vessel near", 63 m); after it the pair was 53.007 m apart and held: drift
   0.02 mm in 5 s at 1×, 9.4 mm (4.4 mm in run 3) across a 10× rails cycle. The re-anchor itself moved the pair relative
-  to each other by about 10 m (63 m before, 53 m after; 58 m and 67 m in run 3): it carries each ship from its orbit
-  about the root, which 1.9e16 m out holds positions only to metres (the 4 m double step and the orbit math's own error;
-  R17). It fires as a ship comes within 2.5 km, well before ships dock; carrying the other loaded ships by their live
-  offsets from the active one would remove the jump (not built).
+  to each other by about 10 m (63 m before, 53 m after; 58 → 67, 63 → 73.5 and 58 → 52.6 m in the other runs): it
+  carries each ship from its orbit about the root, which 1.9e16 m out holds positions only to metres (the 4 m double
+  step and the orbit math's own error; R17). It fires as a ship comes within 2.5 km, well before ships dock; carrying
+  the other loaded ships by their live offsets from the active one would remove the jump (not built).
 - **Found and fixed in game:** stock clearing our target in the gap (above); the guard slept 30 s on the 10 m/s
   `obt_speed` reads right after the drive engaged, and a 30 c ship crossed G's SOI (fixed: the orbit's speed, no sleep
   after a drive change); a warp raise between two checks carried the ship 4e13 m through the SOI in two steps (fixed:
@@ -604,14 +613,21 @@ both checks fixed in the script). G is 39.85 ly from home at real scale, not abo
   100,000× over a second while its index already read 50×, and the ship went 4.5e14 m through the SOI (fixed: the guard
   judges by the rate in effect and cuts the glide; `TimeWarp.setRate` without `instantChange` in the decompile); the
   marker drew nothing for a star off screen (now held at the edge).
-- **Seen, not ours:** stock's PQS quad collapse (S-1) once after the test teleports the probe away from Kerbin; stock logs
-  "CheckEncounter failed to find any intercepts" about 300 times a second while a fast ship crosses near a loaded star
-  (F-3's near-straight paths; 12,000 lines in 40 s at 300 c).
+- **Regressions on the merged build (`Fly-2`):** `fly2.py` (all cases) 129/0, `p4step2.py trips` 75/0, `p4exit.py setup
+  pick round` 158/0, `r12.py copy trip2` 34/0 (`regress-*/`). Trips slow down over a long KSP session: fly2's match step 2
+  (10–17 s), but r12 run last, after about 4.5 hours and several dozen trips and reloads in one KSP, took 20–21 s a trip;
+  on a fresh KSP 3.3–4.0 s, as in step 2 (3.6–3.8 s). Likely P4-1's kept travellers; not chased.
+- **Seen, not ours:** stock's PQS quad collapse (S-1) once after the test teleports the probe away from Kerbin; stock
+  logs "CheckEncounter failed to find any intercepts" about 300 times a second while a fast ship crosses near a loaded
+  star (F-3's near-straight paths; 12,000 lines in 40 s at 300 c); once, a `NullReferenceException` in stock's
+  `TransferTypeSimple.CalculationComplete` when its background transfer calculation finished after a switch from flight
+  to the Tracking Station had destroyed the Maneuver Tool (r12's first scene change, outside the trips).
 - **New limits (R16, R17):** R17 is the re-anchor's 10 m above. R16: a ship at rest about the root (under about 1 m/s,
   as the dev route left it) has a near-radial orbit about it; across a 10× rails cycle a 58 m pair moved 6.1 m. At 2
   km/s (a ship that left a system keeps km/s) the same pair held to 4–9 mm.
 - **Not exercised:** the undock hold (no docked pair in the test saves), a career save, a second ship switching to
-  nearby by the player.
+  nearby by the player, the galactic centre as a destination (from main after the merge: its 5e14 m approach radius,
+  the target named through `GalaxyObjects`).
 
 ### Step 5: warp drives
 - **Detection** at the main menu by type name (`Blueshift.WBIWarpEngine`, then `FNPlugin.Propulsion.AlcubierreDrive`,
