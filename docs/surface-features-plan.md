@@ -1,6 +1,6 @@
 # Surface features plan: varied, consistent surfaces for generated exoplanets
 
-> **Status (2026-12-09): proposed; not yet seen by the owner.** Nothing is built. Written from research 30
+> **Status (2026-12-09): accepted by the owner ("recs fine": SQ1-SQ12 as recommended, decisions SFD as proposed).** Nothing is built. Written from research 30
 > (`docs/research/30-surface-features.md`, revised after three reviews), its eight investigation notes and the variety
 > audit in `test-output/surface-features-2026-12-09/`, and the code on `main` (68ad8d6). The work is meant for a later
 > ultracode session (Workflow runs), one wave at a time. Anything not confirmed in code or in game is marked UNVERIFIED.
@@ -94,7 +94,7 @@ by physics instead of dice, and checked against numbers.
 run-to-run noise ±3 % on the mean, ±12 % on p99); 5.3-5.7 µs at the busiest mesa spots in game; a PQS quad takes
 1.4-2.3 ms against a 0.45 ms target, and a second field sample per vertex is ruled out.
 
-## Decisions (proposed)
+## Decisions (accepted 2026-12-09)
 1. **SFD1. A planet state layer in Core.** `PlanetState.Compute(StarSystemData sys, body id, int surfaceVersion)`
    derives PS-01 to PS-28 (research 30 §3) from generated data only: `sys.Planets` and each planet's moons in fixed id
    order, never the mapped or dropped lists, `PoolLimits` or slot assignment. New randomness comes from new tagged
@@ -309,7 +309,7 @@ and `Generate` deltas; bytes per body from its array sizes; a `--bench-scaled` d
 integrator rejects a unit over its allowance unless the ledger has room.
 
 ## Owner questions
-Each has a recommended default.
+Owner (2026-12-09): "recs fine": every question is answered as recommended.
 
 | # | Question | Recommendation |
 |---|---|---|
