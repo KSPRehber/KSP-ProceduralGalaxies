@@ -249,7 +249,65 @@ install copy (up to three KSPs at once, windowed, about 2048×1080 pixels in tot
     costs.
 - **Owner decisions after step 0:** none expected; F0.9's fallback if it fails.
 
-**Built:** not yet. **In game:** not yet.
+**Built (2026-12-08).**
+- **0a:** branch `stock-fixes-far` (c79ca1c), PR #8: `StockFixes/ClampRadiansLoop.cs` and `StockFixes/DateOverflow.cs`
+  from `exp-far-precision`, and `Dev/StockFixProbe.cs` (`POST /stockfix/check`). Both fixes are applied by the existing
+  `PatchAll` in `Bootstrap.cs`; nothing else needed registering.
+- **0b:** on `exp-root` (6d5b298, 5df88b2): `Dev/FlyProbe.cs` (`/fly/target`, `/fly/sas`, `/fly/state`, `/fly/sample`,
+  `/fly/warp`, `/fly/spawn`, `/fly/sentinel`, `/fly/heat`, `/fly/blueshift`, an `EmptyTarget` ITargetable) and
+  `tools/ingame/fly0.py`. Root-1 now also holds Blueshift 1.19.1 (with FireflyAPI and ModuleManager 4.2.1), in that
+  copy only.
+
+**In game (2026-12-08; results in `test-output/flying/step0-2026-12-08/`).**
+- **0a** (own copy Fly-1, this build): `ClampRadians(-2.9e9)` returns in 1.2 ms and `ClampRadiansPI` in 0.3 ms
+  (0.2 ms at -1e18 rad); `PrintDate` and `PrintDateCompact` at 3e16 s and 1e19 s print year 2147483647 instead of
+  throwing. Regression `p4exit.py setup pick round`: 151 pass, 0 fail. Core tests 771 pass; CI green on PR #8.
+- **F0.9 an empty point as a target** (exp-root, root anchored at home; a crewed Kerbal X in a 150 km Kerbin orbit, the
+  point 3e16 m from L's star):
+  - stock holds it as the vessel's target, and the navball shows the target marker;
+  - SAS Target hold works: the ship turned from 133° to 8° in 36 s and was still closing. Set right after a teleport,
+    the mode was accepted but the ship did not turn (the first try): set it once the vessel is settled;
+  - stock's map view draws no marker for it, so our own map marker is needed;
+  - it does not survive a scene change (gone after the Space Center and back): stock saves no custom target, so the
+    flight record must set it again at every flight start (step 4). Loading the star at planning time is not needed.
+  - no errors.
+- **F0.8 Blueshift 1.19.1** (loads with the mod and the root, no errors). Read from its scenario by reflection:
+  - it counts six bodies as stars: Kerbol, `PGSlot00`, the parked or hidden star slots `PGSlot02`, `PGSlot40` and
+    `PGSlot42`, and the placeholder root `PGOrigin`;
+  - its "solar SOI" (the edge of interstellar space) is the star's last planet's orbit × 1.1: Kerbol 1.25e11 m, L's star
+    2.43e9 m (last planet `PGSlot03`), hidden slots 1.44e11 m, `PGOrigin` 5.5e5 m. These are radii about each body, so a
+    root move does not make them stale; a new system loaded into a group in the same scene would (its last planet);
+  - its verdicts: a ship in orbit at L is "Planetary"; 2e13 m and 5e15 m from L's star it is "Interstellar".
+  - So Blueshift would only drop out of interstellar warp 2.4e9 m from L's star, far inside our 4e12 m SOI: FD12 (the
+    mod stops the drive at the SOI edge) stands. The root and the hidden star slots should be kept out of its star list
+    (step 5), or a ship passing a hidden slot's position reads "Interplanetary".
+  - Not done: a warp flight with Blueshift parts. The release has no example craft, and authoring one through the
+    bridge was out of scope here; step 5 flies one.
+- **R5 career** (`pgflycareer`, root at home, then anchored on L with Kerbol 1e18 m away): stock's spawner made an
+  asteroid and a comet both times (orbiting Kerbol), contracts and the Space Center were clean. Sentinel's body walk
+  (`SentinelUtilities.FindInnerAndOuterBodies`, `SentinelCanScan`) worked for every vessel orbiting Kerbol except one
+  comet beyond Eeloo, where stock's own function indexes past its list (ArgumentOutOfRangeException). Stock does the same
+  without the mod; before the root the ProxyStars orbited Kerbol at 1e13 m and filled that slot. It matters only for a
+  Sentinel telescope parked beyond Eeloo. One stock `OrbitRendererBase.DrawOrbit` NullReferenceException (2 lines) after
+  moving the root back home in the Tracking Station with the new space objects present.
+- **R7, 2e19 m from Kerbol** (root anchored on L, a ship in the gap 1e13 m from L's star, `ActiveStar` = Kerbol): nothing
+  non-finite. `distanceToSun` 2.0e19 m, solar flux 6.3e-16 W/m², external temperature 4 K, part temperatures cooling;
+  no errors at 1× or on rails. Research 29's single-precision paths were not hit.
+- **Straight drive paths** (30 c, a hyperbola of eccentricity 8e17 about the root, 2e13 m from L): no errors at 1× or
+  on rails (×50, ×1 000, ×100 000); frame time 7.1 ms against 7.0 ms in orbit. Research 29 finding 3 did not appear
+  with the root anchored near the ship.
+- **The warp throttle** (30 c, inbound 1e16 m from L's star, 147 frames per second in a 1024×576 window):
+  - the ship moves 6.1e7 m per frame at 1×, 6.2e10 at ×1 000, 6.3e12 at ×100 000 (UT step 698 s per frame). The step
+    scales with frame time: about 1.8e13 m per frame at 50 fps;
+  - `TimeWarp.SetRate(i, instant: true)` takes effect in one frame. Stock's non-instant drop from ×100 000 to ×1 took
+    1.1 s, about 55 000 s of game time, which at 30 c is 5e14 m: the throttle must change rate instantly;
+  - with each frame's step kept under a tenth of the distance left to the stop point, a 30 c ship must leave ×100 000
+    about 1.0e14 m from the star to stop at 4e13 m (2.2e14 m at 50 fps; at 1 000 c 2.1e15 m and 7e15 m). Each warp level
+    then lasts about 9 frames, so the whole slow-down costs about a second of real time. At ×1 the overshoot is one
+    frame, 6e7 m.
+- **For later steps:** F0.9's result changes step 4 (set the target again at flight start; our own map marker). Step 5
+  keeps the root and hidden slots out of Blueshift's star list and flies a real Blueshift craft. FD22's throttle uses
+  instant rate changes and the live frame time.
 
 ### Step 1: Core: positions, the layout and the rules
 - `GalaxyLayout`: a star's position from an anchor (star or point) in KSP's frame (FD16, FD18); the layout for a set of
@@ -268,7 +326,40 @@ install copy (up to three KSPs at once, windowed, about 2048×1080 pixels in tot
   - the query finds every star it should, against a brute-force scan;
   - the layout round-trips bit-exactly.
 
-**Built:** not yet.
+**Built (2026-12-08, branch `real-scale`, 5f25b48, 37f5b0d, 0422a1c; Core only, no KSP).**
+- `Core/Flight/`: `GalaxyLayout` and `LayoutAnchor` (real positions about the root from a star or a point anchor, home's
+  frame, metres; the inverse; the anchor saved as one line, read back bit-exactly), `GapCarry` (gap ships carried with
+  their nearest star; FD18 re-anchor on a ship, with ships nearer to it than to any star carried with it), `ApproachRules`
+  (approach radius, the FD22 throttle over stock's warp rates), `DriveMath` (arrival times, the drop-out point, an
+  approach simulation), `StarQuery` (stars within a radius: galaxy extent, then sectors), `SoiSafety` (FD20).
+- **Change from the plan:** a point anchor is a base star plus an offset in metres, not one `GalaxyPosition`: a
+  sector-local light-year double has a 134 m step at 64 ly, while a metre offset keeps the ship's own precision (4 m at
+  3e16 m). The inverse (`GalacticOf`) is good to that 134 m.
+- **Tests:** 29 new (800 in all, .NET): positions against a 28-digit reference at 8e20 m (within 4 double steps), a star
+  3 ly from a far anchor exact to its own step, the anchor at the ring radius, Kerbol at home's offset, home's frame, the
+  inverse, the bit-exact round trip, gap carry, FD18 with a 100 m formation kept to 4 mm, the throttle from 1 c to
+  1,000 c (every step under a tenth of what is left, never past the approach radius), drive math, the SOI check, the
+  query against brute force. Golden check unchanged under .NET and Mono.
+- **`GoldenCheck --layout`** (default seed; `test-output/flying/step1-2026-12-08/layout-92678FBC1719A9CB.md`, same
+  under .NET and Mono):
+
+  | From the root, anchored on | home | a star 1,000 ly out (PG 404.0.0-235) | the galactic centre |
+  |---|---|---|---|
+  | Kerbol | 1e13 m | 9.47e18 m | 2.55e20 m |
+  | L (139.7 ly from home) | 1.32e18 m | 9.85e18 m | 2.55e20 m |
+  | G (39.9 ly) | 3.77e17 m | 9.20e18 m | 2.54e20 m |
+  | the central black hole's place (26,912 ly) | 2.55e20 m | 2.45e20 m | 1e13 m |
+  | the farthest star, PG -936.-52.174-0 (87,581 ly) | 8.29e20 m | 8.19e20 m | 5.77e20 m |
+
+  - Nearest neighbours within 20 ly: home median 3.18 ly (min 0.405 ly), 1,000 ly out median 3.13 ly (min 0.751 ly),
+    the galactic centre median 1.15 ly (min 0.036 ly, 3.5 thousand stars).
+  - FD20 failures: 0 at all three. The closest pair (0.036 ly at the centre) is 43 times two star SOIs; the central
+    black hole's nearest star is 1.29 ly away, 226 times its 5.4e13 m limit.
+  - The farthest star is found exactly by a branch-and-bound over 112 million sectors in about 3.5 s.
+- **For step 2:** the plugin writes `GalaxyLayout` positions as orbit state vectors about the root in home's frame
+  (right-handed, +z north); which KSP axes that maps to is UNVERIFIED until step 2's first in-game run.
+
+
 
 ### Step 2: the root in the product
 - Port `exp-root` onto a `real-scale` branch: `Pool/OriginRoot.cs` always on, `PoolLayout.Version` 4, the layout in
@@ -284,7 +375,94 @@ install copy (up to three KSPs at once, windowed, about 2048×1080 pixels in tot
   - `pgtravel` migrated: L's vessels move with L, drifters stay by their star, home untouched;
   - `p4exit.py round` and `p4step2.py trips`.
 
-**Built:** not yet. **In game:** not yet.
+**Built (2026-12-08, branch `real-scale`, 4862788 … c7a89dd).**
+- `Pool/OriginRoot.cs` (from `exp-root`, always on): the root `PGOrigin` appended as body 97 (`PoolTable.Version` 4; v1–v3
+  saves are prefixes); its stock patches as on `exp-root`; stars at their real positions from Core's `GalaxyLayout` (FD16);
+  the R2 rule at `FlightState.Load` (Space Center and editors home, flight the active vessel's star, a gap ship its nearest
+  star or itself past 1e16 m, FD17/FD18) and in the Tracking Station on focus; gap ships carried with `GapCarry`.
+- **Frames:** positions are written with `Orbit.UpdateFromFixedVectors` (the orbital-element frame, +z north) and read
+  with `Planetarium.Zup.LocalToWorld`; `GET /origin/axis` confirms in game that this is the frame the sky is drawn in.
+- **The save's own clock:** a load places everything at the flight state's UT (Planetarium still holds the previous
+  game's until the scene starts; using it put Kerbol 28,000 km and L's star 75 km off).
+- **Exact gap records:** a ship parked in the gap is stored about the root to the root's double step (256 m at
+  1.3e18 m). Each move of the root away and back rounded it again (a 100 m pair came back 966 m apart, and every
+  Tracking Station visit focusing home moved the root). The ship's place relative to its star is now kept, with the orbit
+  written for it, in memory and in the save (`LAYOUT/GAP`), and reused while nobody flies the ship.
+- **Layout in the save:** `GalaxyScenario`'s `LAYOUT { placementVersion anchor GAP{...} }`; a save without it is
+  migrated (FD14): stars placed about home, ships orbiting Kerbol beyond its 4e12 m SOI re-placed by the nearest of the
+  old 1e13 m spots.
+- Every trip by reload (FD19); a group's new system placed at once (`GalaxyScenario.SetMaterialized`); a gap ship lit by
+  its nearest shown star (FD21, `ActiveStar`); Sentinel's walk stops at the root and the home guard's bounded inner/outer
+  search always runs (R5, `StockFixes/SentinelRootWalk.cs`); `PG_PROXY_DISTANCE` removed; Kerbol's orbit line hidden.
+- **The root's scaled object** is stripped: cloned from Kerbol's, it carried the sun's coronas, which turn to face the
+  camera; at the origin that gave "Look rotation viewing vector is zero" in pairs and one native crash at a Space
+  Center load (`Fly-2`).
+- Dev: `Dev/OriginProbe.cs` (`/origin`, `/origin/move`, `/origin/place-gap`, `/origin/axis`); `tools/ingame/fly2.py`.
+
+**In game (2026-12-08, `Root-1` with Blueshift from step 0; `Fly-2`, a Blueshift-free copy, for career and regressions):
+`fly2.py setup axis ladder scenes reload trips migrate` 115 checks pass; 1 stock failure (below).**
+- **Axis:** each shown star's body lies where the sky draws it, seen from Kerbol: 0.0000009° (home anchor) and 0° (L).
+- **Real distances:** L 139.739 ly and G 39.9 ly from Kerbol; L's star 1.322e18 m from the root with home anchored.
+- **Ladder** (anchor home, L, G; the gap pair placed with the root at L): L's orbiter steady (relative SMA spread ≤ 9e-12),
+  L's lander within 4 mm, the pair 100.005–100.016 m apart steady to 0.1 mm, no exceptions.
+- **Trips by reload:** Jump home → L → G → home and a 270-year Cruise home → G: same vessel, REF, orbit equal to the plan,
+  the skip, parking and restoring, the anchor following the traveller. The jump home logged one stock
+  `PatchedConics._CalculatePatch` NullReferenceException (F-3, seen before the root on near-straight paths).
+- **Scenes:** Space Center and VAB anchored home; the Tracking Station follows its focus (Kerbin home, L's planet L); no
+  ship moved relative to its body.
+- **Reload:** F9 in flight at L keeps the anchor and the orbit; a main-menu reload restores the saved anchor.
+- **Migration** (two drifters planted in a copy of pgtravel in the old layout): both re-placed by their own star, 6e12 m
+  from L's and 5e12 m from Kerbol, as planted; home vessels untouched.
+- **Career** (`pgflycareer`): the Space Center anchors home; contracts name no pool body or root. On `Root-1` 612–748
+  stock `OrbitRendererBase.MakeLine` errors came from Blueshift's space anomalies spawning at the Space Center (no map
+  view there).
+- **R8, fixed (462d697):** a Space Center loaded straight from the main menu crashed natively in Unity's directional
+  shadow culling (`CullDirectionalShadows`, from UnityPlayer's public symbols), on `Fly-2` and on `Root-1` alike with a
+  fresh save (Root-1 had passed only because its saves had been opened in the Tracking Station first; Blueshift was not
+  the difference). Cause: with the root, no body update had reached Kerbin before the Space Center: Kerbin's orbit is
+  reversed at spawn but Kerbol's was not, so `Planetarium.FindRootBody` stopped at the root and stock's one startup update
+  skipped Kerbin's branch (found by the Fable agent's verification, a246a51; the first reading, "before its children are
+  attached", was wrong), and the main menu's planetarium is paused. So Kerbin's `BodyFrame` was all zeros, and the Space Center gives Kerbin inverse rotation, under which `CBUpdate` never sets it. The KSC camera's pivot
+  (a stock `SurfaceObject`) read altitude -600 km through that frame, was put at Kerbin's centre, the camera's height from
+  `PQS.GetSurfaceHeight` of a zero direction was NaN, both cameras went NaN, and the shadow culling read garbage. Fix:
+  one ordinary update of every body just before `PSystemSetup.SetSpaceCentre`, and after it Kerbin's parents reversed up
+  to the root (stock reversed Kerbin alone, so Kerbol sat 1e13 m from Kerbin in the Space Center). The pivot now reads
+  lat -0.112, lon -74.635, alt 107 m. Found with a dev-only per-frame probe (kept in `test-output/.../r8/`).
+- **Regressions after R8, on `Fly-2` (Blueshift-free), real-scale 462d697:** `fly2.py copy setup axis ladder trips scenes
+  reload migrate career` 110 pass, 3 fail; `p4exit.py setup pick round` 139 pass, 13 fail; `p4step2.py trips` 65 pass,
+  6 fail; no crashes, landed heights and crew as before. Every failure is a check written before the root:
+  - trips now always reload (FD19), so `mode` reads "reload" and the in-scene skip record is absent (the skip itself is
+    exactly one jump, 21 600 s) — 10 checks;
+  - the two home ships on Kerbol escape paths (P4T-p013, P4T2-trav) leave Kerbol's SOI during the long cruise and become
+    gap ships about the root, whose orbits each root move rewrites, so `homeUntouched` flags them — 5 checks;
+  - `fly2.py` run in this order leaves G in group 0 after `trips`, which `scenes.tsFollows` and `reload` assume is L — 2 checks;
+  - `career.noExceptions`: R10's 663 `OrbitRendererBase.MakeLine` exceptions, here without Blueshift (STATUS R10).
+  Results in `test-output/flying/step2-2026-12-08/r8/`.
+- **Placement tolerance:** a star stays within its slow drift about the root since it was placed plus about 1e-15 of its
+  distance (1.3 km for L's star 1.3e18 m out): what an orbit can hold that far out.
+- **Finishing step 2 (2026-12-08, `Fly-2`, Blueshift-free; results in `test-output/flying/step2-2026-12-08/finish/`):**
+  - **R8 at its source** (a246a51, cherry-picked as 5a9a6dc): `AfterSpawn` completes the reversed chain at spawn, so stock's
+    own startup update reaches Kerbin; 462d697's Space Center prefix stays as a second line of defence.
+  - **R10** (6444a86, `StockFixes/OrbitRendererDeferredStart`): a pool body hidden before its orbit renderer ever started
+    started it at the Space Center after a save switch, where `MapView.OrbitLinesMaterial` is null; stock `MakeLine` threw and
+    left the renderer half built. The Start now waits for a scene with a map view (17 deferred, all 17 started in the Tracking
+    Station). Blueshift was not the cause.
+  - **F-3 once** (d3d0bed, `StockFixes/PatchWithoutReferenceBody`): a `_CalculatePatch` NullReferenceException on a Jump home,
+    a patch solved before the traveller's orbit had its body; such a patch now ends as final. Not seen again; the guard has
+    not fired yet.
+  - **Checks written before the root, updated** (6444a86): `p4step2.check_trip` expects reload trips with the root (FD19);
+    home ships that leave Kerbol's SOI are gap ships, compared by a new `gapCarried` check (place and velocity relative to
+    their star, moved on in a straight line; dev route `/origin` gap rows carry `relPos`/`relVel`); `fly2` loads L back
+    into group 0 before `scenes` and `reload`. A career probe (`Dev/CareerProbe.cs`, ce890ba) runs stock's spawner and
+    Sentinel's walk in `fly2`'s career case.
+  - **Results with all of it:** the Space Center straight from the main menu 6/6 (sandbox and career, three each); `fly2.py`
+    all cases 124 pass (round 2; its 5 failures were F-3 once and the spawn probe counting the wrong list, both fixed; round 3
+    `copy setup trips career` 94/0: asteroids and comets spawn with the root at home and at L, Sentinel's walk throws for no
+    SMA, beyond Eeloo included); `p4step2.py trips` 75/0; `p4exit.py setup pick round` 158/0 (landed vessels as before);
+    the gap pair carried across home → L, G → home and the 270-year cruise; Core 800 tests, golden unchanged.
+  - Once, in round 1's setup, L's old lander exploded on unpacking right after L's close-up terrain finished building; it
+    did not repeat in rounds 2 and 3 (within 8 mm at every anchor). Recorded, not chased.
+
 
 ### Step 3: one sky frame (on the sky branch)
 - FD10: every system's sky turned by home's frame. FD11: a check that each loaded star's sky point lies on its body,
@@ -292,7 +470,35 @@ install copy (up to three KSPs at once, windowed, about 2048×1080 pixels in tot
 - **In game (`fly3.py`):** the angle between each loaded star's sky point and its body, from three systems (expected
   under a pixel); Jump and Cruise arrival directions.
 
-**Built:** not yet. **In game:** not yet.
+**Built (2026-12-08, branch `flying-sky-frame` from `real-scale`, de6245f, 5d63085, 41a8505).**
+- FD10: `SkyFrame.ForSystem` returns home's frame for every system. All its users (the sky, the galaxy map's system views,
+  constellations, Cruise and Jump arrival aiming, the departure helper) follow without changes. No generated output
+  changes: the golden check passes under .NET and Mono; Core 802 tests pass.
+- FD11: Kerbol is not a generated star, so no generated sky ever drew it. `HomeSystem.SeenFrom` gives it as a star (the
+  Sun's absolute magnitude 4.83 and colour), and `SkyData` adds it to a generated system's star mesh when it is bright
+  enough (within about 70 ly at the sky's limit). Constellations keep the generated stars only, so their figures don't
+  change. `VisibleStarList.With` adds one star in brightness order.
+- For the player: every generated system's sky now has home's orientation, so constellations no longer turn between
+  systems (they only shift with distance), and every loaded star, Kerbol included, sits where the sky draws it. Jump and
+  Cruise arrivals come from where the origin star really is. Saves store nothing that depends on the frame (only VBIDs),
+  so old saves load unchanged; only the sky and new arrivals differ.
+- Dev routes `GET /skyframe`, `POST /skyframe/look`, `POST /skyframe/markers`, `POST /skyframe/arrival`
+  (`Dev/SkyFrameProbe.cs`); test `tools/ingame/fly3.py`.
+
+**In game (2026-12-08, own install `Sky-2`, a copy of a real-scale test save with G in group 0 and L in group 1):** the
+same build with FD10 switched off, then on.
+
+| Sky | Star | Drawn | Before FD10 | After |
+|---|---|---|---|---|
+| home | G, L | no (too faint) | 0.000001° | 0.000001° |
+| G | Kerbol | yes, magnitude 5.27 | 110.3° | 0.000001° |
+| G | L | no (too faint) | 113.0° | 0.000000° |
+| L | Kerbol, G | no (too faint) | 105.3°, 94.9° | 0.000001° |
+
+The angle is between the star's place in the sky's frame (or its drawn point) and the direction to its body; under a
+pixel everywhere after (9.6 px per degree in a 1024x576 window). A Jump from G's system into L's arrived 4.47° from the
+direction of G's star, within the planner's aim. Results and pictures: `test-output/flying/step3-2026-12-08/`. In the
+pictures KSP's own map icon for Kerbol covers its faint sky dot, so the numbers are the evidence.
 
 ### Step 4: unloaded destinations
 - Flight records (written by "Point at target" and the drive card; cleared on arrival).
