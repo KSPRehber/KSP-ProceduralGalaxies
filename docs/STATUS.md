@@ -28,7 +28,7 @@ Design lives in the plan docs; results live in the results docs; this file only 
 |---|---|---|---|---|
 | Flying step 4: unloaded destinations | `flying-step4` (from main) | `docs/flying-plan.md` step 4 | `Fly-2` | Started 2026-12-09: flight records, the approach load with the warp throttle, the kept-group warning, re-anchor in deep space (FD18), targets for empty positions, drifters. |
 | Deep sky, other steps | not started | `docs/deep-sky-plan.md` (accepted) | — | Eye look, 3D nebulae, nebula regions, wormhole looks (the volumetric map is on main). |
-| Surface features investigation (research 30 and a plan for a later ultracode build) | `surface-features-plan` (from main, docs only) | `docs/research/30-surface-features.md`, `docs/surface-features-plan.md` (on the branch) | none (offline) | Started 2026-12-09: today's generators and planet model mapped, repetition measured, feature catalog with consistency rules and a compatibility matrix, critics, then the build plan. |
+| Surface features investigation (research 30 and a plan for a later ultracode build) | `surface-features-plan` (aab3ed0, docs only, pushed) | `docs/research/30-surface-features.md`, `docs/surface-features-plan.md` (on the branch) | none (offline) | Done 2026-12-09: baseline 836 effective large-feature looks over 67,454 bodies (seven archetypes 84 %, 15.5 % break physics); catalog of 202 features (SF-01 to SF-202), planet state layer, consistency rules, compatibility matrix; plan of 44 units in 8 waves. Waiting on the owner: SQ1-SQ12. |
 | Finished experiments | `exp-root`, `exp-far-precision` (fa90ddf) | research 29 | — | Both done; `exp-root` became the moving root on main (PR #12). Kept for reference. |
 
 ## Next (owner, 2026-12-09)
