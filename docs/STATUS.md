@@ -32,6 +32,7 @@ Design lives in the plan docs; results live in the results docs; this file only 
 | Multiple galaxies at real scale (research 31 and a plan) | `multi-galaxy-plan` (docs only) | `docs/research/31-multiple-galaxies.md`, `docs/multi-galaxy-plan.md` | none (offline) | Written 2026-12-09: staged scope (A the home galaxy's satellites, B a Local Group, about 80 galaxies; no endless universe); home stays byte-identical; travel between galaxies by Jump, then wormholes (time is the blocker: UT cap 1e12 s); build after flying steps 4-6. Owner 2026-12-09: MQ1-MQ13 as recommended; docs merged. |
 | Multi-galaxy probe M0.1: Kerbol far from the root | `mg-probe-m01` (from main; dev route only, not for merge) | `docs/multi-galaxy-plan.md` step 0 | `Fly-3` | Started 2026-12-09: anchor 1.5e21, 2.4e22 and 1e24 m from Kerbol; logs, frame time, scenes, root moved back home. |
 | Surface features build, wave 0 (foundation, no visible change) | `sf-integration` (from main; unit branches `sf/W<n>-<name>`) | `docs/surface-features-plan.md` wave 0, research 30 | none (offline; one in-game pin check afterwards) | Started 2026-12-09 as an ultracode workflow: W1-W8 one after another, three refuting reviewers per unit, merged into `sf-integration` with full checks; ends with the owner review sheet (`test-output/surface-features/wave0/owner-review.md`). |
+| Flying step 5a: warp drives, Blueshift first | `flying-step5` (from main) | `docs/flying-plan.md` step 5 | `Root-1` (Blueshift 1.19.1) | Started 2026-12-09: detection, the Blueshift adapter (`IWarpDrive`), drive card, gate row and disengage (FD12, FD13), Blueshift zones, saving while engaged, a test craft, `fly5.py`. |
 | Finished experiments | `exp-root`, `exp-far-precision` (fa90ddf) | research 29 | — | Both done; `exp-root` became the moving root on main (PR #12). Kept for reference. |
 
 ## Next (owner, 2026-12-09)
@@ -97,7 +98,7 @@ may run at once (owner 2026-12-09, counting the owner's own game): near stock, w
 | `Almost-Stock` | the main checkout's `GameData` (symlink) | Normal tests and the owner's play. Window 1920×1080, Terrain Detail 3, fps 120, vsync on: put back after any test. |
 | `Looks-Singularity` | `central-bh-plugin` worktree (merged; save `pgcentre` for a preview) | Central black hole (deep-sky step 8) and owner previews, with Singularity 0.994 |
 | `Sky-2` | `flying-sky-frame` worktree | Flying step 3 (sky frame) |
-| `Root-1` | whichever worktree is being tested (now `real-scale`) | Moving-root experiments; has Blueshift 1.19.1, FireflyAPI and ModuleManager for warp-drive tests (flying plan step 5) |
+| `Root-1` | whichever worktree is being tested (now `flying-step5`) | Moving-root experiments; has Blueshift 1.19.1, FireflyAPI and ModuleManager for warp-drive tests (flying plan step 5) |
 | `Fly-2` | `flying-step4` worktree (merged) | Flying step 4; next: step 5 tests if no Blueshift is needed |
 | `Map-1` | `deep-sky-volumetric-map` worktree | Volumetric galaxy map |
 | `Looks-EVE`, `Looks-Scatterer`, `Looks-Volumetric` | the main checkout | Visual mod checks (looks phase) |
