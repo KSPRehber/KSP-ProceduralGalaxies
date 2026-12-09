@@ -121,6 +121,7 @@ namespace ProceduralGalaxies.Dev
                 { "checks", ApproachGuard.Checks }, { "sleeps", ApproachGuard.Sleeps }, { "rateChanges", ApproachGuard.RateChanges },
                 { "worstShare", ApproachGuard.WorstShare }, { "throttleSeconds", float.IsNaN(ApproachGuard.ThrottleSeconds) ? (float?)null : ApproachGuard.ThrottleSeconds },
                 { "lastError", ApproachGuard.LastError }, { "events", new List<string>(ApproachGuard.Events) },
+                { "trace", new List<string>(ApproachGuard.TraceLines) },
             };
             if (g0 != null)
             {

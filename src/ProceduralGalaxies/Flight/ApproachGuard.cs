@@ -66,6 +66,8 @@ namespace ProceduralGalaxies.Flight
         private Vbid lastLoadedStar;
         private float nextSlowTick;
         private float noSleepUntil;
+        private int allowedIndex = -1;
+        private Vessel allowedFor;
 
         private void Start()
         {
@@ -198,9 +200,16 @@ namespace ProceduralGalaxies.Flight
 
             var input = new GuardInput(d, speed, loaded, inSystem, soi, drive, rateIndex, rateList, frame, rootOn);
             GuardDecision g = ApproachGuardRules.Decide(input);
+            Trace(ut, d, speed, v.obt_speed, rateIndex, frame, g, v);
             DistanceM = d;
             SpeedMps = speed;
             StopRadiusM = g.StopRadiusM;
+            // The highest rate allowed until the next check, held in LateUpdate (a warp raise lands between two checks).
+            allowedIndex = -1;
+            if (!double.IsNaN(g.AllowedRate))
+                for (int k = rateList.Count - 1; k >= 0; k--)
+                    if (rateList[k] <= g.AllowedRate) { allowedIndex = k; break; }
+            allowedFor = v;
 
             // FD22's measure: each step against what was left at the step before.
             if (lastWasCheck && !double.IsNaN(lastLeft) && lastLeft > 0 && !double.IsNaN(d) && !double.IsNaN(g.StopRadiusM))
@@ -269,8 +278,49 @@ namespace ProceduralGalaxies.Flight
             }
         }
 
+        /// <summary>Dev builds: the last checks' inputs and decisions, for the in-game test (empty in other builds).</summary>
+        internal static readonly List<string> TraceLines = new List<string>();
+
+        [System.Diagnostics.Conditional("PG_AGENT_BRIDGE")]
+        private static void Trace(double ut, double d, double speed, double obtSpeed, int rateIndex, double frame, GuardDecision g, Vessel v)
+        {
+            Vector3d p = v.orbit != null ? OriginRoot.ReadPos(v.orbit, ut) : Vector3d.zero;
+            string line = string.Format(CultureInfo.InvariantCulture,
+                "UT {0:F1} real {1:F2}: d {2:E4} speed {3:E3} (obt {4:E3}) rate#{5} rate {6} frame {7:F4} -> {8} left {9:E3} set#{10} body {11} pos ({12:E4}, {13:E4}, {14:E4}) packed {15}",
+                ut, Time.realtimeSinceStartup, d, speed, obtSpeed, rateIndex, TimeWarp.CurrentRate, frame, g.Stage, g.LeftM, g.SetRateIndex,
+                v.mainBody != null ? v.mainBody.bodyName : "-", p.x, p.y, p.z, v.packed);
+            // The first lines after a reset and the latest ones.
+            if (TraceLines.Count < 400) TraceLines.Add(line);
+            else
+            {
+                TraceLines.RemoveAt(300);
+                TraceLines.Add(line);
+            }
+        }
+
+        /// <summary>
+        /// FD22 between checks: a warp rate raised above what the last check allowed (the player's key, another mod) is
+        /// brought back before the next physics step moves the ship at it. Costs a comparison per frame while a check has
+        /// set a limit; nothing while the guard sleeps far out (no limit then).
+        /// </summary>
+        private void LateUpdate()
+        {
+            if (allowedIndex < 0 || running || TimeWarp.fetch == null) return;
+            if (allowedFor == null || allowedFor != FlightGlobals.ActiveVessel)
+            {
+                allowedIndex = -1;
+                return;
+            }
+            int now = TimeWarp.CurrentRateIndex;
+            if (now <= allowedIndex) return;
+            AddEvent("warp raised to #" + now + "; held at #" + allowedIndex);
+            SetRate(allowedIndex);
+            Wake();
+        }
+
         private void Sleep(float seconds)
         {
+            allowedIndex = -1;
             wakeAt = Time.unscaledTime + seconds;
             lastWasCheck = false;
             Sleeps++;
@@ -416,6 +466,7 @@ namespace ProceduralGalaxies.Flight
             ThrottleSeconds = float.NaN;
             Checks = Sleeps = RateChanges = 0;
             Events.Clear();
+            TraceLines.Clear();
             LastError = null;
             if (Instance == null) return;
             Instance.ThrottleStartedAt = -1;

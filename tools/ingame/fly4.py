@@ -354,7 +354,20 @@ def cruise2():
 
 def arrive():
     m = mark("arrive")
-    ensure_flying()
+    st = ensure_flying()
+    if st.get("anchorStar") != G:
+        # Run on its own: G loaded and the root on it first (the approach load, from 6e13 m).
+        if G not in groups(st):
+            call("/fly4/point", {"star": G})
+            wait(lambda s: rec(s).get("loaded") is True, 90)
+        r0 = (f4().get("reload") or {}).get("count", 0)
+        call("/fly4/place", {"star": G, "distanceM": 6e13, "lateralMps": 2000})
+        time.sleep(2)
+        call("/fly4/drive", {"on": "true", "star": G, "speedC": 30, "aimOffsetM": 2e11})
+        call("/fly4/warp", {"index": 7})
+        st, took = wait(lambda s: (s.get("reload") or {}).get("count", 0) > r0 and in_flight(s) and s.get("anchorStar") == G, 180)
+        log("arrive.prep", {"took": took, "anchor": st.get("anchor")})
+        time.sleep(3)
     call("/fly4/reset", {})
     d = call("/fly4/drive", {"on": "true", "star": G, "speedC": 30, "keepMps": 1e5, "aimOffsetM": 1.5e12})
     log("arrive.drive", d)
@@ -365,6 +378,9 @@ def arrive():
     dist = rec(st).get("distanceM") or 0
     soi = rec(st).get("soi") or SOI
     log("arrive.stop", {"took": took, "distanceM": dist, "soi": soi, "guard": gd, "speed": (st.get("active") or {}).get("speedMps")})
+    if gd.get("trace"):
+        with open(os.path.join(OUT, "arrive-trace.txt"), "w") as f:
+            f.write("\n".join(gd.get("trace")) + "\n")
     verdict("arrive.stoppedAtSoiEdge", took is not None and soi <= dist <= soi + 10 * 30 * C * 0.04, "%.6g m (SOI %.4g)" % (dist, soi))
     verdict("arrive.stepsUnderATenth", 0 < (gd.get("worstShare") or 0) <= 0.1 + 1e-9, gd.get("worstShare"))
     verdict("arrive.warp1x", (st.get("warp") or {}).get("index") == 0, st.get("warp"))
