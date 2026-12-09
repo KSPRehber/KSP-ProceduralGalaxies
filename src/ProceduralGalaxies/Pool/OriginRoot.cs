@@ -483,8 +483,11 @@ namespace ProceduralGalaxies.Pool
                 }
                 if (scene != GameScenes.FLIGHT) return;
                 LayoutAnchor anchor = HomeAnchor;
+                ProtoVessel anchorProto = null;
                 bool launch = FlightDriver.StartupBehaviour == FlightDriver.StartupBehaviours.NEW_FROM_FILE ||
                               FlightDriver.StartupBehaviour == FlightDriver.StartupBehaviours.NEW_FROM_CRAFT_NODE;
+                Guid request = selfAnchorRequest;
+                selfAnchorRequest = Guid.Empty;
                 if (!launch)
                 {
                     int idx = FlightDriver.FocusVesselAfterLoad >= 0 && FlightDriver.FocusVesselAfterLoad < __instance.protoVessels.Count
@@ -492,11 +495,18 @@ namespace ProceduralGalaxies.Pool
                     if (idx >= 0 && idx < __instance.protoVessels.Count)
                     {
                         ProtoVessel pv = __instance.protoVessels[idx];
-                        anchor = AnchorForSnapshot(pv.orbitSnapShot, out string how, ut) ?? CurrentAnchor;
+                        string how;
+                        LayoutAnchor own = request != Guid.Empty && request == pv.vesselID ? SelfAnchorFor(pv.orbitSnapShot, ut) : null;
+                        if (own != null) how = "re-anchored on the ship as asked (FD18)";
+                        else own = AnchorForSnapshot(pv.orbitSnapShot, out how, ut);
+                        anchor = own ?? CurrentAnchor;
+                        // FD18: a ship that is itself the anchor sits at the anchor place exactly, and the ships nearer to it than
+                        // to any star keep their place relative to it (a formation stays exact).
+                        if (own != null && own.IsPoint) anchorProto = pv;
                         Log.Info("OriginRoot: flight start: vessel " + idx + " '" + pv.vesselName + "' (" + FlightDriver.StartupBehaviour + "): " + how);
                     }
                 }
-                MoveTo(anchor, __instance.protoVessels, "flight start", ut);
+                MoveTo(anchor, __instance.protoVessels, "flight start", ut, anchorProto);
             }
             catch (Exception e)
             {
@@ -651,16 +661,16 @@ namespace ProceduralGalaxies.Pool
         /// already. Only while no vessel is loaded (a scene start, the Tracking Station). Gap ships, live or in
         /// <paramref name="protos"/>, keep their offset and velocity relative to their nearest star.
         /// </summary>
-        internal static string MoveTo(LayoutAnchor anchor, List<ProtoVessel> protos, string why, double? ut = null)
+        internal static string MoveTo(LayoutAnchor anchor, List<ProtoVessel> protos, string why, double? ut = null, ProtoVessel anchorProto = null)
         {
             if (Body == null || anchor == null || !Context()) return null;
-            if (anchor.Equals(Anchor)) return null;
+            if (anchor.Equals(Anchor) && anchorProto == null) return null;
             if (FlightGlobals.VesselsLoaded != null && FlightGlobals.VesselsLoaded.Count > 0)
             {
                 Log.Warn("OriginRoot: " + why + ": not moved to " + anchor + ": " + FlightGlobals.VesselsLoaded.Count + " vessel(s) loaded.");
                 return null;
             }
-            string r = Relayout(anchor, protos, null, ut);
+            string r = Relayout(anchor, protos, null, ut, anchorProto);
             Log.Info("OriginRoot: rule (" + why + "): " + r);
             return r;
         }
@@ -721,7 +731,7 @@ namespace ProceduralGalaxies.Pool
         /// Lays every star out about <paramref name="anchor"/> and carries the gap ships. <paramref name="anchorShip"/>: an
         /// FD18 re-anchor on that ship (it and the ships nearer to it than to a star keep their place relative to it).
         /// </summary>
-        internal static string Relayout(LayoutAnchor anchor, List<ProtoVessel> protos, Vessel anchorShip, double? atUt = null)
+        internal static string Relayout(LayoutAnchor anchor, List<ProtoVessel> protos, Vessel anchorShip, double? atUt = null, ProtoVessel anchorProto = null)
         {
             double ut = atUt ?? Planetarium.GetUniversalTime();
             var oldVel = new Dictionary<Vbid, Double3>();
@@ -734,6 +744,12 @@ namespace ProceduralGalaxies.Pool
             RootState? anchorState = null;
             if (anchorShip != null && anchorShip.orbit != null && anchorShip.orbit.referenceBody == Body)
                 anchorState = new RootState(D(ReadPos(anchorShip.orbit, ut)), D(ReadVel(anchorShip.orbit, ut)));
+            else if (anchorProto?.orbitSnapShot != null && anchorProto.orbitSnapShot.ReferenceBodyIndex == Body.flightGlobalsIndex)
+            {
+                Orbit ao = SnapshotOrbit(anchorProto.orbitSnapShot, Body);
+                anchorState = new RootState(D(ReadPos(ao, ut)), D(ReadVel(ao, ut)));
+            }
+            else anchorProto = null;
 
             // Gap ships: live vessels orbiting the root, then flight-state snapshots not yet vessels.
             var live = new List<KeyValuePair<Vessel, GapRecord>>();
@@ -761,7 +777,8 @@ namespace ProceduralGalaxies.Pool
                     GapRecord rec = !anchorState.HasValue ? Kept(pv.vesselID, Key(pv.orbitSnapShot)) : null;
                     if (rec != null && !GapCarry.StillReferenced(rec.Ship, st.PositionM, oldStars)) rec = null;   // R12
                     if (rec != null) { snaps.Add(new KeyValuePair<ProtoVessel, GapRecord>(pv, rec)); continue; }
-                    CarriedShip c = anchorState.HasValue ? GapCarry.CaptureWithAnchorShip(pv.vesselID.ToString("N"), st, anchorState.Value, oldStars, oldVel)
+                    CarriedShip c = pv == anchorProto ? GapCarry.CaptureAsAnchor(pv.vesselID.ToString("N"), anchorState.Value)
+                        : anchorState.HasValue ? GapCarry.CaptureWithAnchorShip(pv.vesselID.ToString("N"), st, anchorState.Value, oldStars, oldVel)
                         : GapCarry.Capture(pv.vesselID.ToString("N"), st, oldStars, oldVel);
                     snaps.Add(new KeyValuePair<ProtoVessel, GapRecord>(pv, new GapRecord { Ship = c, Ut = ut }));
                 }
@@ -790,8 +807,10 @@ namespace ProceduralGalaxies.Pool
             }
             if (Planetarium.fetch != null) Planetarium.fetch.UpdateCBs();
             Anchor = anchor;
-            Last = "anchor " + anchor + "; " + live.Count + " gap ship(s) carried live, " + snaps.Count + " in a flight state (" + kept +
+            Last = "anchor " + anchor + (anchorProto != null ? " (on '" + anchorProto.vesselName + "')" : anchorShip != null ? " (on '" + anchorShip.vesselName + "')" : "") +
+                   "; " + live.Count + " gap ship(s) carried live, " + snaps.Count + " in a flight state (" + kept +
                    " from their exact records); " + string.Join("; ", lines.ToArray());
+            Moves++;
             Log.Info("OriginRoot: layout: " + Last);
             return Last;
         }
@@ -879,6 +898,71 @@ namespace ProceduralGalaxies.Pool
             }
             how = "in deep space, " + F(d) + " m from the nearest star: anchored on the ship (FD18)";
             return GapCarry.SelfAnchor(Layout(CurrentAnchor), ship, stars);
+        }
+
+        /// <summary>FD18 on request ("Re-anchor here"): a point anchor on a gap ship's saved state; null when it is not in the gap.</summary>
+        internal static LayoutAnchor SelfAnchorFor(OrbitSnapshot snap, double ut)
+        {
+            if (Body == null || snap == null || snap.ReferenceBodyIndex != Body.flightGlobalsIndex || !Context()) return null;
+            Orbit o = SnapshotOrbit(snap, Body);
+            var ship = new RootState(D(ReadPos(o, ut)), D(ReadVel(o, ut)));
+            var vel = new Dictionary<Vbid, Double3>();
+            return GapCarry.SelfAnchor(Layout(CurrentAnchor), ship, LiveStars(ut, vel));
+        }
+
+        private static Guid selfAnchorRequest;
+
+        /// <summary>
+        /// FD18, "Re-anchor here": the next flight start anchors the root on this vessel (it sits at the anchor place, and ships
+        /// near it keep their place relative to it), whatever its distance from the stars. Used once.
+        /// </summary>
+        internal static void RequestSelfAnchor(Guid vesselId) => selfAnchorRequest = vesselId;
+
+        /// <summary>Root moves done this session (dev readout).</summary>
+        internal static int Moves { get; private set; }
+
+        /// <summary>
+        /// Where a star is in Unity's world frame now, loaded or not: its place in the live layout (FD16) about the root.
+        /// Positions in the layout frame are turned into an orbit's relative frame by <c>Planetarium.Zup.WorldToLocal</c> and
+        /// into world axes by <c>xzy</c>, as <c>Orbit.getPositionAtUT</c> does (decompile 1.12.5:
+        /// Orbit.getPositionFromTrueAnomaly). Checked in game against loaded stars' bodies (<c>GET /fly4</c>, "starCheck").
+        /// </summary>
+        internal static bool WorldOfStar(Vbid id, out Vector3d world)
+        {
+            world = Vector3d.zero;
+            if (Body == null || id == null || !Context()) return false;
+            LayoutAnchor anchor = CurrentAnchor;
+            if (anchor == null) return false;
+            Double3 p = Layout(anchor).PositionM(PositionOf(id));
+            world = Body.position + Planetarium.Zup.WorldToLocal(V(p)).xzy;
+            return true;
+        }
+
+        /// <summary>A world position as a place about the root in the layout frame (the inverse of <see cref="WorldOfStar"/>).</summary>
+        internal static Double3 LayoutOfWorld(Vector3d world) => D(Planetarium.Zup.LocalToWorld((world - Body.position).xzy));
+
+        /// <summary>The galactic position of a place about the root (layout frame), by the live layout; false without one.</summary>
+        internal static bool GalacticOfLayout(Double3 positionM, out GalaxyPosition galactic)
+        {
+            galactic = default;
+            if (Body == null || !Context() || CurrentAnchor == null) return false;
+            galactic = Layout(CurrentAnchor).GalacticOf(positionM);
+            return true;
+        }
+
+        /// <summary>The live game's galaxy parameters, or null without a galaxy.</summary>
+        internal static GalaxyParameters Galaxy => Context() ? galaxy : null;
+
+        /// <summary>The live game's seed (valid when <see cref="Galaxy"/> is not null).</summary>
+        internal static ulong GalaxySeed => seed;
+
+        /// <summary>A star's galactic position (home or a generated star), or false without a galaxy.</summary>
+        internal static bool TryPositionOf(Vbid id, out GalaxyPosition position)
+        {
+            position = default;
+            if (id == null || !Context()) return false;
+            position = PositionOf(id);
+            return true;
         }
 
         private static Orbit SnapshotOrbit(OrbitSnapshot snap, CelestialBody reference)

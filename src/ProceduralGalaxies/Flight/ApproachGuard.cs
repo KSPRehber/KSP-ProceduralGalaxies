@@ -1,0 +1,403 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using ProceduralGalaxies.Core.Flight;
+using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Pool;
+using ProceduralGalaxies.Swap;
+using UnityEngine;
+
+namespace ProceduralGalaxies.Flight
+{
+    /// <summary>
+    /// The approach guard (docs/flying-plan.md step 4; FD7, FD9, FD12, FD13, FD22). For the active vessel only (FD9), and only
+    /// while it has a flight record, once per physics step:
+    /// <list type="bullet">
+    /// <item>far from the star it sleeps (<see cref="ApproachGuardRules.SleepSeconds"/>: nothing to do for that many real
+    /// seconds even at top warp), so the cost is nil until a star is near;</item>
+    /// <item>closer, FD22's throttle lowers stock's warp rate (<c>TimeWarp.SetRate(i, instant)</c>) so each step stays under a
+    /// tenth of what is left to the stop;</item>
+    /// <item>at the approach radius of a star that is not loaded (or one the root is not on): 1×, the drive off, the star
+    /// loaded (a split load), then a flight reload that moves the root to it (FD7, FD17);</item>
+    /// <item>at the SOI edge of a loaded star with a drive engaged: 1× and the drive off (FD12); stock's own SOI entry
+    /// follows with whatever velocity the ship has;</item>
+    /// <item>inside the star's SOI while still about the root (an overshoot): 1×, the drive off, the star loaded if needed,
+    /// and a reload with the ship's orbit converted to the star's frame;</item>
+    /// <item>in the star's system: the record is cleared (arrival).</item>
+    /// </list>
+    /// Main thread; one per flight scene.
+    /// </summary>
+    [KSPAddon(KSPAddon.Startup.Flight, false)]
+    internal sealed class ApproachGuard : MonoBehaviour
+    {
+        private double lastLeftDistance = double.NaN;
+
+        internal static ApproachGuard Instance { get; private set; }
+
+        // ---- readouts (dev routes and the in-game test)
+        internal GuardStage Stage { get; private set; } = GuardStage.Idle;
+        internal string Status { get; private set; } = "idle";
+        internal double DistanceM { get; private set; } = double.NaN;
+        internal double SpeedMps { get; private set; } = double.NaN;
+        internal double StopRadiusM { get; private set; } = double.NaN;
+        internal double FrameSeconds { get; private set; } = ApproachRules.FrameSeconds;
+        // The measures below outlive the scene (a reload replaces the guard), until ResetMeasures.
+        internal static int Checks { get; private set; }
+        internal static int Sleeps { get; private set; }
+        internal static int RateChanges { get; private set; }
+        /// <summary>The largest step against what was left to the stop, over consecutive checks (FD22: under 0.1).</summary>
+        internal static double WorstShare { get; private set; }
+        /// <summary>Real seconds from the throttle's first lowering to the stop (the last approach's).</summary>
+        internal static float ThrottleSeconds { get; private set; } = float.NaN;
+        internal static string LastError { get; private set; }
+        internal static readonly List<string> Events = new List<string>();
+        internal float ThrottleStartedAt { get; private set; } = -1;
+
+        private Vessel cachedVessel;
+        private int cachedRevision = -1;
+        private FlightRecord cachedRecord;
+        private float wakeAt;
+        private bool running;          // a load-and-reload sequence is under way
+        private float retryAt;
+        private double lastUt = double.NaN, lastLeft = double.NaN;
+        private bool lastWasCheck;
+        private bool? lastLoaded;
+        private float nextSlowTick;
+
+        private void Start()
+        {
+            Instance = this;
+            FlightReload.SceneStarted();
+            WarpDrives.Changed += OnDriveChanged;
+            FlightRecords.Changed += Wake;
+            GameEvents.onVesselChange.Add(OnVesselChange);
+            GameEvents.onFlightReady.Add(OnFlightReady);
+        }
+
+        private void OnDestroy()
+        {
+            WarpDrives.Changed -= OnDriveChanged;
+            FlightRecords.Changed -= Wake;
+            GameEvents.onVesselChange.Remove(OnVesselChange);
+            GameEvents.onFlightReady.Remove(OnFlightReady);
+            if (Instance == this) Instance = null;
+        }
+
+        private void OnDriveChanged(Vessel v) => Wake();
+
+        private void OnVesselChange(Vessel v)
+        {
+            Wake();
+            // FD9: the guard checks the vessel the player switched to; a target it had set is set again.
+            StartCoroutine(SetTargetSoon());
+        }
+
+        private void OnFlightReady() => StartCoroutine(SetTargetSoon());
+
+        /// <summary>Checks again at the next physics step.</summary>
+        internal void Wake()
+        {
+            wakeAt = 0;
+            cachedRevision = -1;
+            lastWasCheck = false;
+        }
+
+        private static void AddEvent(string text)
+        {
+            string line = "UT " + Planetarium.GetUniversalTime().ToString("F1", CultureInfo.InvariantCulture) + ", real " +
+                          Time.realtimeSinceStartup.ToString("F2", CultureInfo.InvariantCulture) + ": " + text;
+            Events.Add(line);
+            if (Events.Count > 40) Events.RemoveAt(0);
+            Log.Info("Approach guard: " + text);
+        }
+
+        // ------------------------------------------------------------------ the check
+
+        private void FixedUpdate()
+        {
+            if (running) return;
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (v == null || !FlightGlobals.ready) return;
+            if (v != cachedVessel || FlightRecords.Book.Revision != cachedRevision)
+            {
+                cachedVessel = v;
+                cachedRevision = FlightRecords.Book.Revision;
+                cachedRecord = FlightRecords.For(v);
+                lastWasCheck = false;
+                wakeAt = 0;
+            }
+            FlightRecord r = cachedRecord;
+            if (r == null)
+            {
+                if (Stage != GuardStage.Idle) SetStage(GuardStage.Idle, "no flight record");
+                return;
+            }
+            if (Time.unscaledTime < wakeAt) return;
+            try
+            {
+                Check(v, r);
+            }
+            catch (Exception e)
+            {
+                LastError = e.Message;
+                Log.Error("Approach guard: the check threw: " + e);
+                wakeAt = Time.unscaledTime + 5f;
+            }
+        }
+
+        private void Check(Vessel v, FlightRecord r)
+        {
+            Checks++;
+            CelestialBody body = StarPlaces.BodyOf(r.Star);
+            bool loaded = body != null;
+            bool rootOn = StarPlaces.RootOn(r.Star);
+            bool inSystem = StarPlaces.InSystemOf(v, r.Star);
+            double soi = loaded && body.sphereOfInfluence > 0 && !double.IsInfinity(body.sphereOfInfluence) ? body.sphereOfInfluence : FlightConstants.StarSoiM;
+            double d = double.NaN;
+            if (!inSystem && StarPlaces.WorldPosition(r.Star, out Vector3d starWorld)) d = (starWorld - v.GetWorldPos3D()).magnitude;
+            double speed = v.obt_speed + WarpDrives.TranslationSpeedMps(v);
+            bool drive = WarpDrives.EngagedOn(v) != null;
+            bool physicsWarp = TimeWarp.WarpMode == TimeWarp.Modes.LOW;
+            float[] rates = TimeWarp.fetch != null ? (physicsWarp ? TimeWarp.fetch.physicsWarpRates : TimeWarp.fetch.warpRates) : null;
+            int rateIndex = TimeWarp.CurrentRateIndex;
+            double ut = Planetarium.GetUniversalTime();
+
+            // The live frame: game seconds per physics step at this rate (the UT step between consecutive checks).
+            double frame = Time.fixedDeltaTime;
+            double rate = TimeWarp.CurrentRate > 0 ? TimeWarp.CurrentRate : 1;
+            if (lastWasCheck && !double.IsNaN(lastUt) && ut > lastUt)
+            {
+                double measured = (ut - lastUt) / rate;
+                if (measured > 0 && measured < 1) frame = Math.Max(frame, measured);
+            }
+            FrameSeconds = frame;
+            var rateList = new List<double>();
+            if (rates != null) foreach (float f in rates) rateList.Add(f);
+            if (rateList.Count == 0) rateList.Add(1);
+
+            var input = new GuardInput(d, speed, loaded, inSystem, soi, drive, rateIndex, rateList, frame, rootOn);
+            GuardDecision g = ApproachGuardRules.Decide(input);
+            DistanceM = d;
+            SpeedMps = speed;
+            StopRadiusM = g.StopRadiusM;
+
+            // FD22's measure: each step against what was left at the step before.
+            if (lastWasCheck && !double.IsNaN(lastLeft) && lastLeft > 0 && !double.IsNaN(d) && !double.IsNaN(g.StopRadiusM))
+            {
+                double moved = Math.Abs(lastLeftDistance - d);
+                WorstShare = Math.Max(WorstShare, moved / lastLeft);
+            }
+            lastUt = ut;
+            lastLeft = g.LeftM;
+            lastLeftDistance = d;
+            lastWasCheck = true;
+
+            SlowTick(v, r, loaded);
+
+            switch (g.Stage)
+            {
+                case GuardStage.Arrived:
+                    FlightRecords.ClearIfArrived(v, "approach guard");
+                    SetStage(GuardStage.Arrived, "in " + StarPlaces.NameOf(r.Star) + "'s system");
+                    return;
+                case GuardStage.Idle:
+                    SetStage(GuardStage.Idle, double.IsNaN(d) ? "no position" : "nothing to stop for");
+                    Sleep(1f);
+                    return;
+                case GuardStage.Watching:
+                {
+                    SetStage(GuardStage.Watching, "watching " + FlightText.Distance(g.LeftM) + " out");
+                    double top = rateList[rateList.Count - 1];
+                    double s = ApproachGuardRules.SleepSeconds(d, g.StopRadiusM, speed, top, frame);
+                    if (s > 0.25) Sleep((float)Math.Min(s, 30.0));
+                    return;
+                }
+                case GuardStage.Throttling:
+                    if (ThrottleStartedAt < 0)
+                    {
+                        ThrottleStartedAt = Time.realtimeSinceStartup;
+                        Message("Slowing time warp: approaching " + StarPlaces.NameOf(r.Star) + ".");
+                    }
+                    SetStage(GuardStage.Throttling, "warp " + rateList[g.SetRateIndex].ToString(CultureInfo.InvariantCulture) + "×, " + FlightText.Distance(g.LeftM) + " to go");
+                    AddEvent("warp " + rateList[rateIndex].ToString(CultureInfo.InvariantCulture) + "× -> " + rateList[g.SetRateIndex].ToString(CultureInfo.InvariantCulture) +
+                             "×, " + g.LeftM.ToString("E3", CultureInfo.InvariantCulture) + " m to the stop at " + speed.ToString("E3", CultureInfo.InvariantCulture) +
+                             " m/s, frame " + frame.ToString("F4", CultureInfo.InvariantCulture) + " s");
+                    SetRate(g.SetRateIndex);
+                    return;
+                case GuardStage.StopAtSoi:
+                    SetRate(0);
+                    EndThrottleClock();
+                    WarpDrives.DisengageAll(v, "the SOI edge of " + StarPlaces.NameOf(r.Star) + " (FD12)");
+                    SetStage(GuardStage.StopAtSoi, "dropped out " + FlightText.Distance(d - soi) + " outside the SOI");
+                    Message("Dropped out of warp at the edge of " + StarPlaces.NameOf(r.Star) + "'s sphere of influence.");
+                    AddEvent("stop at the SOI edge: " + d.ToString("E4", CultureInfo.InvariantCulture) + " m from the star (SOI " +
+                             soi.ToString("E3", CultureInfo.InvariantCulture) + "), speed " + speed.ToString("E3", CultureInfo.InvariantCulture) + " m/s");
+                    Wake();
+                    return;
+                case GuardStage.LoadStar:
+                case GuardStage.Overshoot:
+                    if (Time.unscaledTime < retryAt) return;
+                    SetRate(0);
+                    EndThrottleClock();
+                    if (g.Disengage) WarpDrives.DisengageAll(v, "approach to " + StarPlaces.NameOf(r.Star) + " (FD13)");
+                    SetStage(g.Stage, g.Stage == GuardStage.Overshoot ? "inside the SOI: converting" : "at the approach radius: loading");
+                    AddEvent((g.Stage == GuardStage.Overshoot ? "overshoot" : "approach radius") + ": " + d.ToString("E4", CultureInfo.InvariantCulture) +
+                             " m from " + StarPlaces.NameOf(r.Star) + " (" + r.Star + "), loaded " + loaded + ", root on it " + rootOn + ", speed " +
+                             speed.ToString("E3", CultureInfo.InvariantCulture) + " m/s, worst step share " + WorstShare.ToString("F4", CultureInfo.InvariantCulture));
+                    StartCoroutine(Approach(v, r.Star, g.Stage == GuardStage.Overshoot));
+                    return;
+            }
+        }
+
+        private void Sleep(float seconds)
+        {
+            wakeAt = Time.unscaledTime + seconds;
+            lastWasCheck = false;
+            Sleeps++;
+        }
+
+        private void SetRate(int index)
+        {
+            if (index < 0 || TimeWarp.fetch == null || TimeWarp.CurrentRateIndex == index) return;
+            // M1-VERIFY: SetRate(i, instant) takes effect at once and leaves rails at index 0 (Assembly-CSharp:TimeWarp.cs SetRate).
+            TimeWarp.SetRate(index, true, false);
+            RateChanges++;
+        }
+
+        private void EndThrottleClock()
+        {
+            if (ThrottleStartedAt >= 0) ThrottleSeconds = Time.realtimeSinceStartup - ThrottleStartedAt;
+            ThrottleStartedAt = -1;
+        }
+
+        private void SetStage(GuardStage stage, string status)
+        {
+            Status = status;
+            if (stage == Stage) return;
+            bool slowing = (stage == GuardStage.Watching || stage == GuardStage.Throttling) && (Stage == GuardStage.Watching || Stage == GuardStage.Throttling);
+            if (!slowing) AddEvent(Stage + " -> " + stage + ": " + status);
+            Stage = stage;
+        }
+
+        private static void Message(string text) => ScreenMessages.PostScreenMessage(text, 5f, ScreenMessageStyle.UPPER_CENTER);
+
+        // ------------------------------------------------------------------ the load and the reload
+
+        /// <summary>The approach (FD7) and the overshoot: load the star if needed, then reload flight there.</summary>
+        private IEnumerator Approach(Vessel v, Vbid star, bool overshoot)
+        {
+            running = true;
+            string name = StarPlaces.NameOf(star);
+            try
+            {
+                yield return null; // the drop to 1× and the drive's stop take effect
+                if (!StarPlaces.IsLoaded(star))
+                {
+                    Message("Approaching " + name + ": loading it into KSP.");
+                    SystemLoader.LoadOutcome o = SystemLoader.LoadNow(star, split: true);
+                    if (!o.Ok)
+                    {
+                        Fail("Could not load " + name + ": " + o.Error);
+                        yield break;
+                    }
+                    AddEvent("loading " + name + " into slot group " + o.Group + (o.Replaced != null ? " in place of " + o.ReplacedName : ""));
+                    while (o.Pending) yield return null;
+                    if (!o.Ok)
+                    {
+                        Fail("Could not load " + name + ": " + o.Error);
+                        yield break;
+                    }
+                    AddEvent(name + " loaded (" + o.Frames + " frames, " + o.WallMs.ToString("F0", CultureInfo.InvariantCulture) + " ms)");
+                }
+                // Wait for the reload's own preconditions (a split load's tail, a trip) for a moment.
+                float until = Time.realtimeSinceStartup + 10f;
+                while (FlightReload.WhyNot(v) != null && Time.realtimeSinceStartup < until) yield return null;
+                if (v == null || v != FlightGlobals.ActiveVessel)
+                {
+                    Fail("The active vessel changed.");
+                    yield break;
+                }
+                CelestialBody body = StarPlaces.BodyOf(star);
+                if (body == null)
+                {
+                    Fail(name + " is not loaded.");
+                    yield break;
+                }
+                double ut = Planetarium.GetUniversalTime();
+                double d = (body.position - v.GetWorldPos3D()).magnitude;
+                bool inside = v.mainBody == OriginRoot.Body && d < body.sphereOfInfluence;
+                Func<ProtoVessel, string> edit = inside ? FlightReload.IntoStarFrame(v, body, ut) : null;
+                // A reload for this star that did not put the root on it must not repeat (it would loop); an overshoot may.
+                if (!inside && star.Equals(lastReloadStar) && Time.realtimeSinceStartup - lastReloadAt < 60f)
+                {
+                    Fail("Reloading at " + name + " did not centre KSP on it; see the log.");
+                    yield break;
+                }
+                lastReloadStar = star;
+                lastReloadAt = Time.realtimeSinceStartup;
+                Message(inside ? "Inside " + name + "'s sphere of influence: reloading flight there." : "Reloading flight at " + name + ".");
+                string why = FlightReload.Start(v, (overshoot || inside ? "overshoot into " : "approach to ") + name, edit);
+                if (why != null) Fail("Could not reload flight at " + name + ": " + why);
+                else AddEvent("reload started " + d.ToString("E4", CultureInfo.InvariantCulture) + " m from " + name + (inside ? ", converted into its frame" : ""));
+            }
+            finally
+            {
+                running = false;
+            }
+        }
+
+        private static Vbid lastReloadStar;
+        private static float lastReloadAt = -1000f;
+
+        private void Fail(string why)
+        {
+            LastError = why;
+            retryAt = Time.unscaledTime + 15f;
+            AddEvent("failed: " + why);
+            Message(why);
+            Wake();
+        }
+
+        // ------------------------------------------------------------------ the target (F0.9: stock does not keep ours)
+
+        private IEnumerator SetTargetSoon()
+        {
+            // After the flight is ready and the vessel is placed: a few frames.
+            for (int i = 0; i < 10; i++) yield return null;
+            Vessel v = FlightGlobals.ActiveVessel;
+            FlightRecord r = FlightRecords.For(v);
+            if (v == null || r == null) yield break;
+            ITargetable t = FlightGlobals.fetch != null ? FlightGlobals.fetch.VesselTarget : null;
+            if (t == null || t is StarTarget) FlyThere.SetTarget(v, r.Star, "flight start");
+        }
+
+        /// <summary>Once a second: when the record's star loads or leaves, our target follows (the body, or the empty point).</summary>
+        private void SlowTick(Vessel v, FlightRecord r, bool loaded)
+        {
+            if (Time.unscaledTime < nextSlowTick) return;
+            nextSlowTick = Time.unscaledTime + 1f;
+            bool changed = lastLoaded.HasValue && lastLoaded.Value != loaded;
+            lastLoaded = loaded;
+            if (!changed) return;
+            ITargetable t = FlightGlobals.fetch != null ? FlightGlobals.fetch.VesselTarget : null;
+            if (t == null || t is StarTarget || t is CelestialBody) FlyThere.SetTarget(v, r.Star, loaded ? "star loaded" : "star left KSP");
+        }
+
+        /// <summary>For the dev routes: forgets the measures (worst share, throttle time, events).</summary>
+        internal static void ResetMeasures()
+        {
+            WorstShare = 0;
+            ThrottleSeconds = float.NaN;
+            Checks = Sleeps = RateChanges = 0;
+            Events.Clear();
+            LastError = null;
+            if (Instance == null) return;
+            Instance.ThrottleStartedAt = -1;
+            Instance.retryAt = 0;
+            Instance.Wake();
+        }
+
+        internal bool Running => running;
+    }
+}

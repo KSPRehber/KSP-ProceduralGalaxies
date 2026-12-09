@@ -174,6 +174,18 @@ namespace ProceduralGalaxies.Core.Tests.Flight
         }
 
         [Fact]
+        public void Guard_LoadedStarTheRootIsNotOn_MovesTheRootAtTheApproachRadius()
+        {
+            double approach = ApproachRules.ApproachRadiusM(Soi);
+            GuardDecision g = ApproachGuardRules.Decide(new GuardInput(approach * 0.999, 30 * C, true, false, Soi, true, 0, Rates, rootOnStar: false));
+            Assert.Equal(GuardStage.LoadStar, g.Stage);
+            Assert.True(g.Disengage && !g.Load && !g.Convert);
+            // Once the root is on it, the same place is inside the watch zone of the SOI stop.
+            g = ApproachGuardRules.Decide(new GuardInput(approach * 0.999, 30 * C, true, false, Soi, true, 0, Rates, rootOnStar: true));
+            Assert.Equal(GuardStage.Watching, g.Stage);
+        }
+
+        [Fact]
         public void Guard_InsideAnUnloadedStarsSoi_IsAnOvershoot()
         {
             GuardDecision g = ApproachGuardRules.Decide(new GuardInput(2e12, 30 * C, false, false, Soi, true, 0, Rates));

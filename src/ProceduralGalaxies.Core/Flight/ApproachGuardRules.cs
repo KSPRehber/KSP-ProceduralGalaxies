@@ -15,7 +15,10 @@ namespace ProceduralGalaxies.Core.Flight
         /// <summary>The warp rate must come down to <see cref="GuardDecision.SetRateIndex"/> (FD22).</summary>
         Throttling,
 
-        /// <summary>The star is not loaded and the ship reached its approach radius: 1×, drive off, load it, move the root (FD7).</summary>
+        /// <summary>
+        /// The ship reached the star's approach radius while the root is anchored elsewhere: 1×, drive off, load the star if it is
+        /// not loaded, and move the root to it by reload (FD7, FD17).
+        /// </summary>
         LoadStar,
 
         /// <summary>A drive brought the ship to a loaded star's SOI edge: 1×, drive off; stock takes the SOI entry (FD12).</summary>
@@ -32,11 +35,12 @@ namespace ProceduralGalaxies.Core.Flight
     public readonly struct GuardInput
     {
         public GuardInput(double distanceM, double speedMps, bool starLoaded, bool inStarSystem, double sphereOfInfluenceM, bool driveEngaged,
-            int currentRateIndex, IReadOnlyList<double>? warpRates = null, double frameSeconds = ApproachRules.FrameSeconds)
+            int currentRateIndex, IReadOnlyList<double>? warpRates = null, double frameSeconds = ApproachRules.FrameSeconds, bool rootOnStar = true)
         {
             DistanceM = distanceM;
             SpeedMps = speedMps;
             StarLoaded = starLoaded;
+            RootOnStar = rootOnStar;
             InStarSystem = inStarSystem;
             SphereOfInfluenceM = sphereOfInfluenceM;
             DriveEngaged = driveEngaged;
@@ -53,6 +57,15 @@ namespace ProceduralGalaxies.Core.Flight
 
         /// <summary>The star is a body in KSP now.</summary>
         public bool StarLoaded { get; }
+
+        /// <summary>
+        /// The root is anchored on the star (or close enough that its positions are exact). A loaded star the root is not on
+        /// is approached as an unloaded one: at the approach radius the root moves to it by reload.
+        /// </summary>
+        public bool RootOnStar { get; }
+
+        /// <summary>The star is loaded and the root is on it: the ship flies to the SOI edge (FD12).</summary>
+        public bool StarReady => StarLoaded && RootOnStar;
 
         /// <summary>The ship's main body is the star or one of its planets.</summary>
         public bool InStarSystem { get; }
@@ -117,11 +130,12 @@ namespace ProceduralGalaxies.Core.Flight
     /// The approach guard's rules (docs/flying-plan.md FD7, FD9, FD12, FD22, step 4), for the active ship and the star its
     /// flight record names. Pure; the plugin's <c>ApproachGuard</c> feeds it once per physics step and acts on the answer.
     /// <list type="bullet">
-    /// <item><b>Unloaded star:</b> the throttle keeps each step under a tenth of what is left to the approach radius (10 SOIs);
-    /// there, or when even 1× would step too far, the ship drops to 1×, the drive disengages and the star loads (FD7).</item>
-    /// <item><b>Loaded star, drive engaged:</b> the throttle stops the ship at the SOI edge, where the drive disengages (FD12);
-    /// stock then flies the SOI entry with whatever velocity the ship has of its own.</item>
-    /// <item><b>Loaded star, no drive:</b> nothing: stock's own SOI handling works at ordinary speeds.</item>
+    /// <item><b>Unloaded star, or a loaded one the root is not on:</b> the throttle keeps each step under a tenth of what is
+    /// left to the approach radius (10 SOIs); there, or when even 1× would step too far, the ship drops to 1×, the drive
+    /// disengages, the star loads if it is not loaded, and the root moves to it by reload (FD7, FD17).</item>
+    /// <item><b>Loaded star with the root on it, drive engaged:</b> the throttle stops the ship at the SOI edge, where the drive
+    /// disengages (FD12); stock then flies the SOI entry with whatever velocity the ship has of its own.</item>
+    /// <item><b>Loaded star with the root on it, no drive:</b> nothing: stock's own SOI handling works at ordinary speeds.</item>
     /// <item><b>Overshoot:</b> the ship orbits the root but is inside the star's SOI (it was there when the star appeared): its
     /// orbit is converted to the star's frame. For a loaded star the ship must be clearly inside
     /// (<see cref="OvershootShare"/>), so stock's own SOI change, which lands on the step it computed, is not raced.</item>
@@ -135,10 +149,13 @@ namespace ProceduralGalaxies.Core.Flight
         /// <summary>The guard sleeps for at most this share of the time the ship needs to reach its watch radius at top warp.</summary>
         public const double SleepShare = 0.5;
 
-        /// <summary>Where the guard stops the ship: the approach radius for an unloaded star, the SOI for a loaded one with a drive, NaN for none.</summary>
-        public static double StopRadiusM(bool starLoaded, bool driveEngaged, double sphereOfInfluenceM)
+        /// <summary>
+        /// Where the guard stops the ship: the approach radius unless the star is ready (loaded, the root on it); for a ready
+        /// star the SOI with a drive, NaN (no stop) without.
+        /// </summary>
+        public static double StopRadiusM(bool starReady, bool driveEngaged, double sphereOfInfluenceM)
         {
-            if (!starLoaded) return ApproachRules.ApproachRadiusM(sphereOfInfluenceM);
+            if (!starReady) return ApproachRules.ApproachRadiusM(sphereOfInfluenceM);
             return driveEngaged ? sphereOfInfluenceM : double.NaN;
         }
 
@@ -148,7 +165,7 @@ namespace ProceduralGalaxies.Core.Flight
             if (double.IsNaN(i.DistanceM) || double.IsNaN(i.SpeedMps) || !(i.SphereOfInfluenceM > 0))
                 return new GuardDecision(GuardStage.Idle, -1, false, false, false, double.NaN, double.NaN, double.NaN);
             double soi = i.SphereOfInfluenceM;
-            double stop = StopRadiusM(i.StarLoaded, i.DriveEngaged, soi);
+            double stop = StopRadiusM(i.StarReady, i.DriveEngaged, soi);
             double left = double.IsNaN(stop) ? double.NaN : i.DistanceM - stop;
             bool inside = i.StarLoaded ? i.DistanceM < soi * (1 - OvershootShare) : i.DistanceM <= soi;
             if (inside)
@@ -158,7 +175,7 @@ namespace ProceduralGalaxies.Core.Flight
             if (t.Action != ThrottleAction.Warp)
             {
                 // At the stop, or so close that even 1× would step past a tenth of what is left: stop here.
-                GuardStage stage = i.StarLoaded ? GuardStage.StopAtSoi : GuardStage.LoadStar;
+                GuardStage stage = i.StarReady ? GuardStage.StopAtSoi : GuardStage.LoadStar;
                 return new GuardDecision(stage, Drop(i), i.DriveEngaged, !i.StarLoaded, false, stop, left, 1);
             }
             if (i.CurrentRateIndex > t.RateIndex)

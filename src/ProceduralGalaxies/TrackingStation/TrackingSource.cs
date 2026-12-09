@@ -174,7 +174,10 @@ namespace ProceduralGalaxies.TrackingStation
                 {
                     if (v == null || v.mainBody == null || v.DiscoveryInfo == null) continue;
                     if (!v.DiscoveryInfo.HaveKnowledgeAbout(DiscoveryLevels.StateVectors)) continue; // stock lists only these
-                    TrackedBody body = LiveBody(v.mainBody);
+                    // Flying plan step 4: a ship in deep space is listed under the star it is near ("Near Ilos").
+                    string drifting = null;
+                    TrackedBody body = OriginRoot.IsOrigin(v.mainBody) ? DrifterBody(v, out drifting) : null;
+                    if (body == null) body = LiveBody(v.mainBody);
                     bool shown;
                     try
                     {
@@ -184,7 +187,7 @@ namespace ProceduralGalaxies.TrackingStation
                     {
                         shown = true;
                     }
-                    Vessels.Add(new TrackedVessel(v.id.ToString("N"), VesselName(v), (int)v.vesselType, body.StarKey, body.Key, false, LiveStatus(v), shown, v));
+                    Vessels.Add(new TrackedVessel(v.id.ToString("N"), VesselName(v), (int)v.vesselType, body.StarKey, body.Key, false, drifting ?? LiveStatus(v), shown, v));
                 }
 
             if (sc != null)
@@ -262,6 +265,30 @@ namespace ProceduralGalaxies.TrackingStation
             }
             liveBodies[body] = b;
             return b;
+        }
+
+        /// <summary>The order that lists "Near X" after the star's own bodies.</summary>
+        private static readonly int[] NearOrder = { int.MaxValue };
+
+        /// <summary>
+        /// A drifter's row: "Near X" under the star it is nearest (<see cref="Flight.Drifters"/>), the star added as not in KSP
+        /// when it is not loaded; its status says how far. Null when no star is known (it is then listed under Kerbol's root).
+        /// </summary>
+        private TrackedBody DrifterBody(Vessel v, out string status)
+        {
+            status = null;
+            Flight.Drifters.Near near = Flight.Drifters.For(v);
+            if (!near.Known) return null;
+            string starKey = HomeSystem.IsHome(near.Star) ? HomeKey : near.Star.ToString();
+            string name = SystemName(near.Star);
+            if (!starByKey.ContainsKey(starKey))
+            {
+                LoadedSystem loaded = LoadedSystems.Find(near.Star);
+                AddStar(loaded != null ? new TrackedStar(starKey, loaded.Name, StarPlace.Loaded, double.NaN, loaded.Group)
+                    : new TrackedStar(starKey, name, StarPlace.Space));
+            }
+            status = Core.Flight.FlightText.DeepSpaceStatus(name, near.DistanceM);
+            return AddBody(new TrackedBody("near/" + starKey, starKey, Core.Flight.FlightText.NearStar(name), NearOrder));
         }
 
         private TrackedBody ParkedBody(Vbid body, string starKey)

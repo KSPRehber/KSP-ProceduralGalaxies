@@ -231,9 +231,14 @@ namespace ProceduralGalaxies.Core.Flight
         public static string DeepSpaceStatus(string starName, double distanceM)
         {
             string star = string.IsNullOrEmpty(starName) ? "the nearest star" : starName;
+            return "In deep space, " + Distance(distanceM) + " from " + star;
+        }
+
+        /// <summary>A distance for flight lines: light years from 0.01 ly, in-system units below.</summary>
+        public static string Distance(double distanceM)
+        {
             double ly = distanceM / FlightConstants.MetresPerLy;
-            string d = ly >= 0.01 ? Travel.TravelFormat.LightYears(ly) : Travel.TravelFormat.Distance(distanceM);
-            return "In deep space, " + d + " from " + star;
+            return ly >= 0.01 ? Travel.TravelFormat.LightYears(ly) : Travel.TravelFormat.Distance(distanceM);
         }
 
         /// <summary>The Travel tab's line for a recorded flight: "Kerbal X is flying to Ilos."</summary>
