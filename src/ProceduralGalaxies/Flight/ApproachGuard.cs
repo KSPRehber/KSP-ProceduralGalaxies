@@ -149,6 +149,7 @@ namespace ProceduralGalaxies.Flight
             FlightRecord r = cachedRecord;
             if (r == null)
             {
+                allowedIndex = -1;   // no record, no limit: never hold the warp for a flight that ended between checks
                 if (Stage != GuardStage.Idle) SetStage(GuardStage.Idle, "no flight record");
                 return;
             }

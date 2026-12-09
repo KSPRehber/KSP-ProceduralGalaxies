@@ -513,7 +513,100 @@ pictures KSP's own map icon for Kerbol covers its faint sky dot, so the numbers 
   ship and G loads again on approach; the overshoot case; a stop in deep space, re-anchor, a second ship docks; a save
   and reload mid-flight.
 
-**Built:** not yet. **In game:** not yet.
+**Built (2026-12-09, branch `flying-step4` from `main`, 8533586 … d5b2c4b; not merged; Core 845 tests pass).**
+- **Core (`Core/Flight`):** `FlightRecord` and `FlightRecordBook` (one record per vessel: the star, the source, the drive's
+  saved state; saved as `FLIGHTS` in `GalaxyScenario`); `FlightText` (the kept-group warning, "Near Ilos", the deep-space
+  status); `ApproachGuardRules` (`Decide`: Idle, Watching, Throttling, StopAtSoi, LoadStar, Overshoot, Arrived;
+  `SleepSeconds`) and `ReanchorRules`. The Tracking Station model gained `StarPlace.Space` (a star not in KSP).
+- **Plugin (`Flight/`):** `FlightRecords` (+ `FlightRecordKeeper`: cleared on arrival, recovery and destruction, pruned
+  when a scene is ready), `ApproachGuard`, `FlightReload` (the trips' reload path, with a proto edit and a self-anchor
+  request), `StarTarget` + `StarTargetMarker`, `WarpDrives` (`IWarpDrive`, the hook step 5 fills; nothing registered in
+  a player build), `Reanchor` + `ReanchorWatch`, `FlyThere` (the Travel tab's "Fly there" and "Deep space" cards),
+  `Drifters`. `OriginRoot` gained the self-anchor request, the anchor-proto relayout and `WorldOfStar`/`LayoutOfWorld`.
+  Dev builds: `Dev/FlightProbe.cs` (`/fly4` routes) and `Dev/DevDrive.cs` (a real velocity at drive speed, its state in
+  the record so it survives a save).
+- **Decisions taken while building:**
+  - **The guard** runs each physics step for the active vessel only (FD9) and only when it has a record. Far out it
+    sleeps: half the time to where the top warp rate's step would pass a tenth of what is left; at most 1 s while a drive
+    is engaged, and not at all for 2 s after a drive change. Speed is the larger of `obt_speed` and the orbit's own speed
+    (current the moment a drive sets a velocity) plus a drive's translation speed. The frame is the larger of
+    `fixedDeltaTime` and the measured UT step over the rate. Between checks it holds the warp at the highest rate its
+    last check allowed: a raise (the player's key) is brought back in `LateUpdate`, before the next step moves the ship.
+  - **Where it stops:** a star that is not loaded, or loaded with the root elsewhere, stops the ship at the approach
+    radius (10 × SOI, 4e13 m): 1×, the drive off (FD13), a split load if needed, then a reload that moves the root to the
+    nearest shown star, the destination (FD17). A loaded star with the root on it and a drive engaged: the SOI edge, the
+    drive off, and stock takes the SOI entry (FD12). Without a drive the guard only watches.
+  - **Overshoot** (inside the SOI when the star appears): always by reload, the ship's orbit rewritten about the star
+    (`FlightReload.IntoStarFrame`).
+  - **Loop guard:** a second approach reload for the same star within 60 s that did not centre the root on it is refused
+    with a message; a failed step retries after 15 s.
+  - **Revert** is blocked after a guard or re-anchor reload, as after a trip (D8).
+  - **A free group (FD7)** is an empty one, or one whose system has no vessels and no other ship's record. "Point at
+    target" loads at once only then; otherwise the card offers "Load now" and the guard loads on approach.
+  - **The kept-group warning (FD8)** is added to the load line (galaxy map and Travel tab), to the notice after a load,
+    and to the Tracking Station's Fly note.
+  - **The target** is the body when loaded, else `StarTarget`; set again at flight start, on vessel change and when the
+    star loads or leaves (unless the player targeted something else). SAS Target hold is turned on when the vessel can
+    hold it.
+  - **Stock drops a custom target in the gap** (found in game): `FlightGlobals.UpdateInformation` clears a target whose
+    orbit driver equals the main body's; the root has none, so ours (null) matched every frame (F0.9 had passed inside
+    Kerbol's SOI). A Harmony pair refuses only that automatic clear, only for our target.
+  - **The map marker** is drawn in flight map view only (not over the galaxy map); held at the screen's edge, dimmed,
+    while the star is off screen or behind the camera.
+  - **Re-anchor (FD18):** offered past 1e16 m from the root; automatic once another non-debris vessel has been loaded
+    within 2.5 km for 2 s (throttle 0, warp 0, unpacked); an undock waits for it (the prefix cancels the undock,
+    re-anchors, then runs the same port's undock after the reload). Staging decouplers are not intercepted.
+  - **Drifters** are listed under the nearest star of any kind (a worker query, 6 ly), the star's row marked "not in KSP"
+    when it is not loaded.
+  - **FD21/R7** was already built in `ActiveStar` (a gap ship is lit by its nearest shown star); step 4 adds nothing.
+
+**In game (2026-12-09, `Fly-2`, `tools/ingame/fly4.py`; results in `test-output/flying/step4-2026-12-09/fly4-final/`).**
+58 pass, 2 fail, both the test's own (an exact 0 read as missing; a 100 m tolerance against orbit precision at 2e16 m;
+both checks fixed in the script). G is 39.85 ly from home at real scale, not about 4 ly: the first leg flies at 300 c.
+- **Point at target** (P4T2-home placed 6e12 m from Kerbol): the record, our empty-point target, G loaded at once into
+  the free group 1 (1.1 s, split), the target then G's body.
+- **Tracking Station:** the ship listed "Near The Sun", "In deep space, 6,000.0 Gm from The Sun"; after the save,
+  "Near PG 420.0.0-371", 1.052 ly (an unloaded star, by the worker query). A parked vessel's Fly note in G's group names
+  the ship flying to G (FD8).
+- **The far leg:** 37 ly at 300 c at 100,000× in 40 s real; the guard checked 142 times (1 s sleeps while a drive is
+  engaged).
+- **G replaced mid-flight:** the load line before and the notice after both say "P4T2-home is flying to PG 420.0.0-2. If
+  PG 420.0.0-2 leaves KSP now, it loads again when P4T2-home gets near."; the record kept; the target back on the empty
+  point; the card offers "Load now".
+- **Save and reload mid-flight:** the record kept, the dev drive restored at 30 c, the target set again (direction error
+  0), the map marker drawn (held at the screen edge, the star being off screen).
+- **The approach (2.7 ly at 30 c):** the guard took warp from 100,000× to 1× in 7.05 s real (each level about 1.7 s:
+  the step stays under a tenth of what is left, so each tenfold rate lasts about 90 frames, not FD22's estimate of 9);
+  worst step 0.0991 of what was left; stopped 4.0002e13 m from G; G loaded in 2.2 s (split, in place of the system that
+  had replaced it), then the reload (2.8–8.7 s over the runs) with the root on G.
+- **Arrival:** the drive again (keeping 100 km/s): stock itself capped warp at 50× ("orbit event imminent", with the root
+  on G its patched conics see the encounter); the guard took 50× to 1× in 1.9 s and stopped 1.7e9 m outside G's SOI
+  (worst step 0.091); stock's SOI entry 18 s later; the record cleared ("arrived").
+- **Overshoot:** placed 2e12 m from an unloaded star at 30 km/s: loaded in 1.2 s, the reload converted the ship into its
+  frame (2e12 m and 30,000 m/s kept), the record cleared. 6.7 s passed between the load and the reload's start (1.3 s
+  in the approach), not chased.
+- **Deep space:** 1.9e16 m from the root, "Re-anchor here": reload 3.5 s, the ship 1e13 m from the root, its distance to
+  the nearest star changed by 28–100 m over three runs (orbit math about the root at 1.9e16 m holds about 5e-15 of the
+  distance, more than the 4 m double step).
+- **Formation:** 4 ly from a star (1.9e16 m from the root left by the deep-space case), a crewless copy spawned 60 m
+  away: the automatic re-anchor 7.6 s later ("vessel near", 63 m); after it the pair was 53.007 m apart and held: drift
+  0.02 mm in 5 s at 1×, 9.4 mm (4.4 mm in run 3) across a 10× rails cycle. The re-anchor itself moved the pair relative
+  to each other by about 10 m (63 m before, 53 m after; 58 m and 67 m in run 3): it carries each ship from its orbit
+  about the root, which 1.9e16 m out holds positions only to metres (the 4 m double step and the orbit math's own error;
+  R15). It fires as a ship comes within 2.5 km, well before ships dock; carrying the other loaded ships by their live
+  offsets from the active one would remove the jump (not built).
+- **Found and fixed in game:** stock clearing our target in the gap (above); the guard slept 30 s on the 10 m/s
+  `obt_speed` reads right after the drive engaged, and a 30 c ship crossed G's SOI (fixed: the orbit's speed, no sleep
+  after a drive change); a warp raise between two checks carried the ship 4e13 m through the SOI in two steps (fixed:
+  the hold in `LateUpdate`); the marker drew nothing for a star off screen (now held at the edge).
+- **Seen, not ours:** stock's PQS quad collapse (S-1) once after the test teleports the probe away from Kerbin; stock logs
+  "CheckEncounter failed to find any intercepts" about 300 times a second while a fast ship crosses near a loaded star
+  (F-3's near-straight paths; 12,000 lines in 40 s at 300 c).
+- **New limits (R14, R15):** R15 is the re-anchor's 10 m above. R14: a ship at rest about the root (under about 1 m/s, as the dev route left it) has a near-radial orbit
+  about it; across a 10× rails cycle a 58 m pair moved 6.1 m. At 2 km/s (a ship that left a system keeps km/s) the same
+  pair held to 4–9 mm.
+- **Not exercised:** the undock hold (no docked pair in the test saves), a career save, a second ship switching to
+  nearby by the player.
 
 ### Step 5: warp drives
 - **Detection** at the main menu by type name (`Blueshift.WBIWarpEngine`, then `FNPlugin.Propulsion.AlcubierreDrive`,
