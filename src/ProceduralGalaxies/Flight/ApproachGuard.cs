@@ -272,6 +272,14 @@ namespace ProceduralGalaxies.Flight
                              "×, " + g.LeftM.ToString("E3", CultureInfo.InvariantCulture) + " m to the stop at " + speed.ToString("E3", CultureInfo.InvariantCulture) +
                              " m/s, frame " + frame.ToString("F4", CultureInfo.InvariantCulture) + " s");
                     SetRate(target);
+                    // Blueshift drops out by itself at 1x (the course unlocks, the cruise comes off, the throttle reads 0:
+                    // fly5 near, 2026-12-09), so StopAtSoi may never run. Throttling to 1x for the SOI edge counts as
+                    // the stop: the player's next throttle-up flies in (FlyingIn) instead of being stopped again.
+                    if (target == 0 && loaded && rootOn)
+                    {
+                        soiStopVessel = v.id;
+                        soiStopStar = r.Star;
+                    }
                     return;
                 }
                 case GuardStage.FlyingIn:
