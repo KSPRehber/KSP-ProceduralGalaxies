@@ -30,6 +30,7 @@ namespace ProceduralGalaxies.Core.Tests.Browse
             Assert.Equal("44,953 km/s", BrowseFormat.KilometresPerSecond(44953.2));
             Assert.Equal("0.71 Msun", BrowseFormat.SolarMass(0.7149));
             Assert.Equal("0.075 Msun", BrowseFormat.SolarMass(0.0751));
+            Assert.Equal("4,150,000 Msun", BrowseFormat.SolarMass(4.15e6));
             Assert.Equal("1.07 Lsun", BrowseFormat.SolarLuminosity(1.071));
             Assert.Equal("2.50e-5 Lsun", BrowseFormat.SolarLuminosity(2.5e-5));
             Assert.Equal("5,780 K", BrowseFormat.Kelvin(5776));

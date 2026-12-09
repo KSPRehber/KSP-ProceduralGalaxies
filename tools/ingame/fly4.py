@@ -432,7 +432,7 @@ def deepspace():
     st = ensure_flying()
     y = R.get("overshoot.star") or st.get("anchorStar")
     # A ship stopped between stars still moves about the root at the speed it left its system with (km/s); at rest
-    # (under 1 m/s) its orbit about the root is radial and rails positions coarsen (recorded as R14).
+    # (under 1 m/s) its orbit about the root is radial and rails positions coarsen (recorded as R16).
     p = call("/fly4/place", {"star": y, "distanceM": 2 * LY, "lateralMps": 2000})
     log("deepspace.place", p)
     st, _ = wait(in_flight, 30)

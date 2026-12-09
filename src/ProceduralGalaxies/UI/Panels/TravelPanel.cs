@@ -330,10 +330,13 @@ namespace ProceduralGalaxies.UI
 
         private void BuildDestination(El col, GalaxyContext ctx, Vbid dest)
         {
-            StarRecord star = ctx.Stars.GenerateStar(dest.Sector, dest.StarIndex);
-            UIF.Selection(col, "Destination", ctx.Edits.DisplayName(dest, star.CatalogName), Navigation.ClearDestination);
+            // Generated stars and the galactic centre through the shared resolver (deep-sky plan DS9); home is Kerbol.
+            bool known = Core.Systems.GalaxyObjects.TryStar(ctx.Stars, dest, out StarRecord star) && star != null;
+            string name = known ? Core.Systems.GalaxyObjects.CatalogName(star, ctx.Regions) : HomeSystem.IsHome(dest) ? "Kerbol" : dest.ToString();
+            string what = known ? Core.Systems.GalaxyObjects.KindText(star) : HomeSystem.IsHome(dest) ? "Home star" : "Star";
+            UIF.Selection(col, "Destination", ctx.Edits.DisplayName(dest, name), Navigation.ClearDestination);
             var row = UIF.Box(col, "Where").Row(Theme.Space2).H(24);
-            UIF.Muted(row, star.SpectralClass + " star, " + GalaxyMap.GalaxyMapHud.Fmt(DistanceLy(ctx, dest)) + " from where you are").Ellipsis().E.PrefW(0).Flex(1f);
+            UIF.Muted(row, what + ", " + GalaxyMap.GalaxyMapHud.Fmt(DistanceLy(ctx, dest)) + " from where you are").Ellipsis().E.PrefW(0).Flex(1f);
             UIF.Button(row, "Show on map", () =>
             {
                 string why = Navigation.ShowOnMap(dest);
@@ -832,11 +835,9 @@ namespace ProceduralGalaxies.UI
 
         private static double DistanceLy(GalaxyContext ctx, Vbid dest)
         {
-            StarRecord star = ctx.Stars.GenerateStar(dest.Sector, dest.StarIndex);
-            GalaxyPosition here = ctx.CurrentSystem != null && !HomeSystem.IsHome(ctx.CurrentSystem)
-                ? GalaxyPosition.Of(ctx.Stars.GenerateStar(ctx.CurrentSystem.Sector, ctx.CurrentSystem.StarIndex))
-                : HomeSystem.Position(ctx.Parameters);
-            return here.DistanceLy(GalaxyPosition.Of(star), ctx.Parameters);
+            // Home, the galactic centre and generated stars through the shared resolver (deep-sky plan DS9).
+            GalaxyPosition here = ctx.CurrentSystem != null ? Core.Systems.GalaxyObjects.PositionOf(ctx.Stars, ctx.CurrentSystem) : HomeSystem.Position(ctx.Parameters);
+            return here.DistanceLy(Core.Systems.GalaxyObjects.PositionOf(ctx.Stars, dest), ctx.Parameters);
         }
 
         /// <summary>For the dev routes (P4 step 8): starts the per-frame cost counters again.</summary>

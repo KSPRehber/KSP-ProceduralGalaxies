@@ -86,8 +86,9 @@ namespace ProceduralGalaxies.Core.Map
             return new MapConstellationLines(origin, positions.ToArray(), figures.ToArray(), labels.ToArray());
         }
 
+        // Home and the galactic centre through the shared resolver (deep-sky plan DS9); a figure star is always one of them or generated.
         private static GalaxyPosition PositionOf(Vbid id, SectorGenerator generator, GalaxyParameters p) =>
-            HomeSystem.IsHome(id) ? HomeSystem.Position(p) : GalaxyPosition.Of(generator.GenerateStar(id.Sector, id.StarIndex));
+            HomeSystem.IsHome(id) ? HomeSystem.Position(p) : Systems.GalaxyObjects.PositionOf(generator, id);
 
         private static void Add(List<float> list, (double x, double y, double z) v)
         {

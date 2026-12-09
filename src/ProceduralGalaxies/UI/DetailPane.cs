@@ -160,7 +160,7 @@ namespace ProceduralGalaxies.UI
             var edits = ctx.Edits;
             var stars = ctx.Stars;
             var systems = ctx.Systems;
-            var mapper = ctx.Mapper;
+            var mapper = ctx.MapperFor(requested);
             var regions = ctx.Regions;
             var parameters = ctx.Parameters;
             var model = ctx.Model;
@@ -194,14 +194,13 @@ namespace ProceduralGalaxies.UI
                 r.Missing = "This belongs to another galaxy.";
                 return r;
             }
-            if (id.StarIndex >= stars.StarCount(id.Sector))
+            // Generated stars and the galactic centre through the shared resolver (deep-sky plan DS9).
+            if (!GalaxyObjects.TryStar(stars, id, out StarRecord star) || star == null ||
+                !GalaxyObjects.TrySystem(stars, systems, regions, id, out StarSystemData system) || system == null)
             {
                 r.Missing = "This star does not exist at this save's star density.";
                 return r;
             }
-
-            StarRecord star = stars.GenerateStar(id.Sector, id.StarIndex);
-            StarSystemData system = systems.Generate(star);
 
             if (id.Depth > 0)
             {

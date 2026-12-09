@@ -132,6 +132,7 @@ namespace ProceduralGalaxies.Swap
             if (!PoolRegistry.IsReady) return "The body pool is not ready.";
             int group = GroupFor(star, out string why);
             if (group < 0) return why;
+            if ((why = SoiGate.WhyNot(sc, star, group)) != null) return why; // FD20: no two shown SOIs meet (the centre's 5e13 m)
             if (flight)
             {
                 Vessel active = FlightGlobals.ActiveVessel;

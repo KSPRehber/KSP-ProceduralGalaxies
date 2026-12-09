@@ -51,5 +51,19 @@ namespace ProceduralGalaxies.Core.Flight
             }
             return conflicts;
         }
+
+        /// <summary>
+        /// The pairs of <paramref name="stars"/> (each with its SOI, <see cref="ShownStar.Of"/>) that may not be shown together,
+        /// laid out about the first one (distances do not depend on the anchor).
+        /// </summary>
+        public static List<SoiConflict> Conflicts(Generation.GalaxyParameters parameters, IReadOnlyList<ShownStar> stars)
+        {
+            if (parameters == null) throw new ArgumentNullException(nameof(parameters));
+            if (stars == null) throw new ArgumentNullException(nameof(stars));
+            if (stars.Count < 2) return new List<SoiConflict>();
+            var layout = new GalaxyLayout(parameters, LayoutAnchor.OnStar(stars[0].Id, stars[0].Position));
+            var placed = new List<LayoutStar>(layout.Place(stars));
+            return Conflicts(placed);
+        }
     }
 }

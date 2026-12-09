@@ -77,7 +77,49 @@ namespace ProceduralGalaxies.Stars
         {
             CelestialBody body = IntegratorMainBody(fi);
             if (body == null && fi.Vessel != null) body = fi.Vessel.mainBody;
-            return body != null ? StarFor(body, fi.Vessel) : Kerbol;
+            return body != null ? LightFor(body, StarFor(body, fi.Vessel)) : Kerbol;
+        }
+
+        /// <summary>
+        /// The body whose light stands for <paramref name="star"/>'s system (deep-sky plan DS12, C4): the star itself, or,
+        /// when it gives no light (a black hole), its group's shining companion star (<see cref="Core.Ksp.SystemLight"/>):
+        /// S2 for the galactic centre. Kerbol, non-pool bodies and shining stars return themselves.
+        /// </summary>
+        internal static CelestialBody LightOf(CelestialBody star)
+        {
+            if (star == null || IsKerbol(star)) return star;
+            PoolSlot slot = PoolRegistry.Find(star);
+            GalaxyScenario sc = GalaxyScenario.Instance;
+            if (slot == null || sc == null) return star;
+            Core.Ksp.KspBodySpec own = sc.SpecAt(slot.Definition.Slot);
+            if (own?.Star == null || own.Star.LuminosityW > 0) return star; // it shines (SystemLight's rule): the usual case
+            var specs = new List<Core.Ksp.KspBodySpec>();
+            var bodies = new List<CelestialBody>();
+            foreach (PoolSlot s in PoolRegistry.SlotsOf(slot.Definition.Group))
+            {
+                Core.Ksp.KspBodySpec spec = s.Body != null && s.Body.isStar ? sc.SpecAt(s.Definition.Slot) : null;
+                if (spec?.Star == null) continue;
+                specs.Add(spec);
+                bodies.Add(s.Body);
+            }
+            Core.Ksp.KspBodySpec light = Core.Ksp.SystemLight.Source(specs);
+            int i = light == null ? -1 : specs.IndexOf(light);
+            return i >= 0 ? bodies[i] : star;
+        }
+
+        /// <summary>
+        /// <see cref="LightOf"/> for a thermal pass around <paramref name="mainBody"/>: stock's GetBodyReferencing throws
+        /// when the sun is outside the main body's parent chain and the body has an atmosphere (research 12), so such a
+        /// body keeps its own (dark) star. The galactic centre has no atmosphere and nothing orbits it but S2.
+        /// </summary>
+        private static CelestialBody LightFor(CelestialBody mainBody, CelestialBody star)
+        {
+            CelestialBody light = LightOf(star);
+            if (light == star || mainBody == null || !mainBody.atmosphere) return light;
+            CelestialBody b = mainBody;
+            for (int i = 0; b != null && i < 64; i++, b = b.referenceBody == b ? null : b.referenceBody)
+                if (b == light) return light;
+            return star;
         }
 
         internal static CelestialBody Kerbol => Planetarium.fetch != null ? Planetarium.fetch.Sun : null;
@@ -123,7 +165,7 @@ namespace ProceduralGalaxies.Stars
         {
             PhysicsGlobals globals = PhysicsGlobals.Instance;
             if (globals == null) return;
-            CelestialBody star = PhysicsSettings.StarPhysics ? ForScene() : Kerbol;
+            CelestialBody star = PhysicsSettings.StarPhysics ? LightOf(ForScene()) : Kerbol; // S2 for the galactic centre (DS12)
             double lum = IsKerbol(star) ? StockLuminosity : LuminosityOf(star);
             if (double.IsNaN(lum)) { lum = StockLuminosity; star = Kerbol; }
             if (double.IsNaN(lum)) return; // stock has not computed it yet
@@ -136,7 +178,7 @@ namespace ProceduralGalaxies.Stars
         internal static void RetargetTracking(ModuleDeployablePart part)
         {
             if (part == null || part.vessel == null || part.trackingMode != ModuleDeployablePart.TrackingMode.SUN) return;
-            CelestialBody star = PhysicsSettings.StarPhysics ? ForVessel(part.vessel) : Kerbol;
+            CelestialBody star = PhysicsSettings.StarPhysics ? LightOf(ForVessel(part.vessel)) : Kerbol;
             if (star == null || part.trackingBody == star) return;
             part.trackingBody = star;
             part.GetTrackingBodyTransforms();
@@ -146,7 +188,7 @@ namespace ProceduralGalaxies.Stars
         internal static void ApplyScene(string why)
         {
             if (!HighLogic.LoadedSceneIsFlight) return;
-            CelestialBody star = PhysicsSettings.StarPhysics ? ForScene() : Kerbol;
+            CelestialBody star = PhysicsSettings.StarPhysics ? LightOf(ForScene()) : Kerbol; // S2 for the galactic centre (DS12)
             if (star == null) return;
             // Off: undo what the FlightIntegrator patches set (they stop running, so the static would stay).
             if (!PhysicsSettings.StarPhysics) FlightIntegrator.sunBody = Kerbol;
@@ -203,16 +245,25 @@ namespace ProceduralGalaxies.Stars
         /// <summary>Catches what no event reports: a re-skin, or the star setting toggled by dev tools.</summary>
         private void Update()
         {
-            CelestialBody star = PhysicsSettings.StarPhysics ? ActiveStar.ForScene() : ActiveStar.Kerbol;
+            CelestialBody star = PhysicsSettings.StarPhysics ? ActiveStar.LightOf(ActiveStar.ForScene()) : ActiveStar.Kerbol;
             if (star != lastStar) Apply("star changed");
+            // A companion's light (S2 at the galactic centre) moves through 0.46 % to 123 % of Kerbin's sunlight over its
+            // orbit while the vessel stays put: the brightness follows it, once a second (DS12).
+            else if (star != null && PhysicsSettings.StarPhysics && Time.unscaledTime >= nextRelight && star != ActiveStar.ForScene())
+            {
+                nextRelight = Time.unscaledTime + 1f;
+                StarLight.Apply(star, FlightGlobals.ActiveVessel);
+            }
         }
+
+        private float nextRelight;
 
         private void Apply(string why)
         {
             try
             {
                 ActiveStar.ApplyScene(why);
-                lastStar = PhysicsSettings.StarPhysics ? ActiveStar.ForScene() : ActiveStar.Kerbol;
+                lastStar = PhysicsSettings.StarPhysics ? ActiveStar.LightOf(ActiveStar.ForScene()) : ActiveStar.Kerbol;
             }
             catch (Exception e)
             {

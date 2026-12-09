@@ -593,7 +593,7 @@ both checks fixed in the script). G is 39.85 ly from home at real scale, not abo
   0.02 mm in 5 s at 1×, 9.4 mm (4.4 mm in run 3) across a 10× rails cycle. The re-anchor itself moved the pair relative
   to each other by about 10 m (63 m before, 53 m after; 58 m and 67 m in run 3): it carries each ship from its orbit
   about the root, which 1.9e16 m out holds positions only to metres (the 4 m double step and the orbit math's own error;
-  R15). It fires as a ship comes within 2.5 km, well before ships dock; carrying the other loaded ships by their live
+  R17). It fires as a ship comes within 2.5 km, well before ships dock; carrying the other loaded ships by their live
   offsets from the active one would remove the jump (not built).
 - **Found and fixed in game:** stock clearing our target in the gap (above); the guard slept 30 s on the 10 m/s
   `obt_speed` reads right after the drive engaged, and a 30 c ship crossed G's SOI (fixed: the orbit's speed, no sleep
@@ -602,9 +602,9 @@ both checks fixed in the script). G is 39.85 ly from home at real scale, not abo
 - **Seen, not ours:** stock's PQS quad collapse (S-1) once after the test teleports the probe away from Kerbin; stock logs
   "CheckEncounter failed to find any intercepts" about 300 times a second while a fast ship crosses near a loaded star
   (F-3's near-straight paths; 12,000 lines in 40 s at 300 c).
-- **New limits (R14, R15):** R15 is the re-anchor's 10 m above. R14: a ship at rest about the root (under about 1 m/s, as the dev route left it) has a near-radial orbit
-  about it; across a 10× rails cycle a 58 m pair moved 6.1 m. At 2 km/s (a ship that left a system keeps km/s) the same
-  pair held to 4–9 mm.
+- **New limits (R16, R17):** R17 is the re-anchor's 10 m above. R16: a ship at rest about the root (under about 1 m/s,
+  as the dev route left it) has a near-radial orbit about it; across a 10× rails cycle a 58 m pair moved 6.1 m. At 2
+  km/s (a ship that left a system keeps km/s) the same pair held to 4–9 mm.
 - **Not exercised:** the undock hold (no docked pair in the test saves), a career save, a second ship switching to
   nearby by the player.
 

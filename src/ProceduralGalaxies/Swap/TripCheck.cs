@@ -254,7 +254,7 @@ namespace ProceduralGalaxies.Swap
                 problem = "The destination system has no star to arrive at.";
                 return null;
             }
-            return TripStar.FromSpecs(spec.Bodies[0], PositionOf(sc, route.Destination, galaxy), spec.Bodies, PoolLayout.ProxySphereOfInfluenceM);
+            return TripStar.FromSpecs(spec.Bodies[0], PositionOf(sc, route.Destination, galaxy), spec.Bodies, PoolLayout.ProxySphereOfInfluenceFor(route.Destination));
         }
 
         /// <summary>
@@ -267,7 +267,7 @@ namespace ProceduralGalaxies.Swap
             if (shown == null || shown.Bodies.Count == 0) throw new InvalidOperationException("Slot group " + group + " shows no system.");
             var specs = new List<KspBodySpec>();
             foreach (SlotAssignment s in shown.Bodies) specs.Add(s.Spec);
-            return TripStar.FromSpecs(specs[0], PositionOf(sc, shown.SystemId, galaxy), specs, PoolLayout.ProxySphereOfInfluenceM);
+            return TripStar.FromSpecs(specs[0], PositionOf(sc, shown.SystemId, galaxy), specs, PoolLayout.ProxySphereOfInfluenceFor(shown.SystemId));
         }
 
         /// <summary>The systems KSP shows, one per slot group this build injected and the save knows (null = empty).</summary>
@@ -312,7 +312,7 @@ namespace ProceduralGalaxies.Swap
         }
 
         internal static GalaxyPosition PositionOf(GalaxyScenario sc, Vbid star, GalaxyParameters galaxy) =>
-            HomeSystem.IsHome(star) ? HomeSystem.Position(galaxy) : GalaxyPosition.Of(new SectorGenerator(sc.Seed, galaxy).GenerateStar(star.Sector, star.StarIndex));
+            Core.Systems.GalaxyObjects.PositionOf(new SectorGenerator(sc.Seed, galaxy), star); // home, the galactic centre, generated stars (DS9)
 
         /// <summary>
         /// The vessel's state about its star (position and velocity summed up the parent chain; ExitDetector uses only lengths

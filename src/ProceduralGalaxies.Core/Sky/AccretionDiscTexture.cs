@@ -34,12 +34,48 @@ namespace ProceduralGalaxies.Core.Sky
         /// <summary>Changes whenever the image does, so an image written by an older build is never reused (it is part of the file name).</summary>
         public const int Version = 2;
 
+        /// <summary>One kind of disc: its name (file names), inner temperature, radius span and brightness.</summary>
+        public sealed class Look
+        {
+            public Look(string name, double innerTemperatureK, double radiusRatio, double gain)
+            {
+                Name = name ?? throw new ArgumentNullException(nameof(name));
+                InnerTemperatureK = innerTemperatureK;
+                RadiusRatio = radiusRatio;
+                Gain = gain;
+            }
+
+            public string Name { get; }
+            public double InnerTemperatureK { get; }
+            public double RadiusRatio { get; }
+            public double Gain { get; }
+
+            /// <summary>The image's file name, with <see cref="Version"/> in it.</summary>
+            public string FileName => Name + "-v" + Version + ".png";
+        }
+
+        /// <summary>The disc of a generated black hole when discs are on (Q3): dim, 3 to 15 horizon radii.</summary>
+        public static readonly Look Dim = new Look("disc", InnerTemperatureK, RadiusRatio, Gain);
+
+        /// <summary>
+        /// The galactic centre's disc in the eye look (deep-sky plan C3, DS13): Sagittarius A*'s flow is faint, so a barely
+        /// visible glow from 3 to 20 horizon radii.
+        /// </summary>
+        public static readonly Look CentreEye = new Look("centre-eye", InnerTemperatureK, 20.0 / 3, 0.22);
+
+        /// <summary>The galactic centre's disc in the photo look (C3): the bright, warm ring of the event-horizon pictures.</summary>
+        public static readonly Look CentrePhoto = new Look("centre-photo", 5200, 20.0 / 3, 2.4);
+
         /// <summary>
         /// The image, <paramref name="width"/> × <paramref name="height"/> RGBA bytes, rows from the inner edge outward (the
         /// order of <c>Texture2D.SetPixels32</c> / <c>LoadRawTextureData</c>: row 0 is v = 0).
         /// </summary>
-        public static byte[] Build(int width = 256, int height = 64)
+        public static byte[] Build(int width = 256, int height = 64) => Build(Dim, width, height);
+
+        /// <summary>As <see cref="Build(int, int)"/> for one <paramref name="look"/>.</summary>
+        public static byte[] Build(Look look, int width = 256, int height = 64)
         {
+            if (look == null) throw new ArgumentNullException(nameof(look));
             if (width < 2 || height < 2 * ClearRows + 1) throw new ArgumentOutOfRangeException(nameof(width), "At least 2 × " + (2 * ClearRows + 1) + ".");
             var rgba = new byte[width * height * 4];
             var streak = new double[width];
@@ -47,11 +83,11 @@ namespace ProceduralGalaxies.Core.Sky
             for (int y = 0; y < height; y++)
             {
                 double v = (y + 0.5) / height;
-                double r = 1 + v * (RadiusRatio - 1);                      // in inner radii
-                double t = InnerTemperatureK * DetMath.Pow(r, -0.75);
+                double r = 1 + v * (look.RadiusRatio - 1);                 // in inner radii
+                double t = look.InnerTemperatureK * DetMath.Pow(r, -0.75);
                 SrgbColor c = StarColor.FromTemperature(t);
                 bool clear = y < ClearRows || y >= height - ClearRows;
-                double brightness = clear ? 0 : Gain * DetMath.Pow(r, -3) * EdgeFade(v);
+                double brightness = clear ? 0 : look.Gain * DetMath.Pow(r, -3) * EdgeFade(v);
                 for (int x = 0; x < width; x++)
                 {
                     double a = DetMath.Clamp(brightness * streak[x], 0, 1);

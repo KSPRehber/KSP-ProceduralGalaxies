@@ -100,8 +100,14 @@ namespace ProceduralGalaxies.Swap
         public static MaterializeSpec Regenerate(Vbid star, int densityPerMille, int surfaceVersion = Core.Surface.SurfaceGenerator.Version)
         {
             var parameters = new GalaxyParameters(densityPerMille: densityPerMille);
-            StarRecord record = new SectorGenerator(star.Seed, parameters).GenerateStar(star.Sector, star.StarIndex);
-            return new KspMapper(ScaleProfile.Stock, Pool.PoolLayout.Limits, surfaceVersion: surfaceVersion).Map(new SystemGenerator(parameters).Generate(record));
+            var sectors = new SectorGenerator(star.Seed, parameters);
+            // Generated stars and the galactic centre alike through the shared resolver (deep-sky plan DS9), each with its own
+            // pool limits (the centre's 5e13 m SOI, DS11). A VBID the galaxy does not hold maps as its sector's generator makes
+            // it, as before (old saves, density changes).
+            StarSystemData system;
+            if (!GalaxyObjects.TrySystem(sectors, new SystemGenerator(parameters), new RegionMap(star.Seed, parameters), star, out system) || system == null)
+                system = new SystemGenerator(parameters).Generate(sectors.GenerateStar(star.Sector, star.StarIndex));
+            return new KspMapper(ScaleProfile.Stock, GalaxyObjects.PoolFor(star, Pool.PoolLayout.Limits), surfaceVersion: surfaceVersion).Map(system);
         }
     }
 }
