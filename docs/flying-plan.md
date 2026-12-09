@@ -527,11 +527,13 @@ pictures KSP's own map icon for Kerbol covers its faint sky dot, so the numbers 
   the record so it survives a save).
 - **Decisions taken while building:**
   - **The guard** runs each physics step for the active vessel only (FD9) and only when it has a record. Far out it
-    sleeps: half the time to where the top warp rate's step would pass a tenth of what is left; at most 1 s while a drive
-    is engaged, and not at all for 2 s after a drive change. Speed is the larger of `obt_speed` and the orbit's own speed
-    (current the moment a drive sets a velocity) plus a drive's translation speed. The frame is the larger of
-    `fixedDeltaTime` and the measured UT step over the rate. Between checks it holds the warp at the highest rate its
-    last check allowed: a raise (the player's key) is brought back in `LateUpdate`, before the next step moves the ship.
+    sleeps: half the time to where the top warp rate's step would pass a tenth of what is left; at most 1 s while a
+    drive is engaged, and not at all for 2 s after a drive change. Speed is the larger of `obt_speed` and the orbit's
+    own speed (current the moment a drive sets a velocity) plus a drive's translation speed. The frame is the larger of
+    `fixedDeltaTime` and the measured UT step over the rate. The rate is the one in effect, not stock's index: stock
+    lowers warp with a one-second glide, during which the index already names the lower rate. Between checks it holds
+    the warp at the highest rate its last check allowed: a raise (the player's key) or a glide above it is cut in
+    `LateUpdate` with an instant `SetRate`, before the next step moves the ship.
   - **Where it stops:** a star that is not loaded, or loaded with the root elsewhere, stops the ship at the approach
     radius (10 × SOI, 4e13 m): 1×, the drive off (FD13), a split load if needed, then a reload that moves the root to the
     nearest shown star, the destination (FD17). A loaded star with the root on it and a drive engaged: the SOI edge, the
@@ -598,7 +600,10 @@ both checks fixed in the script). G is 39.85 ly from home at real scale, not abo
 - **Found and fixed in game:** stock clearing our target in the gap (above); the guard slept 30 s on the 10 m/s
   `obt_speed` reads right after the drive engaged, and a 30 c ship crossed G's SOI (fixed: the orbit's speed, no sleep
   after a drive change); a warp raise between two checks carried the ship 4e13 m through the SOI in two steps (fixed:
-  the hold in `LateUpdate`); the marker drew nothing for a star off screen (now held at the edge).
+  the hold in `LateUpdate`); on the merged build stock's own drop to 50× ("orbit event imminent") glided down from
+  100,000× over a second while its index already read 50×, and the ship went 4.5e14 m through the SOI (fixed: the guard
+  judges by the rate in effect and cuts the glide; `TimeWarp.setRate` without `instantChange` in the decompile); the
+  marker drew nothing for a star off screen (now held at the edge).
 - **Seen, not ours:** stock's PQS quad collapse (S-1) once after the test teleports the probe away from Kerbin; stock logs
   "CheckEncounter failed to find any intercepts" about 300 times a second while a fast ship crosses near a loaded star
   (F-3's near-straight paths; 12,000 lines in 40 s at 300 c).

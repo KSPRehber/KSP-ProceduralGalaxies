@@ -18,6 +18,7 @@ Cases, in order (each starts where the one before left the ship):
              drive still engaged at 30 c, the target set again, the map marker drawn
   cruise2    on at 100,000x: the guard throttles, G loads at the approach radius, the reload moves the root to G
   arrive     the drive again (keeping 100 km/s): the guard stops at G's SOI edge; stock's SOI entry; the record cleared
+  glide      stock's one-second warp glide down to 50x with a drive engaged at 30 c: the guard cuts it, stops at the SOI edge
   overshoot  a record to an unloaded star and the ship put inside its SOI: the star loaded, the ship converted into its frame
   deepspace  the ship 2 ly from any star: "Re-anchor here" offered and pressed; the root on the ship, its place kept
   formation  2 ly out again, a second ship 60 m away: the automatic re-anchor, then the pair's distance kept across warp
@@ -359,8 +360,7 @@ def cruise2():
     no_errors("cruise2", m)
 
 
-def arrive():
-    m = mark("arrive")
+def root_on_g(tag):
     st = ensure_flying()
     if st.get("anchorStar") != G:
         # Run on its own: G loaded and the root on it first (the approach load, from 6e13 m).
@@ -373,8 +373,14 @@ def arrive():
         call("/fly4/drive", {"on": "true", "star": G, "speedC": 30, "aimOffsetM": 2e11})
         call("/fly4/warp", {"index": 7})
         st, took = wait(lambda s: (s.get("reload") or {}).get("count", 0) > r0 and in_flight(s) and s.get("anchorStar") == G, 180)
-        log("arrive.prep", {"took": took, "anchor": st.get("anchor")})
+        log(tag + ".prep", {"took": took, "anchor": st.get("anchor")})
         time.sleep(3)
+    return st
+
+
+def arrive():
+    m = mark("arrive")
+    root_on_g("arrive")
     call("/fly4/reset", {})
     d = call("/fly4/drive", {"on": "true", "star": G, "speedC": 30, "keepMps": 1e5, "aimOffsetM": 1.5e12})
     log("arrive.drive", d)
@@ -404,6 +410,53 @@ def arrive():
             st.get("cleared"))
     shot("arrive-2-in-system")
     no_errors("arrive", m)
+
+
+def glide():
+    # Stock lowers warp with a one-second glide (its "orbit event imminent" drop): the index reads 50x at once while the
+    # rate falls from 100,000x. Made here on purpose: the drive on (it sets 1x to write its orbit), then in one call
+    # 100,000x and stock's kind of drop to 50x, so the glide starts before or right after the guard's first check.
+    m = mark("glide")
+    root_on_g("glide")
+    call("/fly4/drive", {"on": "false"})
+    call("/fly4/warp", {"index": 0})
+    call("/fly4/reset", {})
+    call("/fly4/record", {"star": G})
+    p = call("/fly4/place", {"star": G, "distanceM": 4.4e13, "lateralMps": 2000})
+    st, _ = wait(in_flight, 60)
+    time.sleep(2)
+    d = call("/fly4/drive", {"on": "true", "star": G, "speedC": 30, "keepMps": 1e5, "aimOffsetM": 1.5e12})
+    w = call("/fly4/warp", {"index": 7, "glideTo": 3})
+    log("glide.start", {"place": p, "drive": d, "warp": w})
+    st, took = wait(lambda s: (s.get("drive") or {}).get("engaged") is False, 240, every=0.5)
+    st = f4()
+    gd = st.get("guard") or {}
+    dist = rec(st).get("distanceM") or 0
+    soi = rec(st).get("soi") or SOI
+    ev = gd.get("events") or []
+    log("glide.stop", {"took": took, "distanceM": dist, "guard": gd})
+    if gd.get("trace"):
+        with open(os.path.join(OUT, "glide-trace.txt"), "w") as f:
+            f.write("\n".join(gd.get("trace")) + "\n")
+
+    def cut(e):
+        # "warp 63000× -> 50×, ..." from the throttle, or "warp gliding down at 63000×; held at #3" from the hold
+        try:
+            if "gliding down at" in e:
+                return float(e.split("gliding down at ")[1].split("×")[0]) > 1000
+            if e.split(": ", 1)[1].startswith("warp ") and "× -> " in e:
+                a, b = e.split(": ", 1)[1][5:].split("× -> ")
+                return float(a) > 1000 and float(b.split("×")[0]) <= 50
+        except (IndexError, ValueError):
+            return False
+        return False
+    verdict("glide.cut", any(cut(e) for e in ev), ev[:6])
+    verdict("glide.neverRaised", not any("-> 10000×" in e or "-> 100000×" in e or "-> 1000×" in e for e in ev), ev[:6])
+    verdict("glide.stoppedAtSoiEdge", took is not None and soi <= dist <= soi + 10 * 30 * C * 0.04, "%.6g m (SOI %.4g)" % (dist, soi))
+    verdict("glide.stepsUnderATenth", 0 < (gd.get("worstShare") or 0) <= 0.1 + 1e-9, gd.get("worstShare"))
+    call("/fly4/drive", {"on": "false"})
+    call("/fly4/warp", {"index": 0})
+    no_errors("glide", m)
 
 
 def overshoot():
@@ -507,7 +560,7 @@ def formation():
 
 
 FUNCS = {"setup": setup, "point": point, "ts": ts, "cruise1": cruise1, "replace": replace, "savereload": savereload, "cruise2": cruise2,
-         "arrive": arrive, "overshoot": overshoot, "deepspace": deepspace, "formation": formation}
+         "arrive": arrive, "glide": glide, "overshoot": overshoot, "deepspace": deepspace, "formation": formation}
 
 if __name__ == "__main__":
     for c in CASES:

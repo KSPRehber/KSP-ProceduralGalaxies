@@ -249,17 +249,21 @@ namespace ProceduralGalaxies.Flight
                     return;
                 }
                 case GuardStage.Throttling:
+                {
+                    // Never above stock's own index: while stock glides down to 50x, cut the glide to 50x, don't raise it.
+                    int target = Math.Min(g.SetRateIndex, Math.Max(0, Math.Min(rateIndex, rateList.Count - 1)));
                     if (ThrottleStartedAt < 0)
                     {
                         ThrottleStartedAt = Time.realtimeSinceStartup;
                         Message("Slowing time warp: approaching " + StarPlaces.NameOf(r.Star) + ".");
                     }
-                    SetStage(GuardStage.Throttling, "warp " + rateList[g.SetRateIndex].ToString(CultureInfo.InvariantCulture) + "×, " + FlightText.Distance(g.LeftM) + " to go");
-                    AddEvent("warp " + TimeWarp.CurrentRate.ToString("0.#", CultureInfo.InvariantCulture) + "× -> " + rateList[g.SetRateIndex].ToString(CultureInfo.InvariantCulture) +
+                    SetStage(GuardStage.Throttling, "warp " + rateList[target].ToString(CultureInfo.InvariantCulture) + "×, " + FlightText.Distance(g.LeftM) + " to go");
+                    AddEvent("warp " + TimeWarp.CurrentRate.ToString("0.#", CultureInfo.InvariantCulture) + "× -> " + rateList[target].ToString(CultureInfo.InvariantCulture) +
                              "×, " + g.LeftM.ToString("E3", CultureInfo.InvariantCulture) + " m to the stop at " + speed.ToString("E3", CultureInfo.InvariantCulture) +
                              " m/s, frame " + frame.ToString("F4", CultureInfo.InvariantCulture) + " s");
-                    SetRate(g.SetRateIndex);
+                    SetRate(target);
                     return;
+                }
                 case GuardStage.StopAtSoi:
                     SetRate(0);
                     EndThrottleClock();
@@ -322,8 +326,8 @@ namespace ProceduralGalaxies.Flight
             bool gliding = TimeWarp.CurrentRate > RateAt(allowedIndex) * 1.001;
             if (now <= allowedIndex && !gliding) return;
             AddEvent((now > allowedIndex ? "warp raised to #" + now : "warp gliding down at " + TimeWarp.CurrentRate.ToString("0", CultureInfo.InvariantCulture) + "×") +
-                     "; held at #" + allowedIndex);
-            SetRate(allowedIndex);
+                     "; held at #" + Math.Min(allowedIndex, now));
+            SetRate(Math.Min(allowedIndex, now)); // a glide is cut at stock's own index, never raised to the limit
             Wake();
         }
 

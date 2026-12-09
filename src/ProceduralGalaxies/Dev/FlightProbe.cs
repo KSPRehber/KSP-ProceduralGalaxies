@@ -22,7 +22,7 @@ namespace ProceduralGalaxies.Dev
     /// <item><c>POST /fly4/drive {on, star, speedC, keepMps, aimOffsetM}</c>.</item>
     /// <item><c>POST /fly4/place {star, distanceM, inboundMps, lateralMps}</c>: the active ship <c>distanceM</c> from the star
     /// on the side it is now, moving with the star plus the given speeds.</item>
-    /// <item><c>POST /fly4/warp {index}</c>, <c>POST /fly4/reanchor</c>, <c>POST /fly4/reload</c>, <c>POST /fly4/reset</c>.</item>
+    /// <item><c>POST /fly4/warp {index, instant, glideTo}</c>, <c>POST /fly4/reanchor</c>, <c>POST /fly4/reload</c>, <c>POST /fly4/reset</c>.</item>
     /// <item><c>POST /fly4/spawn-copy {dx, dy, dz, name}</c>: a crewless copy of the active vessel at an offset (layout frame);
     /// <c>POST /fly4/pair {name}</c>: its distance from the active vessel.</item>
     /// <item><c>POST /fly4/replaces {star}</c>: what loading it would replace (FD8 warning included) and the card's line.</item>
@@ -271,6 +271,8 @@ namespace ProceduralGalaxies.Dev
             if (TimeWarp.fetch == null) return Refuse("No time warp here.");
             int index = (int)Num(body, "index", 0);
             TimeWarp.SetRate(index, Str(body, "instant") != "false", false);
+            // glideTo: then lower it the way stock's "orbit event imminent" does, a one-second glide (no instant switch).
+            if (Str(body, "glideTo") != null) TimeWarp.SetRate((int)Num(body, "glideTo", 0), false, false);
             return new Dictionary<string, object> { { "ok", true }, { "index", TimeWarp.CurrentRateIndex }, { "rate", TimeWarp.CurrentRate } };
         }
 
