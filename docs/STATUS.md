@@ -30,6 +30,7 @@ Design lives in the plan docs; results live in the results docs; this file only 
 | Deep sky, other steps | not started | `docs/deep-sky-plan.md` (accepted) | — | Eye look, 3D nebulae, nebula regions, wormhole looks (the volumetric map is on main). |
 | Surface features investigation (research 30 and a plan for a later ultracode build) | `surface-features-plan` (docs only) | `docs/research/30-surface-features.md`, `docs/surface-features-plan.md` | none (offline) | Done 2026-12-09: baseline 836 effective large-feature looks over 67,454 bodies (seven archetypes 84 %, 15.5 % break physics); catalog of 202 features (SF-01 to SF-202), planet state layer, consistency rules, compatibility matrix; plan of 44 units in 8 waves. Owner 2026-12-09: SQ1-SQ12 as recommended; docs merged; the build is a later ultracode session, starting with wave 0 alone. |
 | Multiple galaxies at real scale (research 31 and a plan) | `multi-galaxy-plan` (docs only) | `docs/research/31-multiple-galaxies.md`, `docs/multi-galaxy-plan.md` | none (offline) | Written 2026-12-09: staged scope (A the home galaxy's satellites, B a Local Group, about 80 galaxies; no endless universe); home stays byte-identical; travel between galaxies by Jump, then wormholes (time is the blocker: UT cap 1e12 s); build after flying steps 4-6. Owner 2026-12-09: MQ1-MQ13 as recommended; docs merged. |
+| Multi-galaxy probe M0.1: Kerbol far from the root | `mg-probe-m01` (from main; dev route only, not for merge) | `docs/multi-galaxy-plan.md` step 0 | `Fly-3` | Started 2026-12-09: anchor 1.5e21, 2.4e22 and 1e24 m from Kerbol; logs, frame time, scenes, root moved back home. |
 | Finished experiments | `exp-root`, `exp-far-precision` (fa90ddf) | research 29 | — | Both done; `exp-root` became the moving root on main (PR #12). Kept for reference. |
 
 ## Next (owner, 2026-12-09)
@@ -85,7 +86,7 @@ Design lives in the plan docs; results live in the results docs; this file only 
 
 ## Test installs
 All under `/home/ayd/Documents/KSP DEV Instances/`, each with its own Proton prefix `<name>-prefix`. Up to three KSPs
-may run at once (temporarily two, owner 2026-12-08 evening): near stock, windowed, about 2048×1080 pixels in total. Check a running KSP by its folder
+may run at once (owner 2026-12-09, counting the owner's own game): near stock, windowed, about 2048×1080 pixels in total. Check a running KSP by its folder
 (`/proc/<pid>/cwd`), and take the install's lock (`ksp-<install>.lock` in the session scratchpad) before launching.
 
 | Install | Mod build from | Used for |
