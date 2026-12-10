@@ -765,16 +765,189 @@ passed, in both runs. The numbers are run 5's; run 4's agree to a few per cent.
   80/1 and `p4step2.py trips` 75/0 (on 8be7bc8; the last change after them only clears a flag at the guard's own SOI
   stop); fly2's one failure is R24's warning. No exceptions; no NaN apart from R24's anomalies.
 
-**Left for 5b (KSP Interstellar Extended) and 5c (USI).** Both are found at the main menu by type name
-(`FNPlugin.Propulsion.AlcubierreDrive`, `WarpEngine.USI_ModuleWarpEngine`) and only logged ("disengage it yourself before
-Jump, Cruise or a system load"): without an adapter the gate row, the card and the guard do not see the drive, and nothing
-turns it off before a load or a trip. Each step needs its own install copy with the mod and, by reading its behaviour (no
-code copied): how the drive moves the ship (by position each frame, or by velocity in the orbit as Blueshift does under
-warp); the fields for fitted, engaged, speed, top speed and a locked course; a disengage; whether its state survives a
-save (if it bakes velocity into the orbit, a `DriveCruise` of its own); whether it drops out by itself when warp reaches
-1× (Blueshift's R18 behaviour; the guard's margin works for any drive); and any zones of its own. The adapter implements
-`IWarpDrive` and `IWarpDriveInfo` and registers in `WarpDriveCompat`; the card, the gate row and the guard need no change.
-Then `fly5.py`'s cases on that install with a test craft of that mod.
+**Built (5b and 5c, 2026-12-10, branch `flying-step5bc` from `main` 4b88b17; not merged into main; Core 899 tests pass,
+17 of them 5b/5c's).** Neither drive needed a change to the card, the gate row or the guard. All three read any drive
+through `WarpDrives` (`IWarpDrive`, `IWarpDriveInfo`). The guard adds the drive's `TranslationSpeedMps` to the orbit
+speed it reads, so it covers both kinds of drive: KSPIE puts its speed in the orbit (as Blueshift does under warp), and
+USI moves the ship by position. Both register in `WarpDriveCompat` by type name and reflection (no assembly reference).
+Each is off after its first reflection failure, logged once.
+- **Core (`Core/Flight/DriveReadings.cs`):** `HighestAffordable` (the top step of a speed table that the power on board
+  covers), `NearestIndex` and `StepUnderCap` (a table step for a speed, never above a cap), `TryParseUsiStatus` (USI's
+  status line in any culture) and `UsiTopSpeedC`.
+- **Plugin:**
+  - `Compat/KspieDrive.cs` and `Compat/UsiDrive.cs`: the adapters, with the Harmony patches for R30, R31 and R33 below.
+  - `Compat/WarpDriveWatch.cs`: does for these drives what `BlueshiftFlight` does for Blueshift. It wakes the guard when
+    a drive starts, stops or changes speed. It makes a flight record when a drive starts toward a targeted star that has
+    none.
+  - Dev builds: `Dev/WarpProbe.cs` (`/warp` routes: readings, the frame, part actions by name, KSPIE's speed, fields,
+    USI's ignition, cheats, each fix on or off).
+- **Test craft:** `tools/ingame/craft/PG KSPIE Test.craft` (RC-001S on KSPIE's Alcubierre Drive (Light)) and
+  `PG USI Test.craft` (RC-001S on USI's Alcubierre Drive Z-model 1.25m). `fly5.py` takes `--drive=blueshift|kspie|usi`
+  (or `PG_DRIVE`). Each drive is a small class (craft, adapter check, prepare, start, restart, stop, cruise test).
+- **KSP Interstellar Extended 1.29.6 (5b; SpaceDock mod 172, `KSPIE-1.29.6.zip`).**
+  - **How it works:** `FNPlugin.Propulsion.AlcubierreDrive` is a part module. One drive per vessel is the master
+    (`IsSlave` false). The player charges it ("Start Charging": exotic matter from power), then activates it.
+  - **Speed:** it starts at 1 c or less and adds a warp velocity to the orbit, at 1× and under time warp alike
+    (`_headingAct`: the part's up, times c, times the selected step of an 81-step table from 0.001 c to 100,000 c). A
+    change of speed or heading swaps the old warp velocity for the new one.
+  - **Its own caps and stops:** it caps the speed for one frame's step by the distance to the nearest body or the
+    target. A frame's step under time warp is the rate times 0.02 s, so at 100,000× it slows to 2 c at 4e13 m from its
+    target. It drops out by itself ("controlled") when one step at the selected speed would pass the nearest body or the
+    target. Unlike Blueshift (R18), it does not drop out when time warp comes back to 1×. It has no zones.
+  - **Saves:** `IsEnabled`, the speed and the warp velocity (`serialisedwarpvector`) are saved with the part.
+  - **Read:** `IsEnabled`, `IsSlave`, `existing_warp_speed`, `selected_factor`, `_engineThrottle`,
+    `maximumAllowedWarpThrotle`, `warpToMassRatio`, `IsCharging`, `_currentExoticMatter`, `exotic_power_required`,
+    `_stablePowerSupply`, `_headingAct`, `serialisedwarpvector`, `GetPowerRequirementForWarp(double)`.
+  - **Called:** `DeactivateWarpDrive(bool)`. Patched: `DeactivateWarpDrive` (R30), and `PartModule.Save`,
+    `PartModule.Load` and `AlcubierreDrive.OnStart` (R33).
+- **USI WarpDrive 112.0.1 (5c; GitHub release `v112.0.1`, `WarpDrive_112.0.1.zip`).**
+  - **How it works:** `WarpEngine.USI_ModuleWarpEngine` sits on a part with a stock engine; the engine's ignition is the
+    bubble. While the engine is ignited and its throttle is above `MinThrottle` (0.05), each physics step moves the
+    active vessel by position (`FloatingOrigin.SetOutOfFrameOffset`) along the part's up.
+  - **Speed:** set by the throttle, `WarpFactor` (6) and a gravity brake from the main body and its parents, up to
+    `FlightGlobals.Bodies[0]`. Far from bodies a turbo multiplies it by `TurboFactor` × `TurboMult`: the part's 4 makes
+    24 c, and the test sets 8 for 48 c.
+  - **Limits:** it runs only at 1× and in physics warp, since stock refuses rails warp under thrust. Below
+    `MinAltitude` (0.5 body radii) it shuts the engine down ("failsafe").
+  - **Saves:** nothing goes into the orbit, so there is nothing to save or take off. Stock saves the ignition and the
+    throttle.
+  - **Read:** `status`, `WarpFactor`, `TurboFactor`, `TurboMult`, `MinThrottle`, and the part's `ModuleEngines`
+    (ignition, flameout, throttle, thrust limit). Patched: `GravityBrake()`, finalizer only, which sets
+    `GravityBrakes` (R31).
+- **Decisions taken while building:**
+  - **KSPIE engaged** = any of the vessel's drives enabled; its speed is `existing_warp_speed`.
+  - **KSPIE disengage** = KSPIE's own `DeactivateWarpDrive(false)`, the "uncontrolled" stop: the warp velocity comes
+    off and the ship keeps its own. The controlled stop would match a target or a circular orbit, and in the gap there
+    is none to match. The drive must be charged again afterwards, as after any KSPIE stop.
+  - **KSPIE's other readings:** `TranslationSpeedMps` is 0, since the speed is in the orbit, where the guard reads it.
+    The course is never "locked": KSPIE turns its warp velocity with the ship. **Top speed** = the highest table step
+    whose power the stable supply covers, read once a second; with infinite electricity that is all of it, 100,000 c.
+    **Problem** = too heavy for its warp strength, charging (how far), or not charged. KSPIE's own status line reads
+    "Charging: 0.00%" for a drive nobody charges, so it is not used.
+  - **KSPIE's speed set by the mod** (dev route and test only) is the nearest table step under KSPIE's own cap.
+    KSPIE checks for a drop-out with the selected step before the cap, so 32 c asked near Kerbin dropped out at once.
+  - **KSPIE's state survives a save** by itself (enabled, speed and warp velocity saved with the part), so there is no
+    `DriveCruise` of the mod's own. The saved vector is in a turning frame, though (R33, fixed).
+  - **USI engaged** = its engine ignited, not flamed out, and the throttle above `MinThrottle`. The throttle is the
+    engine's own, or the one asked for times the thrust limit. Its speed is parsed from `status`.
+  - **USI disengage** = the throttle to 0, the engine's own too, so it stops on this step. The engine stays ignited and
+    the bubble deployed, as when the player cuts the throttle.
+  - **USI's other readings:** `TranslationSpeedMps` = that speed, since it moves the ship by position. **Top speed** =
+    `WarpFactor` × `TurboFactor` × `TurboMult`. **Problem** = flamed out, or the failsafe's "Needs higher altitude".
+  - **The watch** (`WarpDriveWatch`) repeats `BlueshiftFlight`'s wake and record for the other drives rather than
+    change step 5a's code, where another branch works. One watch for every drive is a later tidy-up.
+
+**In game (5b, 2026-12-10, `Warp-KSPIE` (a copy of `Fly-2` with KSPIE 1.29.6), `fly5.py --drive=kspie`; results in
+`test-output/flying/step5bc-2026-12-10/kspie/run3/`; run 3 on the final build, 67/67).**
+- **Setup:** infinite electricity and propellant on; KSPIE's speed set to 32 c through a dev route.
+- **Each leg:** the ship starts from the 700 km Kerbin orbit. It charges, then activates; KSPIE refuses an activation
+  sent before it reports itself charged, so the test waits for the charge. KSPIE starts at 0.03 to 0.06 c there (its
+  cap near Kerbin), and the test raises the speed to 32 c. 10,000× in the gap until 1e14 m from the root, then
+  100,000×. Started straight at 100,000×, KSPIE drops out by itself while the root is within one step (32 c × 2,000 s).
+  In the 100 ly leg KSPIE neither charged nor started from the first point of the orbit: its exotic matter stayed at 0
+  through five tries, and KSPIE gives its reason only on screen. The test started again from the other side of the
+  orbit, which worked.
+- **Near star (3.85 ly, PG 420.0.0-1149):**
+  - Into the gap in 15 s; the leg took 71 s real.
+  - The guard took the warp to 1× (worst step 0.0995 of what was left) and loaded the star 0.03 s after the drop.
+  - After the load the drive was off and the ship kept its own 7,657 m/s.
+  - The drive again: stopped 1.91e9 m outside the SOI at 1× (worst step 0.096), drive off. Engaged again, it was
+    inside the SOI at once (FlyingIn).
+- **Star to unloaded star (PG 420.0.0-1108):** leg 69 s real; load 0.02 s after the drop (worst step 0.099); stopped
+  1.89e9 m outside the SOI (0.098); in at once.
+- **100 ly (PG 419.-1.-1-278, 100.003 ly):** leg 1,020 s real; worst step 0.1005; load 0.02 s after the drop; own
+  10,918 m/s after the load; stopped 1.88e9 m outside the SOI (0.097); in at once.
+- **Save and reload while engaged (32 c under 1,000×):**
+  - The mod saves nothing of its own (no `WARP_CRUISES`).
+  - Stock's F9: KSPIE still engaged at 32 c, the guard watching. Disengaged: 7,658.08661 m/s, 7.6e-6 m/s off the own
+    velocity before the save.
+  - Through the Tracking Station and flown again, still engaged; disengaged:
+    - without the mod's fixed frame: 1.16e7 m/s (0.04 c) left on the ship (R33);
+    - with it: turned 0.22 degree, 2.6e-6 m/s off.
+- **Jump refused, then allowed:** the row "Warp drive off" failed ("The KSPIE Alcubierre drive is engaged. Disengage it
+  first.") and the button read "Resolve the checks above". After "Disengage" the row passed and "Review trip" had no
+  reasons.
+- **KSPIE's own Deactivate with an unloaded star targeted:**
+  - without R30's fix: a NullReferenceException in `StopWarpSoonAsPossible` and a NaN orbit;
+  - with it: 7,658.180178 m/s before, 7,658.180178 m/s after (6e-7 m/s).
+  - In run 2, KSPIE's own drop-out near a target took the same path.
+- **Found and fixed in game:** the speed asked above KSPIE's cap (above); the "Charging" problem text; R30; R33. In the
+  test: the guard's worst step counted across legs (now reset per leg); the TweakScale warnings of the KSPIE bundle
+  counted as errors (now known errors).
+- **Seen, not ours:**
+  - KSPIE's controlled stop with a loaded star as target leaves the ship at rest relative to its main body. It matches
+    the star's velocity about the root in the ship's frame.
+  - The card's arrival "at top speed" uses the table's top (100,000 c with infinite power, 1,213 s to the near star).
+    KSPIE's own cap is lower near bodies and under time warp.
+
+**In game (5c, 2026-12-10, `Warp-USI` (a copy of `Fly-2` with USI WarpDrive 112.0.1, Community Resource Pack and
+USI's shared folder), `fly5.py --drive=usi`; results in `test-output/flying/step5bc-2026-12-10/usi/`, run 1).**
+- **Setup:** infinite electricity and propellant on; the engine ignited; `TurboFactor` 8 (48 c) set through a dev
+  route.
+- **Real time only.** USI moves the ship only at 1× and in physics warp (at most 4×, 192 c). The near star (3.85 ly)
+  would take about a week real, and 100 ly about six months. So each leg starts 6e13 m from the star (`/fly4/place`,
+  1,000 m/s sideways), beyond the approach radius with the star unloaded or the root elsewhere. The drive and physics
+  warp 4× run from there: about 6 minutes to the approach radius, 10 more to the SOI edge.
+- **Near star (PG 420.0.0-1149), from 6e13 m:**
+  - The card gave the arrival at top speed (48 c) as 1,390 s. Engaged at 48 c; the R31 fix ran from the first step.
+  - The guard took physics warp down 4×, 3×, 2×, 1× (worst step 0.048 of what was left) and loaded the star 0.01 s
+    after the drop. The leg took 351 s real.
+  - After the load the drive was off and the ship kept its own 1,001.8 m/s.
+  - The drive again: stopped 2.61e9 m outside the SOI at 1× (worst step 0.099), drive off. Engaged again, it was inside
+    the SOI 0.5 s later.
+- **Star to unloaded star (PG 420.0.0-1108), from 6e13 m:** leg 352 s real; worst step 0.048; load 0.01 s after the
+  drop; own 991.6 m/s after the load; stopped 2.61e9 m outside the SOI (0.099); in 0.5 s later.
+- **The 100 ly star (PG 419.-1.-1-278), from 6e13 m:** leg 352 s real; load 0.03 s after the drop; own 1,002.4 m/s
+  after the load; stopped 2.61e9 m outside the SOI (0.099); in 0.5 s later.
+- **Save and reload while engaged (48 c in the gap):**
+  - No `WARP_CRUISES`.
+  - Stock's F9: still engaged at 48 c (stock saves the throttle), the ship at its own 1,001.776 m/s. Disengaged:
+    5.5e-9 m/s off.
+  - Through the Tracking Station and flown again: engaged at 48 c again at once. Disengaged: 4.7e-7 m/s off.
+- **Jump refused, then allowed:** as for KSPIE, from the 700 km orbit ("The USI Alcubierre drive is engaged. Disengage
+  it first."; "Review trip" with no reasons after "Disengage"). USI starts at 0.0086 c there and was at 2.4 c when
+  "Disengage" stopped it.
+- **Out of Kerbol's system (R31):** from the 700 km orbit at physics 4×, the ship reached the gap in 160 s real, then
+  ran at 48 c: 5.77e11 m in 10 s at 4×. With the fix off for 10 s it moved 15.7 km: status "inactive", and 602 lines of
+  "[WARP] Error in OnFixedUpdate" in 12 s.
+- **The watch's flight record** (checked by hand, `usi/autorecord.log`): with a star targeted and no record, the drive
+  started in the gap. The record was made (source "drive") and the guard was watching.
+- **Found and fixed in game:** in the test only. The place route refused a ship at rest about the root ("Orbit not
+  finite"), so each leg is now placed with 1,000 m/s sideways.
+
+**New limits and fixes (5b, 5c):**
+- **R30 (fixed):** KSPIE's controlled stop (its own "Deactivate", its own drop-outs) matches the target's velocity. It
+  zeroes the ship's orbital velocity, then reads the target's orbit. The mod's target for an unloaded star
+  (`StarTarget`) has no orbit, so the stop threw halfway and left a NaN orbit. A Harmony prefix makes that stop
+  uncontrolled when the target has no orbit: the warp velocity comes off and the ship keeps its own.
+- **R31 (fixed):** USI's gravity brake walks from the main body up the parents until it meets
+  `FlightGlobals.Bodies[0]` (Kerbol). For any ship outside Kerbol's system it threw at the root (no orbit), every
+  physics step ("[WARP] Error in OnFixedUpdate"), so the drive stopped moving at Kerbol's SOI edge. A Harmony finalizer
+  ends the walk at the root, keeping USI's own sum so far. The exception is still thrown and caught at each physics
+  step in the gap, about 50 a second. A prefix that ended the walk before the throw would avoid that cost, but it would
+  have to redo USI's brake sum in the mod's own code.
+- **R32 (limit):** a drive whose speed rises under time warp makes one step at the new speed with the warp the guard
+  chose for the old one. KSPIE's speed buttons, or its "maximize speed" toggle with real power, can do this. The step
+  can reach KSPIE's own cap (2.5 % of the distance to the target) past the guard's stop. Seen: 0.57 of what was left,
+  no overshoot. Fix: the guard throttles for the speed a drive may switch to at once (KSPIE: its selected step under
+  its cap); not built.
+- **R33 (fixed):** KSPIE saves its warp velocity in the orbit's local frame, which turns with the planetarium's inverse
+  rotation (5a's finding), and reads it back as it is. After a load in another frame (the Tracking Station, the Space
+  Center), the warp velocity taken off at the stop missed the one in the orbit: 1.16e7 m/s left on the ship. The mod
+  saves the vector in KSP's fixed frame as well (`pgWarpFixed`) and turns KSPIE's into the frame of now at `OnStart`.
+- **R34 (limit):** a KSPIE ship that is not the active vessel keeps warping (switched away, or the Tracking Station or
+  the Space Center open). Its warp velocity is in the orbit and nothing guards it. Blueshift's cruise is taken off
+  there (R20); KSPIE's is KSPIE's own state and is left. Owner decision: stop it as Blueshift's is, or guard unloaded
+  ships.
+
+**Regressions with this build (`Warp-USI`, results in `test-output/flying/step5bc-2026-12-10/usi/regress-*`).** The
+plugin is as of f1625a0; the later commits change only `fly5.py` and this plan.
+- `fly4.py`, all twelve cases: 66/0. Arrive stopped 4.00154e12 m out and glide 4.00148e12 m, with steps under a tenth
+  (0.092); the formation held 0.0085 m across the rails cycle.
+- `fly2.py scenes trips`: 81/0. `p4step2.py trips`: 75/0.
+- No exceptions and no NaN.
+- `fly5.py`'s Blueshift profile was not run again, because `Root-1` belongs to another agent. Only its form changed
+  (now a drive class).
 
 ### Step 6: exit tests
 `tools/ingame/flyexit.py`, results in `docs/flying-results.md`.
