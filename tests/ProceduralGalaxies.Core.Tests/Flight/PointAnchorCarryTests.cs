@@ -126,9 +126,15 @@ namespace ProceduralGalaxies.Core.Tests.Flight
             Assert.Equal(far, c.Point);
             Assert.Null(c.Reference);
             Assert.Equal(new Double3(5e12, 1e9, 100), c.RelativePositionM, new Near(0.002));
-            Assert.Equal(ship.VelocityMps, c.RelativeVelocityMps);
+            // R28: the velocity relative to the nearest star (FD17), the place from the point.
+            LayoutStar nearest = GapCarry.Nearest(stars, ship.PositionM, out double toStar)!;
+            Assert.Equal(nearest.Id, c.VelocityStar);
+            Assert.Equal(nearest.Galactic, c.VelocityStarAt);
+            Assert.Equal(ship.VelocityMps - Velocities(stars)[nearest.Id], c.RelativeVelocityMps);
+            Assert.Equal(ship.VelocityMps - layout.StarVelocityMps(nearest.Galactic),
+                GapCarry.Capture("a", ship, stars, null, far, layout).RelativeVelocityMps);
             // Without the point (a star anchor, or as first built): the nearest star, light-years away.
-            Assert.Equal(GapCarry.Nearest(stars, ship.PositionM, out double toStar)!.Id, GapCarry.Capture("a", ship, stars, Velocities(stars)).Reference);
+            Assert.Equal(nearest.Id, GapCarry.Capture("a", ship, stars, Velocities(stars)).Reference);
             Assert.True(toStar > 1e17);
             // A ship nearer a star than the point keeps the star.
             var nearL = new RootState(stars.Single(s => s.Id.Equals(LId)).PositionM + new Double3(3e12, 0, 0), Double3.Zero);
@@ -204,6 +210,70 @@ namespace ProceduralGalaxies.Core.Tests.Flight
 
         private static RootState Held(RootState s) => new RootState(Held(s.PositionM), s.VelocityMps);
 
+        // ---------- R28: the velocity relative to the nearest star ----------
+
+        /// <summary>
+        /// STATUS R28 (the R12 check with ships 1.5e21 m out): a point record keeps the ship's velocity relative to its nearest
+        /// star (FD17) in every layout. Kept about the root, as R23 first wrote it, it read the star's own change in speed
+        /// about the root instead: 9.97 m/s each way between home and L (10 m/s on the anchor place, 3 cm/s 1.3e18 m out).
+        /// </summary>
+        [Fact]
+        public void AFarPointRecord_KeepsItsVelocityRelativeToItsNearestStar_AsTheRootMovesBetweenHomeAndL()
+        {
+            LayoutAnchor far = Far(1.5e21);
+            GalaxyLayout farLayout = Layout(far);
+            IReadOnlyList<LayoutStar> farStars = farLayout.Place(Shown());
+            var ship = new RootState(GalaxyLayout.AnchorPositionM + new Double3(5e12, 1e9, 0), Circular(GalaxyLayout.AnchorPositionM));
+            CarriedShip rec = GapCarry.Capture("p", ship, farStars, Velocities(farStars), far, farLayout);
+            var aboutRoot = new CarriedShip("q", far, rec.RelativePositionM, ship.VelocityMps);
+            Vbid star = rec.VelocityStar!;
+            LayoutAnchor onL = LayoutAnchor.OnStar(LId, LPos);
+            double worst = 0;
+            var asFirstBuilt = new List<Double3>();
+            foreach (LayoutAnchor a in new[] { Home, onL, Home, onL, far })
+            {
+                GalaxyLayout l = Layout(a);
+                IReadOnlyList<LayoutStar> st = l.Place(Shown());
+                Dictionary<Vbid, Double3> vel = Velocities(st);
+                // What R12 reads: the ship's velocity about the root less its star's.
+                worst = Math.Max(worst, Double3.Distance(GapCarry.Apply(rec, st, vel, l).VelocityMps - vel[star], rec.RelativeVelocityMps));
+                asFirstBuilt.Add(GapCarry.Apply(aboutRoot, st, vel, l).VelocityMps - vel[star]);
+            }
+            Assert.True(worst < 1e-9, "velocity relative to the star off by " + worst + " m/s");
+            double jump = Double3.Distance(asFirstBuilt[0], asFirstBuilt[1]);
+            Assert.True(jump > 9.9 && jump < 10.1, "about the root: " + jump + " m/s between home and L");
+        }
+
+        /// <summary>
+        /// R28: ships placed from point records move with their star's speed about the root while the layout lasts, and their
+        /// records move on without it (the point does not move). A ship read live against the point, as a flown ship is, has
+        /// that drift taken off, so it lands on its own record: the others it flew among keep their places around it.
+        /// </summary>
+        [Fact]
+        public void AShipReadLiveAgainstThePoint_LandsOnItsRecord_WithItsStarsDriftTakenOff()
+        {
+            LayoutAnchor far = Far(8.56e17);   // the stars 1e18 m out: cm/s about the root
+            GalaxyLayout layout = Layout(far);
+            IReadOnlyList<LayoutStar> stars = layout.Place(Shown());
+            Dictionary<Vbid, Double3> vel = Velocities(stars);
+            var placed = new RootState(GalaxyLayout.AnchorPositionM + new Double3(5e12, 1e9, 0), new Double3(1, 2, 0));
+            CarriedShip rec = GapCarry.Capture("f", placed, stars, vel, far, layout);
+            RootState written = GapCarry.Apply(rec, stars, vel, layout);
+            const double hour = 3600;
+            var live = new RootState(written.PositionM + written.VelocityMps * hour, written.VelocityMps);
+            CarriedShip want = GapCarry.Advance(rec, hour);
+            CarriedShip again = GapCarry.Capture("f", live, stars, vel, far, layout, hour);
+            Assert.Equal(want.RelativePositionM, again.RelativePositionM, new Near(0.004));
+            Assert.Equal(want.RelativeVelocityMps, again.RelativeVelocityMps, new Near(1e-9));
+            // Without the time since the ships were placed, the star's speed times an hour off.
+            double off = Double3.Distance(GapCarry.Capture("f", live, stars, vel, far, layout).RelativePositionM, want.RelativePositionM);
+            Assert.True(off > 50, "off by " + off + " m");
+            // The self-anchor on the live point takes it off the same way.
+            LayoutAnchor self = GapCarry.SelfAnchor(layout, live, stars, null, hour);
+            Assert.Equal(far.Position, self.Position);
+            Assert.True(Double3.Distance(self.OffsetM, GapCarry.PointOf(want, stars)!.OffsetM) < 0.004);
+        }
+
         // ---------- the in-game sequence ----------
 
         /// <summary>
@@ -230,16 +300,22 @@ namespace ProceduralGalaxies.Core.Tests.Flight
             ships["A"] = new RootState(GalaxyLayout.AnchorPositionM + up * 5e12 + side * 1e9, v0);
             ships["B"] = new RootState(GalaxyLayout.AnchorPositionM + up * 5e12 + side * (1e9 + 100), v0);
             // Time passes: every ship moves in a straight line (the root's pull is 1e-11 m/s² here), its orbit holding the
-            // place to the layout's step; the records move on exactly.
+            // place to the layout's step; the records move on exactly (relative to their stars, R28).
+            double since = 0;
             void Wait(double dt)
             {
                 foreach (string k in ships.Keys.ToList())
                     ships[k] = new RootState(Held(ships[k].PositionM + ships[k].VelocityMps * dt), ships[k].VelocityMps);
                 foreach (string k in records.Keys.ToList())
                     records[k] = GapCarry.Advance(records[k], dt);
+                since += dt;
             }
+            // How long the ships placed by the last move have drifted with their stars (OriginRoot.FrameAgeS).
+            double Age() => records.Count > 0 ? since : 0;
 
-            // One root move as OriginRoot.Relayout does it (records for all but the anchor ship, else capture).
+            // One root move as OriginRoot.Relayout does it (records for all but the anchor ship, else capture). Between two
+            // point layouts every ship is read exactly, and the live geometry must survive the move: the flown ship F against
+            // the pair carried by their records (R28's drift).
             void Move(LayoutAnchor to, string? anchorShip)
             {
                 GalaxyLayout from = Layout(anchor), next = Layout(to);
@@ -248,21 +324,29 @@ namespace ProceduralGalaxies.Core.Tests.Flight
                 LayoutAnchor? oldPoint = anchor.IsPoint ? anchor : null, newPoint = to.IsPoint ? to : null;
                 var moved = new Dictionary<string, CarriedShip>();
                 RootState? anchorState = anchorShip != null ? ships[anchorShip] : (RootState?)null;
+                double fa = Double3.Distance(ships["F"].PositionM, ships["A"].PositionM);
                 foreach (var kv in ships)
                 {
                     RootState st = kv.Value;
                     records.TryGetValue(kv.Key, out CarriedShip? rec);
                     bool isAnchor = kv.Key == anchorShip;
                     if (GapCarry.UseRecord(rec, isAnchor, st.PositionM, fromStars, from)) { moved[kv.Key] = rec!; continue; }
-                    moved[kv.Key] = isAnchor ? GapCarry.CaptureAsAnchor(kv.Key, st, newPoint)
-                        : anchorState.HasValue ? GapCarry.CaptureWithAnchorShip(kv.Key, st, anchorState.Value, fromStars, fromVel, newPoint, oldPoint)
-                        : GapCarry.Capture(kv.Key, st, fromStars, fromVel, oldPoint);
+                    moved[kv.Key] = isAnchor ? GapCarry.CaptureAsAnchor(kv.Key, st, newPoint, fromStars, fromVel, from)
+                        : anchorState.HasValue ? GapCarry.CaptureWithAnchorShip(kv.Key, st, anchorState.Value, fromStars, fromVel, newPoint, oldPoint, from, Age())
+                        : GapCarry.Capture(kv.Key, st, fromStars, fromVel, oldPoint, from, Age());
                 }
+                bool exact = anchor.IsPoint && to.IsPoint;
                 anchor = to;
                 foreach (var kv in moved)
                 {
                     records[kv.Key] = kv.Value;
                     ships[kv.Key] = Held(GapCarry.Apply(kv.Value, toStars, toVel, next));
+                }
+                since = 0;
+                if (exact)
+                {
+                    double after = Double3.Distance(ships["F"].PositionM, ships["A"].PositionM);
+                    Assert.True(Math.Abs(after - fa) < 0.01, "F to A " + fa + " m before the move, " + after + " m after");
                 }
             }
 
@@ -281,7 +365,7 @@ namespace ProceduralGalaxies.Core.Tests.Flight
                 records.TryGetValue(ship, out CarriedShip? rec);
                 RootState st = ships[ship];
                 CarriedShip? own = rec != null && GapCarry.UseRecord(rec, false, st.PositionM, stars, live) ? rec : null;
-                return GapCarry.SelfAnchor(live, st, stars, own);
+                return GapCarry.SelfAnchor(live, st, stars, own, Age());
             }
 
             // Flight start on F; the pair is carried with F (the new point).

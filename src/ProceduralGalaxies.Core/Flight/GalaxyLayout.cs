@@ -164,6 +164,12 @@ namespace ProceduralGalaxies.Core.Flight
 
         /// <summary>Unloaded stars load for an arriving ship at this many SOIs from their position (FD7).</summary>
         public const double ApproachSoiMultiple = 10;
+
+        /// <summary>
+        /// The root's gravitational parameter, m³/s²: small, so orbits about it are frozen in practice (a star 1e13 m out moves
+        /// 10 m/s; 1e18 m out, 3 cm/s), yet ships in the gap still have a body to orbit (research 29, R4).
+        /// </summary>
+        public const double RootMu = 1e15;
     }
 
     /// <summary>
@@ -235,6 +241,24 @@ namespace ProceduralGalaxies.Core.Flight
 
         /// <summary>Distance of <paramref name="position"/> from the root, metres.</summary>
         public double DistanceFromRootM(GalaxyPosition position) => PositionM(position).Length;
+
+        /// <summary>
+        /// A circular, prograde velocity about the root for a body at <paramref name="positionM"/> (layout frame, +z north): how
+        /// every star is placed. Stars are static in the galaxy; this slow orbit about the near-massless root only keeps them
+        /// from falling, so a star's speed about the root depends on the layout (10 m/s on the anchor place, 3 cm/s for L
+        /// with home as the anchor).
+        /// </summary>
+        public static Double3 CircularVelocityMps(Double3 positionM)
+        {
+            double r = positionM.Length;
+            if (!(r > 0)) return Double3.Zero;
+            Double3 dir = Double3.Cross(new Double3(0, 0, 1), positionM / r);
+            if (dir.Length < 1e-9) dir = new Double3(1, 0, 0);
+            return dir.Normalized() * Math.Sqrt(FlightConstants.RootMu / r);
+        }
+
+        /// <summary>A star's velocity about the root in this layout: on its circular orbit at its place (<see cref="CircularVelocityMps"/>).</summary>
+        public Double3 StarVelocityMps(GalaxyPosition star) => CircularVelocityMps(PositionM(star));
 
         /// <summary>The layout of a set of shown stars (Kerbol included by the caller when shown).</summary>
         public IReadOnlyList<LayoutStar> Place(IEnumerable<ShownStar> stars)

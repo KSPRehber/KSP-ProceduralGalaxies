@@ -21,27 +21,43 @@ namespace ProceduralGalaxies.Core.Flight
     /// <summary>
     /// A gap ship carried across a re-anchor: what it keeps its place from, and its offset and velocity from that. The
     /// reference is a star (<see cref="Reference"/>: offset and velocity relative to the star), a point (<see cref="Point"/>:
-    /// a point anchor, static in the galaxy, so the velocity is the ship's own about the root; STATUS R23), or neither (the
-    /// anchor itself, FD18, as first built). Captured once in the old layout; applying it in any later layout adds the
-    /// relative values to the reference's new state, so the relative values themselves never change (docs/flying-plan.md
-    /// FD17, FD18).
+    /// a point anchor, STATUS R23), or neither (the anchor itself, FD18, as first built). Captured once in the old layout;
+    /// applying it in any later layout adds the relative values to the reference's new state, so the relative values
+    /// themselves never change (docs/flying-plan.md FD17, FD18).
+    /// <para>A point gives the place only: a star light-years away would round it (R23). The velocity is kept relative to
+    /// the ship's nearest star as FD17 says (<see cref="VelocityStar"/>, STATUS R28). Points and stars are both static in the
+    /// galaxy, but each star circles the near-massless root at a speed set by its place in the layout (10 m/s on the anchor
+    /// place, 3 cm/s for L with home as the anchor), so a velocity kept about the root changed by that much against the
+    /// star whenever the root moved between them. A point record without a velocity star (written before R28, or with no
+    /// star shown) keeps its velocity about the root.</para>
     /// </summary>
     public sealed class CarriedShip
     {
         public CarriedShip(string shipId, Vbid? reference, Double3 relativePositionM, Double3 relativeVelocityMps)
-            : this(shipId, reference, null, relativePositionM, relativeVelocityMps) { }
+            : this(shipId, reference, null, relativePositionM, relativeVelocityMps, null, null) { }
 
-        /// <summary>A ship carried with a point (a point anchor): its offset from the point, and its velocity about the root.</summary>
-        public CarriedShip(string shipId, LayoutAnchor point, Double3 relativePositionM, Double3 velocityMps)
-            : this(shipId, null, Checked(point), relativePositionM, velocityMps) { }
+        /// <summary>
+        /// A ship carried with a point (a point anchor): its offset from the point, and its velocity relative to
+        /// <paramref name="velocityStar"/> (at <paramref name="velocityStarAt"/> in the galaxy), or about the root without one.
+        /// </summary>
+        public CarriedShip(string shipId, LayoutAnchor point, Double3 relativePositionM, Double3 velocityMps, Vbid? velocityStar = null,
+            GalaxyPosition? velocityStarAt = null)
+            : this(shipId, null, Checked(point), relativePositionM, velocityMps, velocityStar, velocityStarAt)
+        {
+            if ((velocityStar == null) != (velocityStarAt == null))
+                throw new ArgumentException("A velocity star needs both its id and its place.", nameof(velocityStarAt));
+        }
 
-        private CarriedShip(string shipId, Vbid? reference, LayoutAnchor? point, Double3 relativePositionM, Double3 relativeVelocityMps)
+        private CarriedShip(string shipId, Vbid? reference, LayoutAnchor? point, Double3 relativePositionM, Double3 relativeVelocityMps,
+            Vbid? velocityStar, GalaxyPosition? velocityStarAt)
         {
             ShipId = shipId ?? throw new ArgumentNullException(nameof(shipId));
             Reference = reference;
             Point = point;
             RelativePositionM = relativePositionM;
             RelativeVelocityMps = relativeVelocityMps;
+            VelocityStar = velocityStar;
+            VelocityStarAt = velocityStarAt;
         }
 
         private static LayoutAnchor Checked(LayoutAnchor point)
@@ -62,12 +78,21 @@ namespace ProceduralGalaxies.Core.Flight
         /// <summary>Position relative to the reference star, the point, or the anchor position.</summary>
         public Double3 RelativePositionM { get; }
 
-        /// <summary>Velocity relative to the reference star; about the root for a point or the anchor (FD18).</summary>
+        /// <summary>
+        /// Velocity relative to the reference star, or for a point to its velocity star (<see cref="VelocityStar"/>); about
+        /// the root for a point without one or the anchor (FD18).
+        /// </summary>
         public Double3 RelativeVelocityMps { get; }
+
+        /// <summary>A point record's star its velocity is kept against (its nearest star when captured, FD17, STATUS R28); null otherwise.</summary>
+        public Vbid? VelocityStar { get; }
+
+        /// <summary>Where <see cref="VelocityStar"/> is in the galaxy, so its velocity can be had in any layout, shown or not.</summary>
+        public GalaxyPosition? VelocityStarAt { get; }
 
         /// <summary>The same reference with other relative values.</summary>
         public CarriedShip With(Double3 relativePositionM, Double3 relativeVelocityMps) =>
-            new CarriedShip(ShipId, Reference, Point, relativePositionM, relativeVelocityMps);
+            new CarriedShip(ShipId, Reference, Point, relativePositionM, relativeVelocityMps, VelocityStar, VelocityStarAt);
     }
 
     /// <summary>How a re-anchor decides, and carries, ships in the gap (FD17, FD18). Pure.</summary>
@@ -101,40 +126,48 @@ namespace ProceduralGalaxies.Core.Flight
         /// <para>R23: when the layout the ship is read in is anchored on a point (<paramref name="pointAnchor"/>), that point,
         /// at the anchor position, is a reference too: a ship nearer to it than to every shown star is carried with the
         /// point. A star light-years away would round the ship's place to the step of the star's distance from the root
-        /// (65-262 km at 1.5e21 m), and a pair near the point would collapse onto one spot.</para>
+        /// (65-262 km at 1.5e21 m), and a pair near the point would collapse onto one spot. Its velocity is kept relative to
+        /// its nearest star (R28; see <see cref="PointRecord"/> for <paramref name="layout"/>, the layout the ship is read in,
+        /// and <paramref name="frameAgeS"/>).</para>
         /// </summary>
         public static CarriedShip Capture(string shipId, RootState ship, IReadOnlyList<LayoutStar> stars,
-            IReadOnlyDictionary<Vbid, Double3>? starVelocities = null, LayoutAnchor? pointAnchor = null)
+            IReadOnlyDictionary<Vbid, Double3>? starVelocities = null, LayoutAnchor? pointAnchor = null, GalaxyLayout? layout = null,
+            double frameAgeS = 0)
         {
             LayoutStar? near = Nearest(stars, ship.PositionM, out double toStar);
             if (pointAnchor != null && pointAnchor.IsPoint && Double3.Distance(ship.PositionM, GalaxyLayout.AnchorPositionM) < toStar)
-                return new CarriedShip(shipId, pointAnchor, ship.PositionM - GalaxyLayout.AnchorPositionM, ship.VelocityMps);
+                return PointRecord(shipId, pointAnchor, ship.PositionM - GalaxyLayout.AnchorPositionM, ship, near, starVelocities, layout, frameAgeS);
             if (near == null) throw new InvalidOperationException("No star is shown to carry the ship with.");
             Double3 starVel = starVelocities != null && starVelocities.TryGetValue(near.Id, out Double3 v) ? v : Double3.Zero;
             return new CarriedShip(shipId, near.Id, ship.PositionM - near.PositionM, ship.VelocityMps - starVel);
         }
 
         /// <summary>
-        /// FD18: the ship becomes the anchor: it sits at the anchor position and keeps its velocity about the root. Other gap
-        /// ships nearer to it than to any star are carried with it (<see cref="CaptureWithAnchorShip"/>), so a formation stays
-        /// exact. With the new anchor given (<paramref name="anchor"/>, a point), the ship is carried with that point, so the
-        /// record stays exact in later layouts too (STATUS R23).
+        /// FD18: the ship becomes the anchor: it sits at the anchor position and keeps its velocity. Other gap ships nearer to
+        /// it than to any star are carried with it (<see cref="CaptureWithAnchorShip"/>), so a formation stays exact. With the
+        /// new anchor given (<paramref name="anchor"/>, a point), the ship is carried with that point, so the record stays
+        /// exact in later layouts too (STATUS R23), its velocity relative to its nearest star in <paramref name="stars"/> (R28).
         /// </summary>
-        public static CarriedShip CaptureAsAnchor(string shipId, RootState ship, LayoutAnchor? anchor = null) =>
-            anchor != null && anchor.IsPoint
-                ? new CarriedShip(shipId, anchor, Double3.Zero, ship.VelocityMps)
-                : new CarriedShip(shipId, (Vbid?)null, Double3.Zero, ship.VelocityMps);
+        public static CarriedShip CaptureAsAnchor(string shipId, RootState ship, LayoutAnchor? anchor = null, IReadOnlyList<LayoutStar>? stars = null,
+            IReadOnlyDictionary<Vbid, Double3>? starVelocities = null, GalaxyLayout? layout = null)
+        {
+            if (anchor == null || !anchor.IsPoint) return new CarriedShip(shipId, (Vbid?)null, Double3.Zero, ship.VelocityMps);
+            LayoutStar? near = stars != null ? Nearest(stars, ship.PositionM, out _) : null;
+            return PointRecord(shipId, anchor, Double3.Zero, ship, near, starVelocities, layout, 0);
+        }
 
         /// <summary>
         /// Captures a gap ship during an FD18 re-anchor on <paramref name="anchorShip"/>: relative to the anchor ship when that
         /// is nearer than every shown star (and than the old point anchor, <paramref name="oldPointAnchor"/>), else as
         /// <see cref="Capture"/>. With the new anchor given (a point), a ship carried with the anchor ship is carried with
-        /// that point (the anchor ship sits on it).
+        /// that point (the anchor ship sits on it), its velocity relative to its nearest star (R28). Its offset is taken from
+        /// the anchor ship's live place, so it needs no correction for the time since the layout was laid.
         /// </summary>
         public static CarriedShip CaptureWithAnchorShip(string shipId, RootState ship, RootState anchorShip, IReadOnlyList<LayoutStar> stars,
-            IReadOnlyDictionary<Vbid, Double3>? starVelocities = null, LayoutAnchor? anchor = null, LayoutAnchor? oldPointAnchor = null)
+            IReadOnlyDictionary<Vbid, Double3>? starVelocities = null, LayoutAnchor? anchor = null, LayoutAnchor? oldPointAnchor = null,
+            GalaxyLayout? layout = null, double frameAgeS = 0)
         {
-            Nearest(stars, ship.PositionM, out double toStar);
+            LayoutStar? near = Nearest(stars, ship.PositionM, out double toStar);
             double toShip = Double3.Distance(ship.PositionM, anchorShip.PositionM);
             bool nearerOldPoint = oldPointAnchor != null && oldPointAnchor.IsPoint &&
                                   Double3.Distance(ship.PositionM, GalaxyLayout.AnchorPositionM) < toShip;
@@ -142,10 +175,42 @@ namespace ProceduralGalaxies.Core.Flight
             {
                 Double3 rel = ship.PositionM - anchorShip.PositionM;
                 return anchor != null && anchor.IsPoint
-                    ? new CarriedShip(shipId, anchor, rel, ship.VelocityMps)
+                    ? PointRecord(shipId, anchor, rel, ship, near, starVelocities, layout, 0)
                     : new CarriedShip(shipId, (Vbid?)null, rel, ship.VelocityMps);
             }
-            return Capture(shipId, ship, stars, starVelocities, oldPointAnchor);
+            return Capture(shipId, ship, stars, starVelocities, oldPointAnchor, layout, frameAgeS);
+        }
+
+        /// <summary>
+        /// A point record (R23) with its velocity relative to <paramref name="near"/>, the ship's nearest shown star (FD17,
+        /// STATUS R28); about the root when no star is shown. The star's velocity is its circular one in
+        /// <paramref name="layout"/> (the layout the ship is read in: what the ships placed there were given), else its live one.
+        /// <para>Ships placed from point records move with their star's speed about the root while the layout lasts (that is
+        /// what keeps their velocity relative to the star), but a point does not move, and the records move on at the
+        /// velocity relative to the star alone. So a place read live against the point carries that drift, the star's
+        /// velocity times the time since the ships were placed (<paramref name="frameAgeS"/>): it comes off, or a ship flown
+        /// among others carried by their records would land beside its live place by up to a few hundred metres an hour.</para>
+        /// </summary>
+        private static CarriedShip PointRecord(string shipId, LayoutAnchor point, Double3 offsetM, RootState ship, LayoutStar? near,
+            IReadOnlyDictionary<Vbid, Double3>? starVelocities, GalaxyLayout? layout, double frameAgeS)
+        {
+            if (near == null) return new CarriedShip(shipId, point, offsetM, ship.VelocityMps);
+            Double3 c = StarVelocity(near, starVelocities, layout);
+            return new CarriedShip(shipId, point, frameAgeS != 0 ? offsetM - c * frameAgeS : offsetM, ship.VelocityMps - c, near.Id, near.Galactic);
+        }
+
+        private static Double3 StarVelocity(LayoutStar star, IReadOnlyDictionary<Vbid, Double3>? starVelocities, GalaxyLayout? layout) =>
+            layout != null ? layout.StarVelocityMps(star.Galactic)
+            : starVelocities != null && starVelocities.TryGetValue(star.Id, out Double3 v) ? v : Double3.Zero;
+
+        /// <summary>
+        /// What a point record's relative velocity is added to in <paramref name="layout"/>: its velocity star's velocity about
+        /// the root there (STATUS R28); zero for a record kept about the root, a star record, or no layout.
+        /// </summary>
+        public static Double3 FrameVelocity(CarriedShip ship, GalaxyLayout? layout)
+        {
+            if (ship == null) throw new ArgumentNullException(nameof(ship));
+            return ship.Point != null && ship.VelocityStarAt.HasValue && layout != null ? layout.StarVelocityMps(ship.VelocityStarAt.Value) : Double3.Zero;
         }
 
         /// <summary>
@@ -157,12 +222,15 @@ namespace ProceduralGalaxies.Core.Flight
         /// record is exact (STATUS R23: a ship re-flown after a visit home);</item>
         /// <item>on the live point anchor while the ship is nearer to it than to every shown star: the anchor's base and its
         /// offset plus the ship's (small) offset from the anchor place. The nearest star may be light-years away, and an
-        /// offset that long rounds the point to its step (R23: 65-131 km per re-anchor at 1.5e21 m);</item>
+        /// offset that long rounds the point to its step (R23: 65-131 km per re-anchor at 1.5e21 m). Less the drift of the
+        /// ships placed from point records since (<paramref name="frameAgeS"/>; see <c>PointRecord</c> and R28), so the
+        /// ship lands among them where it was seen;</item>
         /// <item>else on the shown star nearest the ship, offset by the ship's position from that star in metres;</item>
         /// <item>with no star shown, on the layout's own anchor.</item>
         /// </list>
         /// </summary>
-        public static LayoutAnchor SelfAnchor(GalaxyLayout layout, RootState ship, IReadOnlyList<LayoutStar>? stars = null, CarriedShip? record = null)
+        public static LayoutAnchor SelfAnchor(GalaxyLayout layout, RootState ship, IReadOnlyList<LayoutStar>? stars = null, CarriedShip? record = null,
+            double frameAgeS = 0)
         {
             if (layout == null) throw new ArgumentNullException(nameof(layout));
             if (record != null)
@@ -173,7 +241,10 @@ namespace ProceduralGalaxies.Core.Flight
             double toStar = double.PositiveInfinity;
             LayoutStar? near = stars != null ? Nearest(stars, ship.PositionM, out toStar) : null;
             if (layout.Anchor.IsPoint && Double3.Distance(ship.PositionM, GalaxyLayout.AnchorPositionM) < toStar)
-                return LayoutAnchor.AtPoint(layout.Anchor.Position, layout.Anchor.OffsetM + (ship.PositionM - GalaxyLayout.AnchorPositionM));
+            {
+                Double3 drift = near != null && frameAgeS != 0 ? layout.StarVelocityMps(near.Galactic) * frameAgeS : Double3.Zero;
+                return LayoutAnchor.AtPoint(layout.Anchor.Position, layout.Anchor.OffsetM + (ship.PositionM - GalaxyLayout.AnchorPositionM - drift));
+            }
             if (near != null) return LayoutAnchor.AtPoint(near.Galactic, ship.PositionM - near.PositionM);
             return LayoutAnchor.AtPoint(layout.Anchor.Position, ship.PositionM - GalaxyLayout.AnchorPositionM + layout.Anchor.OffsetM);
         }
@@ -252,7 +323,7 @@ namespace ProceduralGalaxies.Core.Flight
             if (ship.Point != null)
             {
                 if (layout == null) throw new ArgumentNullException(nameof(layout), "A ship carried with a point needs the layout to place it.");
-                return new RootState(layout.PointM(ship.Point, ship.RelativePositionM), ship.RelativeVelocityMps);
+                return new RootState(layout.PointM(ship.Point, ship.RelativePositionM), FrameVelocity(ship, layout) + ship.RelativeVelocityMps);
             }
             if (ship.Reference == null)
                 return new RootState(ship.RelativePositionM == Double3.Zero ? GalaxyLayout.AnchorPositionM : GalaxyLayout.AnchorPositionM + ship.RelativePositionM,
