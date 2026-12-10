@@ -350,8 +350,9 @@ namespace ProceduralGalaxies.Compat
                         Vector3d cruiseLocal = (Vector3d)cruiseVector.GetValue(m);
                         Vector3d cruise = Planetarium.Zup.LocalToWorld(cruiseLocal);
                         Vector3d own = Planetarium.Zup.LocalToWorld(v.orbit.getOrbitalVelocityAtUT(ut) - cruiseLocal);
-                        list.Add(new DriveCruise(FlightRecords.Key(v.id), m.part.flightID, cruise.x, cruise.y, cruise.z, (float)warpSpeed.GetValue(m),
-                            own.x, own.y, own.z, v.orbit.referenceBody != null ? v.orbit.referenceBody.bodyName : null));
+                        var c = new DriveCruise(FlightRecords.Key(v.id), m.part.flightID, cruise.x, cruise.y, cruise.z, (float)warpSpeed.GetValue(m),
+                            own.x, own.y, own.z, v.orbit.referenceBody != null ? v.orbit.referenceBody.bodyName : null);
+                        list.Add(DriveCruises.WithNearestStar(c, v, own, ut));
                     }
             }
             catch (Exception e)
@@ -407,8 +408,9 @@ namespace ProceduralGalaxies.Compat
                 }
                 everyLastPlanet.Invoke(sc, null);
                 solarSois.Invoke(sc, null);
+                int matched = MatchGeneratedZones(sc);
                 RefreshCount++;
-                Log.Info("Blueshift drive: zones refreshed (" + why + "): " + ZoneCount() + " stars.");
+                Log.Info("Blueshift drive: zones refreshed (" + why + "): " + ZoneCount() + " stars, " + matched + " generated star(s) set to their sphere of influence.");
                 return null;
             }
             catch (Exception e)
@@ -416,6 +418,30 @@ namespace ProceduralGalaxies.Compat
                 Fail("RefreshZones", e);
                 return Failure;
             }
+        }
+
+        /// <summary>
+        /// R26: Blueshift's zone about a star (its "solar SOI": interstellar speed beyond it) ends at the star's last planet
+        /// times 1.1, which for a generated system is far inside our 4e12 m SOI (5.7e8 m for one slot): a throttle-up just
+        /// after flying in kept interstellar speed and took the ship back out in seconds. For every shown generated star
+        /// (the ProxyStars, the galactic centre's too; not Kerbol, whose zone stays Blueshift's own) the zone is set to the
+        /// star's sphere of influence, so the drive runs at its in-system speed everywhere inside it and at interstellar
+        /// speed outside, where the ship orbits the root. The count set.
+        /// </summary>
+        private int MatchGeneratedZones(object sc)
+        {
+            if (!(solarSoiField.GetValue(sc) is IDictionary zones)) return 0;
+            int n = 0;
+            CelestialBody home = FlightGlobals.Bodies != null && FlightGlobals.Bodies.Count > 0 ? FlightGlobals.Bodies[0] : null;
+            foreach (CelestialBody star in Pool.OriginRoot.Stars())
+            {
+                if (star == null || star == home || Pool.OriginRoot.IdOf(star) == null || !zones.Contains(star)) continue;
+                double soi = star.sphereOfInfluence;
+                if (!(soi > 0) || double.IsInfinity(soi)) continue;
+                zones[star] = soi;
+                n++;
+            }
+            return n;
         }
 
         internal static int RefreshCount { get; private set; }

@@ -35,6 +35,12 @@ namespace ProceduralGalaxies.Core.Flight
         /// <summary>Written by a dev route.</summary>
         public const string SourceDev = "dev";
 
+        /// <summary>
+        /// Never saved or kept in the book: the approach guard's stand-in for a star found on the ship's course when no record
+        /// names one (R19).
+        /// </summary>
+        public const string SourceCourse = "course";
+
         /// <summary>The vessel's id (its Guid as 32 hex digits, "N").</summary>
         public string VesselId { get; }
 
@@ -247,5 +253,23 @@ namespace ProceduralGalaxies.Core.Flight
         /// <summary>The Travel tab's line for a recorded flight: "Kerbal X is flying to Ilos."</summary>
         public static string Flying(string shipName, string starName) =>
             (string.IsNullOrEmpty(shipName) ? "This vessel" : shipName) + " is flying to " + (string.IsNullOrEmpty(starName) ? "a star" : starName) + ".";
+
+        // R19: a star found on the ship's course (no flight record names it), so the player learns why the warp stops.
+
+        private static string Star(string starName) => string.IsNullOrEmpty(starName) ? "a star" : starName;
+
+        /// <summary>The guard starts lowering warp for a star on the course: "Slowing time warp: your course crosses Ilos's sphere of influence."</summary>
+        public static string CourseSlowing(string starName) => "Slowing time warp: your course crosses " + Star(starName) + "'s sphere of influence.";
+
+        /// <summary>
+        /// The stop at the approach radius of a star on the course, before it loads: "Warp drive stopped: your course crosses
+        /// Ilos's sphere of influence. Loading Ilos into KSP." (time warp alone: "Time warp stopped: ...").
+        /// </summary>
+        public static string CourseLoading(string starName, bool drive) =>
+            (drive ? "Warp drive stopped" : "Time warp stopped") + ": your course crosses " + Star(starName) + "'s sphere of influence. Loading " +
+            Star(starName) + " into KSP.";
+
+        /// <summary>The stop at the SOI edge of a star on the course (FD12): "Warp drive stopped at the edge of Ilos: your course enters its sphere of influence."</summary>
+        public static string CourseStopAtSoi(string starName) => "Warp drive stopped at the edge of " + Star(starName) + ": your course enters its sphere of influence.";
     }
 }

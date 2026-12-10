@@ -27,6 +27,8 @@ namespace ProceduralGalaxies.Flight
     /// and a reload with the ship's orbit converted to the star's frame;</item>
     /// <item>in the star's system: the record is cleared (arrival).</item>
     /// </list>
+    /// Without a record, a drive or time warp moving the ship through the gap is guarded the same way for the first star whose
+    /// SOI its course enters (<see cref="CourseWatch"/>, R19), with lines that say why.
     /// Main thread; one per flight scene.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.Flight, false)]
@@ -58,6 +60,7 @@ namespace ProceduralGalaxies.Flight
         private Vessel cachedVessel;
         private int cachedRevision = -1;
         private FlightRecord cachedRecord;
+        private FlightRecord cachedCourse;
         private float wakeAt;
         private bool running;          // a load-and-reload sequence is under way
         private float retryAt;
@@ -117,6 +120,7 @@ namespace ProceduralGalaxies.Flight
         private void OnDriveChanged(Vessel v)
         {
             Wake();
+            CourseWatch.Wake();
             noSleepUntil = Time.unscaledTime + NoSleepAfterChangeSeconds;
         }
 
@@ -170,8 +174,20 @@ namespace ProceduralGalaxies.Flight
             FlightRecord r = cachedRecord;
             if (r == null)
             {
+                // R19: no record names a star; the first star on the ship's course stands in for one.
+                r = CourseWatch.Tick(v);
+                if (r != cachedCourse)
+                {
+                    cachedCourse = r;
+                    lastWasCheck = false;
+                    wakeAt = 0;
+                }
+            }
+            else if (CourseWatch.Held(v) != null) CourseWatch.Release("a flight record names a star");
+            if (r == null)
+            {
                 allowedIndex = -1;   // no record, no limit: never hold the warp for a flight that ended between checks
-                if (Stage != GuardStage.Idle) SetStage(GuardStage.Idle, "no flight record");
+                if (Stage != GuardStage.Idle) SetStage(GuardStage.Idle, "no flight record and no star on the course");
                 return;
             }
             if (Time.unscaledTime >= nextSlowTick) SlowTick(v, r);
@@ -191,6 +207,7 @@ namespace ProceduralGalaxies.Flight
         private void Check(Vessel v, FlightRecord r)
         {
             Checks++;
+            bool course = r.Source == FlightRecord.SourceCourse;
             CelestialBody body = StarPlaces.BodyOf(r.Star);
             bool loaded = body != null;
             bool rootOn = StarPlaces.RootOn(r.Star);
@@ -235,6 +252,7 @@ namespace ProceduralGalaxies.Flight
                 soiStopStar = r.Star;
                 soiDropStar = null;
                 AddEvent("the drive dropped out at 1× " + (d - soi).ToString("E3", CultureInfo.InvariantCulture) + " m outside the SOI: counted as the SOI stop (R18)");
+                Message(course ? FlightText.CourseStopAtSoi(StarPlaces.NameOf(r.Star)) : "Dropped out of warp at the edge of " + StarPlaces.NameOf(r.Star) + "'s sphere of influence.");
             }
             bool soiStopDone = soiStopStar != null;
             if (dropStar != null && (dropVessel != v.id || !dropStar.Equals(r.Star) || inSystem || (loaded && rootOn)))
@@ -268,7 +286,8 @@ namespace ProceduralGalaxies.Flight
             switch (g.Stage)
             {
                 case GuardStage.Arrived:
-                    FlightRecords.ClearIfArrived(v, "approach guard");
+                    if (course) CourseWatch.Release("arrived in its system");
+                    else FlightRecords.ClearIfArrived(v, "approach guard");
                     SetStage(GuardStage.Arrived, "in " + StarPlaces.NameOf(r.Star) + "'s system");
                     return;
                 case GuardStage.Idle:
@@ -291,7 +310,7 @@ namespace ProceduralGalaxies.Flight
                     if (ThrottleStartedAt < 0)
                     {
                         ThrottleStartedAt = Time.realtimeSinceStartup;
-                        Message("Slowing time warp: approaching " + StarPlaces.NameOf(r.Star) + ".");
+                        Message(course ? FlightText.CourseSlowing(StarPlaces.NameOf(r.Star)) : "Slowing time warp: approaching " + StarPlaces.NameOf(r.Star) + ".");
                     }
                     SetStage(GuardStage.Throttling, "warp " + rateList[target].ToString(CultureInfo.InvariantCulture) + "×, " + FlightText.Distance(g.LeftM) + " to go");
                     AddEvent("warp " + TimeWarp.CurrentRate.ToString("0.#", CultureInfo.InvariantCulture) + "× -> " + rateList[target].ToString(CultureInfo.InvariantCulture) +
@@ -332,7 +351,7 @@ namespace ProceduralGalaxies.Flight
                     EndThrottleClock();
                     WarpDrives.DisengageAll(v, "the SOI edge of " + StarPlaces.NameOf(r.Star) + " (FD12)");
                     SetStage(GuardStage.StopAtSoi, "dropped out " + FlightText.Distance(d - soi) + " outside the SOI");
-                    Message("Dropped out of warp at the edge of " + StarPlaces.NameOf(r.Star) + "'s sphere of influence.");
+                    Message(course ? FlightText.CourseStopAtSoi(StarPlaces.NameOf(r.Star)) : "Dropped out of warp at the edge of " + StarPlaces.NameOf(r.Star) + "'s sphere of influence.");
                     AddEvent("stop at the SOI edge: " + d.ToString("E4", CultureInfo.InvariantCulture) + " m from the star (SOI " +
                              soi.ToString("E3", CultureInfo.InvariantCulture) + "), speed " + speed.ToString("E3", CultureInfo.InvariantCulture) + " m/s");
                     Wake();
@@ -348,7 +367,8 @@ namespace ProceduralGalaxies.Flight
                              " m from " + StarPlaces.NameOf(r.Star) + " (" + r.Star + "), loaded " + loaded + ", root on it " + rootOn + ", speed " +
                              speed.ToString("E3", CultureInfo.InvariantCulture) + " m/s, worst step share " + WorstShare.ToString("F4", CultureInfo.InvariantCulture) +
                              (dropMargin > 0 && g.LeftM > 0 ? ", the drive dropped out " + g.LeftM.ToString("E3", CultureInfo.InvariantCulture) + " m short (R18)" : ""));
-                    StartCoroutine(Approach(v, r.Star, g.Stage == GuardStage.Overshoot));
+                    if (course) AddEvent("the star is on the course (no flight record names it, R19)");
+                    StartCoroutine(Approach(v, r.Star, g.Stage == GuardStage.Overshoot, course ? (g.Disengage || dropMargin > 0 ? 1 : 0) : -1));
                     return;
             }
         }
@@ -435,12 +455,23 @@ namespace ProceduralGalaxies.Flight
             Stage = stage;
         }
 
-        private static void Message(string text) => ScreenMessages.PostScreenMessage(text, 5f, ScreenMessageStyle.UPPER_CENTER);
+        private static void Message(string text)
+        {
+            ScreenMessages.PostScreenMessage(text, 5f, ScreenMessageStyle.UPPER_CENTER);
+            Messages.Add(text);
+            if (Messages.Count > 10) Messages.RemoveAt(0);
+        }
+
+        /// <summary>The last lines the guard showed the player (dev readout).</summary>
+        internal static readonly List<string> Messages = new List<string>();
 
         // ------------------------------------------------------------------ the load and the reload
 
-        /// <summary>The approach (FD7) and the overshoot: load the star if needed, then reload flight there.</summary>
-        private IEnumerator Approach(Vessel v, Vbid star, bool overshoot)
+        /// <summary>
+        /// The approach (FD7) and the overshoot: load the star if needed, then reload flight there. <paramref name="course"/>:
+        /// -1 for a recorded star; for a star on the course (R19) 1 when a warp drive was stopped for it, 0 for time warp.
+        /// </summary>
+        private IEnumerator Approach(Vessel v, Vbid star, bool overshoot, int course)
         {
             running = true;
             string name = StarPlaces.NameOf(star);
@@ -449,7 +480,7 @@ namespace ProceduralGalaxies.Flight
                 yield return null; // the drop to 1× and the drive's stop take effect
                 if (!StarPlaces.IsLoaded(star))
                 {
-                    Message("Approaching " + name + ": loading it into KSP.");
+                    Message(course >= 0 && !overshoot ? FlightText.CourseLoading(name, course > 0) : "Approaching " + name + ": loading it into KSP.");
                     SystemLoader.LoadOutcome o = SystemLoader.LoadNow(star, split: true);
                     if (!o.Ok)
                     {
@@ -541,6 +572,7 @@ namespace ProceduralGalaxies.Flight
             lastLoaded = loaded;
             if (!changed) return;
             Wake();
+            if (r.Source == FlightRecord.SourceCourse) return; // the player chose no target: none is set for a star on the course
             ITargetable t = FlightGlobals.fetch != null ? FlightGlobals.fetch.VesselTarget : null;
             if (t == null || t is StarTarget) FlyThere.SetTarget(v, r.Star, loaded ? "star loaded" : "star left KSP");
         }
@@ -554,6 +586,7 @@ namespace ProceduralGalaxies.Flight
             Events.Clear();
             TraceLines.Clear();
             LastError = null;
+            CourseWatch.ResetMeasures();
             if (Instance == null) return;
             Instance.ThrottleStartedAt = -1;
             Instance.retryAt = 0;

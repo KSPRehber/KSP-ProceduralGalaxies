@@ -765,6 +765,77 @@ passed, in both runs. The numbers are run 5's; run 4's agree to a few per cent.
   80/1 and `p4step2.py trips` 75/0 (on 8be7bc8; the last change after them only clears a flag at the guard's own SOI
   stop); fly2's one failure is R24's warning. No exceptions; no NaN apart from R24's anomalies.
 
+**Fixes (2026-12-10, branch `flying-step5-fixes` from `main` 4b88b17; not merged; R19, R24, R25, R26; Core 894 tests pass,
+12 of them these fixes'; in game on `Root-1` with Blueshift 1.19.1, results in
+`test-output/flying/step5-fixes-2026-12-10/`: run 1 all cases, run 2 the three new cases after a test fix).**
+- **R19, a drive or time warp with no target star:** `Core/Flight/CourseRules` (the first star whose SOI a straight course
+  enters within the look-ahead, ties by id; the look-ahead is ten times the largest SOI plus what the ship covers at the
+  top warp rate in five seconds and one frame, capped at 60 ly) and `Flight/CourseWatch` (once a second, only while the
+  ship is in the gap and moving: time warp above 1× or a drive engaged). Candidates are the shown stars at their live
+  places plus unloaded ones from the star query on a worker (radius twice the look-ahead, the galactic centre included),
+  asked again when the ship nears the edge of the last query or the root moves. With no flight record, the star found
+  stands in for one (source `course`, never saved, no target set): the guard lowers warp, loads the star at the approach
+  radius and stops the drive at the SOI edge exactly as for a recorded star (FD12), and lets go on arrival, when the
+  course no longer enters it, or when the ship is still and more than 1.5 approach radii away. A ship not moving costs
+  nothing; one moving with nothing on its course costs a ray test a second and a query on a worker whenever it nears
+  the edge of the last one (no load, no warp change). The lines: "Slowing time warp: your course crosses X's
+  sphere of influence.", "Warp drive stopped: your course crosses X's sphere of influence. Loading X into KSP." (with
+  time warp alone: "Time warp stopped: ..."), "Warp drive stopped at the edge of X: your course enters its sphere of
+  influence." In game (`notarget`, from the 700 km orbit, the ship turned at an unloaded star 5.19 ly away with no target
+  and no record): found 4.45e15 m (0.47 ly) ahead, looking 5.18e15 m ahead at 30 c, 50 s after top warp (9 queries);
+  100,000× to 1× in 6.3 s (worst step 0.099 of what was left); the drive dropped out 8.6e9 m short and the star loaded
+  0.03 s later at 4.0009e13 m (578 ms); the root moved there; the drive again, still no target: stopped 8.39e9 m outside
+  the SOI with the line above; throttle up: in 1.5 s; no record or target at any point; leg 81 s real.
+- **R24, Blueshift's anomalies about parked slots:** a Harmony postfix on Blueshift's orbit draw
+  (`WBISpaceAnomaly.generateOrbit`, read for behaviour only) refuses the root, a parked slot or an orbit that is not
+  finite and draws again (Blueshift's own choice, up to 40 times; if all are refused, no spawn this time). No
+  `celestialBlacklist`. In game (`anomalies`, six scene loads with Blueshift's anomaly check run each time): no NaN-orbit
+  warning (5a: stock's "had a NaN Orbit and was removed" failed five cases' error checks); 300 draws per load,
+  166-202 of them first picked a parked slot and were drawn again, 0 parked hosts, 0 orbits not finite, 0 spawns
+  skipped. An anomaly spawned by Blueshift's own spawner about a live generated body (`UNK-LSK-152` about PGSlot43,
+  sma 4,204,422 m; a dev switch limits hosts to generated bodies for that one spawn) kept its host and orbit across all
+  six loads. The mod's unload parks vessels by main body, so such an
+  anomaly is parked with its system and comes back with it (5a's leftover `UNK-BOT-353` came back so).
+- **R25, a cruise given back in the Tracking Station:** the saved cruise also holds the ship's own velocity relative to
+  the nearest shown star (`star`, `rel`; older saves read as before), the frame the mod's carry keeps a gap ship in when
+  the root moves; the Tracking Station and Space Center give it back relative to that star there. In game (`savereload`,
+  saved locked at 30 c in the gap, 7,661.27 m/s own): straight into flight 7.6e-8 m/s off; through the Tracking Station
+  and back into flight 7.6e-8 m/s off (5a: 2.1 m/s).
+- **R26, Blueshift's zone for a generated star:** at each zone refresh (flight start, each in-flight load) the zone of
+  every shown generated star (the galactic centre's too) is set to its SOI; Kerbol's stays Blueshift's own (its last
+  planet × 1.1). Inside the SOI the drive runs at its in-system speed, outside at the interstellar one. In game
+  (`insystem`, right after `notarget`'s fly-in): zone 4.0e12 m = SOI; a throttle-up held "Interplanetary" at 1.7618 c for
+  10 s at 1× and the ship stayed in the system (5a: back out within seconds); inward at 1,000×: 3.1e12 m in 5,900 s of
+  game time (5.9 s real, mean 1.756 c); outward to the gap: 6,736 s of game time (8.0 s real, warp ramp included), then 30 c
+  outside. Crossing at 1.7618 c: edge to star 7,573 s of game time (2.1 h; 7.6 s real at 1,000×, 0.76 s at 10,000×,
+  0.076 s at 100,000×), across 15,146 s.
+- **The tests:** `fly5.py` gains `notarget`, `insystem`, `anomalies`, and `savereload` saves once the ship is out in the
+  gap at interstellar speed (with R26 it crosses the star's SOI at in-system speed first) with a 1e-2 m/s round-trip
+  verdict. Dev routes `/fly5fix` (course watch, place against Blueshift's zone, the anomaly counters, a turn without
+  "Point at target", the anomaly draw sampled, Blueshift's expiry and check run). Run 1 (all cases, 69/79): every 5a check
+  passes again, the error checks included (near: leg 69 s real, stop 8.1e9 m outside the SOI; star to star: 68 s, 8.5e9 m;
+  100 ly: 1,083 s, 8.5e9 m; the load 0.02-0.03 s after the drop; in 1.1-1.5 s);
+  the 10 failures were the tests' own (only two stars 2.5-5 ly from home, so `notarget` had none of its own and
+  `insystem` ran in Kerbin orbit; `anomalies` counted a "homeworld" anomaly that escaped Kerbol into the gap as a parked
+  host). Run 2 (`notarget`, `insystem`, `anomalies`): 38/38.
+- **Regressions with this build (`Root-1`):** `fly4.py` (all twelve cases) 65/1: the one is `formation.keptAcrossWarp`,
+  1.6 cm across the rails cycle against a 1 cm limit, in deep space 40 ly from any star where the course watch held
+  nothing (5a saw 1.1 cm fail and 1.1 mm pass; float-rounded positions). `fly2.py scenes trips` 81/0 (5a: 80/1, R24's
+  warning). `p4step2.py trips` 75/0 (5a: 75/0; a first run stopped partway for low memory with three KSPs up, 56 checks
+  passed and none failed by then, `regress-p4step2b/` is the full run).
+- **Seen, not ours or not a problem:** Blueshift's "homeworld" anomaly (`UNK-XWR-127`, no lifetime) leaves Kerbin and
+  Kerbol on a hyperbolic orbit over the tests' years of game time and flies on in the gap (finite orbit). Right after
+  the SOI stop the course watch lets the star go for 0.1 s at the throttle-up (the drive's speed not yet in the
+  velocity) and finds it again; the fly-in is not affected. The dev turn on rails leaves the control part's up 0.0034
+  degree off the star (miss 2.85e12 m at 5.19 ly), enough for the 4e12 m SOI.
+- **For the owner to judge:** the watch stops only for a star whose SOI the course enters: from 5 ly a hand-aimed course
+  must be within about 0.005 degree, so a course a little off passes the star outside its SOI with no stop (it never
+  enters the system). Kerbol's zone left as Blueshift has it (1.25e11 m, Eeloo's orbit × 1.1); matching its 4e12 m
+  SOI would keep the drive at 1.76 c out to 4e12 m when leaving home (7,600 s of game time; 7.6 s real at 1,000×).
+- **Proposed new limit:** **R35:** a Blueshift anomaly about a generated body that is parked with its system past its
+  lifetime leaves Blueshift's list (expiry drops an entry whose vessel is missing) and comes back with the system as a
+  plain vessel that never expires. From Blueshift's behaviour; not seen in game.
+
 **Built (5b and 5c, 2026-12-10, branch `flying-step5bc` from `main` 4b88b17; not merged into main; Core 899 tests pass,
 17 of them 5b/5c's).** Neither drive needed a change to the card, the gate row or the guard. All three read any drive
 through `WarpDrives` (`IWarpDrive`, `IWarpDriveInfo`). The guard adds the drive's `TranslationSpeedMps` to the orbit
