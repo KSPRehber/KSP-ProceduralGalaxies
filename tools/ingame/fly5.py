@@ -427,8 +427,9 @@ def savereload():
     after = {"drive": drive(st), "active": a, "restored": st.get("cruisesRestored"), "pending": st.get("cruisesPending")}
     log("savereload.after", after)
     verdict("savereload.shipKept", a.get("name") == SHIP, a)
-    # Not exact: the Tracking Station's root is at home, 3.6e16 m away, and the orbit carried back from there keeps a slow
-    # ship's speed to about 3e-4 (2 m/s of 7.66 km/s in run 4; the root's orbit math, R24 proposed).
+    # Not exact (R25): the Tracking Station's frame (root at home) differs from the flight frame by about 2 m/s for this
+    # ship; the mod's carry keeps that for ships it carries (a round trip without a cruise holds 5e-8 m/s), but the own
+    # velocity saved in flight is given back in the Tracking Station's frame without it (2.1 m/s of 7.66 km/s, runs 4, 5).
     verdict("savereload.ownVelocityAfterTs", abs((a.get("orbitSpeed") or 9e99) - own_mps) < max(1.0, 1e-3 * own_mps),
             {"orbitSpeed": a.get("orbitSpeed"), "savedOwn": own_mps})
     R["savereload.numbers"] = {"before": before, "flight": flight, "ts": ts, "after": after}

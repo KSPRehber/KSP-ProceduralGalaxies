@@ -298,6 +298,9 @@ namespace ProceduralGalaxies.Compat
             string how;
             if (c.HasOwn && o.referenceBody.bodyName == c.Body)
             {
+                // Exact when the root is where it was at the save (flight start, off rails). In the Tracking Station or
+                // the Space Center, with the root at home, a ship in the gap is about 2 m/s off (R25): the mod's carry
+                // keeps a gap ship's velocity relative to its nearest star, and that frame differs from the flight's.
                 Vector3d own = Planetarium.Zup.WorldToLocal(new Vector3d(c.OwnX, c.OwnY, c.OwnZ));
                 target = own;
                 LastOffMps = (vel - (own + cruise)).magnitude;

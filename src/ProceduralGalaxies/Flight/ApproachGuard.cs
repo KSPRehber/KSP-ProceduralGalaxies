@@ -327,6 +327,7 @@ namespace ProceduralGalaxies.Flight
                 case GuardStage.StopAtSoi:
                     soiStopVessel = v.id;
                     soiStopStar = r.Star;
+                    soiDropStar = null; // stopped here, not dropped out
                     SetRate(0);
                     EndThrottleClock();
                     WarpDrives.DisengageAll(v, "the SOI edge of " + StarPlaces.NameOf(r.Star) + " (FD12)");
