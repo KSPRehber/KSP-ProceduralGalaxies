@@ -16,7 +16,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
         Redrawn = 1,
         /// <summary>A forced signature after the redraws (common, uncommon or rare tier only).</summary>
         ForcedSignature = 2,
-        /// <summary>Every allowed palette and busyness tried in order after the forced signatures.</summary>
+        /// <summary>Every allowed palette and busyness tried in order after the forced signatures (last with a forced signature each).</summary>
         Exhaustive = 3,
         /// <summary>Nothing helped: the look repeats an earlier body's (counted; tests require none on the sample).</summary>
         Repeated = 4,
@@ -92,7 +92,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// look repeats redraws its busyness and palette family on sub-streams up to <see cref="FeatureSelection.MaxRedraws"/>
     /// times, then takes a forced signature (beyond its cap and whether or not it won its roll, but never a very rare or
     /// anomaly-tier feature, <see cref="FeatureSelection.Forceable"/>), then tries every allowed palette and busyness in a
-    /// fixed order.</item>
+    /// fixed order, and last each forced signature with every allowed palette and busyness.</item>
     /// </list>
     /// The pass couples siblings, so it is frozen with the surface version that introduces it. Cost: O(bodies × features)
     /// plus a few re-evaluations for the bodies that repeat a look.
@@ -190,7 +190,10 @@ namespace ProceduralGalaxies.Core.Surface.Features
             return new SystemSelection(state, registry, bodies, repeats);
         }
 
-        /// <summary>Redraws, then forced signatures, then every allowed palette and busyness: the first new look wins.</summary>
+        /// <summary>
+        /// Redraws, then forced signatures, then every allowed palette and busyness, then each forced signature with every
+        /// allowed palette and busyness: the first new look wins.
+        /// </summary>
         private static bool Settle(PlanetState s, BodyPlanner planner, BodyCharacter natural, HashSet<int> used, HashSet<string> seen, ulong bodyBase,
             int maxRedraws, ref BodyCharacter c, ref SelectionPlan plan, ref string key, ref SettleKind settle, ref int attempts)
         {
@@ -234,6 +237,25 @@ namespace ProceduralGalaxies.Core.Surface.Features
                     settle = SettleKind.Exhaustive;
                     return true;
                 }
+            // Last, the two together: each forced signature with every allowed palette and busyness. Reached only by bodies
+            // with few signature candidates and palettes among many same-regime siblings (a dozen never-heated dead-ice moons
+            // of one system share two families, SF-104 and SF-58 leaving them only impact and ray heroes).
+            foreach (int candidate in planner.ForcedOrder)
+                foreach (PaletteFamily palette in Palettes.Allowed(s))
+                    for (Busyness b = Busyness.Quiet; b <= Busyness.Busy; b++)
+                    {
+                        BodyCharacter ec = natural.With(b, palette);
+                        SelectionPlan p = planner.Evaluate(ec, used, candidate);
+                        if (!p.ForcedTaken) continue;
+                        attempts++;
+                        string k = SelectionLook.Key(s, ec, p.SignatureNumbers);
+                        if (seen.Contains(k)) continue;
+                        c = ec;
+                        plan = p;
+                        key = k;
+                        settle = SettleKind.Exhaustive;
+                        return true;
+                    }
             return false;
         }
 

@@ -17,8 +17,11 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// each feature's share of the eligible bodies per tier against the tier's band (<see cref="FeatureSelection.TierBand"/>),
     /// how the system pass settled each body, and a digest of every selection, over the variety audit's sample
     /// (<see cref="VarietySampler"/>) with a given registry. It also re-checks the two system-pass promises independently
-    /// of the pass: no signature twice among same-regime siblings, no look twice in a system; and the carbon look of a
-    /// carbon-rich system (SF-152, F26) independently of <see cref="Palettes.Allowed"/>. Systems are added in sample
+    /// of the pass: no signature twice among same-regime siblings, no look twice in a system; the carbon look of a
+    /// carbon-rich system (SF-152, F26) independently of <see cref="Palettes.Allowed"/>; and every rule of
+    /// <see cref="FeatureRules"/> (the F rules, Table A rows, §5.2 rules and research "Needs" lines a character dial can
+    /// express) on each stored character and on every theme and palette the body could take instead, with the §6.1 cells
+    /// left to the owner counted as <c>owner.matrix.*</c>. Systems are added in sample
     /// order, so the output and the digest are the same on every run, thread count and runtime. Measurement only.
     /// </summary>
     public sealed class FeatureCensus
@@ -34,6 +37,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
         private readonly SortedDictionary<int, long[]> _perTier = new SortedDictionary<int, long[]>(); // number × 8 + tier: eligible, held, signature, forced
         private readonly SortedDictionary<int, bool> _signatureCapable = new SortedDictionary<int, bool>();
         private readonly List<int> _bytes = new List<int>();
+        private readonly long[,] _rules = new long[FeatureRules.All.Count, 3]; // applies, breaks, breaks among the alternatives
         private ulong _digest = 0x4645_4154_4345_4E53UL; // "FEATCENS"
 
         public long Systems { get; private set; }
@@ -194,7 +198,14 @@ namespace ProceduralGalaxies.Core.Surface.Features
                     Count("carbon." + kind + "." + c.Palette);
                     if (!KeepsCarbonLook(s.Kind, c.Palette)) Count("check.carbonSystemPalette");
                 }
-                if (c.Mare != MareClass.None) Count("mare." + RegimeKey(s.Regime) + "." + c.Mare);
+                if (c.Mare != MareClass.None)
+                {
+                    Count("mare." + RegimeKey(s.Regime) + "." + c.Mare);
+                    // The research's 40/40/20 applies where maria can form (SF-44: volcanism now or before).
+                    if (FeatureRules.VolcanismNowOrBefore(s)) Count("mare.capable." + c.Mare);
+                    else Count("mare.neverVolcanic." + c.Mare);
+                }
+                CheckRules(s, c);
                 Count("regime." + RegimeKey(s.Regime));
                 Count("settle." + b.Settle);
                 if (b.Settle == SettleKind.Repeated) repeatInSystem = true;
@@ -269,6 +280,79 @@ namespace ProceduralGalaxies.Core.Surface.Features
                     if (groups[i].Key == groups[j].Key && groups[i].Value == groups[j].Value) Count("check.siblingSignatureRepeats");
             if (repeatInSystem) Count("systems.withRepeat");
         }
+
+        /// <summary>
+        /// Every rule of <see cref="FeatureRules"/> on the stored character, and the theme and palette rules on every theme
+        /// (<see cref="Themes.Of(PlanetState)"/>) and palette (<see cref="Palettes.Allowed"/>) the body could take instead
+        /// (redraws, the exhaustive step); plus the §6.1 cells the character leaves to the owner (<c>owner.matrix.*</c>).
+        /// </summary>
+        private void CheckRules(PlanetState s, BodyCharacter c)
+        {
+            IReadOnlyList<FeatureRules.Rule> rules = FeatureRules.All;
+            for (int i = 0; i < rules.Count; i++)
+            {
+                FeatureRules.Rule rule = rules[i];
+                if (!rule.Applies(s, c)) continue;
+                _rules[i, 0]++;
+                if (rule.Holds(s, c)) continue;
+                _rules[i, 1]++;
+                Count("check.ruleBreaks");
+                Named(rule.Id);
+            }
+            foreach (Theme t in Themes.Of(s))
+            {
+                var alt = new BodyCharacter(c.Busyness, t, c.Contrast, c.Relief, c.Palette, c.Mare, c.MareFraction);
+                for (int i = 0; i < rules.Count; i++)
+                    if (rules[i].Dial == FeatureRules.Dial.Theme && rules[i].Breaks(s, alt))
+                    {
+                        _rules[i, 2]++;
+                        Count("check.alternativeBreaks");
+                        Named(rules[i].Id);
+                    }
+            }
+            foreach (PaletteFamily p in Palettes.Allowed(s))
+            {
+                BodyCharacter alt = c.With(c.Busyness, p);
+                for (int i = 0; i < rules.Count; i++)
+                    if (rules[i].Dial == FeatureRules.Dial.Palette && rules[i].Breaks(s, alt))
+                    {
+                        _rules[i, 2]++;
+                        Count("check.alternativeBreaks");
+                        Named(rules[i].Id);
+                    }
+            }
+            foreach (var (id, _) in FeatureRules.NotEnforced)
+                if (FeatureRules.MatrixCell(id, s, c)) Count("owner." + id);
+        }
+
+        /// <summary>
+        /// The W5 review's named checks (each also a rule line): maria or a mare theme without volcanism (SF-44), grooves
+        /// without an active or once-heated ice shell (SF-104), the sulfur palette outside HP and volcanic SL, without heat or
+        /// with oxygen (SF-115, F20, F7).
+        /// </summary>
+        private void Named(string ruleId)
+        {
+            switch (ruleId)
+            {
+                case "SF-44.theme":
+                case "SF-44.maria": Count("check.mareWithoutVolcanism"); break;
+                case "SF-104": Count("check.groovesWithoutPastHeat"); break;
+                case "SF-115":
+                case "F20.sulfur":
+                case "F7.sulfur": Count("check.sulfurPaletteRegime"); break;
+            }
+        }
+
+        /// <summary>Per rule of <see cref="FeatureRules.All"/>: bodies it applies to, bodies that break it, breaks among the alternatives.</summary>
+        public long RuleCount(string id, int column)
+        {
+            for (int i = 0; i < FeatureRules.All.Count; i++)
+                if (FeatureRules.All[i].Id == id) return _rules[i, column];
+            throw new ArgumentException("No rule " + id, nameof(id));
+        }
+
+        /// <summary>Breaks of every rule, on stored characters and on the alternatives (must be 0).</summary>
+        public long RuleBreaks => this["check.ruleBreaks"] + this["check.alternativeBreaks"];
 
         /// <summary>
         /// SF-152 and F26, written out here rather than read from <see cref="Palettes.Allowed"/> so the census checks the rule
@@ -402,6 +486,12 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 lines.Add(sb.ToString());
             }
             lines.Add(string.Format(ci, "check.signatureTierOutOfBand {0}", SignatureSharesOutOfBand().Count));
+            foreach (string named in new[] { "check.ruleBreaks", "check.alternativeBreaks", "check.mareWithoutVolcanism", "check.groovesWithoutPastHeat",
+                         "check.sulfurPaletteRegime" })
+                lines.Add(string.Format(ci, "{0}.total {1}", named, this[named]));
+            for (int i = 0; i < FeatureRules.All.Count; i++)
+                lines.Add(string.Format(ci, "rule.{0} dial {1} applies {2} breaks {3} alternativeBreaks {4}", FeatureRules.All[i].Id, FeatureRules.All[i].Dial,
+                    _rules[i, 0], _rules[i, 1], _rules[i, 2]));
             return lines;
         }
     }

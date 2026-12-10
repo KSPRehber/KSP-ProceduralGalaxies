@@ -361,9 +361,12 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             Assert.Equal(0, census["check.paletteNotAllowed"]);
             Assert.Equal(rocky, census["carbon.rocky.Carbonaceous"]);
             Assert.Equal(0, census["carbon.icy.CleanIce"] + census["carbon.icy.DirtyIce"]);
-            // One rocky family leaves busyness and signatures to tell siblings apart. With the stubs a single body of the
-            // 10,000 repeats a look (a 29-body system with 15 dead-ice moons); carbon systems are 1 in 1,000 of the galaxy.
-            Assert.True(repeats * 5000 <= rocky + icy, repeats + " repeated looks");
+            // One rocky family leaves busyness and signatures to tell siblings apart. With the stubs 8 bodies of the 10,000
+            // repeat a look: systems with a dozen or more dead-ice moons that never convected, where the carbon look leaves one
+            // or two palettes and SF-104 and SF-58 leave only the impact and ray stubs as heroes (before the W5 sweep gave
+            // grooves and palimpsests to every dead-ice moon, 2). Carbon systems are 1 in 1,000 of the galaxy, and the audit
+            // sample's real ones repeat none.
+            Assert.True(repeats * 1000 <= rocky + icy, repeats + " repeated looks");
         }
 
         /// <summary>With no redraws allowed, repeated looks are broken by a forced signature, flagged as such.</summary>
@@ -438,14 +441,18 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             Assert.True(compared > 30_000, compared + " records compared");
         }
 
-        /// <summary>Research 30 §8.2: busyness 45/40/15, contrast 25/50/25, maria on DL and SL 40/40/20, about 20 % off-axis palettes.</summary>
+        /// <summary>
+        /// Research 30 §8.2: busyness 45/40/15, contrast 25/50/25, maria 40/40/20 where they can form (SF-44: stagnant lids and
+        /// dead lids with volcanism before) and none on the other dead lids, about 20 % off-axis palettes; the theme is one the
+        /// body's state allows.
+        /// </summary>
         [Fact]
         public void Character_SharesMatchTheResearch()
         {
             var busy = new int[4];
             var contrast = new int[4];
             var mare = new int[4];
-            int bodies = 0, offAxis = 0, mareBodies = 0;
+            int bodies = 0, offAxis = 0, mareBodies = 0, neverVolcanic = 0;
             foreach (PlanetState s in FeatureSample.SolidBodies)
             {
                 BodyCharacter c = BodyCharacter.Draw(s, FeatureStreams.BodyBase(s.Id));
@@ -458,9 +465,15 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
                 Assert.Contains(c.Palette, Palettes.Allowed(s));
                 Assert.Contains(Palettes.OnAxis(s), Palettes.Allowed(s));
                 Assert.Contains(c.Theme, Themes.Of(s.Regime));
+                Assert.Contains(c.Theme, Themes.Of(s));
                 bool mareRegime = s.Regime == TectonicRegime.DeadLid || s.Regime == TectonicRegime.StagnantLid;
                 Assert.Equal(mareRegime, c.Mare != MareClass.None);
-                if (mareRegime)
+                if (mareRegime && !Themes.MareCapable(s))
+                {
+                    Assert.Equal(MareClass.NoMaria, c.Mare);
+                    neverVolcanic++;
+                }
+                else if (mareRegime)
                 {
                     mareBodies++;
                     mare[(int)c.Mare]++;
@@ -485,6 +498,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             Assert.InRange(mare[(int)MareClass.Partial] / (double)mareBodies, 0.37, 0.43);
             Assert.InRange(mare[(int)MareClass.MareWorld] / (double)mareBodies, 0.17, 0.23);
             Assert.InRange(offAxis / (double)bodies, 0.12, 0.21);
+            Assert.True(mareBodies > 2000 && neverVolcanic > 2000, mareBodies + " mare-capable, " + neverVolcanic + " never volcanic");
         }
 
         /// <summary>
@@ -580,7 +594,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
                     }
                 }
                 Assert.True(signatures > 3000, signatures + " signatures");
-                Assert.True(rareFirst > 1000, rareFirst + " hero and plain-winner pairs compared");
+                // Coverage (about 700 pairs: SF-104 and SF-58 keep the groove and palimpsest stubs off never-heated dead ice).
+                Assert.True(rareFirst > 500, rareFirst + " hero and plain-winner pairs compared");
                 if (redraws == 0) Assert.True(forced > 20, forced + " forced signatures");
             }
         }
@@ -667,8 +682,10 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             Assert.Equal(0, c.SystemLookRepeats);
             Assert.Equal(0, c.Repeats);
             foreach (string check in new[] { "check.overBudget", "check.badSet", "check.badCharacter", "check.lookMismatch", "check.paletteNotAllowed",
-                         "check.carbonSystemPalette", "check.signaturesOverCap" })
+                         "check.carbonSystemPalette", "check.signaturesOverCap", "check.ruleBreaks", "check.alternativeBreaks",
+                         "check.mareWithoutVolcanism", "check.groovesWithoutPastHeat", "check.sulfurPaletteRegime" })
                 Assert.Equal(0, c[check]);
+            Assert.Equal(0, c.RuleBreaks);
             Assert.True(c["records.anomalies"] >= 0);
             List<string> lines = c.Lines(FeatureStubs.Registry);
             Assert.Contains(lines, l => l.StartsWith("SF-901 ", StringComparison.Ordinal) && l.EndsWith("Stub impact basin", StringComparison.Ordinal));

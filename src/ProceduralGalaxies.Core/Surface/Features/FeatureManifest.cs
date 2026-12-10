@@ -63,6 +63,13 @@ namespace ProceduralGalaxies.Core.Surface.Features
                                          N(BodyCharacter.LowContrastShare) + " highContrast " + N(BodyCharacter.HighContrastShare) + " offAxisPalette " +
                                          N(BodyCharacter.OffAxisPaletteShare) + " noMaria " + N(BodyCharacter.NoMariaShare) + " partialMaria " +
                                          N(BodyCharacter.PartialMariaShare));
+            for (TectonicRegime r = TectonicRegime.MagmaSurface; r <= TectonicRegime.DeadIce; r++)
+            {
+                var themes = new StringBuilder();
+                foreach (Theme t in Themes.Of(r)) themes.Append(themes.Length > 0 ? " " : "").Append(t).Append(' ').Append(N(Themes.Weight(r, t)));
+                Line(sb, "character.themes." + r, themes.ToString());
+            }
+            Line(sb, "character.gates", "rayMaxKPa " + N(Themes.RayMaxKPa) + " scarpMinAgeGyr " + N(Themes.ScarpMinAgeGyr) + " sulfur HeatPipe|StagnantLid");
             Line(sb, "streams", "body " + Hex(FeatureStreams.BodyTag) + " roll " + Hex(FeatureStreams.RollTag) + " signature " +
                                 Hex(FeatureStreams.SignatureTag) + " params " + Hex(FeatureStreams.ParamTag) + " seed " + Hex(FeatureStreams.SeedTag) +
                                 " character " + FeatureStreams.Character.ToString(Inv) + " redraw " + FeatureStreams.Redraw.ToString(Inv) +

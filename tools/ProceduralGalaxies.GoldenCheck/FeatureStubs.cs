@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using ProceduralGalaxies.Core.Surface;
 using ProceduralGalaxies.Core.Surface.Features;
 using ProceduralGalaxies.Core.Surface.State;
+using ProceduralGalaxies.Core.Systems;
 
 namespace ProceduralGalaxies.GoldenCheck.Stubs
 {
@@ -18,6 +19,14 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     /// stub whose favours and theme multiply its chance sets a lower one. The one deliberate exception is SF-925, a
     /// non-signature anomaly far above its band so the out-of-budget path is met on the sample; the census lists it outside
     /// its band.</para>
+    /// <para>They also keep the research's rules for the family each one imitates, so previews and the census never show a
+    /// stub where its real feature could not be (the W5 sweep; <c>StubRulesTests</c> checks each): no crater stubs on heat-pipe,
+    /// magma or active-ice units (F22), tidal-flexing stubs only on IA-tidal shells (F22), continents, arcs and plate belts
+    /// only with water at work (F23, SF-10 to SF-12), maria and wrinkle ridges only after volcanism (SF-44, SF-20), grooves
+    /// and palimpsests only on IA-convective or once-heated dead ice (SF-104, SF-58), dunes never on oceans, wet or flooded
+    /// ground (F9), small craters and rays only under thin air (F29, SF-56), scarps on old surfaces (SF-21), tesserae,
+    /// coronae and the dichotomy on their regimes now or in the past (SF-22, SF-45, SF-29), shields never on magma (SF-35)
+    /// and frost only where water ice is stable (F18).</para>
     /// </summary>
     public static class FeatureStubs
     {
@@ -48,6 +57,13 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
 
         protected static bool IceShell(PlanetState s) => s.Regime == TectonicRegime.IceShellTidal || s.Regime == TectonicRegime.IceShellConvective;
 
+        /// <summary>F22: no craters on heat-pipe or magma units, no dense ones on active ice shells.</summary>
+        protected static bool CratersAllowed(PlanetState s) =>
+            s.HasSolidSurface && s.Regime != TectonicRegime.None && s.Regime != TectonicRegime.MagmaSurface && s.Regime != TectonicRegime.HeatPipe && !IceShell(s);
+
+        /// <summary>F29, the §6.1 row for secondaries and rays: airless or thin air (10 kPa or less).</summary>
+        protected static bool ThinAir(PlanetState s) => !s.HasAir || s.PressureKPa <= 10;
+
         protected static Eligibility When(bool eligible, bool favoured = false) =>
             !eligible ? Eligibility.No : favoured ? Eligibility.Favoured : Eligibility.Eligible;
 
@@ -63,7 +79,7 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
         Channels = Channels.Height | Channels.Colour, Cost = CostClass.Points)]
     public sealed class StubImpactBasin : StubFeature
     {
-        public override Eligibility Needs(PlanetState s) => When(s.HasSolidSurface && s.Regime != TectonicRegime.MagmaSurface, Dead(s));
+        public override Eligibility Needs(PlanetState s) => When(CratersAllowed(s), Dead(s));
 
         /// <summary>Favoured on most eligible bodies and doubled by its theme: 6 % keeps the share inside the uncommon band.</summary>
         public override double Chance(PlanetState s) => 0.06;
@@ -94,7 +110,8 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
         Cost = CostClass.Field, Replaces = Legacy.Continents)]
     public sealed class StubMareFill : StubFeature
     {
-        public override Eligibility Needs(PlanetState s) => When(!s.IsIcy && In(s, TectonicRegime.DeadLid, TectonicRegime.StagnantLid));
+        /// <summary>SF-44: dead or stagnant lids with volcanism now or in the past.</summary>
+        public override Eligibility Needs(PlanetState s) => When(!s.IsIcy && In(s, TectonicRegime.DeadLid, TectonicRegime.StagnantLid) && Themes.MareCapable(s));
 
         public override double Weight(PlanetState s, BodyCharacter c) => c.Mare == MareClass.MareWorld ? 3 : c.Mare == MareClass.NoMaria ? 0.1 : 1;
 
@@ -108,7 +125,9 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     [Feature(904, "Stub scarp set", Themes = Theme.Scarp, Channels = Channels.Height)]
     public sealed class StubScarpSet : StubFeature
     {
-        public override Eligibility Needs(PlanetState s) => When(!s.IsIcy && (Dead(s) || In(s, TectonicRegime.StagnantLid)));
+        /// <summary>SF-21: old rock surfaces of dead or stagnant lids.</summary>
+        public override Eligibility Needs(PlanetState s) =>
+            When(!s.IsIcy && (Dead(s) || In(s, TectonicRegime.StagnantLid)) && s.ResurfacingAgeGyr > Themes.ScarpMinAgeGyr);
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
@@ -145,7 +164,8 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
         /// <summary>A common roll, but it needs the mare fill, so it is uncommon among its eligible bodies.</summary>
         public override double Chance(PlanetState s) => FeatureSelection.CommonChance;
 
-        public override Eligibility Needs(PlanetState s) => When(!s.IsIcy && In(s, TectonicRegime.DeadLid, TectonicRegime.StagnantLid));
+        /// <summary>SF-20: on the mare fill's bodies (lava plains).</summary>
+        public override Eligibility Needs(PlanetState s) => When(!s.IsIcy && In(s, TectonicRegime.DeadLid, TectonicRegime.StagnantLid) && Themes.MareCapable(s));
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w) => w.Height(r.Range(50, 400));
     }
@@ -171,8 +191,7 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     public sealed class StubShieldVolcano : StubFeature
     {
         public override Eligibility Needs(PlanetState s) =>
-            When(In(s, TectonicRegime.StagnantLid, TectonicRegime.MobileLid, TectonicRegime.Sluggish) || In(s, TectonicRegime.HeatPipe, TectonicRegime.MagmaSurface),
-                s.Regime == TectonicRegime.StagnantLid);
+            When(In(s, TectonicRegime.StagnantLid, TectonicRegime.MobileLid, TectonicRegime.Sluggish, TectonicRegime.HeatPipe), s.Regime == TectonicRegime.StagnantLid);
 
         /// <summary>Favoured on stagnant lids, the most of its eligible bodies: 7 % keeps the share inside the uncommon band.</summary>
         public override double Chance(PlanetState s) => 0.07;
@@ -219,7 +238,8 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     [Feature(913, "Stub chaos terrain", Stage = Stage.Overprints, Signature = true, Tier = Tier.Rare, Themes = Theme.Chaos, Channels = Channels.Height)]
     public sealed class StubChaosTerrain : StubFeature
     {
-        public override Eligibility Needs(PlanetState s) => When(IceShell(s));
+        /// <summary>F22: chaos is a tidal-flexing feature (IA-tidal only).</summary>
+        public override Eligibility Needs(PlanetState s) => When(In(s, TectonicRegime.IceShellTidal));
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
@@ -231,7 +251,8 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     [Feature(914, "Stub lineae", Stage = Stage.Overprints, Themes = Theme.Lineae | Theme.Ridges, Channels = Channels.Colour | Channels.Height)]
     public sealed class StubLineae : StubFeature
     {
-        public override Eligibility Needs(PlanetState s) => When(s.IsIcy && s.Regime != TectonicRegime.None, s.Regime == TectonicRegime.IceShellTidal);
+        /// <summary>F22: lineae are tidal-flexing features (IA-tidal only).</summary>
+        public override Eligibility Needs(PlanetState s) => When(In(s, TectonicRegime.IceShellTidal));
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w) => w.Count(r.Int(5, 200));
     }
@@ -239,7 +260,8 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     [Feature(915, "Stub groove lanes", Signature = true, Tier = Tier.Uncommon, Themes = Theme.Grooves, Channels = Channels.Height)]
     public sealed class StubGrooveLanes : StubFeature
     {
-        public override Eligibility Needs(PlanetState s) => When(s.IsIcy && (IceShell(s) || s.Regime == TectonicRegime.DeadIce));
+        /// <summary>SF-104: IA-convective, or dead ice with past heating.</summary>
+        public override Eligibility Needs(PlanetState s) => When(s.IsIcy && (In(s, TectonicRegime.IceShellConvective) || Themes.PastIceHeat(s)));
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
@@ -253,7 +275,8 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     [Feature(916, "Stub palimpsest", Stage = Stage.Craters, Signature = true, Tier = Tier.Rare, Themes = Theme.Palimpsest, Channels = Channels.Colour)]
     public sealed class StubPalimpsest : StubFeature
     {
-        public override Eligibility Needs(PlanetState s) => When(s.IsIcy && In(s, TectonicRegime.DeadIce, TectonicRegime.IceShellConvective));
+        /// <summary>SF-58: an icy crust with once-high heat flow (IA-convective, or dead ice with past heating).</summary>
+        public override Eligibility Needs(PlanetState s) => When(s.IsIcy && (In(s, TectonicRegime.IceShellConvective) || Themes.PastIceHeat(s)));
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w) => Place(ref r, w, 5e4, 3e5);
     }
@@ -261,7 +284,8 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     [Feature(917, "Stub fold belts", Signature = true, Themes = Theme.Belts, Channels = Channels.Height)]
     public sealed class StubFoldBelts : StubFeature
     {
-        public override Eligibility Needs(PlanetState s) => When(In(s, TectonicRegime.MobileLid, TectonicRegime.Sluggish));
+        /// <summary>SF-10: plate belts need water at work (F23); a sluggish lid's blurred belts do not.</summary>
+        public override Eligibility Needs(PlanetState s) => When((In(s, TectonicRegime.MobileLid) && Themes.WaterAtWork(s)) || In(s, TectonicRegime.Sluggish));
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
@@ -274,7 +298,8 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
         Channels = Channels.Height | Channels.Biome, Cost = CostClass.Field, Replaces = Legacy.Continents)]
     public sealed class StubContinentalShelves : StubFeature
     {
-        public override Eligibility Needs(PlanetState s) => When(In(s, TectonicRegime.MobileLid), s.HasWater);
+        /// <summary>F23: continents on a mobile lid with water at work.</summary>
+        public override Eligibility Needs(PlanetState s) => When(In(s, TectonicRegime.MobileLid) && Themes.WaterAtWork(s), s.HasWater);
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
@@ -290,7 +315,8 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
 
         public override IReadOnlyList<int> Requires => Req;
 
-        public override Eligibility Needs(PlanetState s) => When(In(s, TectonicRegime.MobileLid));
+        /// <summary>SF-12: a mobile lid with water.</summary>
+        public override Eligibility Needs(PlanetState s) => When(In(s, TectonicRegime.MobileLid) && Themes.WaterAtWork(s));
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w) => w.Count(r.Int(1, 8));
     }
@@ -300,7 +326,9 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     public sealed class StubTessera : StubFeature
     {
         public override Eligibility Needs(PlanetState s) =>
-            When(In(s, TectonicRegime.Episodic, TectonicRegime.Squishy, TectonicRegime.Sluggish, TectonicRegime.StagnantLid), s.Regime == TectonicRegime.Episodic);
+            When(In(s, TectonicRegime.Episodic, TectonicRegime.Squishy) ||
+                 (In(s, TectonicRegime.Sluggish, TectonicRegime.StagnantLid) && (s.PastRegime == TectonicRegime.Episodic || s.PastRegime == TectonicRegime.Squishy)),
+                s.Regime == TectonicRegime.Episodic); // SF-22: EP or SQ, or their relic (PS-10)
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w) => w.Param(r.Range(0.05, 0.3));
     }
@@ -308,7 +336,8 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     [Feature(921, "Stub coronae", Signature = true, Tier = Tier.Uncommon, Themes = Theme.Corona, Channels = Channels.Height)]
     public sealed class StubCoronae : StubFeature
     {
-        public override Eligibility Needs(PlanetState s) => When(In(s, TectonicRegime.Episodic, TectonicRegime.Squishy, TectonicRegime.Sluggish));
+        /// <summary>SF-45: EP or SQ.</summary>
+        public override Eligibility Needs(PlanetState s) => When(In(s, TectonicRegime.Episodic, TectonicRegime.Squishy));
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
@@ -324,8 +353,10 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
 
         public override IReadOnlyList<int> Excludes => Ex;
 
-        public override Eligibility Needs(PlanetState s) => When(s.HasSolidSurface && s.HasAir && s.LiquidCoverage < 0.9 && s.Regime != TectonicRegime.MagmaSurface,
-            s.Water == WaterInventory.Dry);
+        /// <summary>F4 and F9: under air, never on ocean, wet or flooded ground (dry grains).</summary>
+        public override Eligibility Needs(PlanetState s) =>
+            When(s.HasSolidSurface && s.HasAir && s.Kind != BodyKind.Ocean && s.Water != WaterInventory.Wet && s.Liquid == LiquidKind.None &&
+                 s.Regime != TectonicRegime.MagmaSurface, s.Water == WaterInventory.Dry);
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
@@ -349,8 +380,12 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
         Channels = Channels.Height, Cost = CostClass.Field)]
     public sealed class StubCrustalDichotomy : StubFeature
     {
-        public override Eligibility Needs(PlanetState s) => When(!s.IsIcy && s.HasSolidSurface && s.Regime != TectonicRegime.MagmaSurface,
-            s.Regime == TectonicRegime.StagnantLid);
+        /// <summary>SF-29: SL now or in the past.</summary>
+        public override Eligibility Needs(PlanetState s) =>
+            When(!s.IsIcy && (s.Regime == TectonicRegime.StagnantLid || s.PastRegime == TectonicRegime.StagnantLid), s.Regime == TectonicRegime.StagnantLid);
+
+        /// <summary>Favoured on the stagnant lids, two thirds of its eligible bodies, and doubled by its theme: 0.1 % keeps the share inside the very rare band.</summary>
+        public override double Chance(PlanetState s) => 0.001;
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
@@ -377,7 +412,7 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     [Feature(926, "Stub crater chains", Stage = Stage.Craters, Band = Band.Local, Themes = Theme.Impact, Channels = Channels.Height)]
     public sealed class StubCraterChains : StubFeature
     {
-        public override Eligibility Needs(PlanetState s) => When(s.HasSolidSurface && s.PressureKPa < 10 && s.Regime != TectonicRegime.MagmaSurface, Dead(s));
+        public override Eligibility Needs(PlanetState s) => When(CratersAllowed(s) && ThinAir(s), Dead(s));
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
@@ -407,7 +442,8 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     [Feature(929, "Stub frost rings", Stage = Stage.Cosmetic, Band = Band.Micro, Channels = Channels.Colour, Cost = CostClass.Cosmetic)]
     public sealed class StubFrostRings : StubFeature
     {
-        public override Eligibility Needs(PlanetState s) => When(s.IsIcy);
+        /// <summary>F18: frost only where water ice is stable.</summary>
+        public override Eligibility Needs(PlanetState s) => When(s.IsIcy && s.PhaseOf(Volatile.H2O) == Phase.Ice);
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w) => w.RadialHeight(r.Range(0.5, 5));
     }
@@ -460,7 +496,8 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
         /// <summary>A common roll, but it needs an impact basin or a ray crater, so it is uncommon among its eligible bodies.</summary>
         public override double Chance(PlanetState s) => FeatureSelection.CommonChance;
 
-        public override Eligibility Needs(PlanetState s) => When(s.HasSolidSurface && s.Regime != TectonicRegime.MagmaSurface);
+        /// <summary>F22 and F29: craters, under thin air only.</summary>
+        public override Eligibility Needs(PlanetState s) => When(CratersAllowed(s) && ThinAir(s));
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w) => w.Count(r.Int(20, 300));
     }

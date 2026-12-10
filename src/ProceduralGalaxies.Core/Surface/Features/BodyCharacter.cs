@@ -22,7 +22,12 @@ namespace ProceduralGalaxies.Core.Surface.Features
         public const double LowContrastShare = 0.25, HighContrastShare = 0.25;
         /// <summary>The minority off-axis palette draw (research 30 §8.2): a family allowed by physics, not by composition.</summary>
         public const double OffAxisPaletteShare = 0.2;
-        /// <summary>Mare classes on dead and stagnant lids overall (research 30 §8.2): none 40 %, 5-20 % 40 %, mare world 20 %.</summary>
+        /// <summary>
+        /// Mare classes (research 30 §8.2): none 40 %, 5-20 % 40 %, mare world 20 %, on every dead or stagnant lid where maria
+        /// can form (SF-44: volcanism now or in the past, <see cref="Themes.MareCapable"/>); a dead lid that never had
+        /// volcanism has none. Over all dead lids the share without maria is therefore higher (owner decision, census lines
+        /// <c>mare.DL.*</c> and <c>mare.capable.*</c>).
+        /// </summary>
         public const double NoMariaShare = 0.4, PartialMariaShare = 0.4;
 
         /// <summary>No character: a surface without a feature set (versions 1-4, bodies without a solid surface).</summary>
@@ -41,7 +46,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
         }
 
         public Busyness Busyness { get; }
-        /// <summary>The dominant theme: one of the regime's themes (<see cref="Themes.Of"/>), one bit.</summary>
+        /// <summary>The dominant theme: one of the themes the body can lead with (<see cref="Themes.Of(PlanetState)"/>), one bit.</summary>
         public Theme Theme { get; }
         public Contrast Contrast { get; }
         public ReliefCharacter Relief { get; }
@@ -120,11 +125,11 @@ namespace ProceduralGalaxies.Core.Surface.Features
             double mareAmountRoll = d.Uniform();
 
             Busyness busy = BusynessOf(busyRoll);
-            Theme theme = Themes.Pick(s.Regime, themeRoll);
+            Theme theme = Themes.Pick(s, themeRoll);
             Contrast contrast = contrastRoll < LowContrastShare ? Contrast.Low : contrastRoll < 1 - HighContrastShare ? Contrast.Normal : Contrast.High;
             ReliefCharacter relief = ReliefOf(s, reliefRoll);
             PaletteFamily palette = axisRoll < OffAxisPaletteShare ? Palettes.OffAxis(s, paletteRoll) : Palettes.OnAxis(s);
-            MareClass mare = MareOf(s.Regime, theme, mareRoll);
+            MareClass mare = MareOf(s, theme, mareRoll);
             double fraction = mare == MareClass.Partial ? 0.05 + 0.15 * mareAmountRoll : mare == MareClass.MareWorld ? 0.3 + 0.3 * mareAmountRoll : 0;
             return new BodyCharacter(busy, theme, contrast, relief, palette, mare, fraction);
         }
@@ -145,26 +150,30 @@ namespace ProceduralGalaxies.Core.Surface.Features
             roll < QuietShare ? Busyness.Quiet : roll < QuietShare + ModerateShare ? Busyness.Moderate : Busyness.Busy;
 
         /// <summary>
-        /// The mare dial (DL and SL only). On dead lids the theme correlates with it (§6.2: strong maria with few scarps): a
-        /// mare theme never has none, a scarp theme never a mare world; the other themes take the rest so the overall shares
-        /// stay at 40/40/20 with the dead-lid theme weights of <see cref="Themes"/>.
+        /// The mare dial (DL and SL only; SF-44). A dead lid without volcanism now or in the past (<see cref="Themes.MareCapable"/>:
+        /// it never left the dead lid, PS-10, and has impact units only, PS-11) has no maria. On the other dead lids the theme
+        /// correlates with the dial (§6.2: strong maria with few scarps): a mare theme never has none, a scarp theme never a
+        /// mare world, and the other themes take the rest, solved per body from its own theme shares
+        /// (<see cref="Themes.Share"/>) so that every mare-capable dead lid has the 40/40/20 split whichever themes its state allows.
         /// </summary>
-        internal static MareClass MareOf(TectonicRegime regime, Theme theme, double roll)
+        internal static MareClass MareOf(PlanetState s, Theme theme, double roll)
         {
             double none, partial;
-            if (regime == TectonicRegime.DeadLid)
+            if (s.Regime == TectonicRegime.DeadLid)
             {
+                if (!Themes.MareCapable(s)) return MareClass.NoMaria;
                 if (theme == Theme.Mare) { none = 0; partial = 0.5; }
                 else if (theme == Theme.Scarp) { none = 0.6; partial = 0.4; }
                 else
                 {
-                    // Solve the remaining themes' split so the class shares over all dead lids are 40/40/20.
-                    double wm = Themes.DeadLidWeight(Theme.Mare), ws = Themes.DeadLidWeight(Theme.Scarp), wo = 1 - wm - ws;
-                    none = (NoMariaShare - ws * 0.6) / wo;
-                    partial = (PartialMariaShare - wm * 0.5 - ws * 0.4) / wo;
+                    // Solve the remaining themes' split so the body's class shares are 40/40/20 (its Impact and OldRelic shares
+                    // keep wm under 0.4, so both stay in [0, 1] and sum to at most 1).
+                    double wm = Themes.Share(s, Theme.Mare), ws = Themes.Share(s, Theme.Scarp), wo = 1 - wm - ws;
+                    none = DetMath.Clamp((NoMariaShare - ws * 0.6) / wo, 0, 1);
+                    partial = DetMath.Clamp((PartialMariaShare - wm * 0.5 - ws * 0.4) / wo, 0, 1 - none);
                 }
             }
-            else if (regime == TectonicRegime.StagnantLid)
+            else if (s.Regime == TectonicRegime.StagnantLid)
             {
                 none = NoMariaShare;
                 partial = PartialMariaShare;
