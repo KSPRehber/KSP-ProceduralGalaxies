@@ -41,12 +41,19 @@ namespace ProceduralGalaxies.GoldenCheck
         /// a repeated point runs warmer than a walk, so this is usually below <see cref="WorstSegmentUs"/>; reported for reference.
         /// </summary>
         public double WorstPointUs;
+        /// <summary>
+        /// The same walk with <c>Sample(x, y, z, out GroundMaterial)</c>, the ground map's call (on workers): mean and worst
+        /// segment, µs per point. The texture plan's 5.3-5.7 µs at the mesa spot (<c>--bench-groundmap</c>, Mono), where the
+        /// plan's 6 µs bar comes from, was this call (the same bench reads 2.3-3.0 µs at version 4 now); PQS on the main
+        /// thread makes the plain call.
+        /// </summary>
+        public double MeanMaterialUs, WorstMaterialUs;
     }
 
     /// <summary>
     /// The cost walk (surface features plan, W2; research 30 §8.2 and §8.7): <see cref="TerrainField.Sample"/> timed along paths
     /// through every cap a body's placed features occupy and between every pair of caps that overlap, to find the costliest
-    /// point (the budget: no new worst point above 6 µs under Mono; the in-game mesa field is 5.3-5.7 µs).
+    /// point (the plan's budget: no new worst point above 6 µs under Mono).
     /// <para>Caps, until the feature pipeline exposes its terms' bounding caps (wave 0, W6), come from the field's public
     /// probes and landform list: each B6 landform's centre and extent (<see cref="TerrainField.PlacedLandforms"/>); for B3,
     /// from <see cref="TerrainField.FeatureProbes"/> in its documented order (two per volcano, two per basin, one per trough,
@@ -145,11 +152,11 @@ namespace ProceduralGalaxies.GoldenCheck
             var r = new CostWalkResult { Caps = Caps.Count, Pairs = Pairs, Points = Points };
             if (segments == 0) return r;
             var seg = new double[segments];
-            double sink = 0, total = 0;
+            double sink = 0, total = 0, totalMaterial = 0;
             var sw = new Stopwatch();
             for (int s = 0; s < segments; s++)
             {
-                double best = double.MaxValue;
+                double best = double.MaxValue, bestMaterial = double.MaxValue;
                 for (int rep = 0; rep < reps; rep++)
                 {
                     int o = 3 * s * SegmentPoints;
@@ -157,11 +164,23 @@ namespace ProceduralGalaxies.GoldenCheck
                     for (int k = 0; k < SegmentPoints; k++, o += 3) sink += _field.Sample(_points[o], _points[o + 1], _points[o + 2]).R;
                     double us = sw.Elapsed.TotalMilliseconds * 1000 / SegmentPoints;
                     if (us < best) best = us;
+                    o = 3 * s * SegmentPoints;
+                    sw.Restart();
+                    for (int k = 0; k < SegmentPoints; k++, o += 3)
+                    {
+                        SurfaceSample p = _field.Sample(_points[o], _points[o + 1], _points[o + 2], out GroundMaterial m);
+                        sink += p.R + m.Rock;
+                    }
+                    us = sw.Elapsed.TotalMilliseconds * 1000 / SegmentPoints;
+                    if (us < bestMaterial) bestMaterial = us;
                 }
                 seg[s] = best;
                 total += best;
+                totalMaterial += bestMaterial;
+                if (bestMaterial > r.WorstMaterialUs) r.WorstMaterialUs = bestMaterial;
             }
             r.MeanUs = total / segments;
+            r.MeanMaterialUs = totalMaterial / segments;
             int[] worst = Enumerable.Range(0, segments).OrderByDescending(s => seg[s]).ThenBy(s => s).Take(WorstSegments).ToArray();
             r.WorstSegmentUs = seg[worst[0]];
             {

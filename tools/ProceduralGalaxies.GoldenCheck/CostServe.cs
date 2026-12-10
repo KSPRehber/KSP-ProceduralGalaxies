@@ -19,8 +19,8 @@ namespace ProceduralGalaxies.GoldenCheck
     /// <para>Commands and answers (µs per point unless said): <c>sample i</c>, <c>height i</c>; <c>ctor i reps</c> (µs per
     /// constructor); <c>gen i reps</c> (ms per <see cref="SurfaceGenerator.Generate"/>, <c>nan</c> when a direct call cannot
     /// reproduce the mapping); <c>map i reps</c> (ms per system with looks, then without); <c>globe i</c> (ms per
-    /// 512-wide globe); <c>walk i reps</c> (caps, overlapping pairs, points, mean, worst segment, worst point, its latitude
-    /// and longitude, its path); <c>quit</c>. A failed command answers <c>error &lt;message&gt;</c>.</para>
+    /// 512-wide globe); <c>walk i reps</c> (caps, overlapping pairs, points, mean, worst segment, worst point, the worst
+    /// segment's latitude, longitude and path, then the mean and worst segment of the ground map's call with materials); <c>quit</c>. A failed command answers <c>error &lt;message&gt;</c>.</para>
     /// </summary>
     public static class CostServe
     {
@@ -100,7 +100,8 @@ namespace ProceduralGalaxies.GoldenCheck
                             CostWalkResult w = bench.Walk(i, reps);
                             answer = w.Caps.ToString(Inv) + " " + w.Pairs.ToString(Inv) + " " + w.Points.ToString(Inv) + " " + CostBench.F(w.MeanUs) +
                                      " " + CostBench.F(w.WorstSegmentUs) + " " + CostBench.F(w.WorstPointUs) + " " + CostBench.F(w.WorstLatDeg, "0.00") +
-                                     " " + CostBench.F(w.WorstLonDeg, "0.00") + " " + (w.WorstPath.Length > 0 ? w.WorstPath.Replace(' ', '_') : "-");
+                                     " " + CostBench.F(w.WorstLonDeg, "0.00") + " " + (w.WorstPath.Length > 0 ? w.WorstPath.Replace(' ', '_') : "-") +
+                                     " " + CostBench.F(w.MeanMaterialUs) + " " + CostBench.F(w.WorstMaterialUs);
                             break;
                         default: answer = "error unknown command " + p[0]; break;
                     }

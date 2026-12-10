@@ -178,7 +178,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Variety
                 Assert.True(map.Length == 2 && N(map[0]) > N(map[1]) && N(map[1]) > 0, answers[4]);
                 Assert.True(N(answers[5]) > 0, answers[5]);
                 string[] walk = answers[6].Split(' ');
-                Assert.Equal(9, walk.Length);
+                Assert.Equal(11, walk.Length); // nine fields, then the ground map call's mean and worst segment
                 Assert.True(int.Parse(walk[2], CultureInfo.InvariantCulture) == 0 || N(walk[4]) > 0, answers[6]);
                 Assert.StartsWith("error unknown command", answers[7]);
                 Assert.StartsWith("error", answers[8]);

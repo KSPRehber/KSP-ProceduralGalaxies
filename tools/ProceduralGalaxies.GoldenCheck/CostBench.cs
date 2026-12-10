@@ -104,6 +104,7 @@ namespace ProceduralGalaxies.GoldenCheck
                 {
                     _sink += f.Sample(_dirs[3 * k], _dirs[3 * k + 1], _dirs[3 * k + 2]).R;
                     _sink += f.Height(_dirs[3 * k], _dirs[3 * k + 1], _dirs[3 * k + 2]);
+                    _sink += f.Sample(_dirs[3 * k], _dirs[3 * k + 1], _dirs[3 * k + 2], out GroundMaterial m).G + m.Fines; // the walk's ground map call
                 }
             }
         }
@@ -310,14 +311,17 @@ namespace ProceduralGalaxies.GoldenCheck
         public static List<CostBody> Load(string spec, int version, int firstSystem)
         {
             if (spec == "golden") return Golden(version);
-            string path = spec, block = "set";
-            int colon = spec.LastIndexOf(':');
-            if (colon > 1 && !File.Exists(spec)) // "C:\..." keeps its drive letter
-            {
-                path = spec.Substring(0, colon);
-                block = spec.Substring(colon + 1);
-            }
+            var (path, block) = SplitSpec(spec);
             return Resolve(block, CostSet.Read(File.ReadAllText(path), block), version, firstSystem);
+        }
+
+        /// <summary>A set file argument's path and block: <c>&lt;file&gt;[:block]</c>, block <c>set</c> when none is named.</summary>
+        public static (string Path, string Block) SplitSpec(string spec)
+        {
+            if (spec == null) throw new ArgumentNullException(nameof(spec));
+            int colon = spec.LastIndexOf(':');
+            if (colon > 1 && !File.Exists(spec)) return (spec.Substring(0, colon), spec.Substring(colon + 1)); // "C:\..." keeps its drive letter
+            return (spec, "set");
         }
 
         private static BodyData? Find(StarSystemData sys, Vbid id)

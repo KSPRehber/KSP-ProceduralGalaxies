@@ -34,11 +34,12 @@ namespace ProceduralGalaxies.GoldenCheck
                 new List<(int, string, string, int, string, string)>();
             public string Ready = "";
 
-            public Child(string name, string build, IEnumerable<string> args, string? cpu)
+            /// <summary>Starts the build's cost server unpinned (loading runs side by side); <see cref="Pin"/> pins it after.</summary>
+            public Child(string name, string build, IEnumerable<string> args)
             {
                 Name = name;
                 Build = build;
-                Process = Process.Start(Launch(build, args, cpu, redirectInput: true)) ?? throw new InvalidOperationException("Could not start " + build);
+                Process = Process.Start(Launch(build, args, null, redirectInput: true)) ?? throw new InvalidOperationException("Could not start " + build);
                 Process.StandardInput.AutoFlush = true;
             }
 
@@ -87,7 +88,7 @@ namespace ProceduralGalaxies.GoldenCheck
         public static int Run(string[] args)
         {
             string? b = null, a = "self", cpu = "2", outPath = null, title = null, tag = null;
-            int rounds = 5, reps = 3, directions = CostBench.DefaultDirections, every = 1;
+            int rounds = 5, reps = 3, directions = CostBench.DefaultDirections, every = 1, restarts = 1;
             int? version = null, versionA = null, versionB = null;
             var sets = new List<string>();
             var measures = new List<string> { "sample", "ctor", "gen" };
@@ -98,6 +99,7 @@ namespace ProceduralGalaxies.GoldenCheck
                     case "--a": a = args[++i]; break;
                     case "--rounds": rounds = int.Parse(args[++i], Inv); break;
                     case "--reps": reps = int.Parse(args[++i], Inv); break;
+                    case "--restarts": restarts = Math.Max(1, int.Parse(args[++i], Inv)); break;
                     case "--cpu": cpu = args[++i] == "none" ? null : args[i]; break;
                     case "--version": version = int.Parse(args[++i], Inv); break;
                     case "--version-a": versionA = int.Parse(args[++i], Inv); break;
@@ -126,8 +128,7 @@ namespace ProceduralGalaxies.GoldenCheck
                 string? committed = CostSet.FindCommitted(Directory.GetCurrentDirectory()) ?? CostSet.FindCommitted(AppDomain.CurrentDomain.BaseDirectory);
                 if (committed != null) sets.Add(committed + ":set");
             }
-            sets = sets.Select(s => s == "golden" ? s : Path.GetFullPath(s.Contains(":") && !File.Exists(s) ? s.Substring(0, s.LastIndexOf(':')) : s) +
-                                                     (s.Contains(":") && !File.Exists(s) ? s.Substring(s.LastIndexOf(':')) : "")).ToList();
+            sets = sets.Select(s => s == "golden" ? s : Path.GetFullPath(CostBench.SplitSpec(s).Path) + ":" + CostBench.SplitSpec(s).Block).ToList();
 
             var builds = new List<(string Name, string Build, int Version)>
             {
@@ -135,94 +136,111 @@ namespace ProceduralGalaxies.GoldenCheck
             };
             if (b != null) builds.Add(("b", b, versionB ?? version ?? SurfaceGenerator.Version));
 
-            var children = new List<Child>();
-            try
+            // Each restart starts fresh children (a process's code and heap layout shifts its speed by a few tenths of a
+            // per cent, the same for every body); rounds of all restarts pool into one list per body.
+            int total = rounds * restarts;
+            List<Child>? first = null;
+            var picked = new Dictionary<string, List<int>>();
+            var results = builds.Select(_ => measures.ToDictionary(m => m, m => new Dictionary<int, string[][]>())).ToList();
+            var sw = Stopwatch.StartNew();
+            for (int restart = 0; restart < restarts; restart++)
             {
-                foreach (var (name, build, v) in builds)
+                var children = new List<Child>();
+                try
                 {
-                    var childArgs = new List<string> { "--cost-serve", "--version", v.ToString(Inv), "--directions", directions.ToString(Inv) };
-                    foreach (string s in sets)
+                    foreach (var (name, build, v) in builds)
                     {
-                        childArgs.Add("--set");
-                        childArgs.Add(s);
-                    }
-                    Console.Error.WriteLine("starting " + name + ": " + Describe(build) + " at surface version " + v + (cpu != null ? " on CPU " + cpu : ""));
-                    children.Add(new Child(name, build, childArgs, cpu));
-                }
-                foreach (Child c in children) c.ReadHeader(); // loads run side by side; measuring starts when all are ready
-                int n = children[0].Bodies.Count;
-                foreach (Child c in children)
-                    if (c.Bodies.Count != n || Enumerable.Range(0, n).Any(i => c.Bodies[i].Id != children[0].Bodies[i].Id))
-                        throw new InvalidOperationException("The builds loaded different bodies (" + string.Join(", ", children.Select(x => x.Name + " " + x.Bodies.Count)) + ").");
-
-                // Which bodies each measure visits: every k-th of each set; "map" once per system.
-                var picked = new Dictionary<string, List<int>>();
-                foreach (string m in measures)
-                {
-                    var list = new List<int>();
-                    var seenSystem = new HashSet<int>();
-                    var posInSet = new Dictionary<string, int>();
-                    for (int i = 0; i < n; i++)
-                    {
-                        var body = children[0].Bodies[i];
-                        posInSet.TryGetValue(body.Set, out int pos);
-                        posInSet[body.Set] = pos + 1;
-                        if (pos % every != 0) continue;
-                        if (m == "map" && !seenSystem.Add(body.System)) continue;
-                        list.Add(i);
-                    }
-                    picked[m] = list;
-                }
-
-                // results[child][measure][body][round] -> the answer's fields
-                var results = children.Select(_ => measures.ToDictionary(m => m, m => new Dictionary<int, string[][]>())).ToList();
-                var sw = Stopwatch.StartNew();
-                for (int r = 0; r < rounds; r++)
-                {
-                    foreach (string m in measures)
-                    {
-                        List<int> list = picked[m];
-                        for (int k = 0; k < list.Count; k++)
+                        var childArgs = new List<string> { "--cost-serve", "--version", v.ToString(Inv), "--directions", directions.ToString(Inv) };
+                        foreach (string s in sets)
                         {
-                            int i = list[k];
-                            string command = m + " " + i.ToString(Inv) + (m == "sample" || m == "height" || m == "globe" ? "" : " " + reps.ToString(Inv));
-                            // A B, then B A on the next body or round: the first to run after the other's turn alternates.
-                            for (int q = 0; q < children.Count; q++)
+                            childArgs.Add("--set");
+                            childArgs.Add(s);
+                        }
+                        Console.Error.WriteLine("starting " + name + ": " + Describe(build) + " at surface version " + v + (cpu != null ? " on CPU " + cpu : "") +
+                                                (restarts > 1 ? ", start " + (restart + 1) + " of " + restarts : ""));
+                        children.Add(new Child(name, build, childArgs));
+                    }
+                    foreach (Child c in children) c.ReadHeader();
+                    // Measuring starts when all are ready, every child pinned to the one core (all its threads; threads it
+                    // starts later inherit the pin).
+                    if (cpu != null)
+                        foreach (Child c in children) Pin(c.Process.Id, cpu);
+                    List<Child> reference = first ?? children;
+                    int n = reference[0].Bodies.Count;
+                    foreach (Child c in children)
+                        if (c.Bodies.Count != n || Enumerable.Range(0, n).Any(i => c.Bodies[i].Id != reference[0].Bodies[i].Id))
+                            throw new InvalidOperationException("The builds loaded different bodies (" + string.Join(", ", children.Select(x => x.Name + " " + x.Bodies.Count)) + ").");
+                    if (first == null)
+                    {
+                        first = children;
+                        // Which bodies each measure visits: every k-th of each set; "map" once per system.
+                        foreach (string m in measures)
+                        {
+                            var list = new List<int>();
+                            var seenSystem = new HashSet<int>();
+                            var posInSet = new Dictionary<string, int>();
+                            for (int i = 0; i < n; i++)
                             {
-                                int c = (r + k) % 2 == 0 ? q : children.Count - 1 - q;
-                                if (!results[c][m].TryGetValue(i, out string[][]? perRound)) results[c][m][i] = perRound = new string[rounds][];
-                                perRound[r] = children[c].Ask(command).Split(' ');
+                                var body = children[0].Bodies[i];
+                                posInSet.TryGetValue(body.Set, out int pos);
+                                posInSet[body.Set] = pos + 1;
+                                if (pos % every != 0) continue;
+                                if (m == "map" && !seenSystem.Add(body.System)) continue;
+                                list.Add(i);
                             }
+                            picked[m] = list;
                         }
                     }
-                    Console.Error.WriteLine("round " + (r + 1) + " of " + rounds + " done, " + sw.Elapsed.TotalSeconds.ToString("0", Inv) + " s");
-                }
 
-                tag ??= children[0].Ready.Contains("runtime Mono") ? "mono" : "net";
-                string report = Report(title, tag, builds, children, sets, measures, picked, results, rounds, reps, directions, cpu, every);
-                Console.Write(report);
-                if (outPath != null)
-                {
-                    File.WriteAllText(outPath, report);
-                    Console.Error.WriteLine("wrote " + outPath);
+                    // results[child][measure][body][round] -> the answer's fields
+                    for (int r = 0; r < rounds; r++)
+                    {
+                        int round = restart * rounds + r;
+                        foreach (string m in measures)
+                        {
+                            List<int> list = picked[m];
+                            for (int k = 0; k < list.Count; k++)
+                            {
+                                int i = list[k];
+                                string command = m + " " + i.ToString(Inv) + (m == "sample" || m == "height" || m == "globe" ? "" : " " + reps.ToString(Inv));
+                                // A B, then B A on the next body or round: the first to run after the other's turn alternates.
+                                for (int q = 0; q < children.Count; q++)
+                                {
+                                    int c = (round + k) % 2 == 0 ? q : children.Count - 1 - q;
+                                    if (!results[c][m].TryGetValue(i, out string[][]? perRound)) results[c][m][i] = perRound = new string[total][];
+                                    perRound[round] = children[c].Ask(command).Split(' ');
+                                }
+                            }
+                        }
+                        Console.Error.WriteLine("round " + (round + 1) + " of " + total + " done, " + sw.Elapsed.TotalSeconds.ToString("0", Inv) + " s");
+                    }
                 }
-                return 0;
+                finally
+                {
+                    foreach (Child c in children) c.Dispose();
+                }
             }
-            finally
+
+            tag ??= first![0].Ready.Contains("runtime Mono") ? "mono" : "net";
+            string report = Report(title, tag, builds, first!, sets, measures, picked, results, total, restarts, reps, directions, cpu, every);
+            Console.Write(report);
+            if (outPath != null)
             {
-                foreach (Child c in children) c.Dispose();
+                File.WriteAllText(outPath, report);
+                Console.Error.WriteLine("wrote " + outPath);
             }
+            return 0;
         }
 
         private static string Report(string? title, string tag, List<(string Name, string Build, int Version)> builds, List<Child> children, List<string> sets,
             List<string> measures, Dictionary<string, List<int>> picked, List<Dictionary<string, Dictionary<int, string[][]>>> results, int rounds,
-            int reps, int directions, string? cpu, int every)
+            int restarts, int reps, int directions, string? cpu, int every)
         {
             var sb = new StringBuilder();
             sb.Append("# ").Append(title ?? "cost harness: --cost-ab").Append('\n');
             sb.Append("# ").Append(DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm", Inv)).Append(" UTC; ").Append(Environment.ProcessorCount.ToString(Inv))
               .Append(" logical processors; children pinned to ").Append(cpu != null ? "CPU " + cpu : "no CPU").Append("; ").Append(rounds.ToString(Inv))
-              .Append(" interleaved rounds; ").Append(directions.ToString(Inv)).Append(" directions per body; repeats inside a timing ")
+              .Append(" interleaved rounds").Append(restarts > 1 ? " (" + restarts.ToString(Inv) + " fresh starts of the builds)" : "").Append("; ").Append(directions.ToString(Inv)).Append(" directions per body; repeats inside a timing ")
               .Append(reps.ToString(Inv)).Append(every > 1 ? "; every " + every.ToString(Inv) + "th body of each set" : "").Append('\n');
             for (int c = 0; c < children.Count; c++)
                 sb.Append("# ").Append(builds[c].Name).Append(": ").Append(Describe(builds[c].Build)).Append(" | ").Append(children[c].Ready).Append('\n');
@@ -236,15 +254,16 @@ namespace ProceduralGalaxies.GoldenCheck
             sb.Append("# minus those of a. Units: sample, height, walk µs per point; ctor µs; gen, map, globe ms. wmean: mean weighted by the\n");
             sb.Append("# strata's shares of the sample (the set file's stratum lines), an estimate for the whole galaxy. walk: per body the mean\n");
             sb.Append("# over the walk, the worst segment of 16 neighbouring points (the worst point as a quad meets it; the 6 µs bar) and\n");
-            sb.Append("# where, and the worst single point re-timed alone (runs warmer, so lower); each the least of the rounds.\n");
+            sb.Append("# where, and the worst single point re-timed alone (runs warmer, so lower); each the least of the rounds. material*:\n");
+            sb.Append("# the same walk with Sample(..., out GroundMaterial), the ground map's call (as --bench-groundmap times it).\n");
 
             var bodies = children[0].Bodies;
             foreach (string set in bodies.Select(x => x.Set).Distinct())
             {
                 sb.Append("\n[").Append(set).Append('.').Append(tag).Append("]\n");
-                string? spec = sets.FirstOrDefault(s => s == set || s.EndsWith(":" + set, StringComparison.Ordinal));
-                IReadOnlyDictionary<string, double> shares = spec != null && spec != "golden"
-                    ? CostSet.Shares(File.ReadAllText(spec.Substring(0, spec.LastIndexOf(':'))), set)
+                string? spec = sets.FirstOrDefault(s => s != "golden" && CostBench.SplitSpec(s).Block == set);
+                IReadOnlyDictionary<string, double> shares = spec != null
+                    ? CostSet.Shares(File.ReadAllText(CostBench.SplitSpec(spec).Path), set)
                     : new Dictionary<string, double>();
                 foreach (string m in measures)
                 {
@@ -279,6 +298,22 @@ namespace ProceduralGalaxies.GoldenCheck
                         {
                             sb.Append("delta.").Append(name).Append(".min ").Append(Delta(perChild[0].Min, perChild[1].Min)).Append('\n');
                             sb.Append("delta.").Append(name).Append(".med ").Append(Delta(perChild[0].Med, perChild[1].Med)).Append('\n');
+                            if (restarts > 1)
+                            {
+                                // Each start's own mean paired difference (per body the least of that start's rounds): their
+                                // spread is the process-to-process part of the noise, which a standard error over bodies misses.
+                                int per = rounds / restarts;
+                                sb.Append("delta.").Append(name).Append(".starts");
+                                for (int st = 0; st < restarts; st++)
+                                {
+                                    var d = new double[idx.Length];
+                                    for (int j = 0; j < idx.Length; j++)
+                                        d[j] = Min(results[1][m][idx[j]].Skip(st * per).Take(per).Select(x => Parse(x[f])).ToArray()) -
+                                               Min(results[0][m][idx[j]].Skip(st * per).Take(per).Select(x => Parse(x[f])).ToArray());
+                                    sb.Append(' ').Append(Signed(Mean(d)));
+                                }
+                                sb.Append('\n');
+                            }
                         }
                         if (m == "sample" || m == "height")
                             for (int c = 0; c < children.Count; c++)
@@ -308,6 +343,8 @@ namespace ProceduralGalaxies.GoldenCheck
             for (int c = 0; c < children.Count; c++)
             {
                 double[] mean = new double[idx.Length], seg = new double[idx.Length], point = new double[idx.Length];
+                double[] meanMat = new double[idx.Length], segMat = new double[idx.Length];
+                bool material = true;
                 double worst = 0;
                 string where = "";
                 for (int j = 0; j < idx.Length; j++)
@@ -315,6 +352,13 @@ namespace ProceduralGalaxies.GoldenCheck
                     string[][] rs = results[c]["walk"][idx[j]];
                     mean[j] = Min(rs.Select(x => Parse(x[3])).ToArray());
                     point[j] = Min(rs.Select(x => Parse(x[5])).ToArray());
+                    // Children from before the material walk answer nine fields.
+                    material &= rs.All(x => x.Length > 10);
+                    if (material)
+                    {
+                        meanMat[j] = Min(rs.Select(x => Parse(x[9])).ToArray());
+                        segMat[j] = Min(rs.Select(x => Parse(x[10])).ToArray());
+                    }
                     // The worst segment: least over rounds (a spike in one round is noise), placed where that round found it.
                     int best = 0;
                     for (int r = 1; r < rounds; r++) if (Parse(rs[r][4]) < Parse(rs[best][4])) best = r;
@@ -324,6 +368,7 @@ namespace ProceduralGalaxies.GoldenCheck
                     sb.Append(children[c].Name).Append(".walk.body ").Append(bodies[idx[j]].Id).Append(" caps ").Append(w[0]).Append(" pairs ").Append(w[1])
                       .Append(" points ").Append(w[2]).Append(" mean ").Append(mean[j].ToString("0.0000", Inv)).Append(" worst ")
                       .Append(seg[j].ToString("0.0000", Inv)).Append(" at ").Append(at).Append(" point ").Append(point[j].ToString("0.0000", Inv))
+                      .Append(material ? " material mean " + meanMat[j].ToString("0.0000", Inv) + " worst " + segMat[j].ToString("0.0000", Inv) : "")
                       .Append(" | ").Append(bodies[idx[j]].Label).Append('\n');
                     if (seg[j] > worst)
                     {
@@ -334,6 +379,11 @@ namespace ProceduralGalaxies.GoldenCheck
                 sb.Append(children[c].Name).Append(".walk.mean ").Append(Summary(mean, null)).Append('\n');
                 sb.Append(children[c].Name).Append(".walk.worst ").Append(Summary(seg, null)).Append('\n');
                 sb.Append(children[c].Name).Append(".walk.point ").Append(Summary(point, null)).Append('\n');
+                if (material)
+                {
+                    sb.Append(children[c].Name).Append(".walk.materialMean ").Append(Summary(meanMat, null)).Append('\n');
+                    sb.Append(children[c].Name).Append(".walk.materialWorst ").Append(Summary(segMat, null)).Append('\n');
+                }
                 sb.Append(children[c].Name).Append(".walk.worstAt ").Append(worst.ToString("0.0000", Inv)).Append(' ').Append(where).Append('\n');
             }
         }
@@ -448,6 +498,7 @@ namespace ProceduralGalaxies.GoldenCheck
             if (b != null) builds.Add(("b", b));
             var times = builds.Select(_ => new List<double>()).ToList();
             var last = new string[builds.Count];
+            var lastOutput = new string[builds.Count];
             for (int r = 0; r < rounds; r++)
                 for (int q = 0; q < builds.Count; q++)
                 {
@@ -458,6 +509,7 @@ namespace ProceduralGalaxies.GoldenCheck
                     {
                         string output = p.StandardOutput.ReadToEnd();
                         p.WaitForExit();
+                        lastOutput[c] = output;
                         double s = sw.Elapsed.TotalSeconds;
                         times[c].Add(s);
                         string[] lines = output.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
@@ -474,6 +526,8 @@ namespace ProceduralGalaxies.GoldenCheck
             {
                 double[] t = times[c].ToArray();
                 sb.Append("# ").Append(builds[c].Name).Append(": ").Append(Describe(builds[c].Build)).Append(" | ").Append(last[c]).Append('\n');
+                foreach (string line in (lastOutput[c] ?? "").Split('\n'))
+                    if (line.Trim().Length > 0) sb.Append("#   ").Append(line.TrimEnd('\r')).Append('\n');
                 sb.Append(builds[c].Name).Append(".wall min ").Append(Min(t).ToString("0.00", Inv)).Append(" med ").Append(Median(t).ToString("0.00", Inv))
                   .Append(" max ").Append(Max(t).ToString("0.00", Inv)).Append(" runs ").Append(string.Join(" ", t.Select(x => x.ToString("0.00", Inv)))).Append('\n');
             }
@@ -529,7 +583,34 @@ namespace ProceduralGalaxies.GoldenCheck
             };
         }
 
-        private static string Describe(string build) => build == "self" ? "this build (" + typeof(Program).Assembly.Location + ")" : Path.GetFullPath(build);
+        /// <summary>Pins every thread of process <paramref name="pid"/> to <paramref name="cpu"/> (<c>taskset -a -p</c>, Linux).</summary>
+        private static void Pin(int pid, string cpu)
+        {
+            if (!File.Exists("/usr/bin/taskset"))
+            {
+                Console.Error.WriteLine("no taskset here: the builds run unpinned");
+                return;
+            }
+            var psi = new ProcessStartInfo("/usr/bin/taskset", "-a -p -c " + cpu + " " + pid.ToString(Inv))
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                CreateNoWindow = true,
+            };
+            using Process p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start taskset");
+            p.StandardOutput.ReadToEnd();
+            p.WaitForExit();
+            if (p.ExitCode != 0) throw new InvalidOperationException("taskset could not pin process " + pid + " to CPU " + cpu);
+        }
+
+        /// <summary>A build for the report, relative to the working directory when inside it (reports get committed).</summary>
+        private static string Describe(string build) => build == "self" ? "this build (" + Relative(typeof(Program).Assembly.Location) + ")" : Relative(Path.GetFullPath(build));
+
+        private static string Relative(string path)
+        {
+            string here = Path.GetFullPath(Directory.GetCurrentDirectory()).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            return path.StartsWith(here, StringComparison.Ordinal) ? path.Substring(here.Length) : path;
+        }
 
         private static string Quote(string s) =>
             s.Length > 0 && s.IndexOfAny(new[] { ' ', '"', '\t', '\'' }) < 0 ? s : "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
