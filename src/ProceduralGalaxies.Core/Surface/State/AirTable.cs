@@ -65,9 +65,11 @@ namespace ProceduralGalaxies.Core.Surface.State
                 case AirRow.A3: return air && p >= TenuousMinKPa && p < TenuousMaxKPa && t >= 150 && t <= 300;
                 case AirRow.A11:
                     return air && water && !ocean && (t >= Saturation.WaterBoilingK(p) || runaway || t > Volatiles.PaintedWaterMaxK);
-                case AirRow.A12: return air && !ocean && (runaway || s.Water == WaterInventory.Dry) && s.SulfurSupply && p >= ThickKPa && s.Oxidising;
+                // "Zero water" is the same reading as every other row's "no water" (A9, A13, A16, A17): no water at work on
+                // the surface, so a Trace inventory counts as dry here too.
+                case AirRow.A12: return air && !ocean && (runaway || !water) && s.SulfurSupply && p >= ThickKPa && s.Oxidising;
                 case AirRow.A10: return air && ocean && ((t >= HotWetMinK && t <= HotWetMaxK) || runaway);
-                case AirRow.A17: return air && p >= ThickKPa && t >= ColdK && !water;
+                case AirRow.A17: return air && p >= ThickKPa && t >= ColdK && !water && !(s.SulfurSupply && s.Oxidising);
                 case AirRow.A8: return air && water && t >= 273 && t < Saturation.WaterBoilingK(p) && !runaway;
                 case AirRow.A7: return air && water && t >= ColdK && t < 273 && p >= 1;
                 case AirRow.A16: return air && !water && t >= ColdK && t < 273 && p >= 3;
@@ -91,21 +93,24 @@ namespace ProceduralGalaxies.Core.Surface.State
             return first;
         }
 
-        /// <summary>PS-16, PS-17 and the Table A row.</summary>
+        /// <summary>PS-16, the Table A row, then PS-17 (the acid deck of A12 is a sulfate aerosol).</summary>
         internal static void Compute(BodyInputs i, PlanetState s)
         {
             if (!i.Body.HasSolidSurface) return;
             Cycle(s);
-            Aerosols(s);
             s.AirRow = Classify(s, out AirRowSet matched);
             s.AirRowsMatched = matched;
+            Aerosols(s);
         }
 
         /// <summary>
         /// PS-16: the species whose saturation curve the air crosses, rain or snow, and a strength
         /// ~ √S × (0.3 + 0.7 × share of that species' liquid) × warmth above the triple point (taste). A collapsed main gas
         /// decides first (§5.2 rule 1, A4 and A6: CO2 or N2 snow, rain over its own seas), so a collapse world never has a
-        /// water cycle (F15). Rain needs the species' own liquid at the surface. Airless bodies with an effective volatile
+        /// water cycle (F15). Water cycles wherever water is at work below its boiling point, as liquid, ice or vapour (a
+        /// temperate world with air and water has a water cycle or a liquid, F21; under tenuous air the vapour makes the
+        /// water-ice clouds of A3). Rain needs the species' own liquid at the surface. Seasonal CO2 frost needs the winter
+        /// pole under CO2's frost point (<see cref="PlanetState.ColdPoleK"/>, F19). Airless bodies with an effective volatile
         /// atmosphere move N2 or CH4 frost between cold regions (snow).
         /// </summary>
         private static void Cycle(PlanetState s)
@@ -114,12 +119,15 @@ namespace ProceduralGalaxies.Core.Surface.State
             double triple = 0;
             if (s.HasAir)
             {
+                double t = s.SurfaceTemperatureK;
+                Phase water = s.PhaseOf(Volatile.H2O);
+                bool waterVapour = s.HasWater && water == Phase.Gas && t < Saturation.WaterBoilingK(s.PressureKPa) &&
+                                   t <= Volatiles.PaintedWaterMaxK && !s.PastRunaway && !s.TidalVenus;
                 if (s.MainGasCollapsed) species = s.MolarMass >= Volatiles.CarbonDioxideMolarMin ? Volatile.CO2 : Volatile.N2;
-                else if (s.Liquid == LiquidKind.Water || (s.HasWater && s.PhaseOf(Volatile.H2O) == Phase.Ice && s.SurfaceTemperatureK >= ColdK))
+                else if (s.Liquid == LiquidKind.Water || (s.HasWater && water == Phase.Ice && t >= ColdK) || waterVapour)
                     species = Volatile.H2O;
                 else if (s.MethaneSaturated) species = Volatile.CH4;
-                else if (s.MolarMass >= Volatiles.CarbonDioxideMolarMin &&
-                         s.SurfaceTemperatureK < Saturation.SaturationK(Volatile.CO2, s.PressureKPa) + 70)
+                else if (s.MolarMass >= Volatiles.CarbonDioxideMolarMin && s.ColdPoleK < Saturation.SaturationK(Volatile.CO2, s.PressureKPa))
                     species = Volatile.CO2;  // seasonal CO2 frost at the cold pole (Mars)
             }
             else if (s.EffectiveVolatilePressurePa >= Volatiles.EffectiveAirThresholdPa)
@@ -153,15 +161,17 @@ namespace ProceduralGalaxies.Core.Surface.State
         };
 
         /// <summary>
-        /// PS-17: tholin (CH4 with UV, CH4/CO2 above about 0.1, no O2) [A16]; sulfate (SO2 and water); S8 (reducing air or
-        /// strong volcanism) [A17]; dust (thin to moderate dry air). Tholin depth is continuous in CH4 × UV / g, calibrated so
+        /// PS-17: tholin (CH4 with UV, CH4/CO2 above about 0.1, no O2) [A16]; sulfate (SO2 and water in oxidising air, and the
+        /// acid deck of A12, which needs only Venus's trace of water vapour); S8 (reducing air or strong volcanism, never with
+        /// O2) [A17]; dust (thin to moderate dry air). Oxygen is the stored flag or O2 in the mix, so the redox gates of F7
+        /// never read a mix that disagrees with the stored air. Tholin depth is continuous in CH4 × UV / g, calibrated so
         /// Titan's inputs give about 4.
         /// </summary>
         private static void Aerosols(PlanetState s)
         {
             Aerosols a = State.Aerosols.None;
             double ch4 = s.MixOf(Gas.CH4), co2 = s.MixOf(Gas.CO2);
-            bool o2 = s.MixOf(Gas.O2) > 0;
+            bool o2 = s.HasOxygen || s.MixOf(Gas.O2) > 0;
             double haze = 0;
             if (s.HasAir && ch4 > 0 && !o2 && (co2 <= 0 || ch4 / co2 > 0.1))
             {
@@ -174,7 +184,7 @@ namespace ProceduralGalaxies.Core.Surface.State
                 a |= State.Aerosols.Tholin;
                 haze = 0.01 * DetMath.Sqrt(Math.Max(s.InsolationEarth, 0) / 0.0006);  // thin layered haze (Pluto)
             }
-            if (s.HasAir && s.SulfurSupply && s.HasWater) a |= State.Aerosols.Sulfate;
+            if (s.HasAir && s.SulfurSupply && s.Oxidising && (s.HasWater || s.AirRow == AirRow.A12)) a |= State.Aerosols.Sulfate;
             if (s.HasAir && s.SulfurSupply && (!s.Oxidising || s.Regime == TectonicRegime.HeatPipe || s.Regime == TectonicRegime.MagmaSurface) && !o2)
                 a |= State.Aerosols.S8;
             if (s.HasAir && s.PressureKPa < 100 && s.Water != WaterInventory.Wet && s.Liquid == LiquidKind.None &&

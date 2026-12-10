@@ -13,7 +13,7 @@ using ProceduralGalaxies.Core.Systems;
 namespace ProceduralGalaxies.GoldenCheck
 {
     /// <summary>
-    /// <c>--state-census [systems per seed] [-threads N] [-version N] [-time N] [-out file]</c> (surface features W4): the planet
+    /// <c>--state-census [systems per seed] [-threads N] [-version N] [-time N] [-examples] [-out file]</c> (surface features W4): the planet
     /// state over the variety audit's sample (<see cref="VarietySampler"/>; 5,000 systems per seed, 20,000 in all, by default),
     /// with regime, Table A, liquid, lock, archetype, theme and life shares against research 30's targets, a digest of every
     /// state (equal under .NET and Mono when the state is bit-identical), and the system pass's cost on one thread.
@@ -26,10 +26,12 @@ namespace ProceduralGalaxies.GoldenCheck
             CultureInfo ci = CultureInfo.InvariantCulture;
             int per = VarietySampler.AuditSystemsPerSeed, threads = Environment.ProcessorCount, version = SurfaceGenerator.Version, timed = 2000;
             string? outPath = null;
+            bool examples = false;
             for (int a = 1; a < args.Length; a++)
             {
                 switch (args[a])
                 {
+                    case "-examples": examples = true; break;
                     case "-threads": threads = int.Parse(args[++a], ci); break;
                     case "-version": version = int.Parse(args[++a], ci); break;
                     case "-time": timed = int.Parse(args[++a], ci); break;
@@ -74,6 +76,7 @@ namespace ProceduralGalaxies.GoldenCheck
             lines.Add(string.Format(ci, "cost.systemPass.ms mean {0:0.0000} p50 {1:0.0000} p99 {2:0.0000} max {3:0.0000} over {4} systems (one thread)",
                 mean, n > 0 ? times[n / 2] : 0, n > 0 ? times[Math.Min(n - 1, (int)(0.99 * n))] : 0, n > 0 ? times[n - 1] : 0, n));
             lines.Add(string.Format(ci, "cost.census.wallSeconds {0:0.0}", wall));
+            if (examples) lines.AddRange(census.ExampleLines());
             foreach (string line in lines) Console.WriteLine(line);
             if (outPath != null)
             {

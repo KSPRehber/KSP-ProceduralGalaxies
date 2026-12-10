@@ -25,6 +25,10 @@ namespace ProceduralGalaxies.Core.Surface.State
         public const int MaxKept = 3;
         /// <summary>Iron worlds: core mass fraction at or above this (about 3-5 % of inner rocky planets; taste).</summary>
         public const double IronWorldCoreFraction = 0.66;
+        /// <summary>Venus-like worlds: insolation of about 1.1-25 Earth's (SF-153, design), with this margin.</summary>
+        public const double VenusMinInsolation = 1.1, VenusMaxInsolation = 25, VenusInsolationMargin = 0.5;
+        /// <summary>Io-like worlds: q_tide above about 1 W/m² (SF-158), weight falling to 0 over this margin below it.</summary>
+        public const double IoMinTideWm2 = 1, IoTideMarginWm2 = 0.5;
 
         /// <summary>
         /// Named-analogue archetypes, each capped at 10 % of solid bodies (§4.13). The dead-lid and dead-ice recipes (SF-163,
@@ -55,8 +59,11 @@ namespace ProceduralGalaxies.Core.Surface.State
             switch (a)
             {
                 case Archetype.Eyeball:
-                    // A star lock plus water, and a climate that freezes the night side (cold or weak greenhouse).
-                    return s.Lock == LockKind.Star && (s.Kind == BodyKind.Ocean || (s.Kind == BodyKind.Rocky && s.Water == WaterInventory.Wet))
+                    // A star lock plus water in the habitable zone, and a climate that freezes the night side (cold or weak
+                    // greenhouse). The open-water disc needs a wet Table A row (A7 or A8): never a collapse, steam, Venus-like
+                    // or hot-wet world (F15), nor tenuous air without open water (A3).
+                    return s.Lock == LockKind.Star && (s.Kind == BodyKind.Ocean || (s.Kind == BodyKind.Rocky && s.Water == WaterInventory.Wet)) &&
+                           (s.AirRow == AirRow.A7 || s.AirRow == AirRow.A8) && !s.PastRunaway && !s.TidalVenus
                         ? Band(t, 0, 280, 20) : 0;
                 case Archetype.Terminator:
                     return s.Lock == LockKind.Star && s.Kind == BodyKind.Rocky && s.HasAir && !s.HasWater ? Band(t, 200, 400, 50) : 0;
@@ -76,7 +83,8 @@ namespace ProceduralGalaxies.Core.Surface.State
                 case Archetype.CarbonWorld:
                     return rocky && (s.Theme & SystemTheme.CarbonRich) != 0 ? 1 : 0;
                 case Archetype.VenusLike:
-                    return s.AirRow == AirRow.A12 ? 1 : 0;
+                    // The SF-131 gate (Table A A12) and insolation of about 1.1-25 Earth's (SF-153, design).
+                    return s.AirRow == AirRow.A12 ? Band(s.InsolationEarth, VenusMinInsolation, VenusMaxInsolation, VenusInsolationMargin) : 0;
                 case Archetype.MarsLike:
                     return rocky && s.HasAir ? Band(s.PressureKPa, 0, 1, 2) * Band(s.EquilibriumTempK, 180, 250, 20) : 0;
                 case Archetype.TitanLike:
@@ -86,7 +94,9 @@ namespace ProceduralGalaxies.Core.Surface.State
                 case Archetype.CO2Collapse:
                     return s.AirRow == AirRow.A6 ? 1 : 0;
                 case Archetype.IoLike:
-                    return s.Regime == TectonicRegime.HeatPipe ? 1 : 0;
+                    // A heat-pipe body driven by tides of about 1 W/m² or more (SF-158); a young planet in its radiogenic
+                    // heat-pipe phase is a heat-pipe world, not an Io.
+                    return s.Regime == TectonicRegime.HeatPipe ? Band(s.TidalFluxWm2, IoMinTideWm2, double.MaxValue, IoTideMarginWm2) : 0;
                 case Archetype.ActiveShell:
                     return s.Regime == TectonicRegime.IceShellTidal ? 1 : 0;
                 case Archetype.CallistoLike:

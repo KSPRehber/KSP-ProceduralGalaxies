@@ -72,6 +72,48 @@ namespace ProceduralGalaxies.Core.Tests.Surface.State
                 c.All["collapse.cycle.CO2.Rain"] + c.All["collapse.cycle.CO2.Snow"] + c.All["collapse.cycle.N2.Rain"] + c.All["collapse.cycle.N2.Snow"]);
         }
 
+        private static readonly Lazy<StateCensus> Reduced = new Lazy<StateCensus>(() =>
+            StateCensus.Run(VarietyRegressionTests.Sampler, VarietySampler.ReducedSystemsPerSeed, PlanetState.FirstReadingVersion, Environment.ProcessorCount));
+
+        /// <summary>
+        /// Research 30 §5: every forbidden combination (F1-F30), every Table A row and every §5.2 rule the state can express
+        /// (<see cref="StateRules.All"/>) holds on every body; the rest are listed with a reason (<see cref="StateRules.NotExpressed"/>).
+        /// </summary>
+        private void RulesHoldOn(StateCensus c)
+        {
+            var broken = new List<string>();
+            foreach (StateCensus.Population pop in new[] { c.All, c.Mapped })
+                foreach (StateRules.Rule rule in StateRules.All)
+                {
+                    long n = pop.RuleBroken(rule.Id);
+                    if (n == 0) continue;
+                    broken.Add(rule.Id + " broken " + n + " of " + pop.RuleChecked(rule.Id) + ": " + string.Join(" | ", pop.RuleExamples(rule.Id)));
+                }
+            foreach (string line in broken) _out.WriteLine(line);
+            Assert.Empty(broken);
+        }
+
+        [Fact]
+        public void Rules_HoldOnTheReducedSample()
+        {
+            StateCensus c = Reduced.Value;
+            RulesHoldOn(c);
+            Assert.Equal(4 * VarietySampler.ReducedSystemsPerSeed, c.Systems);
+            // Every rule id is unique, and no rule is both checked and listed as not expressed.
+            Assert.Equal(StateRules.All.Count, StateRules.All.Select(r => r.Id).Distinct().Count());
+            Assert.Empty(StateRules.All.Select(r => r.Id).Intersect(StateRules.NotExpressed.Select(n => n.Id)));
+        }
+
+        [Fact]
+        public void Rules_HoldOnTheAuditSample()
+        {
+            StateCensus c = Audit.Value;
+            RulesHoldOn(c);
+            // The rules see the bodies they guard (the census applies each to thousands of bodies, not to none).
+            foreach (string id in new[] { "F1.water", "F7", "F17", "F18.H2O", "F19", "F21", "PS-13", "A12", "A17", "5.2.1" })
+                Assert.True(c.All.RuleChecked(id) > 0, id);
+        }
+
         [Fact]
         public void DeadLidOwnerDecision_IsDisclosed()
         {

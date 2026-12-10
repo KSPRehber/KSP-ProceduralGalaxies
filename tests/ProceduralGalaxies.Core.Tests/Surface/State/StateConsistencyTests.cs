@@ -343,6 +343,91 @@ namespace ProceduralGalaxies.Core.Tests.Surface.State
             Assert.Equal(LiquidKind.Hydrocarbon, AirTable.LiquidOf(Volatile.C2H6));
         }
 
+        /// <summary>Every <see cref="StateRules"/> rule holds on a hand-built body (the census assertion, one body at a time).</summary>
+        private static void RulesHold(PlanetState s)
+        {
+            foreach (StateRules.Rule rule in StateRules.All)
+                if (rule.Breaks(s)) Assert.Fail(rule.Id + " (" + rule.Text + ") broken by " + s.Id + "\n" + s.Describe());
+        }
+
+        [Fact]
+        public void StoredOxygen_UnderThickCarbonDioxide_KeepsO2InItsMix()
+        {
+            // Review finding 1 (census example G92678FBC1719A9CB/S230.-233.-28/554/0): a young 1.6 Earth-mass Ocean kind at 1 AU
+            // of a G star with stored oxygen under 12 bar, where the generator stores μ 0.044. The CO2 branch used to come
+            // first and gave the mix no O2, so the aerosol gate read "no O2" and put S8 haze in an oxygen sky (F7, §3.1
+            // rule 5). Now the mix carries a few % O2, and no reducing haze (S8, tholin) forms with oxygen.
+            StarRecord star = Star(9, SpectralClass.G);
+            BodyData p = Planet(star.Id.Child(0), BodyKind.Ocean, 1.6, Math.Pow(1.6, 0.279), 0.3, 1, 0.01,
+                new AtmosphereData(1221, 282, 0.044, 1.3, 8000, true));
+            PlanetState s = StateOf(System(star, Sun, 0.5, p), p);
+            Is(TectonicRegime.HeatPipe, s.Regime, s);
+            Assert.True(s.SulfurSupply, s.Describe());
+            Assert.True(s.HasOxygen, s.Describe());
+            Assert.InRange(s.MixOf(Gas.O2), 0.01, 0.1);
+            Assert.True(s.MixOf(Gas.CO2) > 0.9, s.Describe());
+            Assert.Equal(0, (int)(s.Aerosols & (Aerosols.S8 | Aerosols.Tholin)));
+            Assert.InRange(StateRules.MixMolarMass(s) / s.MolarMass, 1 - StateRules.MolarMassTolerance, 1 + StateRules.MolarMassTolerance);
+            RulesHold(s);
+        }
+
+        [Fact]
+        public void StoredOxygen_UnderColdAir_KeepsAnEarthMix()
+        {
+            // The generator stores μ 0.028 for oxygen air when T_eq is under 200 K: the oxygen mix wins over the methane
+            // branch, so there is O2 and no tholin.
+            StarRecord star = Star(10, SpectralClass.G);
+            BodyData p = Planet(star.Id.Child(0), BodyKind.Ocean, 1, 1, 0.3, 1.9, 0.01, new AtmosphereData(150, 260, 0.028, 1.4, 8500, true));
+            PlanetState s = StateOf(System(star, Sun, 4.5, p), p);
+            Assert.True(s.HasOxygen, s.Describe());
+            Assert.InRange(s.MixOf(Gas.O2), 0.2, 0.22);
+            Is(0.0, s.MixOf(Gas.CH4), s);
+            Assert.Equal(0, (int)(s.Aerosols & (Aerosols.S8 | Aerosols.Tholin)));
+            RulesHold(s);
+        }
+
+        [Fact]
+        public void TraceWaterThickOxidisingVolcanicAir_IsVenusLike()
+        {
+            // Review finding 2 (census example G92678FBC1719A9CB/S-140.-81.-31/524/6): an Earth-mass rocky planet at 1.3 AU of
+            // a G star under 30 bar of CO2 at 300 K, with a trace of water, a stagnant lid, volcanic sulfur and oxidising air.
+            // A12's "zero water" used to read only Dry while A17 read "no water at work" (Trace counts), so it fell through
+            // to A17 with the Venus gate met. Both rows now read "no water" alike: A12, with its acid deck.
+            StarRecord star = Star(11, SpectralClass.G);
+            BodyData p = Planet(star.Id.Child(0), BodyKind.Rocky, 1, 1, 0.3, 1.3, 0.01, new AtmosphereData(3000, 300, 0.044, 1.3, 8000, false));
+            PlanetState s = StateOf(System(star, Sun, 4.5, p), p);
+            Is(WaterInventory.Trace, s.Water, s);
+            Is(TectonicRegime.StagnantLid, s.Regime, s);
+            Assert.True(s.SulfurSupply, s.Describe());
+            Assert.True(s.Oxidising, s.Describe());
+            Assert.False(s.PastRunaway, s.Describe());
+            Is(AirRow.A12, s.AirRow, s);
+            Assert.True(AirTable.Matches(AirRow.A12, s), s.Describe());
+            Assert.False(AirTable.Matches(AirRow.A17, s), s.Describe());
+            Assert.True((s.Aerosols & Aerosols.Sulfate) != 0, s.Describe());
+            Assert.Equal(0, (int)(s.Aerosols & Aerosols.S8));
+            RulesHold(s);
+        }
+
+        [Fact]
+        public void ThinAirWetWorld_HasAWaterCycleButNoOpenWater()
+        {
+            // F5 and F21: open water needs 3 kPa or more (§5.2 rule 3). A wet temperate planet under 1.5 kPa holds its water as
+            // vapour and ice (Trace inventory at the surface), with a water cycle (A3's water-ice clouds), not boiling seas.
+            StarRecord star = Star(12, SpectralClass.G);
+            BodyData p = Planet(star.Id.Child(0), BodyKind.Rocky, 0.3, Math.Pow(0.3, 0.279), 0.3, 1.1, 0.01, new AtmosphereData(1.5, 280, 0.029, 1.4, 11000, false));
+            StateRolls Wet(BodyData _)
+            {
+                StateRolls r = StateRolls.Median();
+                r.Wet = 0.1;
+                return r;
+            }
+            PlanetState s = StateOf(System(star, Sun, 4.5, p), p, Wet);
+            Assert.NotEqual(LiquidKind.Water, s.Liquid);
+            Assert.NotEqual(AirRow.A11, s.AirRow);
+            RulesHold(s);
+        }
+
         [Fact]
         public void DeadLidThreshold_SizeFreeExceptTheDisclosedGravityScaling()
         {

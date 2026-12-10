@@ -197,6 +197,17 @@ namespace ProceduralGalaxies.Core.Surface.State
             return lines;
         }
 
+        /// <summary>The first violating bodies of every broken rule, both populations (for the report; not part of <see cref="Lines"/>).</summary>
+        public List<string> ExampleLines()
+        {
+            var lines = new List<string>();
+            foreach (var (name, pop) in new[] { ("all", _all), ("mapped", _mapped) })
+                foreach (StateRules.Rule rule in StateRules.All)
+                    foreach (string e in pop.RuleExamples(rule.Id))
+                        lines.Add(name + ".rule." + rule.Id + ".example " + e);
+            return lines;
+        }
+
         private static string Inverse(double x) => x <= 0 ? "inf" : (1 / x).ToString("0", CultureInfo.InvariantCulture);
 
         internal static string Share(long n, long of) => of == 0 ? "-" : (100.0 * n / of).ToString("0.000", CultureInfo.InvariantCulture) + "%";
@@ -204,7 +215,13 @@ namespace ProceduralGalaxies.Core.Surface.State
         /// <summary>Counts over one population of solid bodies.</summary>
         public sealed class Population
         {
+            /// <summary>Violating bodies kept per rule as examples (the first in sample order).</summary>
+            public const int ExamplesPerRule = 3;
+
             private readonly SortedDictionary<string, long> _c = new SortedDictionary<string, long>(StringComparer.Ordinal);
+            private readonly long[] _ruleChecked = new long[StateRules.All.Count];
+            private readonly long[] _ruleBroken = new long[StateRules.All.Count];
+            private readonly List<string>[] _ruleExamples = new List<string>[StateRules.All.Count];
             private long _n, _icy;
             private double _eFreeSum, _eEffSum;
 
@@ -213,6 +230,36 @@ namespace ProceduralGalaxies.Core.Surface.State
 
             /// <summary>Bodies counted under <paramref name="key"/> (for example "regime.DeadLid").</summary>
             public long this[string key] => _c.TryGetValue(key, out long v) ? v : 0;
+
+            /// <summary>Bodies the rule <paramref name="id"/> of <see cref="StateRules.All"/> applies to.</summary>
+            public long RuleChecked(string id) => _ruleChecked[RuleIndex(id)];
+
+            /// <summary>Bodies that break the rule <paramref name="id"/> of <see cref="StateRules.All"/> (must be 0).</summary>
+            public long RuleBroken(string id) => _ruleBroken[RuleIndex(id)];
+
+            /// <summary>The first violating bodies of rule <paramref name="id"/>, as "id kind regime row: state".</summary>
+            public IReadOnlyList<string> RuleExamples(string id) => (IReadOnlyList<string>?)_ruleExamples[RuleIndex(id)] ?? Array.Empty<string>();
+
+            private static int RuleIndex(string id)
+            {
+                for (int k = 0; k < StateRules.All.Count; k++)
+                    if (StateRules.All[k].Id == id) return k;
+                throw new ArgumentException("No rule " + id, nameof(id));
+            }
+
+            private void CheckRules(PlanetState s)
+            {
+                for (int k = 0; k < StateRules.All.Count; k++)
+                {
+                    StateRules.Rule rule = StateRules.All[k];
+                    if (!rule.Applies(s)) continue;
+                    _ruleChecked[k]++;
+                    if (rule.Holds(s)) continue;
+                    _ruleBroken[k]++;
+                    List<string> l = _ruleExamples[k] ??= new List<string>();
+                    if (l.Count < ExamplesPerRule) l.Add(s.Id + " " + s.Kind + " " + s.Regime + " " + s.AirRow + ": " + s.Describe());
+                }
+            }
 
             /// <summary>Share of the population under <paramref name="key"/>.</summary>
             public double ShareOf(string key) => _n == 0 ? 0 : (double)this[key] / _n;
@@ -242,6 +289,7 @@ namespace ProceduralGalaxies.Core.Surface.State
             {
                 _n++;
                 if (s.IsIcy) _icy++;
+                CheckRules(s);
                 Count(_c, "kind." + s.Kind);
                 Count(_c, "regime." + s.Regime);
                 Count(_c, "pastRegime." + s.PastRegime);
@@ -297,6 +345,9 @@ namespace ProceduralGalaxies.Core.Surface.State
                 Count(_c, "check.collapseSeaNotMainGas", s.MainGasCollapsed && main.HasValue && s.PhaseOf(main.Value) == Phase.Liquid &&
                                                          s.Liquid != AirTable.LiquidOf(main.Value));
                 if (s.MainGasCollapsed) Count(_c, "collapse.cycle." + (s.HasCycle ? s.CycleSpecies + "." + s.Precipitation : "None"));
+                // Water under a collapsing CO2 atmosphere above its melting point: CO2 hydrate up to 283 K, beneath the CO2 sea above.
+                bool warmCollapse = s.MainGasCollapsed && main == Volatile.CO2 && s.Water != WaterInventory.Dry && t >= Saturation.TripleK(Volatile.H2O);
+                if (warmCollapse) Count(_c, "collapse.co2.water." + (t < Volatiles.CarbonDioxideHydrateMaxK ? "hydrate" : "beneathSea"));
                 // Stored Ocean kinds colder than their main gas's saturation, read as not collapsed (research 30 §5.7).
                 Count(_c, "collapse.oceanExempt", s.Kind == BodyKind.Ocean && main.HasValue && t < Saturation.SaturationK(main.Value, s.PressureKPa));
                 if (s.Regime == TectonicRegime.DeadLid)
@@ -374,6 +425,12 @@ namespace ProceduralGalaxies.Core.Surface.State
                 lines.Add(string.Format(ci, "{0}.coverage.tableA.uncovered {1} {2}", name, this["row.uncovered"], this["row.uncovered"] == 0 ? "PASS" : "FAIL"));
                 foreach (string check in ConsistencyChecks)
                     lines.Add(string.Format(ci, "{0}.consistency.{1} {2} {3}", name, check, this[check], this[check] == 0 ? "PASS" : "FAIL"));
+                // The §5 rule sweep (StateRules): bodies each rule applies to, and bodies that break it.
+                for (int k = 0; k < StateRules.All.Count; k++)
+                    lines.Add(string.Format(ci, "{0}.rule.{1} checked {2} broken {3} {4}", name, StateRules.All[k].Id, _ruleChecked[k], _ruleBroken[k],
+                        _ruleBroken[k] == 0 ? "PASS" : "FAIL"));
+                foreach (var (id, reason) in StateRules.NotExpressed)
+                    lines.Add(name + ".rule." + id + " not expressed: " + reason);
                 lines.Add(string.Format(ci, "{0}.eccentricity.meanStored {1:0.000000} meanEffective {2:0.000000}", name,
                     _n == 0 ? 0 : _eFreeSum / _n, _n == 0 ? 0 : _eEffSum / _n));
                 foreach (var kv in _c)

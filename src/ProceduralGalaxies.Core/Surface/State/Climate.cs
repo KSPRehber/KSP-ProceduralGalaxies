@@ -20,6 +20,13 @@ namespace ProceduralGalaxies.Core.Surface.State
         public static readonly double ColdTrapMaxObliquityRad = 2 * DetMath.Pi / 180;
         /// <summary>Air at or above this is thick enough to superrotate on a slow rotator, kPa (taste).</summary>
         public const double SuperrotationMinKPa = 50;
+        /// <summary>
+        /// The cold pole under Kerbin-like air (k = 1): this far under the mean, plus <see cref="WinterPoleK"/> × |sin ε| in
+        /// winter, K. Taste after KSP's own curves (<c>TemperatureOffsets</c>: about 22 K × k from equator to pole and
+        /// 30 K × k × sin tilt of seasons). Mars (k at its clamp of 3, 25° tilt) gets a 127 K winter pole, under CO2's 148 K
+        /// frost point at 0.64 kPa; 3 MPa of CO2 (k 0.35) keeps its pole within 10 K of the mean.
+        /// </summary>
+        public const double PoleBelowMeanK = 15, WinterPoleK = 30;
 
         public static void Compute(BodyInputs i, PlanetState s)
         {
@@ -70,6 +77,7 @@ namespace ProceduralGalaxies.Core.Surface.State
 
             if (!s.HasAir)
             {
+                s.ColdPoleK = s.EquilibriumTempK * DetMath.Sqrt(DetMath.Sqrt(Math.Max(s.PolarInsolationRatio, 0)));
                 s.Winds = s.EffectiveVolatilePressurePa >= Volatiles.EffectiveAirThresholdPa ? WindPattern.One : WindPattern.None;
                 s.WindBands = s.Winds == WindPattern.None ? 0 : 1;
                 return;
@@ -88,6 +96,8 @@ namespace ProceduralGalaxies.Core.Surface.State
 
             // PS-20: equator-pole contrast as KSP's temperature curves use it; dry adiabatic lapse rate g / c_p.
             s.EquatorPoleContrast = DetMath.Clamp(DetMath.Pow(101.325 / Math.Max(s.PressureKPa, 0.1), 0.3), 0.3, 3);
+            s.ColdPoleK = Math.Max(0.5 * s.SurfaceTemperatureK,
+                s.SurfaceTemperatureK - s.EquatorPoleContrast * (PoleBelowMeanK + WinterPoleK * sinObl));
             double gamma = b.Atmosphere!.AdiabaticIndex;
             double cp = gamma / (gamma - 1) * Units.GasConstant / s.MolarMass;
             s.LapseRateKPerKm = s.GravityMs2 / cp * 1000;

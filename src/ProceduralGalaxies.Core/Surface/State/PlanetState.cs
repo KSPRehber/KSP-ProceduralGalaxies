@@ -233,11 +233,18 @@ namespace ProceduralGalaxies.Core.Surface.State
         public bool TidalVenus { get; internal set; }
         /// <summary>A volcanic sulfur supply (an active regime).</summary>
         public bool SulfurSupply { get; internal set; }
-        /// <summary>PS-13: the air is oxidising (methane under 1 %): acid decks possible, tholin and S8 not (F7).</summary>
+        /// <summary>
+        /// PS-13: the air is oxidising (methane under 1 %): sulfate hazes and acid decks need it (F7). S8 forms in reducing air or
+        /// under strong volcanism, and tholin in methane air; neither forms with oxygen (F7).
+        /// </summary>
         public bool Oxidising { get; internal set; }
         /// <summary>PS-14: the dominant liquid is a brine or ammonia-water below 273 K (counts as water).</summary>
         public bool LiquidIsBrine { get; internal set; }
-        /// <summary>PS-14: vent-fed sulfur or lava ponds under the low-volatility-melt exemption (heat-pipe and magma bodies).</summary>
+        /// <summary>
+        /// PS-14: the vents of a heat-pipe or magma body feed lava lakes and sulfur flows (SF-41; F20 gates them on heat). They
+        /// count as the surface liquid (<see cref="Liquid"/> Sulfur) only on airless bodies without effective volatile air
+        /// (Table A A1, the low-volatility-melt exemption); under air they are volcanic features, not a sea or pond.
+        /// </summary>
         public bool VentPonds { get; internal set; }
 
         // ------------------------------------------------------------------ PS-18 to PS-21 (Seasons, Climate)
@@ -270,6 +277,12 @@ namespace ProceduralGalaxies.Core.Surface.State
         public double PolarInsolationRatio { get; internal set; }
         /// <summary>PS-20: annual mean insolation at the equator over the global mean.</summary>
         public double EquatorInsolationRatio { get; internal set; }
+        /// <summary>
+        /// PS-20: the winter cold pole, K (caps and frost cycles are judged against it, F19). With air, the surface temperature
+        /// less k × (15 K + 30 K × |sin ε|) with KSP's contrast k (<see cref="EquatorPoleContrast"/>), never under half of it;
+        /// without air, T_eq × (annual polar insolation ratio)^¼ (no heat transport).
+        /// </summary>
+        public double ColdPoleK { get; internal set; }
         /// <summary>PS-21.</summary>
         public WindPattern Winds { get; internal set; }
         /// <summary>PS-21: wind bands from pole to pole.</summary>
@@ -412,7 +425,7 @@ namespace ProceduralGalaxies.Core.Surface.State
             D("srun", RunawayLimitEarth); S("tvenus", TidalVenus); S("sulfur", SulfurSupply); S("lock", Lock); S("cassini2", CassiniState2);
             D("obl", EffectiveObliquityRad); D("season", SeasonAmplitude); D("year", YearS); D("rot", RotationPeriodS); D("hadley", HadleyEdgeDeg);
             D("jets", JetNumber); S("superrot", Superrotating); S("zones", DayNightZones); D("kpole", EquatorPoleContrast);
-            D("lapse", LapseRateKPerKm); D("ipole", PolarInsolationRatio); D("ieq", EquatorInsolationRatio); S("winds", Winds);
+            D("lapse", LapseRateKPerKm); D("ipole", PolarInsolationRatio); D("ieq", EquatorInsolationRatio); D("tpole", ColdPoleK); S("winds", Winds);
             S("bands", WindBands); S("dynamo", Dynamo); D("B", FieldStrengthEarth); S("multi", Multipolar); S("active", HostActive);
             D("flare", FlareIndex); D("subp", SubParentLongitudeDeg); S("inField", InsideParentField); D("dust", DustSupply);
             S("stains", PolarStains); S("lifeGate", LifeGate); S("life", Life); D("lifeF", LifeAgeFactor); S("pigment", Pigment);
