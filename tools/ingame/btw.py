@@ -183,6 +183,8 @@ def fresh():
 
 
 def ensure_flying():
+    if not ksp.state().get("gameLoaded"):
+        return fresh()   # a new KSP at the main menu: setup's start save
     ensure_btw()
     st = f4()
     if not in_flight(st) or (st.get("active") or {}).get("name") != SHIP:
