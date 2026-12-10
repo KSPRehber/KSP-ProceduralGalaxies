@@ -28,6 +28,8 @@ namespace ProceduralGalaxies.Dev
             {
                 case "POST /trace/start": return Start(body);
                 case "GET /trace": return Get();
+                case "GET /cruise": return Flight.CruiseView.Readout();
+                case "POST /cruise": return Switch(body);
                 default: return null;
             }
         }
@@ -44,8 +46,24 @@ namespace ProceduralGalaxies.Dev
             lastOrbit = null;
             lastEpoch = lastMna = double.NaN;
             navNorth = lastNavNorth = null;
+            ballNorth = ballLast = null;
+            ball = null;
             if (instance == null) instance = new GameObject("PG FrameTrace").AddComponent<FrameTrace>();
             return new Dictionary<string, object> { { "ok", true }, { "frames", left } };
+        }
+
+        /// <summary>POST /cruise {off: true|false}: R36's fixes off (stock's navball and lines, no cue) for the before pictures.</summary>
+        private static object Switch(IDictionary<string, object> body)
+        {
+            if (body != null && body.TryGetValue("off", out object o) && o != null)
+            {
+                bool off = Convert.ToString(o, CultureInfo.InvariantCulture) == "true";
+                Flight.CruiseView.DevOff = off;
+                StockFixes.NavBallRootNorth.DevOff = off;
+            }
+            Dictionary<string, object> d = Flight.CruiseView.Readout();
+            d["off"] = Flight.CruiseView.DevOff;
+            return d;
         }
 
         private static object Get() =>
@@ -80,6 +98,7 @@ namespace ProceduralGalaxies.Dev
             Part("navball", d, () => NavPart(v, d));
             Part("camera", d, () => CameraPart(d));
             Part("origin", d, () => OriginPart(d));
+            Part("cruise", d, () => CruisePart(d));
             return d;
         }
 
@@ -149,6 +168,52 @@ namespace ProceduralGalaxies.Dev
             d["navNorthFixed"] = NavNorth(v, b);
             d["navNorthTurnDeg"] = lastNavNorth.HasValue && navNorth.HasValue ? Vector3.Angle(lastNavNorth.Value, navNorth.Value) : -1f;
             d["navUpFixed"] = NavUp(v, b);
+            // R36 fix: the north the navball actually shows (its rotation with the attitude taken off), and its heading text.
+            if (ball == null) ball = UnityEngine.Object.FindObjectOfType<KSP.UI.Screens.Flight.NavBall>();
+            ballLast = ballNorth;
+            ballNorth = null;
+            if (ball == null || ball.navBall == null) return;
+            Vector3 north = (Quaternion.Inverse(ball.attitudeGymbal) * ball.navBall.rotation) * Vector3.forward;
+            Vector3 f = Quaternion.Inverse(Planetarium.Rotation) * north;
+            ballNorth = f;
+            d["ballNorthFixed"] = new List<double> { f.x, f.y, f.z };
+            d["ballNorthTurnDeg"] = ballLast.HasValue ? Vector3.Angle(ballLast.Value, f) : -1f;
+            d["ballHeading"] = ball.headingText != null ? ball.headingText.text : null;
+            // The main body's axis on the plane under the ship, in doubles (the north both stock and the fix mean).
+            if (b != null && v.ReferenceTransform != null)
+            {
+                Vector3d up = ((Vector3d)v.ReferenceTransform.position - b.position).normalized;
+                Vector3d axis = b.transform.up;
+                Vector3d n = axis - up * Vector3d.Dot(axis, up);
+                if (n.magnitude > 1e-9)
+                    d["axisNorthVsBallDeg"] = Vector3.Angle(Quaternion.Inverse(Planetarium.Rotation) * (Vector3)n.normalized, f);
+            }
+            d["ballPatchApplied"] = StockFixes.NavBallRootNorth.Applied;
+            d["ballPatchFrame"] = StockFixes.NavBallRootNorth.LastFrame;
+        }
+
+        private static KSP.UI.Screens.Flight.NavBall ball;
+        private static Vector3? ballNorth, ballLast;
+
+        private static void CruisePart(Dictionary<string, object> d)
+        {
+            Dictionary<string, object> r = Flight.CruiseView.Readout();
+            foreach (string k in new[] { "cruising", "linesSkipped", "patchesSkipped", "markerPasses", "iconsLimited", "drawFrames", "drawnView",
+                                         "lineShown", "markerShown", "markerAtEdge", "shipPx", "endPx", "markerPx", "starName", "missM", "alongM", "enters" })
+                if (r.TryGetValue(k, out object x)) d["cruise." + k] = x;
+            Vessel v = FlightGlobals.ActiveVessel;
+            d["map"] = MapView.MapIsEnabled;
+            if (v == null) return;
+            // The stock lines' state: the active vessel's patched conics and orbit line, the target's orbit line.
+            PatchedConicRenderer pcr = v.patchedConicRenderer;
+            int vectors = 0;
+            if (pcr != null && pcr.patchRenders != null) foreach (PatchRendering pr in pcr.patchRenders) if (pr != null && pr.enabled) vectors++;
+            d["lines.patchVectors"] = vectors;
+            d["lines.vesselLine"] = v.orbitRenderer != null && v.orbitRenderer.OrbitLine != null && v.orbitRenderer.OrbitLine.active;
+            ITargetable t = FlightGlobals.fetch != null ? FlightGlobals.fetch.VesselTarget : null;
+            OrbitDriver od = t?.GetOrbitDriver();
+            d["lines.target"] = t?.GetName();
+            d["lines.targetLine"] = od != null && od.Renderer != null && od.Renderer.OrbitLine != null ? (object)od.Renderer.OrbitLine.active : null;
         }
 
         private static void CameraPart(Dictionary<string, object> d)
