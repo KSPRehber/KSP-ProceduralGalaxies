@@ -23,7 +23,9 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// express, and every cell of the §6.1 rows its themes and palettes stand for) on each stored character and on every
     /// theme and palette the body could take instead, with the documented fallbacks and readings counted as
     /// <c>owner.*</c>; and, given record rules (<see cref="FeatureRules.RecordRule"/>: the stubs' families' rules in tests
-    /// and tools), each rule on every body where its feature is eligible. Systems are added in sample
+    /// and tools), each rule on every body where its feature is eligible. The §6.1 Liq column and water at work, which the
+    /// gates and the rules share, are checked against Table A's liquid column (<see cref="TableASea"/>), and a gate stricter
+    /// than the rules is a check. Systems are added in sample
     /// order, so the output and the digest are the same on every run, thread count and runtime. Measurement only.
     /// </summary>
     public sealed class FeatureCensus
@@ -306,10 +308,13 @@ namespace ProceduralGalaxies.Core.Surface.Features
         /// (redraws, the exhaustive step). A break of a §6.1 cell that the regime's documented fallback waives counts as
         /// <c>owner.waived.*</c>, not as a break; the owner decisions and readings of <see cref="FeatureRules.NotEnforced"/>
         /// count as <c>owner.*</c>. Also counted: bodies on their regime's fallback (<c>fallback.*</c>) and themes the gates
-        /// remove though no rule forbids them (<c>gate.stricter.*</c>, variety the gates give up).
+        /// remove though no rule forbids them (<c>gate.stricter.*</c>, variety the gates give up; each also
+        /// <c>check.gateStricter</c>, which must be 0). The Liq column and water at work are checked against Table A
+        /// (<see cref="CheckLiquid"/>).
         /// </summary>
         private void CheckRules(PlanetState s, BodyCharacter c)
         {
+            CheckLiquid(s);
             IReadOnlyList<FeatureRules.Rule> rules = FeatureRules.All;
             for (int i = 0; i < rules.Count; i++)
             {
@@ -360,8 +365,51 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 bool forbidden = false;
                 for (int i = 0; i < rules.Count && !forbidden; i++)
                     forbidden = rules[i].Dial == FeatureRules.Dial.Theme && rules[i].RawBreaks(s, alt);
-                if (!forbidden) Count("gate.stricter." + RegimeKey(s.Regime) + "." + t);
+                if (forbidden) continue;
+                Count("gate.stricter." + RegimeKey(s.Regime) + "." + t);
+                Count("check.gateStricter");
             }
+        }
+
+        /// <summary>
+        /// Table A's liquid column (research 30 §5.1), written out here rather than read from <see cref="FeatureRules.Sea"/>
+        /// or <see cref="Themes"/>: a sea or lake is the liquid of a row whose column names one (A4 N2 seas, A5 hydrocarbon
+        /// lakes, A6 CO2 seas, A7 brines, ammonia-water and ice-lidded seas, A8 oceans, lakes and brines, A10 the stored KSP
+        /// ocean) or the Ocean kind's stored sea; A3's "dark brine seeps", A1's vent-fed ponds, A13's sulfur pools and A14's
+        /// magma are not.
+        /// </summary>
+        internal static bool TableASea(PlanetState s)
+        {
+            bool liquid = s.Liquid == LiquidKind.Water || s.Liquid == LiquidKind.Hydrocarbon || s.Liquid == LiquidKind.CO2 || s.Liquid == LiquidKind.N2;
+            if (!liquid) return false;
+            if (s.Kind == BodyKind.Ocean) return true;
+            switch (s.AirRow)
+            {
+                case AirRow.A4:
+                case AirRow.A5:
+                case AirRow.A6:
+                case AirRow.A7:
+                case AirRow.A8:
+                case AirRow.A10: return true;
+                default: return false;
+            }
+        }
+
+        /// <summary>
+        /// The §6.1 Liq column (<see cref="FeatureRules.Sea"/> and the gates' reading) and water at work (F23, the plates row's
+        /// Liq R) against Table A's liquid column (<see cref="TableASea"/>): any disagreement counts as
+        /// <c>check.liqNotTableA</c> or <c>check.waterAtWorkNotTableA</c> (must be 0). Bodies with a liquid are counted per row,
+        /// liquid and reading (<c>liq.&lt;row&gt;.&lt;liquid&gt;.sea|notSea</c>), and Table A A3's brine seeps per regime
+        /// (<c>seeps.&lt;regime&gt;</c>), so the class the Liq cells leave alone is in the report.
+        /// </summary>
+        private void CheckLiquid(PlanetState s)
+        {
+            bool sea = TableASea(s);
+            if (FeatureRules.Sea(s) != sea || Themes.Sea(s) != sea) Count("check.liqNotTableA");
+            bool water = s.PlateWater || (s.Liquid == LiquidKind.Water && sea);
+            if (FeatureRules.WaterAtWork(s) != water || Themes.WaterAtWork(s) != water) Count("check.waterAtWorkNotTableA");
+            if (s.Liquid != LiquidKind.None) Count("liq." + s.AirRow + "." + s.Liquid + (sea ? ".sea" : ".notSea"));
+            if (s.AirRow == AirRow.A3 && s.Liquid == LiquidKind.Water) Count("seeps." + RegimeKey(s.Regime));
         }
 
         /// <summary>
@@ -392,8 +440,12 @@ namespace ProceduralGalaxies.Core.Surface.Features
             throw new ArgumentException("No rule " + id, nameof(id));
         }
 
-        /// <summary>Breaks of every rule, on stored characters, on the alternatives and of the record rules, and fallback mismatches (must be 0).</summary>
-        public long RuleBreaks => this["check.ruleBreaks"] + this["check.alternativeBreaks"] + this["check.recordRuleBreaks"] + this["check.fallbackMismatch"];
+        /// <summary>
+        /// Breaks of every rule, on stored characters, on the alternatives and of the record rules, fallback mismatches, gates
+        /// stricter than the rules, and Liq or water-at-work readings that disagree with Table A (must be 0).
+        /// </summary>
+        public long RuleBreaks => this["check.ruleBreaks"] + this["check.alternativeBreaks"] + this["check.recordRuleBreaks"] + this["check.fallbackMismatch"] +
+                                  this["check.gateStricter"] + this["check.liqNotTableA"] + this["check.waterAtWorkNotTableA"];
 
         /// <summary>Per record rule (by index in the census's list): bodies where its feature is eligible, and bodies that break it.</summary>
         public long RecordRuleCount(int index, int column) => _recordCounts[index, column];
@@ -531,7 +583,8 @@ namespace ProceduralGalaxies.Core.Surface.Features
             }
             lines.Add(string.Format(ci, "check.signatureTierOutOfBand {0}", SignatureSharesOutOfBand().Count));
             foreach (string named in new[] { "check.ruleBreaks", "check.alternativeBreaks", "check.recordRuleBreaks", "check.fallbackMismatch",
-                         "check.mareWithoutVolcanism", "check.groovesWithoutPastHeat", "check.icyThemeOnYoungGround", "check.sulfurPaletteRegime" })
+                         "check.mareWithoutVolcanism", "check.groovesWithoutPastHeat", "check.icyThemeOnYoungGround", "check.sulfurPaletteRegime",
+                         "check.gateStricter", "check.liqNotTableA", "check.waterAtWorkNotTableA" })
                 lines.Add(string.Format(ci, "{0}.total {1}", named, this[named]));
             for (int i = 0; i < FeatureRules.All.Count; i++)
                 lines.Add(string.Format(ci, "rule.{0} dial {1} applies {2} breaks {3} alternativeBreaks {4} waived {5}", FeatureRules.All[i].Id, FeatureRules.All[i].Dial,

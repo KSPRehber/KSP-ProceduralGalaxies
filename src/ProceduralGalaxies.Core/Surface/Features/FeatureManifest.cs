@@ -74,7 +74,8 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 fallbacks.Append(fallbacks.Length > 0 ? " " : "").Append(r).Append(' ').Append(Themes.Fallback(r));
             Line(sb, "character.gates", "rayMaxKPa " + N(Themes.RayMaxKPa) + " oldSurfaceGyr " + N(Themes.OldSurfaceGyr) + " youngUnitGyr " +
                                         N(Themes.YoungUnitGyr) + " largeIcyBodyMinKm " + N(Themes.LargeIcyBodyMinKm) + " airlessMaxPa " + N(Themes.AirlessMaxPa) +
-                                        " thickKPa " + N(AirTable.ThickKPa) + " sulfur HeatPipe|StagnantLid maxK " + N(Palettes.SulfurMaxK));
+                                        " thickKPa " + N(AirTable.ThickKPa) + " seepMaxKPa " + N(Themes.SeepMaxKPa) + " sulfur HeatPipe|StagnantLid maxK " +
+                                        N(Palettes.SulfurMaxK));
             Line(sb, "character.fallbacks", fallbacks.ToString());
             Line(sb, "streams", "body " + Hex(FeatureStreams.BodyTag) + " roll " + Hex(FeatureStreams.RollTag) + " signature " +
                                 Hex(FeatureStreams.SignatureTag) + " params " + Hex(FeatureStreams.ParamTag) + " seed " + Hex(FeatureStreams.SeedTag) +

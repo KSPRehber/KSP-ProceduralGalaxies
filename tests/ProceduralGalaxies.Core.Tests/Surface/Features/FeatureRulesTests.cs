@@ -7,6 +7,7 @@ using ProceduralGalaxies.Core.Surface.Features;
 using ProceduralGalaxies.Core.Surface.State;
 using ProceduralGalaxies.Core.Surface.Variety;
 using ProceduralGalaxies.Core.Systems;
+using ProceduralGalaxies.Core.Tests.Surface.State;
 using ProceduralGalaxies.Core.Tests.Surface.Variety;
 using ProceduralGalaxies.GoldenCheck.Stubs;
 using Xunit;
@@ -40,6 +41,14 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
                 out StarSystemData? sys) && sys != null, id);
             return SystemState.Compute(sys!, FeatureSample.Version).Bodies.First(s => s.Id.ToString() == id);
         }
+
+        /// <summary>
+        /// §6.1 "Liq" spelled out from Table A's liquid column (research 30 §5.1): a sea or lake of water, hydrocarbons, CO2 or
+        /// N2, but not the "dark brine seeps" of A3 (Mars), which leave the body dry for SF-29 and the Liq cells.
+        /// </summary>
+        private static bool SeaOrLake(PlanetState s) =>
+            (s.Liquid == LiquidKind.Water || s.Liquid == LiquidKind.Hydrocarbon || s.Liquid == LiquidKind.CO2 || s.Liquid == LiquidKind.N2) &&
+            !(s.AirRow == AirRow.A3 && s.Liquid == LiquidKind.Water && s.Kind != BodyKind.Ocean);
 
         private static bool RawBreaksATheme(PlanetState s, Theme t)
         {
@@ -109,8 +118,12 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
                 Assert.Equal(0, c.RuleBreaks);
                 foreach (string check in new[] { "check.ruleBreaks", "check.alternativeBreaks", "check.recordRuleBreaks", "check.fallbackMismatch",
                              "check.mareWithoutVolcanism", "check.groovesWithoutPastHeat", "check.icyThemeOnYoungGround", "check.sulfurPaletteRegime",
-                             "check.paletteNotAllowed", "check.carbonSystemPalette" })
+                             "check.paletteNotAllowed", "check.carbonSystemPalette", "check.gateStricter", "check.liqNotTableA", "check.waterAtWorkNotTableA" })
                     Assert.Equal(0, c[check]);
+                // Table A's liquid classes are in the report, the A3 brine seeps among them (not a sea or lake).
+                Assert.True(c["liq.A3.Water.notSea"] > 0 && c["liq.A7.Water.sea"] > 0 && c["liq.A4.N2.sea"] > 0, "liquid classes");
+                Assert.Equal(c["liq.A3.Water.notSea"], c["seeps.SL"] + c["seeps.DL"] + c["seeps.HP"] + c["seeps.ML"] + c["seeps.EP"] + c["seeps.SQ"] + c["seeps.SG"] +
+                                                       c["seeps.MO"] + c["seeps.IAt"] + c["seeps.IAc"] + c["seeps.ID"]);
                 foreach (FeatureRules.Rule r in FeatureRules.All)
                 {
                     Assert.Equal(0, c.RuleCount(r.Id, 1));
@@ -130,6 +143,9 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
                 Assert.Contains("check.icyThemeOnYoungGround.total 0", lines);
                 // The owner's lines are measured: every waiver is a documented fallback, and the fallbacks are counted.
                 Assert.True(c["owner.reading.erodedTheme"] > 0 && c["owner.reading.meltNotLiq"] > 0);
+                Assert.True(c["owner.reading.erodedFrost"] >= c["owner.reading.erodedFrostThin"] && c["owner.reading.erodedFrostThin"] >= c["owner.reading.erodedFrostThinOnly"] &&
+                            c["owner.reading.erodedFrostThin"] > 0, "frost-only erosion counted");
+                Assert.True(c["owner.reading.sulfurSL"] >= c["owner.reading.sulfurSLPlanet"]);
                 long waivedBodies = 0;
                 foreach (var (id, _) in FeatureRules.NotEnforced)
                     if (id.StartsWith("fallback.", StringComparison.Ordinal)) waivedBodies += c["owner." + id];
@@ -282,8 +298,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             foreach (PlanetState s in FeatureSample.SolidBodies)
             {
                 Theme t = BodyCharacter.Draw(s, FeatureStreams.BodyBase(s.Id)).Theme;
-                bool thickOrSea = s.HasAir && s.PressureKPa >= 1000 ||
-                                  s.Liquid == LiquidKind.Water || s.Liquid == LiquidKind.Hydrocarbon || s.Liquid == LiquidKind.CO2 || s.Liquid == LiquidKind.N2;
+                bool thickOrSea = s.HasAir && s.PressureKPa >= 1000 || SeaOrLake(s);
                 double oldest = s.UnitAgesGyr.Count == 0 ? s.ResurfacingAgeGyr : s.UnitAgesGyr.Max();
                 if (Themes.Of(s).Contains(Theme.Palimpsest))
                 {
@@ -344,7 +359,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             bool Ok(PlanetState s) =>
                 (s.Regime == TectonicRegime.HeatPipe || s.Regime == TectonicRegime.StagnantLid) && s.SulfurSupply && !s.HasOxygen &&
                 (s.PhaseOf(Volatile.S) == Phase.Ice || s.PhaseOf(Volatile.S) == Phase.Liquid || s.Liquid == LiquidKind.Sulfur) && s.SurfaceTemperatureK <= 700 &&
-                !(s.HasAir && s.PressureKPa >= 1000) && s.Liquid != LiquidKind.Water && s.Liquid != LiquidKind.Hydrocarbon && s.Liquid != LiquidKind.CO2 && s.Liquid != LiquidKind.N2 &&
+                !(s.HasAir && s.PressureKPa >= 1000) && !SeaOrLake(s) &&
                 (s.UnitAgesGyr.Count == 0 ? s.ResurfacingAgeGyr : s.UnitAgesGyr.Min()) < 1;
             int sulfurous = 0;
             foreach (PlanetState s in FeatureSample.SolidBodies)
@@ -414,6 +429,142 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
                 Assert.True(eligible.ContainsKey(rule.Number), "SF-" + rule.Number + " is eligible on no sampled body");
                 Assert.True(held.ContainsKey(rule.Number), "SF-" + rule.Number + " is held on no sampled body");
             }
+        }
+
+        private static string Themed(PlanetState s) => string.Join(",", Themes.Of(s)) + " on " + s.Describe();
+
+        private static PlanetState SolWith(Vbid id, StateRolls r) =>
+            SystemState.Compute(SolarProbe.System, FeatureSet.FirstVersion, b => b.Id.Equals(id) ? r : SolarProbe.RollsFor(b), SystemRolls.Median()).For(id) ??
+            throw new InvalidOperationException("no state for " + id);
+
+        /// <summary>
+        /// SF-29 "dry or once wet" and the §6.1 Liq cells (the W5 review's Mars case): Mars's thin air is Table A's A3, whose
+        /// liquid is "dark brine seeps at 200-273 K", not a sea or lake. Below a Wet roll of 0.5 Mars holds those seeps
+        /// (PS-12 Wet, brine, about 6 % cover) and must still lead with its dichotomy and its old craters, as it does at every
+        /// other Wet roll: the four stagnant-lid themes at every roll, never a sea, never water at work. Over many roll vectors
+        /// every Mars that keeps its A3 air keeps the dry themes its regime and ages allow: the dichotomy on a stagnant lid,
+        /// impact and scarps on an old surface, rays under its 0.6 kPa.
+        /// </summary>
+        [Fact]
+        public void Mars_KeepsDichotomyAndImpact_AtEveryWetRoll()
+        {
+            int seeps = 0;
+            foreach (double w in new[] { 0, 0.2, 0.35, 0.49, 0.4999, 0.5, 0.8, 0.99 })
+            {
+                StateRolls r = StateRolls.Median();
+                r.Wet = w;
+                PlanetState m = SolWith(SolarProbe.MarsId, r);
+                Assert.Equal(TectonicRegime.StagnantLid, m.Regime);
+                Assert.Equal(AirRow.A3, m.AirRow);
+                if (w < 0.5)
+                {
+                    Assert.True(m.Liquid == LiquidKind.Water && m.LiquidIsBrine, m.Describe());
+                    Assert.True(FeatureRules.BrineSeeps(m) && Themes.BrineSeeps(m), m.Describe());
+                    seeps++;
+                }
+                Assert.False(FeatureRules.Sea(m) || Themes.Sea(m), m.Describe());
+                Assert.False(FeatureRules.WaterAtWork(m) || Themes.WaterAtWork(m), m.Describe());
+                Assert.Equal(new[] { Theme.Volcanic, Theme.Rift, Theme.Dichotomy, Theme.Impact }, Themes.Of(m));
+            }
+            Assert.Equal(5, seeps);
+
+            int withSeeps = 0, stagnant = 0, dead = 0;
+            for (int k = 0; k < 600; k++)
+            {
+                StateRolls r = StateRolls.Draw(SystemGenerator.BodyHash(new Vbid(7, new SectorCoord(k, 3, -5), k)));
+                PlanetState m = SolWith(SolarProbe.MarsId, r);
+                Assert.Equal(AirRow.A3, m.AirRow);
+                Assert.False(FeatureRules.Sea(m) || Themes.Sea(m), m.Describe());
+                if (m.Liquid == LiquidKind.Water) withSeeps++;
+                Theme[] themes = Themes.Of(m);
+                bool old = FeatureRules.OldSurface(m);
+                if (m.Regime == TectonicRegime.StagnantLid)
+                {
+                    stagnant++;
+                    Assert.Contains(Theme.Dichotomy, themes);
+                    Assert.Equal(old, themes.Contains(Theme.Impact));
+                }
+                else if (m.Regime == TectonicRegime.DeadLid)
+                {
+                    dead++;
+                    Assert.Contains(Theme.Ray, themes);
+                    Assert.Equal(old, themes.Contains(Theme.Impact));
+                    Assert.Equal(old, themes.Contains(Theme.Scarp));
+                }
+            }
+            Assert.True(withSeeps > 100 && stagnant > 100 && dead > 100, withSeeps + " with seeps, " + stagnant + " SL, " + dead + " DL");
+        }
+
+        /// <summary>
+        /// The Mars case's class (research 30 §5.1 Table A A3, §6.1 Liq): on every sampled body whose water is A3's brine seeps,
+        /// no Liq cell and no "sea or lake" clause applies (SF-29.dry, the 6.1.*.liq cells, the hpSet waiver, §5.3's sea), and
+        /// the seeps are not water at work for the plates row. The census checks the Liq column and water at work against
+        /// Table A on every body (<c>check.liqNotTableA</c>, <c>check.waterAtWorkNotTableA</c>).
+        /// </summary>
+        [Fact]
+        public void BrineSeeps_AreNotASeaOrLake()
+        {
+            int seeps = 0, a7 = 0;
+            foreach (PlanetState s in FeatureSample.SolidBodies)
+            {
+                Assert.Equal(SeaOrLake(s), FeatureRules.Sea(s));
+                Assert.Equal(SeaOrLake(s), Themes.Sea(s));
+                if (s.AirRow == AirRow.A7 && s.Liquid == LiquidKind.Water)
+                {
+                    a7++;
+                    Assert.True(FeatureRules.Sea(s) && Themes.Sea(s), s.Describe()); // A7 brines and ice-lidded seas stay seas
+                }
+                if (!(s.AirRow == AirRow.A3 && s.Liquid == LiquidKind.Water)) continue;
+                seeps++;
+                Assert.True(s.LiquidIsBrine && s.PressureKPa < 3, s.Describe());
+                Assert.Equal(s.PlateWater, FeatureRules.WaterAtWork(s));
+                Assert.Equal(s.PlateWater, Themes.WaterAtWork(s));
+                foreach (Theme t in Themes.Of(s.Regime))
+                {
+                    var c = new BodyCharacter(Busyness.Quiet, t, Contrast.Normal, ReliefCharacter.Rounded, PaletteFamily.Basaltic, MareClass.None, 0);
+                    foreach (FeatureRules.Rule r in FeatureRules.All)
+                        if (r.Id.EndsWith(".liq", StringComparison.Ordinal) || r.Id == "SF-29.dry")
+                            Assert.False(r.RawBreaks(s, c), r.Id + " reads A3's seeps as a sea for " + t + " on " + s.Describe());
+                }
+            }
+            Assert.True(seeps >= 3 && a7 > 100, seeps + " bodies with A3 seeps, " + a7 + " A7 waters");
+        }
+
+        /// <summary>
+        /// The named probe bodies (the Solar System as the generator stores it, at median rolls; research 30 §3.3 and §8.2):
+        /// each leads with the themes its regime, ages, air and liquids allow, and the palettes follow its ices and vents.
+        /// </summary>
+        [Fact]
+        public void SolarProbes_TakeTheirThemesAndPalettes()
+        {
+            SystemState sol = SystemState.Compute(SolarProbe.System, FeatureSet.FirstVersion, SolarProbe.RollsFor, SystemRolls.Median());
+            PlanetState Of(Vbid id) => sol.For(id) ?? throw new InvalidOperationException("no state for " + id);
+            void Expect(Vbid id, params Theme[] expected)
+            {
+                PlanetState s = Of(id);
+                if (!expected.SequenceEqual(Themes.Of(s))) Assert.Fail("expected " + string.Join(",", expected) + ", got " + Themed(s));
+            }
+            Expect(SolarProbe.MercuryId, Theme.Impact, Theme.Mare, Theme.Scarp, Theme.Ray, Theme.OldRelic);
+            Expect(SolarProbe.MoonId, Theme.Impact, Theme.Mare, Theme.Scarp, Theme.Ray, Theme.OldRelic);
+            Expect(SolarProbe.VenusId, Theme.Tessera, Theme.Corona, Theme.Plains, Theme.Rift);
+            Expect(SolarProbe.EarthId, Theme.Belts, Theme.Continents, Theme.Arcs, Theme.Hotspots);
+            Expect(SolarProbe.MarsId, Theme.Volcanic, Theme.Rift, Theme.Dichotomy, Theme.Impact);
+            Expect(SolarProbe.IoId, Theme.Paterae, Theme.Plumes, Theme.Blocks);
+            Expect(SolarProbe.EuropaId, Theme.Lineae, Theme.Chaos, Theme.Ridges, Theme.Plumes);
+            Expect(SolarProbe.EnceladusId, Theme.Lineae, Theme.Chaos, Theme.Ridges, Theme.Plumes);
+            Expect(SolarProbe.GanymedeId, Theme.Impact, Theme.Grooves, Theme.Palimpsest, Theme.OldRelic, Theme.Ray);
+            Expect(SolarProbe.CallistoId, Theme.Impact, Theme.Ray);
+            Expect(SolarProbe.TitanId, Theme.Eroded); // hydrocarbon lakes under 147 kPa of N2: erosion leads, no dense craters
+            Expect(SolarProbe.TritonId, Theme.Impact, Theme.Ray);
+            Expect(SolarProbe.PlutoId, Theme.Impact, Theme.Ray);
+            Assert.Equal(PaletteFamily.Sulfurous, Palettes.OnAxis(Of(SolarProbe.IoId)));
+            Assert.Equal(PaletteFamily.Tholin, Palettes.OnAxis(Of(SolarProbe.TitanId)));
+            Assert.Equal(PaletteFamily.VolatileIce, Palettes.OnAxis(Of(SolarProbe.PlutoId)));
+            Assert.Equal(PaletteFamily.VolatileIce, Palettes.OnAxis(Of(SolarProbe.TritonId)));
+            Assert.Equal(PaletteFamily.CleanIce, Palettes.OnAxis(Of(SolarProbe.EuropaId)));
+            Assert.Equal(PaletteFamily.Oxidised, Palettes.OnAxis(Of(SolarProbe.EarthId)));
+            Assert.DoesNotContain(PaletteFamily.Sulfurous, Palettes.Allowed(Of(SolarProbe.MarsId)));
+            Assert.DoesNotContain(PaletteFamily.Sulfurous, Palettes.Allowed(Of(SolarProbe.EarthId)));
         }
     }
 }

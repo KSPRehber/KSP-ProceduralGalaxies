@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using ProceduralGalaxies.Core.Surface.State;
+using ProceduralGalaxies.Core.Systems;
 
 namespace ProceduralGalaxies.Core.Surface.Features
 {
@@ -19,7 +20,8 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// does):
     /// <list type="bullet">
     /// <item>Impact (dense craters, multi-ring basins; SF-53, SF-55 "an old surface"): an old unit, no thick air, no sea
-    /// (§6.1 Old R, Young X, Thick X, Liq X);</item>
+    /// (§6.1 Old R, Young X, Thick X, Liq X; <see cref="Sea"/>: Table A A3's brine seeps under air too thin for open water
+    /// are not a sea or lake, so Mars keeps its craters and its dichotomy at every Wet roll);</item>
     /// <item>Mare: SF-44, volcanism now or in the past (a dead lid that was a stagnant lid, PS-10, with volcanic units, PS-11);</item>
     /// <item>Grooves: SF-104 "a large icy body: IA-convective today, or ID with past heating", not on young ground, thick air
     /// or a sea (§6.1 Young X, Thick X, Liq X);</item>
@@ -27,11 +29,12 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// <item>OldRelic: a past regime other than today's (PS-10; §5.6 "past regimes leave relics");</item>
     /// <item>Ray: SF-56, under about 1 kPa of air (§6.2, F29), no sea (Liq X);</item>
     /// <item>Scarp: SF-21, an old surface, no sea (Old R, Young X, Liq X);</item>
-    /// <item>Dichotomy: SF-29 "dry or once wet", no sea now;</item>
+    /// <item>Dichotomy: SF-29 "dry or once wet", no sea or lake now (brine seeps are not one);</item>
     /// <item>Eroded: §5.3 "smoothed, crater-poor relief: erosion by thick or wet air" (air that is thick, or holds a sea or
-    /// a rain or snow cycle);</item>
+    /// a rain or snow cycle; a frost cycle of N2 or CO2 alone counts, an owner reading the census counts as
+    /// <c>owner.reading.erodedFrost*</c>);</item>
     /// <item>Continents, Arcs, Hotspots and the mobile lid's Belts: F23, SF-10 to SF-12, water at work at the surface, and
-    /// air (§6.1 plates row: Liq R, Air0 X);</item>
+    /// air (§6.1 plates row: Liq R, Air0 X; brine seeps are not water at work, as the regime tree reads them);</item>
     /// <item>Tessera, Corona: no sea (Liq X);</item>
     /// <item>Paterae and the heat-pipe Plumes: F20 and SF-40/SF-48, vents fed by the body's sulfur supply (tidal heat on a
     /// moon); with Blocks, no thick air or sea (the heat-pipe set's Thick X, Liq X);</item>
@@ -63,6 +66,11 @@ namespace ProceduralGalaxies.Core.Surface.Features
         public const double LargeIcyBodyMinKm = 600;
         /// <summary>The §6.1 "Air0" limit on the effective volatile atmosphere (§5.2), Pa.</summary>
         public const double AirlessMaxPa = 0.1;
+        /// <summary>
+        /// Brines under less air than this are seeps, not a sea or lake: open water needs about 3 kPa of air
+        /// (<see cref="Volatiles.OpenWaterMinKPa"/>), and under it Table A's A3 holds only "dark brine seeps at 200-273 K", kPa.
+        /// </summary>
+        public const double SeepMaxKPa = Volatiles.OpenWaterMinKPa;
 
         private static readonly Theme[] DeadLid = { Theme.Impact, Theme.Mare, Theme.Scarp, Theme.Ray, Theme.OldRelic, Theme.Eroded };
         private static readonly double[] DeadLidWeights = { 0.30, 0.20, 0.15, 0.15, 0.20, 0.15 };
@@ -196,9 +204,20 @@ namespace ProceduralGalaxies.Core.Surface.Features
         /// <summary>§6.1 "Thick": 1 MPa of air or more.</summary>
         internal static bool ThickAir(PlanetState s) => s.HasAir && s.PressureKPa >= AirTable.ThickKPa;
 
-        /// <summary>§6.1 "Liq": a sea or lake of water, hydrocarbons, CO2 or N2 (the melts of §5.2 rule 6 are local ponds).</summary>
+        /// <summary>
+        /// §6.1 "Liq": a sea or lake of water, hydrocarbons, CO2 or N2 (the melts of §5.2 rule 6 are local ponds). Brines
+        /// under less than <see cref="SeepMaxKPa"/> of air are seeps (<see cref="BrineSeeps"/>), not a sea or lake; brines,
+        /// ammonia-water and ice-lidded seas under thicker air (Table A A7) are, and so is the Ocean kind's stored sea.
+        /// </summary>
         internal static bool Sea(PlanetState s) =>
-            s.Liquid == LiquidKind.Water || s.Liquid == LiquidKind.Hydrocarbon || s.Liquid == LiquidKind.CO2 || s.Liquid == LiquidKind.N2;
+            (s.Liquid == LiquidKind.Water || s.Liquid == LiquidKind.Hydrocarbon || s.Liquid == LiquidKind.CO2 || s.Liquid == LiquidKind.N2) && !BrineSeeps(s);
+
+        /// <summary>
+        /// The body's water is brine seeping over frozen ground under air too thin for open water (Table A A3, Mars), not a
+        /// sea or lake; the Ocean kind's stored sea is never seeps.
+        /// </summary>
+        public static bool BrineSeeps(PlanetState s) =>
+            s.Liquid == LiquidKind.Water && s.LiquidIsBrine && s.Kind != BodyKind.Ocean && s.PressureKPa < SeepMaxKPa;
 
         /// <summary>§6.1 "Air0": no stored air and an effective volatile atmosphere under about 0.1 Pa.</summary>
         internal static bool Airless(PlanetState s) => !s.HasAir && s.EffectiveVolatilePressurePa < AirlessMaxPa;
@@ -225,8 +244,11 @@ namespace ProceduralGalaxies.Core.Surface.Features
         public static bool PastIceHeat(PlanetState s) =>
             s.Regime == TectonicRegime.DeadIce && (s.PastRegime == TectonicRegime.IceShellConvective || s.PastRegime == TectonicRegime.IceShellTidal);
 
-        /// <summary>F23, SF-10 to SF-12 "plus water": the regime tree's wet branch (PS-09) or open water now.</summary>
-        public static bool WaterAtWork(PlanetState s) => s.PlateWater || s.Liquid == LiquidKind.Water;
+        /// <summary>
+        /// F23, SF-10 to SF-12 "plus water": the regime tree's wet branch (PS-09), or a sea or lake of water now (brine seeps
+        /// are not water at work: the regime tree reads Mars's the same way).
+        /// </summary>
+        public static bool WaterAtWork(PlanetState s) => s.PlateWater || (s.Liquid == LiquidKind.Water && Sea(s));
 
         /// <summary>
         /// The themes body <paramref name="s"/> can lead with (<see cref="Allows"/>), in the regime's order; the regime's

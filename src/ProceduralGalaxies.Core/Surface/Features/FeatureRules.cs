@@ -22,8 +22,10 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// <para><b>The §6.1 columns</b>, read from the state: <b>Air0</b> (<see cref="Airless"/>) no stored air and an effective
     /// volatile atmosphere under about 0.1 Pa; <b>Thin</b> 0.1 Pa-10 kPa, stored or effective; <b>Thick</b>
     /// (<see cref="ThickAir"/>) 1 MPa or more; <b>Liq</b> (<see cref="Sea"/>) a sea or lake of water, hydrocarbons, CO2 or N2
-    /// now (the magma ponds of the melt rule and sulfur pools are local melts, §5.2 rule 6, which the heat-pipe and magma rules
-    /// and F22 govern: a reading listed in <see cref="NotEnforced"/>); <b>Young</b> a unit under 1 Gyr and <b>Old</b> a unit
+    /// now, as Table A's liquid column has them (A4, A5, A6, A7, A8 and the stored sea of A10; not A3's "dark brine seeps",
+    /// <see cref="BrineSeeps"/>, and not the magma ponds of the melt rule and sulfur pools, local melts, §5.2 rule 6, which the
+    /// heat-pipe and magma rules and F22 govern: a reading listed in <see cref="NotEnforced"/>; the census checks the column
+    /// against Table A's, <c>check.liqNotTableA</c>); <b>Young</b> a unit under 1 Gyr and <b>Old</b> a unit
     /// over 3 Gyr: each body has 2-5 age units (PS-11), so a feature that requires young (old) ground needs one such unit
     /// (<see cref="HasYoungUnit"/>, <see cref="OldSurface"/>) and one that excludes young (old) ground needs one that is not
     /// (<see cref="YoungSurface"/> and <see cref="AllUnitsOld"/> break it). The regime columns are ML, SL, DL, HP, EP/SQ
@@ -171,15 +173,34 @@ namespace ProceduralGalaxies.Core.Surface.Features
         /// <summary>§6.1 "Thick": 1 MPa of air or more.</summary>
         public static bool ThickAir(PlanetState s) => s.HasAir && s.PressureKPa >= AirTable.ThickKPa;
 
-        /// <summary>§6.1 "Liq": a sea or lake of water (brines included), hydrocarbons, CO2 or N2 at the surface now (PS-14).</summary>
+        /// <summary>
+        /// §6.1 "Liq": a sea or lake of water (the brines, ammonia-water and ice-lidded seas of Table A A7 included),
+        /// hydrocarbons, CO2 or N2 at the surface now (PS-14); Table A A3's brine seeps are not one (<see cref="BrineSeeps"/>).
+        /// </summary>
         public static bool Sea(PlanetState s) =>
-            s.Liquid == LiquidKind.Water || s.Liquid == LiquidKind.Hydrocarbon || s.Liquid == LiquidKind.CO2 || s.Liquid == LiquidKind.N2;
+            (s.Liquid == LiquidKind.Water || s.Liquid == LiquidKind.Hydrocarbon || s.Liquid == LiquidKind.CO2 || s.Liquid == LiquidKind.N2) && !BrineSeeps(s);
+
+        /// <summary>
+        /// Table A A3 (tenuous warm air, Mars): its liquid is "dark brine seeps at 200-273 K" over frozen ground, not a sea or
+        /// lake. SF-29's "dry or once wet" and the §6.1 Liq cells read such a body as dry; the Ocean kind's stored sea is
+        /// never seeps.
+        /// </summary>
+        public static bool BrineSeeps(PlanetState s) =>
+            s.Liquid == LiquidKind.Water && s.LiquidIsBrine && s.Kind != BodyKind.Ocean && s.AirRow == AirRow.A3;
 
         /// <summary>
         /// §5.3 "erosion by thick or wet air": air that is thick (1 MPa or more), or wet (a sea or lake, or a rain or snow cycle,
-        /// PS-16). Airless bodies keep their craters.
+        /// PS-16). Airless bodies keep their craters. A cycle of N2 or CO2 frost alone counts as wet (SF-02 cites PS-16 as a
+        /// fluid history): an owner reading counted as <c>owner.reading.erodedFrost*</c>.
         /// </summary>
         public static bool ErodingAir(PlanetState s) => s.HasAir && (ThickAir(s) || Sea(s) || s.HasCycle);
+
+        /// <summary>
+        /// The air erodes only through a frost cycle of N2 or CO2 (no thick air, no sea or lake, no water or hydrocarbon
+        /// cycle): the case of <see cref="ErodingAir"/> the owner reading <c>reading.erodedFrost</c> covers.
+        /// </summary>
+        public static bool FrostOnlyErosion(PlanetState s) =>
+            s.HasAir && !ThickAir(s) && !Sea(s) && s.HasCycle && (s.CycleSpecies == Volatile.N2 || s.CycleSpecies == Volatile.CO2);
 
         /// <summary>§5.2 sulfur row, Table A A1 and A13: sulfur lies at the surface as a solid, a pool, or vent-fed ponds.</summary>
         public static bool SulfurLies(PlanetState s) =>
@@ -198,8 +219,11 @@ namespace ProceduralGalaxies.Core.Surface.Features
         /// <summary>SF-104, SF-58: a dead ice shell that convected before (PS-10 "ID with past heating").</summary>
         public static bool PastIceHeat(PlanetState s) => Is(s, TectonicRegime.DeadIce) && IceShell(s.PastRegime);
 
-        /// <summary>F23, SF-10 to SF-12 "plus water": water at work at the surface (the regime tree's wet branch, or open water).</summary>
-        public static bool WaterAtWork(PlanetState s) => s.PlateWater || s.Liquid == LiquidKind.Water;
+        /// <summary>
+        /// F23, SF-10 to SF-12 "plus water": water at work at the surface (the regime tree's wet branch, or a sea or lake of water
+        /// now; Table A A3's brine seeps are neither, as the regime tree reads Mars).
+        /// </summary>
+        public static bool WaterAtWork(PlanetState s) => s.PlateWater || (s.Liquid == LiquidKind.Water && Sea(s));
 
         /// <summary>F22: crater populations are not on heat-pipe or magma units, nor dense on active ice shells.</summary>
         public static bool CratersCanLead(PlanetState s) =>
@@ -273,17 +297,25 @@ namespace ProceduralGalaxies.Core.Surface.Features
         public static bool FallbackNeeded(PlanetState s)
         {
             foreach (Theme t in Themes.Of(s.Regime))
-            {
-                var c = new BodyCharacter(Busyness.Quiet, t, Contrast.Normal, ReliefCharacter.Rounded, PaletteFamily.Basaltic, MareClass.None, 0);
-                bool breaks = false;
-                foreach (Rule r in All)
-                    if (r.Dial == Dial.Theme && r.Applies(s, c) && !r.Holds(s, c))
-                    {
-                        breaks = true;
-                        break;
-                    }
-                if (!breaks) return false;
-            }
+                if (!ThemeBreaksARule(s, t)) return false;
+            return true;
+        }
+
+        /// <summary>Whether leading with <paramref name="t"/> breaks a theme rule on body <paramref name="s"/>, before any waiver.</summary>
+        public static bool ThemeBreaksARule(PlanetState s, Theme t)
+        {
+            var c = new BodyCharacter(Busyness.Quiet, t, Contrast.Normal, ReliefCharacter.Rounded, PaletteFamily.Basaltic, MareClass.None, 0);
+            foreach (Rule r in All)
+                if (r.Dial == Dial.Theme && r.Applies(s, c) && !r.Holds(s, c)) return true;
+            return false;
+        }
+
+        /// <summary>Whether <paramref name="t"/> is the one theme of the body's regime that breaks no theme rule.</summary>
+        private static bool OnlyTheme(PlanetState s, Theme t)
+        {
+            if (ThemeBreaksARule(s, t)) return false;
+            foreach (Theme other in Themes.Of(s.Regime))
+                if (other != t && !ThemeBreaksARule(s, other)) return false;
             return true;
         }
 
@@ -329,7 +361,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 (s, c) => !Icy(s) && (Is(s, TectonicRegime.DeadLid) || Is(s, TectonicRegime.StagnantLid)) && OldSurface(s)),
             new Rule("SF-29", Dial.Theme, "a hemispheric dichotomy needs SL now or in the past",
                 (s, c) => c.Theme == Theme.Dichotomy, (s, c) => !Icy(s) && (Is(s, TectonicRegime.StagnantLid) || s.PastRegime == TectonicRegime.StagnantLid)),
-            new Rule("SF-29.dry", Dial.Theme, "a hemispheric dichotomy needs a dry or once-wet body: no sea or lake now",
+            new Rule("SF-29.dry", Dial.Theme, "a hemispheric dichotomy needs a dry or once-wet body: no sea or lake now (Table A A3's brine seeps are neither)",
                 (s, c) => c.Theme == Theme.Dichotomy, (s, c) => !Sea(s)),
             new Rule("SF-16.17", Dial.Theme, "rifts, chasmata and graben lead where SF-16 (ML, SL, DL, ID), SF-17 (SL, ID with past heat) or §3.3 (SQ rifts, SG) put them; never on MO, HP, EP or IA",
                 (s, c) => c.Theme == Theme.Rift,
@@ -491,6 +523,10 @@ namespace ProceduralGalaxies.Core.Surface.Features
             ("reading.plainsEPSQ", "volcanic plains on EP and SQ are §3.3's EP plains (the maria row favours EP/SQ); the maria row's SL r, DL r cells are read for the mare theme and dial"),
             ("reading.riftSQ", "rifts on SQ are §3.3's SQ rifts and SF-18's graben around coronae, not SF-17's chasma (EP/SQ X)"),
             ("reading.sulfurSL", "SF-115's Needs line adds a volcanic SL with sulfur to the heat-pipe set row's HP R"),
+            ("reading.sulfurSLPlanet", "SF-115 and §5.5 gate sulfur on planets by 'lava temperatures (or a heat-pipe regime)': read as the stagnant lid's volcanism now, with no floor on the surface temperature or heat flow (counted: SL planets on the sulfur palette)"),
+            ("reading.erodedFrost", "§5.3's 'thick or wet air' read to include a frost cycle of N2 or CO2 alone (SF-02 cites PS-16 as a fluid history): Eroded leads under dry, non-thick air without a sea or a water or hydrocarbon cycle"),
+            ("reading.erodedFrostThin", "the erodedFrost reading under the §6.1 Thin top (under 10 kPa), the sub-case a 10 kPa floor for frost-only erosion would remove"),
+            ("reading.erodedFrostThinOnly", "the erodedFrostThin bodies on which Eroded is the regime's only theme: without the reading they would lead with the documented impact fallback"),
         });
 
         /// <summary>Whether the owner decision <paramref name="id"/> of <see cref="NotEnforced"/> takes effect on the body.</summary>
@@ -511,6 +547,11 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 case "reading.plainsEPSQ": return c.Theme == Theme.Plains && (Is(s, TectonicRegime.Episodic) || Is(s, TectonicRegime.Squishy));
                 case "reading.riftSQ": return c.Theme == Theme.Rift && Is(s, TectonicRegime.Squishy);
                 case "reading.sulfurSL": return c.Palette == PaletteFamily.Sulfurous && Is(s, TectonicRegime.StagnantLid);
+                case "reading.sulfurSLPlanet": return c.Palette == PaletteFamily.Sulfurous && Is(s, TectonicRegime.StagnantLid) && !s.IsMoon;
+                case "reading.erodedFrost": return c.Theme == Theme.Eroded && FrostOnlyErosion(s);
+                case "reading.erodedFrostThin": return c.Theme == Theme.Eroded && FrostOnlyErosion(s) && s.PressureKPa < ThinMaxKPa;
+                case "reading.erodedFrostThinOnly":
+                    return c.Theme == Theme.Eroded && FrostOnlyErosion(s) && s.PressureKPa < ThinMaxKPa && OnlyTheme(s, Theme.Eroded);
                 default: return false;
             }
         }
