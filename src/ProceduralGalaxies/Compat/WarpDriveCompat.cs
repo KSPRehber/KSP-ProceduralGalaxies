@@ -13,8 +13,8 @@ namespace ProceduralGalaxies.Compat
     /// <summary>
     /// Finds warp drive mods at the main menu by type name (flying plan step 5): Blueshift's <c>Blueshift.WBIWarpEngine</c>
     /// (adapter <see cref="BlueshiftDrive"/>, step 5a), KSP Interstellar Extended's <c>FNPlugin.Propulsion.AlcubierreDrive</c>
-    /// (5b) and USI's <c>WarpEngine.USI_ModuleWarpEngine</c> (5c), which are only logged until their adapters exist. Soft:
-    /// no assembly reference, nothing copied.
+    /// (<see cref="KspieDrive"/>, 5b) and USI's <c>WarpEngine.USI_ModuleWarpEngine</c> (<see cref="UsiDrive"/>, 5c). Soft: no
+    /// assembly reference, nothing copied.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.MainMenu, true)]
     internal sealed class WarpDriveCompat : MonoBehaviour
@@ -40,14 +40,24 @@ namespace ProceduralGalaxies.Compat
                 else
                     Found[BlueshiftDrive.EngineTypeName] = "off: " + BlueshiftDrive.Failure;
             }
-            foreach (string name in new[] { KspieTypeName, UsiTypeName })
+            Type kspie = Find(KspieTypeName);
+            if (kspie != null) Register(KspieTypeName, kspie, KspieDrive.Bind(kspie), () => KspieDrive.Failure);
+            Type usi = Find(UsiTypeName);
+            if (usi != null) Register(UsiTypeName, usi, UsiDrive.Bind(usi), () => UsiDrive.Failure);
+        }
+
+        /// <summary>Steps 5b and 5c: an adapter bound by reflection is registered; one that failed is logged (by its Bind) and left off.</summary>
+        private static void Register(string typeName, Type t, IWarpDrive drive, Func<string> failure)
+        {
+            string version = t.Assembly.GetName().Name + " " + t.Assembly.GetName().Version;
+            if (drive == null)
             {
-                Type t = Find(name);
-                if (t == null) continue;
-                Found[name] = "logged only";
-                Log.Warn("Warp drives: " + name + " found (" + t.Assembly.GetName().Name + " " + t.Assembly.GetName().Version + "). The mod does not stop this drive " +
-                         "yet (flying plan step " + (name == KspieTypeName ? "5b" : "5c") + "): disengage it yourself before Jump, Cruise or a system load.");
+                Found[typeName] = "off: " + failure();
+                return;
             }
+            WarpDrives.Register(drive);
+            Found[typeName] = "adapter";
+            Log.Info("Warp drives: " + drive.Name + " found (" + version + "); it stops at a destination's SOI edge and before the mod's own actions.");
         }
 
         private static Type Find(string fullName)

@@ -1,0 +1,213 @@
+#if PG_AGENT_BRIDGE
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
+using ProceduralGalaxies.Compat;
+using ProceduralGalaxies.Flight;
+using UnityEngine;
+
+namespace ProceduralGalaxies.Dev
+{
+    /// <summary>
+    /// Dev routes for flying plan steps 5b and 5c (<c>tools/ingame/fly5.py</c> with <c>--drive=kspie|usi</c>): the KSPIE and USI
+    /// drive adapters' readings and the controls a test needs to fly them without a keyboard. The drive card, the record,
+    /// the guard and the warp come from <c>GET /fly5</c>, which reads every adapter.
+    /// <list type="bullet">
+    /// <item><c>GET /warp</c>: the adapters (found, working, their fixes), the watch's wakes, and in flight each drive's raw
+    /// readings and the ship's own speed under KSPIE's warp.</item>
+    /// <item><c>POST /warp/event {event}</c>: a drive's own part action by name on the active vessel (KSPIE's master drive:
+    /// <c>StartCharging</c>, <c>ActivateWarpDrive</c>, <c>DeactivateWarpDrive</c>; USI's first drive).</item>
+    /// <item><c>POST /warp/speed {speedC}</c>: KSPIE's selected speed, the table step nearest (KSPIE caps it near bodies).</item>
+    /// <item><c>POST /warp/set {field, value}</c>: a number or flag field on every drive module of the active vessel (USI's
+    /// <c>TurboFactor</c>, KSPIE's <c>matchExitToDestinationSpeed</c>), until the next scene.</item>
+    /// <item><c>POST /warp/ignite</c>: USI's drive engine staged (activated).</item>
+    /// <item><c>POST /warp/cheats {electricity, propellant, heat}</c>: stock's infinite electricity and propellant and its
+    /// ignore-max-temperature cheat (KSPIE honours all three).</item>
+    /// <item><c>POST /warp/disengage</c>: the mod's own disengage (FD13), as the gate row's fix does.</item>
+    /// <item><c>POST /warp/fixes {stopGuard, brake}</c>: R30's and R31's fixes on or off (to show the failure they fix).</item>
+    /// </list>
+    /// </summary>
+    internal static class WarpProbe
+    {
+        public static object Dispatch(string method, string path, IDictionary<string, object> body)
+        {
+            switch (method + " " + path)
+            {
+                case "GET /warp": return State();
+                case "POST /warp/event": return Event(body);
+                case "POST /warp/speed": return Speed(body);
+                case "POST /warp/set": return Set(body);
+                case "POST /warp/ignite": return Ignite();
+                case "POST /warp/cheats": return Cheats(body);
+                case "POST /warp/disengage": return Disengage(body);
+                case "POST /warp/fixes": return Fixes(body);
+                default: return null;
+            }
+        }
+
+        private static Dictionary<string, object> State()
+        {
+            var d = new Dictionary<string, object>
+            {
+                { "ok", true }, { "scene", HighLogic.LoadedScene.ToString() }, { "found", new Dictionary<string, string>(WarpDriveCompat.Found) },
+                { "drives", Names() },
+                { "kspie", new Dictionary<string, object>
+                    {
+                        { "bound", KspieDrive.Instance != null }, { "working", KspieDrive.Working }, { "failure", KspieDrive.Failure },
+                        { "stopGuardPatched", KspieDrive.StopGuardPatched }, { "stopGuardEnabled", KspieDrive.StopGuardEnabled }, { "stopsGuarded", KspieDrive.StopsGuarded },
+                    } },
+                { "usi", new Dictionary<string, object>
+                    {
+                        { "bound", UsiDrive.Instance != null }, { "working", UsiDrive.Working }, { "failure", UsiDrive.Failure },
+                        { "brakePatched", UsiDrive.BrakePatched }, { "brakeFixEnabled", UsiDrive.BrakeFixEnabled }, { "rootBrakes", UsiDrive.RootBrakes },
+                    } },
+                { "wakes", WarpDriveWatch.Wakes }, { "autoRecord", WarpDriveWatch.LastAutoRecord },
+                { "cheats", new Dictionary<string, object>
+                    {
+                        { "electricity", CheatOptions.InfiniteElectricity }, { "propellant", CheatOptions.InfinitePropellant }, { "heat", CheatOptions.IgnoreMaxTemperature },
+                    } },
+            };
+            if (!HighLogic.LoadedSceneIsFlight) return d;
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (v == null) return d;
+            double ut = Planetarium.GetUniversalTime();
+            d["active"] = new Dictionary<string, object>
+            {
+                { "name", v.vesselName }, { "mainBody", v.mainBody?.bodyName }, { "packed", v.packed }, { "altitude", v.altitude },
+                { "orbitSpeed", v.orbit != null ? v.orbit.getOrbitalVelocityAtUT(ut).magnitude : double.NaN },
+                { "ownMps", KspieDrive.Working ? KspieDrive.Instance.OwnSpeedMps(v) : (double?)null },
+                { "warpRate", TimeWarp.CurrentRate },
+            };
+            if (KspieDrive.Working) d["kspieRaw"] = KspieDrive.Instance.Raw(v);
+            if (UsiDrive.Working) d["usiRaw"] = UsiDrive.Instance.Raw(v);
+            return d;
+        }
+
+        private static List<string> Names()
+        {
+            var list = new List<string>();
+            foreach (IWarpDrive w in WarpDrives.All) list.Add(w.Name);
+            return list;
+        }
+
+        /// <summary>The drive module a part action goes to: KSPIE's master drive, else USI's first drive.</summary>
+        private static PartModule DriveModule(Vessel v)
+        {
+            if (KspieDrive.Working)
+            {
+                PartModule m = KspieDrive.Instance.MasterOf(v);
+                if (m != null) return m;
+            }
+            if (UsiDrive.Working)
+            {
+                List<PartModule> list = UsiDrive.Instance.ModulesOf(v);
+                if (list.Count > 0) return list[0];
+            }
+            return null;
+        }
+
+        private static object Event(IDictionary<string, object> body)
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (!HighLogic.LoadedSceneIsFlight || v == null) return Refuse("Only in flight.");
+            string name = Str(body, "event");
+            PartModule m = DriveModule(v);
+            if (m == null) return Refuse("No KSPIE or USI drive on the vessel.");
+            BaseEvent e = name != null ? m.Events[name] : null;
+            if (e == null) return Refuse("No part action '" + name + "' on " + m.moduleName + ".");
+            e.Invoke();
+            return new Dictionary<string, object> { { "ok", true }, { "module", m.moduleName }, { "event", name } };
+        }
+
+        private static object Speed(IDictionary<string, object> body)
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (!HighLogic.LoadedSceneIsFlight || v == null || !KspieDrive.Working) return Refuse("Only in flight with the KSPIE adapter working.");
+            double c = KspieDrive.Instance.SelectSpeed(v, Num(body, "speedC", double.NaN));
+            return double.IsNaN(c) ? Refuse("No KSPIE drive, or speedC not above 0.") : new Dictionary<string, object> { { "ok", true }, { "selectedC", c } };
+        }
+
+        private static object Set(IDictionary<string, object> body)
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (!HighLogic.LoadedSceneIsFlight || v == null) return Refuse("Only in flight.");
+            string field = Str(body, "field"), value = Str(body, "value");
+            if (field == null || value == null) return Refuse("field and value are needed.");
+            var modules = new List<PartModule>();
+            if (KspieDrive.Working)
+                foreach (Part p in v.parts)
+                    foreach (PartModule m in p.Modules)
+                        if (m.GetType().FullName == KspieDrive.ModuleTypeName) modules.Add(m);
+            if (UsiDrive.Working) modules.AddRange(UsiDrive.Instance.ModulesOf(v));
+            if (modules.Count == 0) return Refuse("No KSPIE or USI drive on the vessel.");
+            var was = new List<object>();
+            foreach (PartModule m in modules)
+            {
+                FieldInfo f = m.GetType().GetField(field, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (f == null) return Refuse("No field '" + field + "' on " + m.moduleName + ".");
+                was.Add(f.GetValue(m));
+                object x;
+                if (f.FieldType == typeof(float)) x = (float)double.Parse(value, CultureInfo.InvariantCulture);
+                else if (f.FieldType == typeof(double)) x = double.Parse(value, CultureInfo.InvariantCulture);
+                else if (f.FieldType == typeof(int)) x = int.Parse(value, CultureInfo.InvariantCulture);
+                else if (f.FieldType == typeof(bool)) x = value == "true";
+                else return Refuse("Field '" + field + "' is a " + f.FieldType.Name + ", not a number or flag.");
+                f.SetValue(m, x);
+            }
+            Log.Info("Dev: drive field " + field + " set to " + value + " on " + modules.Count + " module(s).");
+            return new Dictionary<string, object> { { "ok", true }, { "modules", modules.Count }, { "was", was } };
+        }
+
+        private static object Ignite()
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (!HighLogic.LoadedSceneIsFlight || v == null || !UsiDrive.Working) return Refuse("Only in flight with the USI adapter working.");
+            int n = 0;
+            foreach (PartModule m in UsiDrive.Instance.ModulesOf(v))
+            {
+                ModuleEngines e = m.part.FindModuleImplementing<ModuleEngines>();
+                if (e == null) continue;
+                if (m.part.State != PartStates.ACTIVE) m.part.force_activate();
+                if (!e.EngineIgnited) e.Activate();
+                n++;
+            }
+            return n > 0 ? new Dictionary<string, object> { { "ok", true }, { "engines", n } } : Refuse("No USI drive engine on the vessel.");
+        }
+
+        private static object Cheats(IDictionary<string, object> body)
+        {
+            if (Str(body, "electricity") != null) CheatOptions.InfiniteElectricity = Str(body, "electricity") == "true";
+            if (Str(body, "propellant") != null) CheatOptions.InfinitePropellant = Str(body, "propellant") == "true";
+            if (Str(body, "heat") != null) CheatOptions.IgnoreMaxTemperature = Str(body, "heat") == "true";
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "electricity", CheatOptions.InfiniteElectricity }, { "propellant", CheatOptions.InfinitePropellant }, { "heat", CheatOptions.IgnoreMaxTemperature },
+            };
+        }
+
+        private static object Disengage(IDictionary<string, object> body)
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (!HighLogic.LoadedSceneIsFlight || v == null) return Refuse("Only in flight.");
+            List<string> stopped = WarpDrives.DisengageAll(v, Str(body, "why") ?? "dev route");
+            return new Dictionary<string, object> { { "ok", true }, { "stopped", stopped } };
+        }
+
+        private static object Fixes(IDictionary<string, object> body)
+        {
+            if (Str(body, "stopGuard") != null) KspieDrive.StopGuardEnabled = Str(body, "stopGuard") == "true";
+            if (Str(body, "brake") != null) UsiDrive.BrakeFixEnabled = Str(body, "brake") == "true";
+            return new Dictionary<string, object> { { "ok", true }, { "stopGuard", KspieDrive.StopGuardEnabled }, { "brake", UsiDrive.BrakeFixEnabled } };
+        }
+
+        private static string Str(IDictionary<string, object> body, string key) =>
+            body != null && body.TryGetValue(key, out object v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture) : null;
+
+        private static double Num(IDictionary<string, object> body, string key, double fallback) =>
+            double.TryParse(Str(body, key), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : fallback;
+
+        private static Dictionary<string, object> Refuse(string reason) => new Dictionary<string, object> { { "ok", false }, { "reason", reason } };
+    }
+}
+#endif

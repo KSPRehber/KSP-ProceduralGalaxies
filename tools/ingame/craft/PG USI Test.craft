@@ -1,0 +1,71 @@
+ship = PG USI Test
+version = 1.12.5
+description = Flying plan step 5c test craft: an RC-001S probe core on a USI Alcubierre Drive Z-model 1.25m. Fly with infinite propellant and electricity.
+type = VAB
+size = 2.5,4,2.5
+steamPublishedFileId = 0
+persistentId = 1563000001
+rot = 0,0,0,1
+missionFlag = Squad/Flags/default
+vesselType = Probe
+OverrideDefault = False,False,False,False
+OverrideActionControl = 0,0,0,0
+OverrideAxisControl = 0,0,0,0
+OverrideGroupNames = ,,,
+PART
+{
+	part = probeStackSmall_4294200001
+	partName = Part
+	persistentId = 1563000101
+	pos = 0,10,0
+	attPos = 0,0,0
+	attPos0 = 0,10,0
+	rot = 0,0,0,1
+	attRot = 0,0,0,1
+	attRot0 = 0,0,0,1
+	mir = 1,1,1
+	symMethod = Radial
+	autostrutMode = Off
+	rigidAttachment = False
+	istg = -1
+	resPri = 0
+	dstg = 0
+	sidx = -1
+	sqor = -1
+	sepI = -1
+	attm = 0
+	sameVesselCollision = False
+	modCost = 0
+	modMass = 0
+	modSize = 0,0,0
+	link = ZWarpDrive125_4294200003
+	attN = bottom,ZWarpDrive125_4294200003_0|-0.1|0_0|-1|0_0|-0.1|0_0|-1|0
+}
+PART
+{
+	part = ZWarpDrive125_4294200003
+	partName = Part
+	persistentId = 1563000102
+	pos = 0,9.6,0
+	attPos = 0,0,0
+	attPos0 = 0,-0.4,0
+	rot = 0,0,0,1
+	attRot = 0,0,0,1
+	attRot0 = 0,0,0,1
+	mir = 1,1,1
+	symMethod = Radial
+	autostrutMode = Off
+	rigidAttachment = False
+	istg = 0
+	resPri = 0
+	dstg = 0
+	sidx = 0
+	sqor = 0
+	sepI = -1
+	attm = 0
+	sameVesselCollision = False
+	modCost = 0
+	modMass = 0
+	modSize = 0,0,0
+	attN = top,probeStackSmall_4294200001_0|0.3|0_0|1|0_0|0.3|0_0|1|0
+}

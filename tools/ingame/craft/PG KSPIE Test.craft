@@ -1,0 +1,71 @@
+ship = PG KSPIE Test
+version = 1.12.5
+description = Flying plan step 5b test craft: an RC-001S probe core on a KSP Interstellar Extended Alcubierre Drive (Light). Fly with infinite electricity and the ignore-max-temperature cheat.
+type = VAB
+size = 2.5,4,2.5
+steamPublishedFileId = 0
+persistentId = 1562000001
+rot = 0,0,0,1
+missionFlag = Squad/Flags/default
+vesselType = Probe
+OverrideDefault = False,False,False,False
+OverrideActionControl = 0,0,0,0
+OverrideAxisControl = 0,0,0,0
+OverrideGroupNames = ,,,
+PART
+{
+	part = probeStackSmall_4294200001
+	partName = Part
+	persistentId = 1562000101
+	pos = 0,10,0
+	attPos = 0,0,0
+	attPos0 = 0,10,0
+	rot = 0,0,0,1
+	attRot = 0,0,0,1
+	attRot0 = 0,0,0,1
+	mir = 1,1,1
+	symMethod = Radial
+	autostrutMode = Off
+	rigidAttachment = False
+	istg = -1
+	resPri = 0
+	dstg = 0
+	sidx = -1
+	sqor = -1
+	sepI = -1
+	attm = 0
+	sameVesselCollision = False
+	modCost = 0
+	modMass = 0
+	modSize = 0,0,0
+	link = WarpDrive_4294200002
+	attN = bottom,WarpDrive_4294200002_0|-0.1|0_0|-1|0_0|-0.1|0_0|-1|0
+}
+PART
+{
+	part = WarpDrive_4294200002
+	partName = Part
+	persistentId = 1562000102
+	pos = 0,8.8747263,0
+	attPos = 0,0,0
+	attPos0 = 0,-1.1252737,0
+	rot = 0,0,0,1
+	attRot = 0,0,0,1
+	attRot0 = 0,0,0,1
+	mir = 1,1,1
+	symMethod = Radial
+	autostrutMode = Off
+	rigidAttachment = False
+	istg = 0
+	resPri = 0
+	dstg = 0
+	sidx = 0
+	sqor = 0
+	sepI = -1
+	attm = 0
+	sameVesselCollision = False
+	modCost = 0
+	modMass = 0
+	modSize = 0,0,0
+	attN = top,probeStackSmall_4294200001_0|1.0252737|0_0|1|0_0|1.0252737|0_0|1|0
+}
