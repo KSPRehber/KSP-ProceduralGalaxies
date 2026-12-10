@@ -98,10 +98,12 @@ namespace ProceduralGalaxies.Swap
 
         /// <summary>
         /// Regenerates the spec of a system from its star VBID with the terrain and mapping rules of <paramref name="pin"/> (see
-        /// <see cref="Persistence.SurfacePins"/>: the rules its parked vessels were parked on).
+        /// <see cref="Persistence.SurfacePins"/>: the rules its parked vessels were parked on). A recorded pin may name a version
+        /// this build cannot run (a save from a newer build): that part is generated with today's rules.
         /// </summary>
         public static MaterializeSpec Regenerate(Vbid star, int densityPerMille, SystemPin pin)
         {
+            pin = pin.OrCurrent();
             var parameters = new GalaxyParameters(densityPerMille: densityPerMille);
             var sectors = new SectorGenerator(star.Seed, parameters);
             // Generated stars and the galactic centre alike through the shared resolver (deep-sky plan DS9), each with its own

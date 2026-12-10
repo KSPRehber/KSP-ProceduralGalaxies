@@ -119,6 +119,33 @@ namespace ProceduralGalaxies.GoldenCheck
             return bad;
         }
 
+        /// <summary>
+        /// The pools and surface versions ("pool surfaceVersion") a frozen file must hold but does not. Only the file of today's
+        /// mapper (<see cref="KspMapper.Version"/>) grows: while it is current, a vessel can be parked at any surface version this
+        /// build supports, so the file needs blocks for each, every pool (the surface version 5 bump of wave 1 fails here until
+        /// <c>GoldenCheck --mapper-pins tests/pins/mapper-v5.txt -write</c> adds its blocks). An older mapper's file is complete
+        /// as frozen: no build pairs it with a later surface version. Empty when complete.
+        /// </summary>
+        public static List<string> MissingBlocks(string text)
+        {
+            var missing = new List<string>();
+            if (VersionOf(text) != KspMapper.Version) return missing;
+            var held = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string raw in text.Replace("\r\n", "\n").Split('\n'))
+            {
+                if (raw.Length == 0 || raw[0] == '#') continue;
+                string[] f = raw.Split(' ');
+                if (f.Length >= 2) held.Add(f[0] + " " + f[1]);
+            }
+            foreach ((string pool, _) in Pools)
+                foreach (int sv in SupportedSurfaceVersions())
+                {
+                    string key = pool + " " + sv.ToString(CultureInfo.InvariantCulture);
+                    if (!held.Contains(key)) missing.Add(key);
+                }
+            return missing;
+        }
+
         /// <summary>One line per block of golden systems (a seed and a sector of <see cref="Golden"/>'s system cases).</summary>
         public static IEnumerable<string> BlockLines(int mapperVersion, string pool, int surfaceVersion)
         {
@@ -174,17 +201,23 @@ namespace ProceduralGalaxies.GoldenCheck
             throw new InvalidDataException("unknown pool '" + name + "'");
         }
 
-        /// <summary>Every golden system mapped at the pin, digested on worker threads (each system alone, so the order is fixed).</summary>
+        /// <summary>
+        /// Every golden system mapped at the pin, digested on worker threads (each system alone, so the order is fixed). Each
+        /// system gets a mapper of its own, as the game builds one per regeneration: a later mapper version that keeps state in
+        /// the mapper (a cache) cannot make the pins depend on which systems a thread mapped before.
+        /// </summary>
         private static (IReadOnlyList<StarSystemData> Systems, (ulong Digest, int Bodies, int Solid, int Issues)[] Digests) Digests(
             int mapperVersion, string pool, int surfaceVersion)
         {
             var systems = new List<StarSystemData>();
             foreach (var (sys, _) in Golden.SystemsForSurfaces()) systems.Add(sys);
-            KspMapper mapper = new SystemPin(surfaceVersion, mapperVersion).Mapper(ScaleProfile.Stock, PoolNamed(pool));
+            var pin = new SystemPin(surfaceVersion, mapperVersion);
+            PoolLimits limits = PoolNamed(pool);
+            pin.Mapper(ScaleProfile.Stock, limits); // an unsupported pin throws here, on the calling thread
             var digests = new (ulong, int, int, int)[systems.Count];
             Parallel.For(0, systems.Count, i =>
             {
-                MaterializeSpec spec = mapper.Map(systems[i]);
+                MaterializeSpec spec = pin.Mapper(ScaleProfile.Stock, limits).Map(systems[i]);
                 int solid = 0;
                 ulong h = Of(spec);
                 foreach (var (_, surface) in SurfaceDigest.Surfaces(spec))
@@ -265,7 +298,8 @@ namespace ProceduralGalaxies.GoldenCheck
         // ------------------------------------------------------------------ command line
 
         /// <summary>
-        /// <c>--mapper-pins &lt;file&gt;</c> checks a frozen file (exit 0 when every line matches);
+        /// <c>--mapper-pins &lt;file&gt;</c> checks a frozen file (exit 0 when every line matches and, for today's mapper, every
+        /// pool and supported surface version has its blocks: <see cref="MissingBlocks"/>);
         /// <c>--mapper-pins &lt;file&gt; -write [mapperVersion]</c> writes it for every supported surface version (default: today's
         /// mapper), refusing when the file exists and a line it holds no longer matches;
         /// <c>--mapper-pins &lt;file&gt; -systems &lt;pool&gt; &lt;surfaceVersion&gt;</c> prints one line per golden system at the file's
@@ -315,13 +349,20 @@ namespace ProceduralGalaxies.GoldenCheck
                     return 0;
                 }
                 List<string> bad = Mismatches(text, out int mapperVersion, out int blocks);
-                if (bad.Count == 0)
+                List<string> missing = MissingBlocks(text);
+                if (bad.Count == 0 && missing.Count == 0)
                 {
                     Console.WriteLine("mapper pins OK: " + blocks + " blocks at mapper version " + mapperVersion);
                     return 0;
                 }
-                Console.Error.WriteLine("MAPPER PIN MISMATCH: " + bad.Count + " of " + blocks + " blocks of " + path + " differ");
-                foreach (string m in bad) Console.Error.WriteLine(m);
+                if (bad.Count > 0)
+                {
+                    Console.Error.WriteLine("MAPPER PIN MISMATCH: " + bad.Count + " of " + blocks + " blocks of " + path + " differ");
+                    foreach (string m in bad) Console.Error.WriteLine(m);
+                }
+                if (missing.Count > 0)
+                    Console.Error.WriteLine("MAPPER PINS INCOMPLETE: " + path + " (today's mapper) has no blocks for pool and surface version " +
+                                            string.Join(", ", missing) + "; add them with --mapper-pins " + path + " -write");
                 return 1;
             }
             catch (Exception e) when (e is IOException || e is InvalidDataException || e is FormatException || e is ArgumentException)

@@ -52,9 +52,38 @@ namespace ProceduralGalaxies.Core.Tests.Systems
                 int perVariant = Golden.SystemsForSurfaces().Select(s => s.System.Star.Id.Seed + " " + s.System.Star.Id.Sector).Distinct().Count();
                 Assert.Equal(0, blocks % (MapperPins.Pools.Count * perVariant));
                 Assert.True(blocks >= MapperPins.Pools.Count * perVariant * (version == 5 ? 4 : 1), file + " holds only " + blocks + " blocks");
+                // Today's mapper can be pinned with any surface version this build supports, so its file must hold them all:
+                // a SurfaceGenerator.Version bump fails here until the integrator runs --mapper-pins <file> -write.
+                List<string> missing = MapperPins.MissingBlocks(text);
+                Assert.True(missing.Count == 0, file + " (today's mapper " + KspMapper.Version + ") has no blocks for pool and surface " +
+                                                "version " + string.Join(", ", missing) + "; add them with GoldenCheck --mapper-pins " +
+                                                MapperPins.RelativePath(named) + " -write");
                 versions.Add(named);
             }
             Assert.Contains(KspMapper.MinSupportedVersion, versions);
+        }
+
+        /// <summary>
+        /// Today's mapper has a frozen file, and it holds every pool at every supported surface version; a file that lacks the
+        /// newest surface version (as a version bump leaves it before <c>-write</c>) is reported, an older mapper's is not.
+        /// </summary>
+        [Fact]
+        public void TodaysPinFile_HoldsEverySupportedSurfaceVersion()
+        {
+            string path = Path.Combine(PinsFolder(), "mapper-v" + KspMapper.Version.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".txt");
+            Assert.True(File.Exists(path), MapperPins.RelativePath(KspMapper.Version) + " is missing: write it with GoldenCheck --mapper-pins <file> -write");
+            string text = File.ReadAllText(path).Replace("\r\n", "\n");
+            Assert.Empty(MapperPins.MissingBlocks(text));
+
+            string newest = SurfaceGenerator.Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string[] lines = text.Split('\n');
+            string withoutNewest = string.Join("\n", lines.Where(l => l.Length == 0 || l[0] == '#' || l.Split(' ')[1] != newest));
+            Assert.Equal(MapperPins.Pools.Select(p => p.Name + " " + newest), MapperPins.MissingBlocks(withoutNewest));
+
+            string older = string.Join("\n", lines.Select(l => l.StartsWith("# mapperVersion ", StringComparison.Ordinal)
+                ? "# mapperVersion " + (KspMapper.Version - 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : l)
+                .Where(l => l.Length == 0 || l[0] == '#' || l.Split(' ')[1] != newest));
+            Assert.Empty(MapperPins.MissingBlocks(older));
         }
 
         [Fact]
