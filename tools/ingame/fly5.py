@@ -4,8 +4,9 @@ Runs on its own install (KAB_KSP_DIR, e.g. Root-1) with Blueshift 1.19.1 and a d
 routes). Save: pgfly5, a fresh copy of the install's pgfly made by `setup`, with tools/ingame/craft/PG Blueshift Test.craft
 in its Ships/VAB. Never the owner's saves.
 
-The test craft (a probe core, a battery, Blueshift's S1 warp core and two S1 coils) makes about 1.7 c; the test raises
-Blueshift's interstellar multiplier (POST /fly5/multiplier) so it cruises at 30 c in interstellar space, and turns on
+The test craft (a probe core, a battery, Blueshift's S1 warp core and two S1 coils) makes about 1.8 c (R21); the test raises
+Blueshift's interstellar multiplier in memory (POST /fly5/multiplier; Blueshift's settings file is not changed and reads it
+again at each scene load, so each leg sets it again) so it cruises at 30 c in interstellar space, and turns on
 stock's infinite propellant and electricity (Blueshift honours both), so no tanks are needed for 100 ly.
 
 Cases, in order (each starts where the one before left the ship):
@@ -15,11 +16,13 @@ Cases, in order (each starts where the one before left the ship):
   near       to the star about 3.5 ly away at 30 c: "Point at target", throttle up, top warp; the guard loads the star at
              the approach radius, the root moves; the drive again: stopped at the SOI edge with warp at 1×; the drive again:
              the ship flies in at 1× (FlyingIn), arrival
-  savereload the drive engaged and cruising (course locked under warp): a save, a load: the ship keeps its own velocity
-             (the cruise given back and taken off), not 30 c
+  savereload the drive engaged and cruising (course locked under warp): a save, then that save loaded straight into
+             flight (POST /fly5/quickload, stock's F9) and into the Tracking Station (R20): each time the ship has its own
+             velocity back (as saved), not 30 c
   starhop    from that star to an unloaded one with the drive engaged
   far        from orbit at home again (the reload of the orbit save) to the star about 100 ly away at 30 c
-  jump       a Jump refused with the drive on ("Warp drive off" row), allowed after "Disengage"
+  jump       a Jump refused with the drive on ("Warp drive off" row), allowed after "Disengage" (last: at 1x the drive
+             moves the ship by position, which near a planet can take it below the warp altitude)
 Results in PG_TEST_OUT (fly5.json, shots/).
 """
 import json, os, shutil, sys, time
@@ -137,13 +140,14 @@ def prepare_drive(speed_c=30.0):
     """Infinite propellant and electricity, Blueshift's interstellar multiplier for speed_c, the engine staged."""
     call("/fly5/cheats", {"propellant": "true", "electricity": "true"})
     ig = call("/fly5/ignite", {})
-    st = f5()
-    top = drive(st).get("topSpeedC")
-    mult = st.get("multiplier") or 1.0
-    base = (top / mult) if top else None
-    if base:
+    # The base speed with the multiplier at 1 (the adapter keeps its top speed for a second), then the multiplier for speed_c.
+    call("/fly5/multiplier", {"value": 1})
+    time.sleep(1.3)
+    base = drive(f5()).get("topSpeedC")
+    if base and base > 0:
         m = call("/fly5/multiplier", {"value": speed_c / base})
-        log("drive.multiplier", {"base": base, "set": m})
+        time.sleep(1.3)
+        log("drive.multiplier", {"base": base, "set": m, "top": drive(f5()).get("topSpeedC")})
     return ig, base
 
 
@@ -258,6 +262,8 @@ def fly_to(key, star, ly, *, leg_timeout):
     drive to the SOI edge; then in. Returns measurements."""
     m = mark(key)
     out = {}
+    # Blueshift re-reads its multiplier at each scene load: set it again for 30 c (R21).
+    prepare_drive(30.0)
     call("/nav", {"destination": star})
     a = call("/fly5/aim", {"star": star, "snap": "true"})
     log(key + ".aim", a)
@@ -358,24 +364,69 @@ def savereload():
     verdict("savereload.locked", took is not None and drive(st).get("locked") is True, drive(st))
     ksp.save("fly5-locked")
     raw = open(os.path.join(ksp.root, "saves", SAVE, "fly5-locked.sfs")).read()
-    verdict("savereload.cruiseSaved", "WARP_CRUISES" in raw, "WARP_CRUISES in the save" if "WARP_CRUISES" in raw else "missing")
+    own = saved_own(raw)
+    verdict("savereload.cruiseSaved", "WARP_CRUISES" in raw and own is not None, {"own": own})
+    own_mps = own["mps"] if own else float("nan")
     warp(0)
+    # 1. Straight back into flight (stock's F9): the cruise taken off at flight start.
+    n0 = f5().get("cruisesRestored") or 0
+    q = call("/fly5/quickload", {"file": "fly5-locked"})
+    log("savereload.quickload", q)
+    st, took = wait(lambda s: (s.get("cruisesRestored") or 0) > n0 and in_flight(s), 120, every=0.5)
+    call("/fly5/throttle", {"value": 0})
+    time.sleep(2)
+    st = f5()
+    a = st.get("active") or {}
+    flight = {"took": took, "drive": drive(st), "active": a, "lastRestore": st.get("lastRestore"), "offMps": st.get("lastRestoreOffMps"),
+              "pending": st.get("cruisesPending"), "savedOwnMps": own_mps}
+    log("savereload.flight", flight)
+    verdict("savereload.flight.shipKept", took is not None and a.get("name") == SHIP, a)
+    verdict("savereload.flight.ownVelocity", abs((a.get("orbitSpeed") or 9e99) - own_mps) < 1.0 and "own velocity" in str(st.get("lastRestore")),
+            {"orbitSpeed": a.get("orbitSpeed"), "savedOwn": own_mps, "lastRestore": st.get("lastRestore")})
+    verdict("savereload.flight.unlocked", drive(st).get("locked") is False, drive(st))
+    shot("savereload-1-flight")
+    # 2. Into the Tracking Station (R20): the ship not loaded, the cruise taken off there.
+    n1 = st.get("cruisesRestored") or 0
     s2.scene("SPACECENTER", save=False); time.sleep(3)
-    ksp.load_save(SAVE, scene="SPACECENTER", file="fly5-locked"); time.sleep(6)
+    ksp.load_save(SAVE, scene="TRACKSTATION", file="fly5-locked"); time.sleep(8)
     guard()
+    st = f5()
+    rows = [v for v in s2.state().get("vessels", []) if v.get("name") == SHIP]
+    ts = {"restored": st.get("cruisesRestored"), "pending": st.get("cruisesPending"), "lastRestore": st.get("lastRestore"), "row": rows[:1]}
+    log("savereload.ts", ts)
+    sma = (rows[0].get("sma") if rows else None) or 0
+    verdict("savereload.ts.cruiseTakenOff", (st.get("cruisesRestored") or 0) > n1 and st.get("cruisesPending") == 0 and abs(sma) > 1, ts)
     fly_ship()
     st, _ = wait(in_flight, 90)
+    call("/fly5/throttle", {"value": 0})
     time.sleep(3)
     st = f5()
     a = st.get("active") or {}
-    after = {"drive": drive(st), "active": a, "restored": st.get("cruisesRestored"), "lastRestore": st.get("lastRestore"), "pending": st.get("cruisesPending")}
+    after = {"drive": drive(st), "active": a, "restored": st.get("cruisesRestored"), "pending": st.get("cruisesPending")}
     log("savereload.after", after)
     verdict("savereload.shipKept", a.get("name") == SHIP, a)
-    verdict("savereload.cruiseTakenOff", (st.get("cruisesRestored") or 0) >= 1 and (a.get("orbitSpeed") or 9e99) < 1e6, after)
-    R["savereload.numbers"] = {"before": before, "after": after}
+    verdict("savereload.ownVelocityAfterTs", abs((a.get("orbitSpeed") or 9e99) - own_mps) < 1.0, {"orbitSpeed": a.get("orbitSpeed"), "savedOwn": own_mps})
+    R["savereload.numbers"] = {"before": before, "flight": flight, "ts": ts, "after": after}
     s2.save_results()
-    call("/fly5/throttle", {"value": 0})
     no_errors("savereload", m)
+
+
+def saved_own(raw):
+    """The own velocity saved with the cruise (WARP_CRUISES/CRUISE own = x,y,z; body)."""
+    i = raw.find("WARP_CRUISES")
+    if i < 0:
+        return None
+    block = raw[i:i + 2000]
+    own = body = None
+    for line in block.splitlines():
+        t = line.strip()
+        if t.startswith("own = "):
+            own = [float(x) for x in t[6:].split(",")]
+        elif t.startswith("body = "):
+            body = t[7:]
+    if not own:
+        return None
+    return {"own": own, "body": body, "mps": sum(x * x for x in own) ** 0.5}
 
 
 def starhop():
@@ -405,6 +456,8 @@ def jump():
         fly_ship(); wait(in_flight, 60)
     dest = stars()["near"]
     call("/nav", {"destination": dest})
+    # Pointed away from any body: at 1x the drive moves the ship by position while the gate is read.
+    call("/fly5/aim", {"star": dest, "snap": "true"})
     prepare_drive(30.0)
     call("/fly5/throttle", {"value": 1})
     time.sleep(2)
@@ -434,7 +487,7 @@ def jump():
     no_errors("jump", m)
 
 
-ALL = ["setup", "detect", "orbit", "jump", "near", "savereload", "starhop", "far"]
+ALL = ["setup", "detect", "orbit", "near", "savereload", "starhop", "far", "jump"]
 FUNCS = {n: globals()[n] for n in ALL}
 
 if __name__ == "__main__":

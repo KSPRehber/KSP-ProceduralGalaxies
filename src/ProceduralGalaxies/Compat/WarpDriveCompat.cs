@@ -1,5 +1,7 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using ProceduralGalaxies.Core.Flight;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Flight;
@@ -107,8 +109,7 @@ namespace ProceduralGalaxies.Compat
             // The root and this scene's systems are in place: Blueshift built its zones at scene start, before the mod placed
             // them; build them again (cheap), then give saved cruises back.
             BlueshiftDrive.Instance?.RefreshZones("flight start");
-            if (FlightGlobals.VesselsLoaded != null)
-                foreach (Vessel v in FlightGlobals.VesselsLoaded) DriveCruises.Apply(v, "flight start");
+            DriveCruises.ApplyAll("flight start");
         }
 
         private void OnOffRails(Vessel v) => DriveCruises.Apply(v, "loaded");
@@ -140,7 +141,7 @@ namespace ProceduralGalaxies.Compat
         /// <summary>
         /// The drive started without a flight record: when the vessel's target is a star (its body, or the empty point of an
         /// unloaded one), the flight is recorded, so the guard stops the drive there (FD12). Without a target star nothing
-        /// guards the flight (proposed R18).
+        /// guards the flight (R19).
         /// </summary>
         private static void AutoRecord(Vessel v)
         {
@@ -157,8 +158,38 @@ namespace ProceduralGalaxies.Compat
     }
 
     /// <summary>
+    /// The Space Center and the Tracking Station: saved cruises given back to vessels there too (R20), so a ship saved under
+    /// Blueshift's warp does not fly on at 30 c through the scenes where nothing guards it. Once per scene, after the scene's
+    /// vessels and the root are in place. Main thread.
+    /// </summary>
+    [KSPAddon(KSPAddon.Startup.AllGameScenes, false)]
+    internal sealed class CruiseKeeper : MonoBehaviour
+    {
+        private void Start()
+        {
+            GameScenes scene = HighLogic.LoadedScene;
+            if (scene != GameScenes.SPACECENTER && scene != GameScenes.TRACKSTATION)
+            {
+                Destroy(this);
+                return;
+            }
+            if (DriveCruises.Pending.Count > 0) StartCoroutine(GiveBack(scene));
+        }
+
+        private IEnumerator GiveBack(GameScenes scene)
+        {
+            // The scene's vessels exist after its first frames; the root's relayout runs at scene start too.
+            float until = Time.realtimeSinceStartup + 5f;
+            while ((FlightGlobals.Vessels == null || FlightGlobals.Vessels.Count == 0) && Time.realtimeSinceStartup < until) yield return null;
+            for (int i = 0; i < 10; i++) yield return null;
+            DriveCruises.ApplyAll(scene == GameScenes.TRACKSTATION ? "Tracking Station" : "Space Center");
+        }
+    }
+
+    /// <summary>
     /// Locked cruises kept across a save (step 5, saving while engaged; <see cref="DriveCruise"/>). Saved with the galaxy
-    /// scenario; given back to the engine when the vessel is next loaded in flight. Main thread.
+    /// scenario; on load each vessel gets its own velocity back: in flight at flight start (or when it goes off rails), in the
+    /// Space Center and the Tracking Station by <see cref="CruiseKeeper"/>. Main thread.
     /// </summary>
     internal static class DriveCruises
     {
@@ -215,27 +246,77 @@ namespace ProceduralGalaxies.Compat
             return false;
         }
 
-        /// <summary>Gives <paramref name="v"/>'s saved cruises back to its engines (Blueshift then takes them off the orbit).</summary>
+        /// <summary>The last cruise given back: how far the loaded orbit's velocity was from the saved one (m/s; NaN when unknown).</summary>
+        internal static double LastOffMps { get; private set; } = double.NaN;
+
+        /// <summary>Every pending cruise whose vessel exists in this scene (loaded or not, R20), given back now.</summary>
+        internal static void ApplyAll(string why)
+        {
+            if (pending.Count == 0 || FlightGlobals.Vessels == null) return;
+            foreach (Vessel v in new List<Vessel>(FlightGlobals.Vessels)) Apply(v, why);
+        }
+
+        /// <summary>
+        /// Gives <paramref name="v"/> its own velocity back: the saved own velocity when it orbits the body it orbited at the
+        /// save, else its orbit's velocity less the saved cruise. Loaded or not; a loaded engine's cruise state is cleared.
+        /// </summary>
         internal static void Apply(Vessel v, string why)
         {
-            if (v == null || pending.Count == 0 || !v.loaded || !BlueshiftDrive.Working) return;
+            if (v == null || pending.Count == 0 || v.orbit == null || v.orbit.referenceBody == null) return;
             string key = FlightRecords.Key(v.id);
             for (int i = pending.Count - 1; i >= 0; i--)
             {
                 DriveCruise c = pending[i];
                 if (c.VesselId != key) continue;
-                bool ok = BlueshiftDrive.Instance.Restore(v, c);
                 pending.RemoveAt(i);
-                if (!ok)
+                string how;
+                try
                 {
-                    Log.Warn("Warp drives: the saved cruise of '" + v.vesselName + "' found no engine (part " + c.PartFlightId + "); its orbit keeps the cruise velocity.");
+                    how = Give(v, c);
+                }
+                catch (Exception e)
+                {
+                    Log.Error("Warp drives: giving '" + v.vesselName + "' its own velocity back failed; its orbit keeps the cruise velocity: " + e);
                     continue;
                 }
+                BlueshiftDrive.Instance?.ClearCruise(v, c.PartFlightId);
                 Restored++;
-                LastRestore = v.vesselName + ": " + (c.Magnitude / FlightConstants.SpeedOfLight).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + " c";
-                Log.Info("Warp drives: the saved cruise of '" + v.vesselName + "' (" + LastRestore + ") given back to its engine and taken off its orbit (" + why + ").");
-                WarpDrives.RaiseChanged(v);
+                LastRestore = v.vesselName + ": " + (c.Magnitude / FlightConstants.SpeedOfLight).ToString("0.###", CultureInfo.InvariantCulture) + " c, " + how;
+                Log.Info("Warp drives: the saved cruise of '" + v.vesselName + "' taken off its orbit (" + why + "): " + LastRestore + ".");
+                if (v.loaded) WarpDrives.RaiseChanged(v);
             }
+        }
+
+        private static string Give(Vessel v, DriveCruise c)
+        {
+            Orbit o = v.orbit;
+            double ut = Planetarium.GetUniversalTime();
+            Vector3d pos = o.getRelativePositionAtUT(ut);
+            Vector3d vel = o.getOrbitalVelocityAtUT(ut);
+            Vector3d cruise = Planetarium.Zup.WorldToLocal(new Vector3d(c.X, c.Y, c.Z));
+            Vector3d target;
+            string how;
+            if (c.HasOwn && o.referenceBody.bodyName == c.Body)
+            {
+                Vector3d own = Planetarium.Zup.WorldToLocal(new Vector3d(c.OwnX, c.OwnY, c.OwnZ));
+                target = own;
+                LastOffMps = (vel - (own + cruise)).magnitude;
+                how = "own velocity " + target.magnitude.ToString("0.#", CultureInfo.InvariantCulture) + " m/s back (the loaded orbit was " +
+                      LastOffMps.ToString("G4", CultureInfo.InvariantCulture) + " m/s off the saved one)";
+            }
+            else
+            {
+                target = vel - cruise;
+                LastOffMps = double.NaN;
+                how = "cruise taken off about " + o.referenceBody.bodyName + (c.Body != null ? " (saved about " + c.Body + ")" : "") + ", " +
+                      target.magnitude.ToString("0.#", CultureInfo.InvariantCulture) + " m/s left";
+            }
+            // An unpacked vessel's orbit follows its physics: on rails for the change, as Blueshift itself does.
+            bool unpacked = v.loaded && !v.packed;
+            if (unpacked) v.GoOnRails();
+            o.UpdateFromStateVectors(pos, target, o.referenceBody, ut);
+            if (unpacked) v.GoOffRails();
+            return how;
         }
     }
 }

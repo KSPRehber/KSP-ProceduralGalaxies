@@ -337,12 +337,21 @@ namespace ProceduralGalaxies.Compat
             if (Failure != null || FlightGlobals.VesselsLoaded == null) return list;
             try
             {
+                double ut = Planetarium.GetUniversalTime();
                 foreach (Vessel v in FlightGlobals.VesselsLoaded)
                     foreach (ModuleEngines m in new List<ModuleEngines>(Engines(v)))
                     {
-                        if (!(bool)cruiseApplied.GetValue(m)) continue;
-                        Vector3d cv = (Vector3d)cruiseVector.GetValue(m);
-                        list.Add(new DriveCruise(FlightRecords.Key(v.id), m.part.flightID, cv.x, cv.y, cv.z, (float)warpSpeed.GetValue(m)));
+                        if (!(bool)cruiseApplied.GetValue(m) || v.orbit == null) continue;
+                        // M1-VERIFY: Blueshift adds its cruise to orbit.vel in Planetarium.Zup's local frame (UpdateFromStateVectors
+                        // takes local vectors). That frame turns with the planetarium's inverse rotation (Zup is built from
+                        // inverseRotAngle), which a ship that sat on Kerbin's pad leaves non-zero and a load resets: a local
+                        // vector taken off after a load missed by that angle (0.86 degrees, 0.45 c of 30 c in fly5's first save
+                        // and reload). Saved in the fixed frame.
+                        Vector3d cruiseLocal = (Vector3d)cruiseVector.GetValue(m);
+                        Vector3d cruise = Planetarium.Zup.LocalToWorld(cruiseLocal);
+                        Vector3d own = Planetarium.Zup.LocalToWorld(v.orbit.getOrbitalVelocityAtUT(ut) - cruiseLocal);
+                        list.Add(new DriveCruise(FlightRecords.Key(v.id), m.part.flightID, cruise.x, cruise.y, cruise.z, (float)warpSpeed.GetValue(m),
+                            own.x, own.y, own.z, v.orbit.referenceBody != null ? v.orbit.referenceBody.bodyName : null));
                     }
             }
             catch (Exception e)
@@ -353,32 +362,26 @@ namespace ProceduralGalaxies.Compat
         }
 
         /// <summary>
-        /// Gives a saved cruise back to its engine and takes it off the orbit as Blueshift does at the end of time warp: the
-        /// ship flies on at its own velocity, the engine as the player left it (throttle and ignition). True when applied.
+        /// After the mod gave a loaded vessel its own velocity back (<see cref="DriveCruises"/>): the engine's cruise state as
+        /// Blueshift leaves it at the end of time warp (no cruise applied, course unlocked). Throttle and ignition untouched.
         /// </summary>
-        internal bool Restore(Vessel v, DriveCruise c)
+        internal void ClearCruise(Vessel v, uint partFlightId)
         {
-            if (Failure != null || v == null) return false;
+            if (Failure != null || v == null || !v.loaded) return;
             try
             {
                 foreach (ModuleEngines m in Engines(v))
                 {
-                    if (m.part.flightID != c.PartFlightId) continue;
-                    // M1-VERIFY: Blueshift's cancel takes the vector off orbit.vel in the orbit's own frame (it added it the
-                    // same way), so the saved vector, set back, comes off exactly.
-                    cruiseVector.SetValue(m, new Vector3d(c.X, c.Y, c.Z));
-                    cruiseApplied.SetValue(m, true);
-                    cancelCruise.Invoke(m, null);
+                    if (m.part.flightID != partFlightId) continue;
+                    cruiseVector.SetValue(m, Vector3d.zero);
+                    cruiseApplied.SetValue(m, false);
                     locked.SetValue(m, false);
                     needsUpdate.SetValue(m, false);
-                    return true;
                 }
-                return false;
             }
             catch (Exception e)
             {
-                Fail("Restore", e);
-                return false;
+                Fail("ClearCruise", e);
             }
         }
 

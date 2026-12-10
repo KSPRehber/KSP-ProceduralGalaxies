@@ -246,6 +246,28 @@ namespace ProceduralGalaxies.Core.Tests.Flight
             Assert.False(DriveCruise.TryRead(new[] { P("part", "1"), P("vel", "1,2,3") }, out _));
             Assert.True(DriveCruise.TryRead(new[] { P("vessel", "aa"), P("part", "1"), P("vel", "1,2,3") }, out DriveCruise? ok));
             Assert.True(double.IsNaN(ok!.SpeedC));
+            Assert.False(ok.HasOwn);
+            // An unreadable own velocity, or one without its body, is dropped: the cruise is taken off instead.
+            Assert.True(DriveCruise.TryRead(new[] { P("vessel", "aa"), P("part", "1"), P("vel", "1,2,3"), P("own", "1,x,3"), P("body", "PGOrigin") }, out ok));
+            Assert.False(ok!.HasOwn);
+            Assert.True(DriveCruise.TryRead(new[] { P("vessel", "aa"), P("part", "1"), P("vel", "1,2,3"), P("own", "1,2,3") }, out ok));
+            Assert.False(ok!.HasOwn);
+        }
+
+        [Fact]
+        public void Cruise_OwnVelocityAndBody_RoundTrip()
+        {
+            var c = new DriveCruise("aa", 7u, 8.99e9, 1, 2, 30, 1745.236767756161, -7464.5577383176751, -3.3752037286753449, "PGOrigin");
+            Assert.True(c.HasOwn);
+            Assert.True(DriveCruise.TryRead(c.ToValues(), out DriveCruise? back));
+            Assert.True(back!.HasOwn);
+            Assert.Equal("PGOrigin", back.Body);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(c.OwnX), BitConverter.DoubleToInt64Bits(back.OwnX));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(c.OwnY), BitConverter.DoubleToInt64Bits(back.OwnY));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(c.OwnZ), BitConverter.DoubleToInt64Bits(back.OwnZ));
+            // Without the own velocity nothing extra is written.
+            var plain = new DriveCruise("aa", 7u, 1, 2, 3, 30);
+            Assert.DoesNotContain(plain.ToValues(), kv => kv.Key == "own" || kv.Key == "body");
         }
     }
 }

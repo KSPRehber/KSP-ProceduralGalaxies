@@ -26,6 +26,8 @@ namespace ProceduralGalaxies.Dev
     /// destinations), nearest first.</item>
     /// <item><c>POST /fly5/cheats {propellant, electricity}</c>: stock's infinite propellant and electricity cheats (Blueshift's
     /// generator and coils honour them), so the test craft needs no tanks for a 100 ly flight.</item>
+    /// <item><c>POST /fly5/quickload {file}</c>: stock's F9 for a save of this folder made in flight: straight back into
+    /// flight, so a load into flight can be tested (the bridge's loads land in the Space Center).</item>
     /// </list>
     /// </summary>
     internal static class Fly5Probe
@@ -42,8 +44,28 @@ namespace ProceduralGalaxies.Dev
                 case "POST /fly5/zones": return Zones();
                 case "POST /fly5/cheats": return Cheats(body);
                 case "POST /fly5/find": return Find(body);
+                case "POST /fly5/quickload": return Quickload(body);
                 default: return null;
             }
+        }
+
+        private static object Quickload(IDictionary<string, object> body)
+        {
+            string file = body != null && body.TryGetValue("file", out object f) ? f as string : null;
+            if (string.IsNullOrEmpty(file) || file.IndexOfAny(new[] { '/', '\\', '.' }) >= 0) return Refuse("file must be a plain save name.");
+            if (HighLogic.LoadedScene != GameScenes.FLIGHT) return Refuse("Not in flight.");
+            string folder = HighLogic.SaveFolder;
+            if (folder == "pgtest" || folder == "pgrings") return Refuse("Not in the owner's saves.");
+            string path = System.IO.Path.Combine(System.IO.Path.Combine(System.IO.Path.Combine(KSPUtil.ApplicationRootPath, "saves"), folder), file + ".sfs");
+            if (!System.IO.File.Exists(path)) return Refuse("No " + file + ".sfs in " + folder + ".");
+            // Stock's quickload (QuickSaveLoad.onQuickloadPipelineFinished), without the upgrade pipeline.
+            ConfigNode node = ConfigNode.Load(path);
+            Game game = node != null ? GamePersistence.LoadGameCfg(node, file, true, false) : null;
+            if (game == null || game.flightState == null || !game.compatible) return Refuse("The save did not load as a flight.");
+            GamePersistence.UpdateScenarioModules(game);
+            GameEvents.onGameStatePostLoad.Fire(node);
+            FlightDriver.StartAndFocusVessel(game, game.flightState.activeVesselIdx);
+            return new Dictionary<string, object> { { "ok", true }, { "done", "Loading " + file + " into flight." } };
         }
 
         private static Dictionary<string, object> State()
@@ -53,6 +75,7 @@ namespace ProceduralGalaxies.Dev
                 { "ok", true }, { "scene", HighLogic.LoadedScene.ToString() }, { "found", new Dictionary<string, string>(WarpDriveCompat.Found) },
                 { "adapterWorking", BlueshiftDrive.Working }, { "adapterFailure", BlueshiftDrive.Failure }, { "zoneRefreshes", BlueshiftDrive.RefreshCount },
                 { "cruisesPending", DriveCruises.Pending.Count }, { "cruisesRestored", DriveCruises.Restored }, { "lastRestore", DriveCruises.LastRestore },
+                { "lastRestoreOffMps", double.IsNaN(DriveCruises.LastOffMps) ? (double?)null : DriveCruises.LastOffMps },
                 { "wakes", BlueshiftFlight.Wakes }, { "autoRecord", BlueshiftFlight.LastAutoRecord },
                 { "drives", WarpDrives.All.Count },
             };
