@@ -254,9 +254,14 @@ Per vertex, version 5 and later:
 ## Versioning
 - **`GeneratorVersion` never changes.** Nothing here touches star, system or orbit generation.
 - **`SurfaceGenerator.Version`:** 5 (wave 1), 6 (wave 2), 7 (wave 4), 8 (wave 5). The integrator bumps the constant on
-  the integration branch at the start of the wave; units declare `Since` equal to it. At the end of the wave the
-  golden file is regenerated with `-write` under .NET and checked under Mono, and `GoldenCheck --validate` reports 0
-  problems.
+  the integration branch at the start of the wave; units declare `Since` equal to it. Right after the bump the
+  integrator grows today's mapper pins: `dotnet run --project tools/ProceduralGalaxies.GoldenCheck -f net8.0 --
+  --mapper-pins tests/pins/mapper-v<KspMapper.Version>.txt -write` adds the new surface version's blocks and refuses
+  if any frozen line moved; then
+  `mono tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe --mapper-pins
+  tests/pins/mapper-v<N>.txt` checks the file under Mono. Until that is done, `MapperPinTests` and the `--mapper-pins`
+  check fail with MAPPER PINS INCOMPLETE. At the end of the wave the golden file is regenerated with `-write` under
+  .NET and checked under Mono, and `GoldenCheck --validate` reports 0 problems.
 - **Frozen once merged to `main`.** Until a wave merges, its features may change freely. After that, a change to a
   shipped feature is gated inside its own file (`if (version >= 7)`), and the old behaviour stays.
 - **Pins.** Parked vessels keep the surface version they were parked with (`SurfacePins`). Wave 0 adds
@@ -393,7 +398,7 @@ the ground; quad time at the busiest caps).
 ### Wave 3: air (`CloudLook` 3, `AtmosphereLook.Rules` 3, `KspMapper.Version` 6)
 | Unit | SF | Needs | Unit-specific tests | Preview | Size |
 |---|---|---|---|---|---|
-| W25 Head: mapper 6 | the stored cosmetic block; effective obliquity (PS-18) in KSP temperature curves; the old mapper path for pinned systems; the rules-3 sky upgrade (regenerate from the system, or keep old skies) | W8 | pinned specs bit-identical under the next mapper; `KspValidator` passes; `--validate` 0 | — | L |
+| W25 Head: mapper 6 | the stored cosmetic block; effective obliquity (PS-18) in KSP temperature curves; the old mapper path for pinned systems; the rules-3 sky upgrade (regenerate from the system, or keep old skies) | W8 | pinned specs bit-identical under the next mapper (`tests/pins/mapper-v5.txt` unchanged); shipping mapper 6 needs `--mapper-pins tests/pins/mapper-v6.txt -write` (`MapperPinTests` requires a file for today's mapper), checked under Mono; `KspValidator` passes; `--validate` 0 | — | L |
 | W26 Cloud regimes | 118, 119, 130, 131, 183, 184 | W25 | Table A coverage; cover against cycle strength inside each regime (Spearman ≥ 0.6); F5, F6, F15, F17; no cloud look above 3 % | 64 bodies with air | L |
 | W27 Circulation | 120, 121, 122, 123, 185 (clouds), 201, 202 | W26 | jets N ≈ ½√(aΩ/U) on Earth and Jupiter inputs; F10-F12; locked circulation only when star-locked | 32 bodies by rotation | M |
 | W28 Hazes and sky | 124, 125, 129 | W25 | F7, F8, F14; haze depth continuous; star weighting applied once | 32 skies | M |
@@ -490,8 +495,13 @@ SF-165 to SF-167 are out of this plan.
 ### Phases
 1. **Foundation** (wave 0): W1 to W8 one after another on the integration branch `sf-integration`, each reviewed by
    the three lenses below before the next starts. Ends with your review of the census and projected shares (SQ1).
-2. **Head** (each later wave): the integrator bumps the version, runs the head unit if the wave has one, writes the
-   wave's unit specs (SF list, allowance, owned files, base commit) and refreshes the reduced regression baseline.
+2. **Head** (each later wave): the integrator bumps the version; after a `SurfaceGenerator.Version` bump it runs
+   `dotnet run --project tools/ProceduralGalaxies.GoldenCheck -f net8.0 -- --mapper-pins
+   tests/pins/mapper-v<KspMapper.Version>.txt -write` (adds the new surface version's blocks, refuses if any frozen line
+   moved) and checks the file under Mono with `mono .../ProceduralGalaxies.GoldenCheck.exe --mapper-pins
+   tests/pins/mapper-v<N>.txt` (until then `MapperPinTests` and the `--mapper-pins` check fail with MAPPER PINS
+   INCOMPLETE). It then runs the head unit if the wave has one, writes the wave's unit specs (SF list, allowance, owned
+   files, base commit) and refreshes the reduced regression baseline.
 3. **Fan-out:** one agent per unit in its own worktree (`isolation: 'worktree'`), branch `sf/W<n>-<name>` from the
    integration head; a unit starts when every unit it needs has merged.
 4. **Adversarial review per unit:** three reviewers, each told to refute: determinism and versions; physics and
