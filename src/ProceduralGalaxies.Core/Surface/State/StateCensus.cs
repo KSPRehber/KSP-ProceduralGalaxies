@@ -48,6 +48,9 @@ namespace ProceduralGalaxies.Core.Surface.State
         /// <item><c>check.collapseSeaNotMainGas</c>: §5.2 rule 1 and F27, a collapsed main gas above its triple point (a liquid
         /// phase) whose dominant liquid is not that gas's sea.</item>
         /// </list>
+        /// Two share checks guard the regime tree's branches (§3.3): <c>consistency.share.dryBranchMobileLid</c>, plates on
+        /// rock without water at work stay at the dry draw's 1 % (at most <see cref="DryBranchMobileMax"/>), and
+        /// <c>consistency.share.hotBranchMobileLid</c>, no plates above 500 K. The per-body rules are <see cref="StateRules"/>.
         /// </summary>
         public static readonly string[] ConsistencyChecks =
         {
@@ -55,10 +58,19 @@ namespace ProceduralGalaxies.Core.Surface.State
             "check.storedOceanNotLiquid", "check.waterOnCollapseTitanOrVenus", "check.collapseSeaNotMainGas",
         };
 
-        /// <summary>Heat flows the dead-lid disclosure counts against, W/m²: the top of the research's band, 0.06, and Earth's.</summary>
+        /// <summary>
+        /// Target rows the research's own rules leave outside their band, reported as owner decisions (SQ1) rather than
+        /// tuned in: the dead-lid share with the size-free threshold (<see cref="Regimes.DeadLidFlowWm2"/>).
+        /// </summary>
+        public static readonly string[] OwnerDecisionRows = { "DL" };
+
+        /// <summary>The dry draw's plates (research 30 §3.3: Mobile about 1 %, 0-2 %): its share of the dry branch stays at or under this.</summary>
+        public const double DryBranchMobileMax = 0.02;
+
+        /// <summary>Heat flows the gravity-scaled option's extra dead lids are counted against, W/m²: the top of the research's band, 0.06, and Earth's.</summary>
         private static readonly (string Key, double Flow)[] DeadLidFlowMarks =
         {
-            ("deadLid.q>=0.03", 0.03), ("deadLid.q>=0.06", 0.06), ("deadLid.q>=Earth", PlanetState.EarthHeatFlowWm2),
+            ("gravityScaled.extra.q>=0.03", 0.03), ("gravityScaled.extra.q>=0.06", 0.06), ("gravityScaled.extra.q>=Earth", PlanetState.EarthHeatFlowWm2),
         };
 
         /// <summary>Life targets per system (research 30 §5.7, SQ2): L1 1 in 500 ... L5 1 in 25,000.</summary>
@@ -280,10 +292,20 @@ namespace ProceduralGalaxies.Core.Surface.State
             }
 
             /// <summary>
-            /// The dead-lid share with the research's size-free threshold (<see cref="Regimes.DeadLidFlowWm2"/> at any size):
-            /// the gravity scaling only raises the threshold, so these are the dead lids under it.
+            /// The dead-lid share under the owner's alternative (<see cref="Regimes.GravityScaledDeadLidFlow"/>): today's dead lids
+            /// plus the active rock bodies whose flow is under the gravity-scaled threshold.
             /// </summary>
-            public double SizeFreeDeadLidShare => _n == 0 ? 0 : (double)(this["regime.DeadLid"] - this["deadLid.byGravity"]) / _n;
+            public double GravityScaledDeadLidShare => _n == 0 ? 0 : (double)(this["regime.DeadLid"] + this["deadLid.gravityScaled.extra"]) / _n;
+
+            /// <summary>
+            /// Share of mobile lids among the bodies of one draw branch of the regime tree (research 30 §3.3): "wet" (water at
+            /// work, p_m about 0.6), "dry" (about 1 %, at most <see cref="DryBranchMobileMax"/>) or "hot" (none).
+            /// </summary>
+            public double BranchMobileShare(string branch)
+            {
+                long n = this["branch." + branch];
+                return n == 0 ? 0 : (double)this["branch." + branch + ".MobileLid"] / n;
+            }
 
             internal void Add(PlanetState s)
             {
@@ -350,13 +372,20 @@ namespace ProceduralGalaxies.Core.Surface.State
                 if (warmCollapse) Count(_c, "collapse.co2.water." + (t < Volatiles.CarbonDioxideHydrateMaxK ? "hydrate" : "beneathSea"));
                 // Stored Ocean kinds colder than their main gas's saturation, read as not collapsed (research 30 §5.7).
                 Count(_c, "collapse.oceanExempt", s.Kind == BodyKind.Ocean && main.HasValue && t < Saturation.SaturationK(main.Value, s.PressureKPa));
-                if (s.Regime == TectonicRegime.DeadLid)
+                // The regime tree's draw branches (research 30 §3.3): rock bodies past the melt, heat-pipe and dead-lid tests
+                // draw hot (above 500 K), wet (water at work, PlateWater) or dry.
+                bool drawn = !s.IsIcy && s.Regime != TectonicRegime.MagmaSurface && s.Regime != TectonicRegime.HeatPipe && s.Regime != TectonicRegime.DeadLid;
+                if (drawn)
                 {
-                    // The owner decision on the dead-lid threshold (Regimes.DeadLidReferenceGravityMs2): dead lids that the
-                    // research's size-free 0.027 W/m² would call active, and dead lids by heat flow.
-                    Count(_c, "deadLid.byGravity", s.HeatFlowWm2 >= Regimes.DeadLidFlowWm2);
-                    foreach (var (key, flow) in DeadLidFlowMarks) Count(_c, key, s.HeatFlowWm2 >= flow);
+                    string branch = t > Regimes.HotSurfaceK ? "hot" : s.PlateWater ? "wet" : "dry";
+                    Count(_c, "branch." + branch);
+                    Count(_c, "branch." + branch + "." + s.Regime);
+                    // The owner's alternative dead-lid threshold (Regimes.GravityScaledDeadLidFlow): active bodies it would make dead.
+                    bool extra = s.HeatFlowWm2 < Regimes.GravityScaledDeadLidFlow(s);
+                    Count(_c, "deadLid.gravityScaled.extra", extra);
+                    if (extra) foreach (var (key, flow) in DeadLidFlowMarks) Count(_c, "deadLid." + key, s.HeatFlowWm2 >= flow);
                 }
+                if (s.Regime == TectonicRegime.MobileLid) Count(_c, "mobileLid." + (s.PlateWater ? "withPlateWater" : "dryDraw"));
                 Count(_c, "sulfurSupply", s.SulfurSupply);
                 Count(_c, "ventPonds", s.VentPonds);
                 Count(_c, "cycle." + (s.HasCycle ? s.CycleSpecies.ToString() : "None"));
@@ -404,19 +433,32 @@ namespace ProceduralGalaxies.Core.Surface.State
                     lines.Add(string.Format(ci, "{0}.target.{1} {2:0.000}% in [{3:0}%, {4:0}%] {5}", name, key, 100 * v, 100 * low, 100 * high,
                         v >= low && v <= high ? "PASS" : "FAIL"));
                 }
-                // The owner decision (SQ1) on the dead-lid threshold, with the research's reading beside it.
+                // Owner decisions (SQ1): the rows the research's own rules leave outside their band, with the alternatives.
                 (string Key, double Low, double High) dl = RegimeTargets[0];
-                double sizeFree = SizeFreeDeadLidShare;
-                long dead = this["regime.DeadLid"];
-                lines.Add(string.Format(ci, "{0}.owner.deadLidThreshold dry bodies above {1:0.00} m/s2 use {2:0.000} W/m2 x (g/{1:0.00})^{3:0.00} " +
-                    "(research 30 section 3.3: 0.02-0.03 W/m2 at any size); exponent 0 restores the research's rule", name,
-                    Regimes.DeadLidReferenceGravityMs2, Regimes.DeadLidFlowWm2, Regimes.DeadLidGravityExponent));
-                lines.Add(string.Format(ci, "{0}.owner.target.DL.sizeFree {1:0.000}% in [{2:0}%, {3:0}%] {4} (dead lids under {5:0.000} W/m2 at any size)",
-                    name, 100 * sizeFree, 100 * dl.Low, 100 * dl.High, sizeFree >= dl.Low && sizeFree <= dl.High ? "PASS" : "FAIL", Regimes.DeadLidFlowWm2));
-                lines.Add(string.Format(ci, "{0}.owner.deadLid.byGravity {1} {2} of DL (dead only through the gravity scaling)", name,
-                    this["deadLid.byGravity"], Share(this["deadLid.byGravity"], dead)));
+                double dlShare = TargetShare("DL"), scaled = GravityScaledDeadLidShare;
+                long extraDead = this["deadLid.gravityScaled.extra"];
+                lines.Add(string.Format(ci, "{0}.owner.target.DL {1:0.000}% in [{2:0}%, {3:0}%] {4}: the research's rule, dead below {5:0.000} W/m2 at any size " +
+                    "(section 3.3); no documented knob reaches 40%", name, 100 * dlShare, 100 * dl.Low, 100 * dl.High,
+                    dlShare >= dl.Low && dlShare <= dl.High ? "PASS" : "FAIL", Regimes.DeadLidFlowWm2));
+                lines.Add(string.Format(ci, "{0}.owner.deadLid.gravityScaledOption {1:0.000}% in [{2:0}%, {3:0}%] {4}: dry bodies above {5:0.00} m/s2 dead below " +
+                    "{6:0.000} W/m2 x (g/{5:0.00})^{7:0.00} (not the research's rule; adds {8} dead lids)", name, 100 * scaled, 100 * dl.Low, 100 * dl.High,
+                    scaled >= dl.Low && scaled <= dl.High ? "PASS" : "FAIL", Regimes.DeadLidReferenceGravityMs2, Regimes.DeadLidFlowWm2,
+                    Regimes.DeadLidGravityExponent, extraDead));
                 foreach (var (key, _) in DeadLidFlowMarks)
-                    lines.Add(string.Format(ci, "{0}.owner.{1} {2} {3} of DL", name, key, this[key], Share(this[key], dead)));
+                    lines.Add(string.Format(ci, "{0}.owner.deadLid.{1} {2} {3} of the option's extra dead lids", name, key, this["deadLid." + key],
+                        Share(this["deadLid." + key], extraDead)));
+                (string Key, double Low, double High) ml = RegimeTargets[2];
+                double mlShare = TargetShare("ML"), mlWet = ShareOf("mobileLid.withPlateWater");
+                lines.Add(string.Format(ci, "{0}.owner.target.ML {1:0.000}% in [{2:0}%, {3:0}%] {4}: {5:0.000}% with water at work (wet draw, p_m {6:0.00}), " +
+                    "{7:0.000}% from the dry draw's 1% (no continents, F23)", name, 100 * mlShare, 100 * ml.Low, 100 * ml.High,
+                    mlShare >= ml.Low && mlShare <= ml.High ? "PASS" : "FAIL", 100 * mlWet, Regimes.WetMobileChance, 100 * ShareOf("mobileLid.dryDraw")));
+                foreach (string branch in new[] { "wet", "dry", "hot" })
+                    lines.Add(string.Format(ci, "{0}.regimeTree.{1} bodies {2} mobileLid {3:0.000}%", name, branch, this["branch." + branch], 100 * BranchMobileShare(branch)));
+                double dryMl = BranchMobileShare("dry");
+                lines.Add(string.Format(ci, "{0}.consistency.share.dryBranchMobileLid {1:0.000}% <= {2:0}% {3}", name, 100 * dryMl, 100 * DryBranchMobileMax,
+                    dryMl <= DryBranchMobileMax ? "PASS" : "FAIL"));
+                lines.Add(string.Format(ci, "{0}.consistency.share.hotBranchMobileLid {1:0.000}% == 0% {2}", name, 100 * BranchMobileShare("hot"),
+                    this["branch.hot.MobileLid"] == 0 ? "PASS" : "FAIL"));
                 foreach (Archetype a in Archetypes.NamedAnalogues)
                 {
                     double v = ShareOf("archetype.any>=0.5." + a);

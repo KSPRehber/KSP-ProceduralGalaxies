@@ -429,31 +429,125 @@ namespace ProceduralGalaxies.Core.Tests.Surface.State
         }
 
         [Fact]
-        public void DeadLidThreshold_SizeFreeExceptTheDisclosedGravityScaling()
+        public void PlateWater_OnlyWhereWaterIsAtWork()
         {
-            // Research 30 §3.3: dead below about 0.02-0.03 W/m², at any size. The state keeps that for wet bodies and at or
-            // under Mars gravity; dry bodies on stronger gravity use the gravity-scaled threshold, an owner decision that
-            // the census discloses (owner.* lines). This pins both readings so neither changes unseen.
+            // Research 30 §3.3: the wet draw (plates about 60 %) needs water at work; everything else takes the dry draw (plates
+            // about 1 %). The regime roll 0.3 is plates on the wet draw and a stagnant lid on the dry one. Every case draws a
+            // Wet inventory (Wet roll 0).
+            StateRolls Rolls(BodyData _)
+            {
+                StateRolls r = StateRolls.Median();
+                r.Wet = 0;
+                r.Regime = 0.3;
+                return r;
+            }
+            StarRecord star = Star(14, SpectralClass.G);
+            (double MassE, double AAu, double KPa, double K, double Mu, AirRow Row, bool Water)[] cases =
+            {
+                (0.107, 1.52, 0.636, 210, 0.044, AirRow.A3, false),    // Mars: A3 brine seeps under thin air, not water at work
+                (0.3, 1.1, 1.5, 280, 0.029, AirRow.A3, false),          // temperate but under 3 kPa (A3): no open water
+                (1, 1.0, 101.325, 288, 0.029, AirRow.A8, true),         // Earth twin: open water (A8)
+                (1, 1.0, 50, 240, 0.029, AirRow.A7, true),              // cold wet: a brine sea (A7)
+                (1, 1.0, 50, 190, 0.029, AirRow.A7, true),              // snowball below the brine eutectic: an ice-lidded sea (A7)
+                (1, 0.85, 50, 300, 0.029, AirRow.A11, false),           // past the runaway limit: steam (A11)
+            };
+            foreach (var c in cases)
+            {
+                BodyData p = Planet(star.Id.Child(0), BodyKind.Rocky, c.MassE, Math.Pow(c.MassE, 0.279), 0.3, c.AAu, 0.01,
+                    new AtmosphereData(c.KPa, c.K, c.Mu, 1.3, 9000, false));
+                PlanetState s = StateOf(System(star, Sun, 4.5, p), p, Rolls);
+                Is(WaterInventory.Wet, s.Water, s);
+                Is(c.Row, s.AirRow, s);
+                Assert.True(c.Water == s.PlateWater, s.Describe());
+                Assert.True(s.HeatFlowWm2 >= Regimes.DeadLidFlowWm2 || s.Regime == TectonicRegime.DeadLid, s.Describe());
+                if (s.Regime != TectonicRegime.DeadLid) Is(c.Water ? TectonicRegime.MobileLid : TectonicRegime.StagnantLid, s.Regime, s);
+                RulesHold(s);
+            }
+        }
+
+        [Fact]
+        public void PastWet_OnlyWhereThickerAirCouldHaveHeldWater()
+        {
+            // PS-12: past water on old dry rocky bodies (roll 0), only inside the habitable zone's edges: Mars's insolation is
+            // inside the maximum-greenhouse edge, a body at 0.05 S⊕ is outside it (no thicker air warms it to liquid water),
+            // and past the runaway limit thicker air makes the body hotter, not wetter.
+            StateRolls Rolls(BodyData _)
+            {
+                StateRolls r = StateRolls.Median();
+                r.Wet = 0.99;
+                r.PastWet = 0;
+                return r;
+            }
+            StarRecord star = Star(15, SpectralClass.G);
+            foreach (var (aAu, kelvin, pastWet) in new[] { (1.52, 210.0, true), (4.5, 120.0, false), (0.6, 420.0, false) })
+            {
+                BodyData p = Planet(star.Id.Child(0), BodyKind.Rocky, 0.5, Math.Pow(0.5, 0.279), 0.3, aAu, 0.01, new AtmosphereData(2, kelvin, 0.044, 1.3, 9000, false));
+                PlanetState s = StateOf(System(star, Sun, 4.5, p), p, Rolls);
+                Assert.NotEqual(WaterInventory.Wet, s.Water);
+                Assert.True(pastWet == s.PastWet, s.Describe());
+                Assert.Equal(pastWet, s.InsolationEarth >= Volatiles.MaxGreenhouseLimitEarth(s.HostTemperatureK) && !s.PastRunaway);
+                RulesHold(s);
+            }
+        }
+
+        [Fact]
+        public void PastTheRunawayLimit_WaterIsVapour()
+        {
+            // §5.1: past the runaway limit water worlds go to steam; a thin-air body there keeps no ground ice or snow cycle even
+            // if its stored temperature is under 273 K (the census found this on K-dwarf planets just past the limit).
+            StarRecord star = Star(16, SpectralClass.G);
+            BodyData p = Planet(star.Id.Child(0), BodyKind.Rocky, 0.47, Math.Pow(0.47, 0.279), 0.3, Math.Sqrt(1 / 1.2), 0.02,
+                new AtmosphereData(3.6, 267, 0.029, 1.4, 9000, false));
+            PlanetState s = StateOf(System(star, Sun, 7, p), p);
+            Assert.True(s.PastRunaway, s.Describe());
+            Assert.NotEqual(Phase.Ice, s.PhaseOf(Volatile.H2O));
+            Assert.NotEqual(Phase.Liquid, s.PhaseOf(Volatile.H2O));
+            Assert.False(s.HasCycle && s.CycleSpecies == Volatile.H2O, s.Describe());
+            RulesHold(s);
+        }
+
+        [Fact]
+        public void ColdClearNitrogen_HasNoDust()
+        {
+            // Table A A15 (cold clear N2, below 176 K): no clouds or dust; dust appears only in the rows that name it (A3, A9, A16, A17).
+            StarRecord star = Star(17, SpectralClass.G);
+            BodyData p = Planet(star.Id.Child(0), BodyKind.Rocky, 0.8, Math.Pow(0.8, 0.279), 0.3, 2.2, 0.01, new AtmosphereData(50, 165, 0.028, 1.4, 9000, false));
+            PlanetState s = StateOf(System(star, Sun, 4.5, p), p);
+            Is(AirRow.A15, s.AirRow, s);
+            Assert.Equal(0, (int)(s.Aerosols & Aerosols.Dust));
+            RulesHold(s);
+        }
+
+        [Fact]
+        public void DeadLidThreshold_IsSizeFree()
+        {
+            // Research 30 §3.3: dead below about 0.02-0.03 W/m², at any size ("dead" is decided by heat flow, never by size).
+            // The gravity-scaled threshold an earlier round used is only measured by the census, as the owner's option; this
+            // pins its numbers (about 0.078 at Earth gravity, 0.107 at 13 m/s², 0.17 at 20 m/s²) so the report stays true.
             Assert.InRange(Regimes.DeadLidFlowWm2, 0.02, 0.03);
-            PlanetState Body(double g, WaterInventory water)
+            PlanetState Body(double g, bool plateWater)
             {
                 var s = new PlanetState(new Vbid(1, new SectorCoord(0, 0, 0), 0), BodyKind.Rocky, null, PlanetState.FirstReadingVersion);
                 s.GravityMs2 = g;
-                s.Water = water;
+                s.PlateWater = plateWater;
                 return s;
             }
             foreach (double g in new[] { 0.5, 1.6, 3.0, Regimes.DeadLidReferenceGravityMs2 })
-            {
-                Assert.Equal(Regimes.DeadLidFlowWm2, Regimes.DeadLidFlow(Body(g, WaterInventory.Trace)));
-                Assert.Equal(Regimes.DeadLidFlowWm2, Regimes.DeadLidFlow(Body(g, WaterInventory.Dry)));
-            }
+                Assert.Equal(Regimes.DeadLidFlowWm2, Regimes.GravityScaledDeadLidFlow(Body(g, false)));
             foreach (double g in new[] { 9.81, 13, 20 })
-                Assert.Equal(Regimes.DeadLidFlowWm2, Regimes.DeadLidFlow(Body(g, WaterInventory.Wet)));
-            // The deviation, with the numbers the comment and the report quote: about 0.078 at Earth gravity, 0.107 at
-            // 13 m/s², 0.17 at 20 m/s².
-            Assert.InRange(Regimes.DeadLidFlow(Body(9.81, WaterInventory.Trace)), 0.076, 0.080);
-            Assert.InRange(Regimes.DeadLidFlow(Body(13, WaterInventory.Dry)), 0.105, 0.109);
-            Assert.InRange(Regimes.DeadLidFlow(Body(20, WaterInventory.Trace)), 0.16, 0.18);
+                Assert.Equal(Regimes.DeadLidFlowWm2, Regimes.GravityScaledDeadLidFlow(Body(g, true)));
+            Assert.InRange(Regimes.GravityScaledDeadLidFlow(Body(9.81, false)), 0.076, 0.080);
+            Assert.InRange(Regimes.GravityScaledDeadLidFlow(Body(13, false)), 0.105, 0.109);
+            Assert.InRange(Regimes.GravityScaledDeadLidFlow(Body(20, false)), 0.16, 0.18);
+
+            // A dry super-Earth at 0.05 W/m² (more than half Earth's flow) is active, whatever its gravity.
+            StarRecord star = Star(13, SpectralClass.G);
+            BodyData p = Planet(star.Id.Child(0), BodyKind.Rocky, 4, Math.Pow(4, 0.279), 0.3, 1.6, 0.01, new AtmosphereData(50, 230, 0.029, 1.4, 8000, false));
+            PlanetState st = StateOf(System(star, Sun, 6, p), p);
+            Assert.True(st.GravityMs2 > 13, st.Describe());
+            if (st.HeatFlowWm2 >= Regimes.DeadLidFlowWm2) Assert.NotEqual(TectonicRegime.DeadLid, st.Regime);
+            else Is(TectonicRegime.DeadLid, st.Regime, st);
+            RulesHold(st);
         }
     }
 }

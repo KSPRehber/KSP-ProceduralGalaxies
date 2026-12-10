@@ -7,10 +7,11 @@ namespace ProceduralGalaxies.Core.Surface.State
 {
     /// <summary>
     /// PS-09 to PS-11 and PS-24 (research 30 §3.3): the tectonic regime, a past regime one step hotter, resurfacing ages and
-    /// age units, and the ocean under an ice shell. "Dead" is decided by heat flow, and thresholds are taste inside the
-    /// research's ranges, tuned on the wave-0 census (<c>GoldenCheck --state-census</c>), with one exception left to the
-    /// owner: the dead-lid threshold of dry bodies above Mars gravity rises with gravity (<see cref="DeadLidFlow"/>), against
-    /// the research's "at any size".
+    /// age units, and the ocean under an ice shell. "Dead" is decided by heat flow, never by size, and thresholds and draws
+    /// are the research's values or taste inside its ranges, measured on the wave-0 census
+    /// (<c>GoldenCheck --state-census</c>). Two shares fall outside §3.3's suggested bands with the research's own rules
+    /// and are left to the owner (SQ1), with the census lines that measure them: the dead-lid share
+    /// (<see cref="DeadLidFlowWm2"/>) and, near its floor, the mobile-lid share (<see cref="WetMobileChance"/>).
     /// </summary>
     internal static class Regimes
     {
@@ -25,35 +26,24 @@ namespace ProceduralGalaxies.Core.Surface.State
         /// <summary>Early flow (at 0.5 Gyr) that made an ice shell convect in the past (PS-10; Ganymede yes, Callisto no).</summary>
         public const double PastConvectiveFlowWm2 = 0.028;
         /// <summary>
-        /// Below this total flow a rocky body is a dead lid, W/m² (research: 0.02-0.03, at or below present Mars and the Moon, at
-        /// any size). Wet bodies and bodies at or under Mars gravity use it as it stands; dry bodies on stronger gravity use the
-        /// gravity-scaled <see cref="DeadLidFlow"/> (an owner decision).
-        /// </summary>
-        public const double DeadLidFlowWm2 = 0.027;
-        /// <summary>
-        /// Surface gravity up to which <see cref="DeadLidFlowWm2"/> applies, m/s² (Mars). On stronger gravity the threshold of a
-        /// dry body rises as (g / g_ref)^<see cref="DeadLidGravityExponent"/>: pressure grows faster with depth, so melt needs a
-        /// thinner lid (a higher flow) to reach the surface, and stagnant-lid volcanism ends sooner on bigger planets (Kite,
-        /// Manga and Gaidos 2009; Noack et al. 2017; Dorn et al. 2018). Bodies at or under Mars gravity keep the base value. Wet
-        /// bodies keep it at any gravity: water weakens the lid and lowers the solidus, and melt production under plates is
-        /// insensitive to mass (Kite, Manga and Gaidos 2009).
+        /// Below this total flow a rocky body is a dead lid, W/m² (research 30 §3.3: q &lt; ~0.02-0.03, at or below present Mars
+        /// and the Moon, at any size; "dead" is decided by heat flow, never by size). Mars's inputs sit just above it.
         /// <para>
-        /// This is a deviation from research 30 §3.3, not taste inside its range: the research puts the dead lid at
-        /// q &lt; ~0.02-0.03 W/m² "at any size", while this threshold is about 0.078 W/m² at Earth gravity, 0.107 at 13 m/s² and
-        /// 0.17 at 20 m/s², so some dead lids carry more heat than Earth (0.087). It is kept for the owner's review of the
-        /// census (SQ1): with the research's size-free 0.027 W/m² the dead-lid share is about 35 % of solid bodies (33.5 %
-        /// mapped), below the 40-60 % target of §3.3 and SQ5, and no documented taste knob closes the gap (the secular-cooling
-        /// law's age exponent at 1-2 moves it by under 1 point and breaks the ice-shell cap, its radius exponent at 3 by about
-        /// 2 points; the threshold's own 0.02-0.03 band spans 31-36 %; the draws act only above the threshold). The census
-        /// reports both readings (<c>owner.target.DL.sizeFree</c>, <c>owner.deadLid.byGravity</c>,
-        /// <c>owner.deadLid.q&gt;=0.03</c>). An exponent of 0 gives the research's rule. Mars stays active either way.
+        /// Owner decision (SQ1, SQ5): with this rule the dead-lid share is about 35 % of solid bodies (33.5 % mapped), below the
+        /// 40-60 % suggested in §3.3 and accepted in SQ5, and no documented knob closes the gap (the threshold's own 0.02-0.03
+        /// band spans about 31-36 %; the secular-cooling law's age exponent at 1-2 moves it by under 1 point and breaks the
+        /// ice-shell share, its radius exponent at 3 by about 2 points; the draws act only above the threshold). The census
+        /// line <c>owner.target.DL</c> reports it, and <c>owner.deadLid.gravityScaledOption</c> measures the alternative an
+        /// earlier round used: a threshold rising with gravity for dry bodies above Mars gravity
+        /// (<see cref="GravityScaledDeadLidFlow"/>, about 41 %), which breaks "at any size" (about 0.078 W/m² at Earth
+        /// gravity, more than some active planets carry) and makes Venus-like inputs dead lids, and so A17 rather than A12,
+        /// for about a third of their composition draws.
         /// </para>
         /// </summary>
+        public const double DeadLidFlowWm2 = 0.027;
+        /// <summary>The owner's alternative (<see cref="GravityScaledDeadLidFlow"/>): the base threshold applies up to Mars gravity, m/s².</summary>
         public const double DeadLidReferenceGravityMs2 = 3.73;
-        /// <summary>
-        /// Power of the gravity ratio in the dead-lid threshold (owner decision, see <see cref="DeadLidReferenceGravityMs2"/>;
-        /// 0 is the research's size-free rule; at most about 1.15 keeps Venus active).
-        /// </summary>
+        /// <summary>The owner's alternative: power of the gravity ratio (measured by the census only; 0 is the research's rule).</summary>
         public const double DeadLidGravityExponent = 1.1;
         /// <summary>
         /// Young planets in their heat-pipe phase: below this age, Gyr, a rocky body with at least
@@ -70,16 +60,24 @@ namespace ProceduralGalaxies.Core.Surface.State
         /// <summary>The "early" epoch for the past regime, Gyr after formation.</summary>
         public const double EarlyAgeGyr = 0.5;
 
-        // Draws in the overlap (research 30 §3.3; bistability licenses them [T4]). Cumulative order as listed. The dry draw
-        // is the research's {0.70, 0.12, 0.10, 0.07, 0.01} moved 0.06 toward the stagnant lid on the wave-0 census: with
-        // icy bodies 37 % of solid bodies, the rock rows' lower bounds (DL 40, SL 10, ML 2, EP+SQ+SG 5, HP 1) sum to 58 % of
-        // the 63 % left, so the slack is shared out instead of all going to the other active lids.
+        /// <summary>
+        /// The wet draw's chance of plates (research 30 §3.3: p_m about 0.6, × <see cref="SuperEarthMobileFactor"/> above
+        /// <see cref="SuperEarthMassEarth"/>). Only bodies with water at work at the surface take the wet draw
+        /// (<see cref="PlanetState.PlateWater"/>), so the mobile-lid share (about 2.0 % of solid bodies, 2.1 % mapped) sits at
+        /// the floor of §3.3's 2-6 %: an owner decision (SQ1). The research's p_m and dry draw are kept; the census line
+        /// <c>owner.target.ML</c> reports it with the part the dry draw's 1 % adds.
+        /// </summary>
+        public const double WetMobileChance = 0.6;
+        public const double SuperEarthMassEarth = 5, SuperEarthMobileFactor = 0.6;
+
+        // Draws in the overlap (research 30 §3.3; bistability licenses them [T4]), the research's values. Cumulative order as
+        // listed.
         private static readonly (TectonicRegime Regime, double P)[] HotDraw =
             { (TectonicRegime.Episodic, 0.40), (TectonicRegime.Squishy, 0.35), (TectonicRegime.StagnantLid, 0.25) };
         private static readonly (TectonicRegime Regime, double P)[] DryDraw =
         {
-            (TectonicRegime.StagnantLid, 0.76), (TectonicRegime.Sluggish, 0.10), (TectonicRegime.Squishy, 0.08),
-            (TectonicRegime.Episodic, 0.05), (TectonicRegime.MobileLid, 0.01),
+            (TectonicRegime.StagnantLid, 0.70), (TectonicRegime.Sluggish, 0.12), (TectonicRegime.Squishy, 0.10),
+            (TectonicRegime.Episodic, 0.07), (TectonicRegime.MobileLid, 0.01),
         };
 
         public static void Compute(BodyInputs i, PlanetState s)
@@ -96,6 +94,7 @@ namespace ProceduralGalaxies.Core.Surface.State
                 s.ShellThicknessKm = (s.SubsurfaceOcean ? Math.Min(IceShell.ConductiveShellM(s, s.HeatFlowWm2), layer) : layer) / 1000;
             }
 
+            s.PlateWater = Volatiles.PlateWater(s);
             s.Regime = Present(i, s, r.Regime);
             s.PastRegime = r.PastRegime < PastHotterChance ? Hotter(i, s, s.Regime, r.PastKind) : s.Regime;
             AgeUnits(i, s, r);
@@ -124,12 +123,14 @@ namespace ProceduralGalaxies.Core.Surface.State
             }
             if (q > HeatPipeFlowWm2) return TectonicRegime.HeatPipe;
             if (q >= YoungHeatPipeFlowWm2 && i.System.AgeGyr < YoungHeatPipeAgeGyr) return TectonicRegime.HeatPipe;
-            if (q < DeadLidFlow(s)) return TectonicRegime.DeadLid;
+            if (q < DeadLidFlowWm2) return TectonicRegime.DeadLid;
             if (s.SurfaceTemperatureK > HotSurfaceK) return Pick(HotDraw, roll);
-            if (s.Water == WaterInventory.Wet)
+            if (s.PlateWater)
             {
-                // Water is the strongest single predictor of plates [T7][T13]; less likely above 5 Earth masses.
-                double pm = 0.6 * (s.MassEarth > 5 ? 0.6 : 1);
+                // Water at work at the surface (open water or an ice-lidded sea, Volatiles.PlateWater) is the strongest single
+                // predictor of plates [T7][T13]; less likely above 5 Earth masses. A drawn inventory under tenuous air, on a
+                // steam world or under a collapsing main gas is not: those bodies take the dry draw (Mars stays SL or DL).
+                double pm = WetMobileChance * (s.MassEarth > SuperEarthMassEarth ? SuperEarthMobileFactor : 1);
                 if (roll < pm) return TectonicRegime.MobileLid;
                 double rest = (roll - pm) / (1 - pm);
                 return rest < 0.5 ? TectonicRegime.StagnantLid : rest < 0.8 ? TectonicRegime.Squishy : TectonicRegime.Episodic;
@@ -138,12 +139,13 @@ namespace ProceduralGalaxies.Core.Surface.State
         }
 
         /// <summary>
-        /// The flow below which this body's volcanism has ended (a dead lid), W/m²: <see cref="DeadLidFlowWm2"/> for wet bodies
-        /// and at or under Mars gravity, higher for dry bodies on stronger gravity (the owner decision described at
-        /// <see cref="DeadLidReferenceGravityMs2"/>).
+        /// The owner's alternative to <see cref="DeadLidFlowWm2"/>, measured by the census only (no regime reads it): the base
+        /// value for bodies with water at work and at or under Mars gravity; for dry bodies on stronger gravity it rises as
+        /// (g / g_ref)^<see cref="DeadLidGravityExponent"/> (pressure grows faster with depth, so melt needs a thinner lid to
+        /// reach the surface; Kite, Manga and Gaidos 2009; Noack et al. 2017; Dorn et al. 2018).
         /// </summary>
-        public static double DeadLidFlow(PlanetState s) =>
-            s.Water == WaterInventory.Wet || s.GravityMs2 <= DeadLidReferenceGravityMs2 ? DeadLidFlowWm2
+        public static double GravityScaledDeadLidFlow(PlanetState s) =>
+            s.PlateWater || s.GravityMs2 <= DeadLidReferenceGravityMs2 ? DeadLidFlowWm2
                 : DeadLidFlowWm2 * DetMath.Pow(s.GravityMs2 / DeadLidReferenceGravityMs2, DeadLidGravityExponent);
 
         private static TectonicRegime Pick((TectonicRegime Regime, double P)[] table, double roll)
@@ -157,17 +159,21 @@ namespace ProceduralGalaxies.Core.Surface.State
             return table[table.Length - 1].Regime;
         }
 
-        /// <summary>PS-10: one step hotter, where the body's early heat allowed it.</summary>
+        /// <summary>
+        /// PS-10: one step hotter, where the body's early heat allowed it. The step to plates (fossil ocean floors and sutures,
+        /// §5.6) needs water then: a body that was never wet (<see cref="PlanetState.PastWet"/>) takes the sluggish lid instead.
+        /// </summary>
         private static TectonicRegime Hotter(BodyInputs i, PlanetState s, TectonicRegime now, double kindRoll)
         {
             double early = EarlyFlow(i, s);
+            bool pastWater = s.PastWet || s.PlateWater;
             switch (now)
             {
-                case TectonicRegime.DeadLid: return early >= DeadLidFlow(s) ? TectonicRegime.StagnantLid : now;
+                case TectonicRegime.DeadLid: return early >= DeadLidFlowWm2 ? TectonicRegime.StagnantLid : now;
                 case TectonicRegime.StagnantLid:
                     return kindRoll < 0.4 ? TectonicRegime.Squishy : kindRoll < 0.7 ? TectonicRegime.Episodic
-                        : kindRoll < 0.9 ? TectonicRegime.Sluggish : TectonicRegime.MobileLid;
-                case TectonicRegime.Sluggish: return TectonicRegime.MobileLid;
+                        : kindRoll < 0.9 || !pastWater ? TectonicRegime.Sluggish : TectonicRegime.MobileLid;
+                case TectonicRegime.Sluggish: return pastWater ? TectonicRegime.MobileLid : now;
                 case TectonicRegime.Squishy: return TectonicRegime.Episodic;
                 case TectonicRegime.DeadIce: return early >= PastConvectiveFlowWm2 ? TectonicRegime.IceShellConvective : now;
                 default: return now;

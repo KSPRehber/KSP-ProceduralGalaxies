@@ -26,15 +26,37 @@ namespace ProceduralGalaxies.Core.Tests.Surface.State
         [Fact]
         public void RegimeShares_WithinResearchTargets()
         {
+            // Every §3.3 row within its band, except the owner-decision rows (StateCensus.OwnerDecisionRows), which the
+            // research's own rules leave outside it: those are pinned near their measured value so they cannot drift unseen.
             StateCensus c = Audit.Value;
             foreach (StateCensus.Population pop in new[] { c.All, c.Mapped })
                 foreach (var (key, low, high) in StateCensus.RegimeTargets)
                 {
                     double share = pop.TargetShare(key);
                     _out.WriteLine(key + " " + share.ToString("0.0000"));
-                    Assert.InRange(share, low, high);
+                    if (Array.IndexOf(StateCensus.OwnerDecisionRows, key) < 0) Assert.InRange(share, low, high);
                 }
+            // DL with the research's size-free threshold: about 35 % (33.5 % mapped), below the 40-60 % band (owner decision).
+            Assert.InRange(c.All.TargetShare("DL"), 0.33, 0.37);
+            Assert.InRange(c.Mapped.TargetShare("DL"), 0.32, 0.36);
             Assert.True(c.All.Count > 60_000, "sample too small: " + c.All.Count);
+        }
+
+        [Fact]
+        public void RegimeTree_PlatesNeedWaterAtWork()
+        {
+            // Research 30 §3.3: the wet draw (p_m about 0.6) only with water at work at the surface (PlanetState.PlateWater);
+            // the dry draw gives plates about 1 % (0-2 %), the hot draw none. Every mobile lid is one of the two.
+            StateCensus c = Audit.Value;
+            foreach (StateCensus.Population pop in new[] { c.All, c.Mapped })
+            {
+                Assert.InRange(pop.BranchMobileShare("wet"), 0.5, 0.65);
+                Assert.InRange(pop.BranchMobileShare("dry"), 0.005, StateCensus.DryBranchMobileMax);
+                Assert.Equal(0, pop.BranchMobileShare("hot"));
+                Assert.Equal(pop["regime." + TectonicRegime.MobileLid], pop["mobileLid.withPlateWater"] + pop["mobileLid.dryDraw"]);
+                Assert.True(pop["branch.wet"] > 1000 && pop["branch.dry"] > 5000 && pop["branch.hot"] > 1000);
+                _out.WriteLine("ML " + pop.TargetShare("ML").ToString("0.0000") + " with water " + pop.ShareOf("mobileLid.withPlateWater").ToString("0.0000"));
+            }
         }
 
         [Fact]
@@ -115,24 +137,28 @@ namespace ProceduralGalaxies.Core.Tests.Surface.State
         }
 
         [Fact]
-        public void DeadLidOwnerDecision_IsDisclosed()
+        public void OwnerDecisions_AreDisclosed()
         {
-            // The gravity-scaled dead-lid threshold is an owner decision (Regimes.DeadLidReferenceGravityMs2): the census
-            // reports the research's size-free reading beside it, and the dead lids it adds.
+            // The dead-lid share with the research's size-free threshold is an owner decision (Regimes.DeadLidFlowWm2): the
+            // census reports it, and beside it the gravity-scaled option and its extra dead lids by heat flow. The mobile-lid
+            // share near its floor is reported with the dry draw's part.
             StateCensus c = Audit.Value;
             List<string> lines = c.Lines();
             foreach (string pop in new[] { "all", "mapped" })
-                foreach (string key in new[] { "owner.deadLidThreshold", "owner.target.DL.sizeFree", "owner.deadLid.byGravity", "owner.deadLid.q>=0.03",
-                             "owner.deadLid.q>=0.06", "owner.deadLid.q>=Earth" })
+                foreach (string key in new[] { "owner.target.DL", "owner.deadLid.gravityScaledOption", "owner.deadLid.gravityScaled.extra.q>=0.03",
+                             "owner.deadLid.gravityScaled.extra.q>=0.06", "owner.deadLid.gravityScaled.extra.q>=Earth", "owner.target.ML",
+                             "consistency.share.dryBranchMobileLid", "consistency.share.hotBranchMobileLid" })
                     Assert.Contains(lines, l => l.StartsWith(pop + "." + key + " ", StringComparison.Ordinal));
+            Assert.DoesNotContain(lines, l => l.Contains(".consistency.share.") && l.EndsWith(" FAIL", StringComparison.Ordinal));
             foreach (StateCensus.Population pop in new[] { c.All, c.Mapped })
             {
-                long dead = pop["regime." + TectonicRegime.DeadLid];
-                Assert.Equal((double)(dead - pop["deadLid.byGravity"]) / pop.Count, pop.SizeFreeDeadLidShare, 12);
-                Assert.True(pop.SizeFreeDeadLidShare < pop.TargetShare("DL"));
-                Assert.True(pop["deadLid.q>=0.03"] <= pop["deadLid.byGravity"]);
-                Assert.True(pop["deadLid.q>=Earth"] <= pop["deadLid.q>=0.06"] && pop["deadLid.q>=0.06"] <= pop["deadLid.q>=0.03"]);
-                _out.WriteLine("DL " + pop.TargetShare("DL").ToString("0.0000") + " size-free " + pop.SizeFreeDeadLidShare.ToString("0.0000"));
+                // Every dead lid is dead by the research's rule (no dead lid at or above 0.027 W/m²).
+                Assert.Equal((double)(pop["regime." + TectonicRegime.DeadLid] + pop["deadLid.gravityScaled.extra"]) / pop.Count, pop.GravityScaledDeadLidShare, 12);
+                Assert.True(pop.GravityScaledDeadLidShare > pop.TargetShare("DL"));
+                Assert.True(pop["deadLid.gravityScaled.extra.q>=Earth"] <= pop["deadLid.gravityScaled.extra.q>=0.06"] &&
+                            pop["deadLid.gravityScaled.extra.q>=0.06"] <= pop["deadLid.gravityScaled.extra.q>=0.03"] &&
+                            pop["deadLid.gravityScaled.extra.q>=0.03"] <= pop["deadLid.gravityScaled.extra"]);
+                _out.WriteLine("DL " + pop.TargetShare("DL").ToString("0.0000") + " gravity-scaled option " + pop.GravityScaledDeadLidShare.ToString("0.0000"));
             }
         }
 

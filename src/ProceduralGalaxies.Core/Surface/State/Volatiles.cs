@@ -20,7 +20,10 @@ namespace ProceduralGalaxies.Core.Surface.State
         public const double TemperateWetChance = 0.5;
         /// <summary>Chance a rocky body with air at 176-273 K holds one (ice-lidded seas, brines; taste).</summary>
         public const double ColdWetChance = 0.35;
-        /// <summary>Chance an old, large enough dry rocky body was wet in the past (relict channels; taste).</summary>
+        /// <summary>
+        /// Chance an old, large enough dry rocky body was wet in the past (relict channels; taste), where thicker past air could
+        /// have held liquid water: inside the habitable zone's edges (<see cref="CouldHaveBeenWet"/>).
+        /// </summary>
         public const double PastWetChance = 0.4;
         /// <summary>Painted (non-ocean) water is never liquid above this, K (research: about 340-350 K, A11).</summary>
         public const double PaintedWaterMaxK = 345;
@@ -126,12 +129,69 @@ namespace ProceduralGalaxies.Core.Surface.State
             // Water volume against basin volume, log-uniform [T14][T15]: above 1 every basin floods.
             s.WaterToBasinRatio = b.Kind == BodyKind.Ocean ? DetMath.Pow10(-0.3 + 1.3 * r.WaterVolume)
                 : w == WaterInventory.Wet ? DetMath.Pow10(-1.5 + 2 * r.WaterVolume) : 0;
-            // Past-wet: bodies old and massive enough to have held thicker air.
-            bool couldHave = !s.IsIcy && !carbon && w != WaterInventory.Dry && s.MassEarth >= 0.05 && i.System.AgeGyr >= 1;
+            // Past-wet: bodies old and massive enough to have held thicker air, where that air could have held liquid water.
+            bool couldHave = !s.IsIcy && !carbon && w != WaterInventory.Dry && s.MassEarth >= 0.05 && i.System.AgeGyr >= 1 && CouldHaveBeenWet(s);
             s.PastWet = w == WaterInventory.Wet || (couldHave && r.PastWet < PastWetChance);
         }
 
-        /// <summary>PS-13 to PS-15, the runaway limit and the stability of ices on airless bodies.</summary>
+        /// <summary>
+        /// The limits the regime (PS-09) and the phases (PS-14) both read, set before the regime: the runaway limit and the
+        /// tidal Venus (§5.1), and whether the main gas condenses (§5.2 rule 1). None of them reads the regime.
+        /// </summary>
+        public static void Limits(BodyInputs i, PlanetState s)
+        {
+            if (!i.Body.HasSolidSurface) return;
+            Runaway(i, s);
+            // A stored Ocean-kind sea is never read as a collapse world: its thick CO2 is the outer-habitable-zone greenhouse
+            // (research 30 §5.7, "not a collapse state") and the KSP ocean stays water (§5.2 rule 3). The census counts the
+            // Ocean kinds this exempts (collapse.oceanExempt).
+            Volatile? main = MainGas(s);
+            s.MainGasCollapsed = main.HasValue && s.Kind != BodyKind.Ocean && s.SurfaceTemperatureK < Saturation.SaturationK(main.Value, s.PressureKPa);
+        }
+
+        /// <summary>The main gas of the stored air: CO2 at μ 0.044, N2 at μ 0.028-0.029 (§5.2 rule 1), none otherwise or without air.</summary>
+        public static Volatile? MainGas(PlanetState s) =>
+            !s.HasAir ? (Volatile?)null : s.MolarMass >= CarbonDioxideMolarMin ? Volatile.CO2 : s.MolarMass <= NitrogenMolarMax ? Volatile.N2 : (Volatile?)null;
+
+        /// <summary>
+        /// Water at work at the surface: the regime tree's "wet" (research 30 §3.3; water is the strongest single predictor of
+        /// plates [T7][T13]; §6.1: plates need a liquid). The Ocean kind always (its stored sea, hot-wet and ice-lidded ones
+        /// included, §5.2 rule 3). A drawn Wet inventory (PS-12) only in Table A's wet rows: open water (A8) or the cold wet
+        /// row's brines and ice-lidded seas (A7, a snowball's sea under its ice; Earth kept its plates through its snowballs),
+        /// that is under at least <see cref="OpenWaterMinKPa"/> of air (A3, which comes first, takes thinner air: Mars, dark
+        /// brine seeps over frozen ground), from the ammonia-water eutectic (176 K, A7's floor) to below the boiling point and
+        /// the painted-water limit, below the runaway limit and not a tidal Venus (steam worlds, A11, hold their water as
+        /// vapour), not under a condensing main gas (A4, A6: frozen or a clathrate) and not in a carbon-rich system (no water).
+        /// Every other body takes the dry draw (plates about 1 %, §3.3). Census rule 3.3.wet checks the row equivalence.
+        /// </summary>
+        public static bool PlateWater(PlanetState s)
+        {
+            if (!s.HasSolidSurface) return false;
+            if (s.Kind == BodyKind.Ocean) return true;
+            double t = s.SurfaceTemperatureK, p = s.PressureKPa;
+            return s.Water == WaterInventory.Wet && s.HasAir && p >= OpenWaterMinKPa && t >= AmmoniaWaterMinK &&
+                   t < Saturation.WaterBoilingK(p) && t <= PaintedWaterMaxK && !s.PastRunaway && !s.TidalVenus && !s.MainGasCollapsed &&
+                   (s.Theme & SystemTheme.CarbonRich) == 0;
+        }
+
+        /// <summary>
+        /// Thicker past air could have held liquid water here (PS-12's past-wet, research 30 §3.2): insolation inside the
+        /// habitable zone's edges (Kopparapu et al. 2014, 1 Earth mass, as the generator's habitable zone): at or above the
+        /// maximum-greenhouse outer edge (no denser CO2 greenhouse warms a body further out to liquid water; Mars at 0.43 S⊕ is
+        /// inside, Ceres-distance and colder bodies outside) and below the runaway limit and not a tidal Venus (past it, thicker
+        /// air makes the body hotter, not wetter: Mercury-like inputs). The limits use the star's present output.
+        /// </summary>
+        public static bool CouldHaveBeenWet(PlanetState s) =>
+            s.InsolationEarth >= MaxGreenhouseLimitEarth(s.HostTemperatureK) && !s.PastRunaway && !s.TidalVenus;
+
+        /// <summary>Kopparapu et al. (2014) maximum-greenhouse outer edge, relative to Earth's insolation (T_eff clamped to 2,600-7,200 K).</summary>
+        public static double MaxGreenhouseLimitEarth(double hostTemperatureK)
+        {
+            double tStar = DetMath.Clamp(hostTemperatureK, 2600, 7200) - 5780;
+            return 0.356 + tStar * (6.171e-5 + tStar * (1.698e-9 + tStar * (-3.198e-12 + tStar * -5.575e-16)));
+        }
+
+        /// <summary>PS-13 to PS-15 and the stability of ices on airless bodies (the limits are set by <see cref="Limits"/>).</summary>
         public static void Air(BodyInputs i, PlanetState s)
         {
             BodyData b = i.Body;
@@ -140,7 +200,6 @@ namespace ProceduralGalaxies.Core.Surface.State
             double t = s.SurfaceTemperatureK, p = s.PressureKPa;
 
             s.SulfurSupply = SulfurSupply(i, s);
-            Runaway(i, s);
 
             // PS-13: mixing ratios matching the stored molar mass. SO2- or NH3-dominated air never occurs. Stored oxygen air
             // always holds O2, whatever its molar mass (§3.1 rule 5: the generator stores oxygen on Ocean kinds at μ 0.044
@@ -281,18 +340,14 @@ namespace ProceduralGalaxies.Core.Surface.State
 
         private static void AirPhases(BodyInputs i, PlanetState s, Phase[] ph, double t, double p)
         {
-            double mu = s.MolarMass;
-            Volatile? main = mu >= CarbonDioxideMolarMin ? Volatile.CO2 : mu <= NitrogenMolarMax ? Volatile.N2 : (Volatile?)null;
+            Volatile? main = MainGas(s);
 
-            // The main gas uses the total pressure. A stored Ocean-kind sea is never read as a collapse world: its thick CO2 is
-            // the outer-habitable-zone greenhouse (research 30 §5.7, "not a collapse state") and the KSP ocean stays water
-            // (§5.2 rule 3). The census counts the Ocean kinds this exempts (collapse.oceanExempt).
+            // The main gas uses the total pressure; whether it condenses is set by Limits.
             ph[(int)Volatile.N2] = Phase.Gas;
             if (main.HasValue)
             {
                 Volatile m = main.Value;
-                bool collapsed = s.Kind != BodyKind.Ocean && t < Saturation.SaturationK(m, p);
-                s.MainGasCollapsed = collapsed;
+                bool collapsed = s.MainGasCollapsed;
                 ph[(int)m] = collapsed ? (t >= Saturation.TripleK(m) ? Phase.Liquid : Phase.Ice)
                     : t >= Saturation.CriticalK(m) && p >= Saturation.CriticalPressureKPa(m) ? Phase.Supercritical : Phase.Gas;
             }
@@ -334,13 +389,13 @@ namespace ProceduralGalaxies.Core.Surface.State
 
         private static Phase WaterPhase(PlanetState s, double t, double p)
         {
-            switch (s.Water)
-            {
-                case WaterInventory.Dry:
-                    return Phase.Absent;
-                case WaterInventory.Trace:
-                    return t < Saturation.TripleK(Volatile.H2O) ? Phase.Ice : Phase.Gas;
-            }
+            if (s.Water == WaterInventory.Dry) return Phase.Absent;
+            // Past the runaway limit (tested in insolation, §5.1) water outside a stored ocean is vapour, whatever the stored
+            // temperature: water worlds go to steam (A11), and no ground ice, frost or snow cycle stays (§5.1, F18). A condensing
+            // main gas decides first (Table A's collapse rows come before A11).
+            bool runaway = (s.PastRunaway || s.TidalVenus) && s.Kind != BodyKind.Ocean && !s.MainGasCollapsed;
+            if (s.Water == WaterInventory.Trace) return t < Saturation.TripleK(Volatile.H2O) && !runaway ? Phase.Ice : Phase.Gas;
+            if (runaway) return t >= Saturation.CriticalK(Volatile.H2O) && p >= Saturation.CriticalPressureKPa(Volatile.H2O) ? Phase.Supercritical : Phase.Gas;
             if (t < Saturation.TripleK(Volatile.H2O)) return Phase.Ice;
             // Under a condensing main gas that gas is the one surface liquid (§5.2 rules 1 and 2, Table A A4 and A6), never
             // water: no second liquid, blue lakes or water rain (F15, F27). Collapse needs T below CO2's critical 304 K, so
@@ -402,6 +457,20 @@ namespace ProceduralGalaxies.Core.Surface.State
         }
 
         /// <summary>
+        /// Liquid water below the melting point: brines, ammonia-water and ice-lidded seas on cold wet worlds (A7, and A3's
+        /// brine seeps), from their eutectic up, inside the open-water window (below boiling, below the runaway, not a tidal
+        /// Venus; a stored ocean keeps its sea), never under a condensing main gas or in a carbon-rich system.
+        /// </summary>
+        private static bool ColdLiquidWater(PlanetState s, Phase water)
+        {
+            double t = s.SurfaceTemperatureK;
+            return s.HasAir && s.Water != WaterInventory.Dry && s.Water != WaterInventory.Trace && !s.MainGasCollapsed && water == Phase.Ice &&
+                   t >= (s.Water == WaterInventory.IceRich ? AmmoniaWaterMinK : BrineMinK) &&
+                   (s.Kind == BodyKind.Ocean || (t < Saturation.WaterBoilingK(s.PressureKPa) && !s.PastRunaway && !s.TidalVenus)) &&
+                   (s.Theme & SystemTheme.CarbonRich) == 0;
+        }
+
+        /// <summary>
         /// The one dominant surface liquid (§5.2 rule 2): magma first, then the CO2 or N2 seas of a collapsed main gas (rule 1:
         /// the condensing gas decides, Table A A4 and A6), then water (brines and ammonia-water count as water), hydrocarbons,
         /// and sulfur. A collapse world never holds liquid water (its water is frozen, <see cref="WaterPhase"/>; no brines
@@ -423,11 +492,7 @@ namespace ProceduralGalaxies.Core.Surface.State
             else if (ph[(int)Volatile.CO2] == Phase.Liquid && s.MainGasCollapsed) s.Liquid = LiquidKind.CO2;
             else if (ph[(int)Volatile.N2] == Phase.Liquid && s.MainGasCollapsed) s.Liquid = LiquidKind.N2;
             else if (ph[(int)Volatile.H2O] == Phase.Liquid) s.Liquid = LiquidKind.Water;
-            else if (s.HasAir && s.Water != WaterInventory.Dry && s.Water != WaterInventory.Trace && !s.MainGasCollapsed &&
-                     ph[(int)Volatile.H2O] == Phase.Ice &&
-                     t >= (s.Water == WaterInventory.IceRich ? AmmoniaWaterMinK : BrineMinK) &&
-                     (s.Kind == BodyKind.Ocean || (t < Saturation.WaterBoilingK(s.PressureKPa) && !s.PastRunaway && !s.TidalVenus)) &&
-                     (s.Theme & SystemTheme.CarbonRich) == 0)
+            else if (ColdLiquidWater(s, ph[(int)Volatile.H2O]))
             {
                 // Brines, ammonia-water and ice-lidded seas on cold wet worlds (A7, and A3's brine seeps).
                 s.Liquid = LiquidKind.Water;

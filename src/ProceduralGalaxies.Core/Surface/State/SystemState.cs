@@ -112,6 +112,7 @@ namespace ProceduralGalaxies.Core.Surface.State
             var s = new PlanetState(i.Body.Id, i.Body.Kind, i.Parent?.Id, i.Version);
             Bulk.Compute(i, s);            // PS-01 to PS-04
             HeatAndTides.Compute(i, s);    // PS-05 to PS-08, SF-168
+            Volatiles.Limits(i, s);        // the runaway limit and main-gas collapse (PS-14), which past water and the regime read
             Volatiles.Water(i, s);         // PS-12
             Regimes.Compute(i, s);         // PS-09 to PS-11, PS-24
             Volatiles.Air(i, s);           // PS-13 to PS-15

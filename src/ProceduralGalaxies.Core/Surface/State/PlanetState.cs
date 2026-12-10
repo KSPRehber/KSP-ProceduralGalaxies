@@ -161,6 +161,12 @@ namespace ProceduralGalaxies.Core.Surface.State
 
         /// <summary>PS-09.</summary>
         public TectonicRegime Regime { get; internal set; }
+        /// <summary>
+        /// PS-09: water at work at the surface as open water or an ice-lidded sea (the Ocean kind, or a Wet inventory in the
+        /// conditions of Table A's wet rows A7 and A8): the regime tree's "wet" branch, where plates are likely (research 30
+        /// §3.3). Bodies without it take the dry draw (<see cref="Volatiles.PlateWater"/>).
+        /// </summary>
+        public bool PlateWater { get; internal set; }
         /// <summary>PS-10: a past regime, one step hotter by draw (fossil terrain).</summary>
         public TectonicRegime PastRegime { get; internal set; }
         /// <summary>Share of the day side above the solidus under the melt rule (§4.13): 0 to 1.</summary>
@@ -407,7 +413,7 @@ namespace ProceduralGalaxies.Core.Surface.State
             D("h2o", WaterFraction); D("c", CarbonFraction); D("qr", RadiogenicFluxWm2); D("qs", SecularFluxWm2); D("qt", TidalFluxWm2);
             D("qp", PartnerTidalFluxWm2); D("e0", StoredEccentricity); D("e", EffectiveEccentricity); D("ef", ForcedEccentricity); D("tau", EccentricityDampingGyr);
             D("k2q", LoveOverQ); S("branch", TidalBranch); S("res", ResonanceCount); S("resIn", ResonanceInner); D("q", HeatFlowWm2);
-            D("A", ActivityIndex); S("regime", Regime); S("past", PastRegime); D("melt", MeltDayShare); D("age", ResurfacingAgeGyr);
+            D("A", ActivityIndex); S("plateWater", PlateWater); S("regime", Regime); S("past", PastRegime); D("melt", MeltDayShare); D("age", ResurfacingAgeGyr);
             for (int i = 0; i < UnitAgesGyr.Count; i++)
             {
                 D("u" + i + "age", UnitAgesGyr[i]);

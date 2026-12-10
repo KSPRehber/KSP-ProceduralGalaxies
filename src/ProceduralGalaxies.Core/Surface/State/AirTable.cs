@@ -150,6 +150,12 @@ namespace ProceduralGalaxies.Core.Surface.State
             s.CycleStrength = DetMath.Clamp(DetMath.Sqrt(Math.Max(s.InsolationEarth, 0)) * (0.3 + 0.7 * share) * warmth, 0, 1);
         }
 
+        /// <summary>
+        /// The Table A rows whose clouds or sky name dust (A3 butterscotch dusty, A9 and A16 dust tint, A17 dusty if windy):
+        /// lifted dust appears only there, so cold clear N2 air (A15) stays clear.
+        /// </summary>
+        public static readonly AirRowSet DustRows = new AirRowSet(0).With(AirRow.A3).With(AirRow.A9).With(AirRow.A16).With(AirRow.A17);
+
         /// <summary>The surface liquid a cycle species rains into (ethane pools with methane; sulfur and magma have no cycle).</summary>
         public static LiquidKind LiquidOf(Volatile v) => v switch
         {
@@ -163,7 +169,7 @@ namespace ProceduralGalaxies.Core.Surface.State
         /// <summary>
         /// PS-17: tholin (CH4 with UV, CH4/CO2 above about 0.1, no O2) [A16]; sulfate (SO2 and water in oxidising air, and the
         /// acid deck of A12, which needs only Venus's trace of water vapour); S8 (reducing air or strong volcanism, never with
-        /// O2) [A17]; dust (thin to moderate dry air). Oxygen is the stored flag or O2 in the mix, so the redox gates of F7
+        /// O2) [A17]; dust (thin to moderate dry air, in the rows that name it, <see cref="DustRows"/>). Oxygen is the stored flag or O2 in the mix, so the redox gates of F7
         /// never read a mix that disagrees with the stored air. Tholin depth is continuous in CH4 × UV / g, calibrated so
         /// Titan's inputs give about 4.
         /// </summary>
@@ -188,7 +194,7 @@ namespace ProceduralGalaxies.Core.Surface.State
             if (s.HasAir && s.SulfurSupply && (!s.Oxidising || s.Regime == TectonicRegime.HeatPipe || s.Regime == TectonicRegime.MagmaSurface) && !o2)
                 a |= State.Aerosols.S8;
             if (s.HasAir && s.PressureKPa < 100 && s.Water != WaterInventory.Wet && s.Liquid == LiquidKind.None &&
-                s.SurfaceTemperatureK >= 150 && s.SurfaceTemperatureK < 1000)
+                s.SurfaceTemperatureK >= 150 && s.SurfaceTemperatureK < 1000 && DustRows.Contains(s.AirRow))
                 a |= State.Aerosols.Dust;
             s.Aerosols = a;
             s.HazeOpticalDepth = DetMath.Clamp(haze, 0, 10);

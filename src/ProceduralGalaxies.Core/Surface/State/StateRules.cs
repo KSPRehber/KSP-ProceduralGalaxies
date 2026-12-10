@@ -5,9 +5,10 @@ using ProceduralGalaxies.Core.Systems;
 namespace ProceduralGalaxies.Core.Surface.State
 {
     /// <summary>
-    /// The consistency rules of research 30 §5 that the planet state can express, as data: every forbidden combination
-    /// (F1-F30, §5.8), every Table A row (§5.1, the clouds, liquids and haze columns as far as the state holds them) and every
-    /// §5.2 rule, each a predicate over one body's state. The census (<see cref="StateCensus"/>) counts, per rule, the bodies
+    /// The consistency rules of research 30 that the planet state can express, as data: every forbidden combination
+    /// (F1-F30, §5.8), every Table A row (§5.1, the clouds, liquids and haze columns as far as the state holds them), every
+    /// §5.2 rule, the parts of §5.3, §5.5 and §5.6 the state holds (units, ages, heat), and the regime tree of §3.3 with
+    /// PS-10 and PS-12 (water at work for plates, past regimes, past water), each a predicate over one body's state. The census (<see cref="StateCensus"/>) counts, per rule, the bodies
     /// it applies to and the bodies that break it; the tests require 0 breaks on the reduced and the audit samples.
     /// <para>The predicates restate the research's text from the state's fields and the phase data
     /// (<see cref="Saturation"/>), not from the code that derives them, so a derivation that drifts from the text shows up
@@ -216,6 +217,47 @@ namespace ProceduralGalaxies.Core.Surface.State
         }
 
         private static bool IceShellRegime(TectonicRegime r) => r == TectonicRegime.IceShellTidal || r == TectonicRegime.IceShellConvective;
+
+        private static bool IceRegime(TectonicRegime r) => IceShellRegime(r) || r == TectonicRegime.DeadIce;
+
+        /// <summary>Rock regimes decided by a draw (§3.3): past the melt, heat-pipe and dead-lid tests.</summary>
+        private static bool Drawn(TectonicRegime r) =>
+            r == TectonicRegime.MobileLid || r == TectonicRegime.Episodic || r == TectonicRegime.Squishy || r == TectonicRegime.Sluggish ||
+            r == TectonicRegime.StagnantLid;
+
+        /// <summary>Research 30 §3.3 "q &lt; ~0.02-0.03 W/m² → DeadLid ... at any size": the band's edges.</summary>
+        public const double DeadLidBandLowWm2 = 0.02, DeadLidBandHighWm2 = 0.03;
+
+        /// <summary>PS-10: the past regime is the present one or one step hotter.</summary>
+        private static bool PastStep(TectonicRegime now, TectonicRegime past)
+        {
+            if (past == now) return true;
+            switch (now)
+            {
+                case TectonicRegime.DeadLid: return past == TectonicRegime.StagnantLid;
+                case TectonicRegime.StagnantLid:
+                    return past == TectonicRegime.Squishy || past == TectonicRegime.Episodic || past == TectonicRegime.Sluggish || past == TectonicRegime.MobileLid;
+                case TectonicRegime.Sluggish: return past == TectonicRegime.MobileLid;
+                case TectonicRegime.Squishy: return past == TectonicRegime.Episodic;
+                case TectonicRegime.DeadIce: return past == TectonicRegime.IceShellConvective;
+                default: return false;
+            }
+        }
+
+        /// <summary>PS-11: units oldest first, none older than the system, shares summing to 1, one type per unit.</summary>
+        private static bool UnitsWellFormed(PlanetState s)
+        {
+            double system = Math.Max(s.AgeGyr, 0.01), sum = 0;
+            if (s.UnitAgesGyr.Count < 2 || s.UnitAgesGyr.Count > 5 || s.UnitTypes.Count != s.UnitAgesGyr.Count || s.UnitShares.Count != s.UnitAgesGyr.Count)
+                return false;
+            for (int k = 0; k < s.UnitAgesGyr.Count; k++)
+            {
+                if (s.UnitAgesGyr[k] > system || s.UnitAgesGyr[k] < 0 || s.UnitShares[k] <= 0) return false;
+                if (k > 0 && s.UnitAgesGyr[k] > s.UnitAgesGyr[k - 1]) return false;
+                sum += s.UnitShares[k];
+            }
+            return Math.Abs(sum - 1) < 1e-9;
+        }
 
         private static bool Row(PlanetState s, AirRow row) => s.AirRow == row;
 
@@ -461,6 +503,65 @@ namespace ProceduralGalaxies.Core.Surface.State
                     : T(s) < Volatiles.WaterLostK ? s.PhaseOf(Volatile.H2O) == Phase.Lag : s.PhaseOf(Volatile.H2O) == Phase.Absent),
             new Rule("5.2.effective", "effective volatile air only on airless bodies that retain N2 or CH4",
                 s => s.EffectiveVolatilePressurePa > 0, s => !s.HasAir && (s.NitrogenRetained || s.MethaneRetained)),
+
+            // ---------------------------------------------------------------- §5.1 runaway, Table A hazes, PS-17
+            new Rule("5.1.runaway", "past the runaway limit (or a tidal Venus) water worlds go to steam: no water ice, liquid or water cycle outside a stored ocean (air, no collapse)",
+                s => s.HasAir && Runaway(s) && s.Kind != BodyKind.Ocean && !s.MainGasCollapsed,
+                s => s.PhaseOf(Volatile.H2O) != Phase.Ice && s.PhaseOf(Volatile.H2O) != Phase.Liquid && s.Liquid != LiquidKind.Water && !WaterCycle(s)),
+            new Rule("TA.dust", "lifted dust only in the rows that name it (A3, A9, A16, A17): cold clear N2 (A15) stays clear",
+                s => Has(s, Aerosols.Dust), s => Row(s, AirRow.A3) || Row(s, AirRow.A9) || Row(s, AirRow.A16) || Row(s, AirRow.A17)),
+            new Rule("PS-17.tholin", "orange (tholin) haze only with methane, CH4/CO2 above 0.1 and no O2 (A8's rule for every row)",
+                s => Has(s, Aerosols.Tholin) && s.HasAir,
+                s => s.MixOf(Gas.CH4) > 0 && !Oxygen(s) && (s.MixOf(Gas.CO2) <= 0 || s.MixOf(Gas.CH4) / s.MixOf(Gas.CO2) > 0.1)),
+
+            // ---------------------------------------------------------------- §3.3 the regime tree, PS-10, PS-12
+            new Rule("3.3.wet", "the wet draw (plates about 60 %) needs water at work: the Ocean kind, or a Wet inventory in a wet row (A7 brines and ice-lidded seas, A8 open water); never A3's thin air (Mars), steam (A11) or collapse (A4, A6) worlds",
+                s => true,
+                s => s.PlateWater == (s.Kind == BodyKind.Ocean || (s.Water == WaterInventory.Wet && (Row(s, AirRow.A7) || Row(s, AirRow.A8))))),
+            new Rule("3.3.melt", "a magma surface exactly where most of the day side is above the solidus",
+                s => true, s => (s.Regime == TectonicRegime.MagmaSurface) == (s.MeltDayShare >= 0.5)),
+            new Rule("3.3.ice", "icy kinds take the ice-shell regimes (IA-tidal, IA-convective, ID); rock never does",
+                s => s.Regime != TectonicRegime.MagmaSurface, s => s.IsIcy == IceRegime(s.Regime)),
+            new Rule("3.3.heatPipe", "rock above 1 W/m2 is a heat-pipe world; a heat pipe needs that, or 0.3 W/m2 while young",
+                s => !s.IsIcy && s.Regime != TectonicRegime.MagmaSurface,
+                s => (s.HeatFlowWm2 <= Regimes.HeatPipeFlowWm2 || s.Regime == TectonicRegime.HeatPipe) &&
+                     (s.Regime != TectonicRegime.HeatPipe || s.HeatFlowWm2 > Regimes.HeatPipeFlowWm2 ||
+                      (s.AgeGyr < Regimes.YoungHeatPipeAgeGyr && s.HeatFlowWm2 >= Regimes.YoungHeatPipeFlowWm2))),
+            new Rule("3.3.deadLid", "dead is decided by heat flow at any size: rock under 0.02 W/m2 is a dead lid, and no dead lid carries 0.03 W/m2",
+                s => !s.IsIcy && s.Regime != TectonicRegime.MagmaSurface && s.Regime != TectonicRegime.HeatPipe,
+                s => (s.HeatFlowWm2 >= DeadLidBandLowWm2 || s.Regime == TectonicRegime.DeadLid) &&
+                     (s.Regime != TectonicRegime.DeadLid || s.HeatFlowWm2 < DeadLidBandHighWm2)),
+            new Rule("3.3.draw", "active rock lids follow their draw: above 500 K episodic, squishy or stagnant (no plates); with water at work never sluggish",
+                s => !s.IsIcy && Drawn(s.Regime),
+                s => T(s) > Regimes.HotSurfaceK
+                    ? s.Regime == TectonicRegime.Episodic || s.Regime == TectonicRegime.Squishy || s.Regime == TectonicRegime.StagnantLid
+                    : !s.PlateWater || s.Regime != TectonicRegime.Sluggish),
+            new Rule("PS-10", "the past regime is the present one or one step hotter (DL to SL; SL to SQ, EP, SG or ML; SG to ML; SQ to EP; ID to IA-convective)",
+                s => true, s => PastStep(s.Regime, s.PastRegime)),
+            new Rule("PS-10.plates", "past plates (fossil ocean floors, sutures) need water then: a past mobile lid on a body that is not one now was wet in the past",
+                s => s.PastRegime == TectonicRegime.MobileLid && s.Regime != TectonicRegime.MobileLid, s => s.PastWet),
+            new Rule("PS-12.pastWet", "past water only where thicker air could have held it: wet now, or an old rocky body of 0.05 Earth masses or more inside the habitable zone's edges",
+                s => s.PastWet,
+                s => s.Water == WaterInventory.Wet ||
+                     (!s.IsIcy && !Carbon(s) && s.Water != WaterInventory.Dry && s.MassEarth >= 0.05 && s.AgeGyr >= 1 &&
+                      s.InsolationEarth >= Volatiles.MaxGreenhouseLimitEarth(s.HostTemperatureK) && !Runaway(s))),
+
+            // ---------------------------------------------------------------- §5.3, §5.5, §5.6: units, ages and heat
+            new Rule("PS-11", "two to five age units, oldest first, none older than the system, shares summing to 1",
+                s => true, UnitsWellFormed),
+            new Rule("5.6.dead", "dead bodies (DL, ID) take the system age",
+                s => s.Regime == TectonicRegime.DeadLid || s.Regime == TectonicRegime.DeadIce,
+                s => s.ResurfacingAgeGyr == Math.Max(s.AgeGyr, 0.01)),
+            new Rule("5.6.oceanFloor", "mobile-lid ocean floors are 0.1-0.2 Gyr old (the system's age when younger)",
+                s => s.Regime == TectonicRegime.MobileLid,
+                s => s.ResurfacingAgeGyr <= 0.2 + 1e-12 && s.ResurfacingAgeGyr >= Math.Min(0.1, Math.Max(s.AgeGyr, 0.01)) - 1e-12),
+            new Rule("5.5.volcanic", "volcanic and molten units need heat now or before: rock that is not a dead lid now and then",
+                s => HasUnit(s, ResurfacingType.Volcanic) || HasUnit(s, ResurfacingType.Molten),
+                s => !s.IsIcy && !(s.Regime == TectonicRegime.DeadLid && s.PastRegime == TectonicRegime.DeadLid)),
+            new Rule("5.3.cryo", "cryovolcanic units (NH3-H2O or brine under an ice crust) only on icy bodies below 273 K, never on warm surfaces",
+                s => HasUnit(s, ResurfacingType.Cryovolcanic), s => s.IsIcy && T(s) < Saturation.TripleK(Volatile.H2O)),
+            new Rule("5.3.sediment", "sedimentary units (lakes and rivers, now or relict) only under air on bodies wet now or before",
+                s => HasUnit(s, ResurfacingType.Sedimentary), s => s.HasAir && (s.Water == WaterInventory.Wet || s.PastWet)),
         });
 
         private static double SumOfMix(PlanetState s)
@@ -483,7 +584,7 @@ namespace ProceduralGalaxies.Core.Surface.State
             ("F8", "no sky colour in the state (wave 3, AtmosphereLook rules 3)"),
             ("F11", "no cyclones in the state (wave 4, SF-183)"),
             ("F13", "giants have no Table A state (Table B, GiantLook, out of scope)"),
-            ("F23", "no continents or hypsometry in the state (wave 4)"),
+            ("F23", "no continents or hypsometry in the state (wave 4); continents may only go where 3.3.wet puts the wet draw's plates, never on the dry draw's 1 %"),
             ("F29", "no craters or rays in the state (SF-53, SF-59)"),
             ("F30", "holds by construction: the state takes no time input"),
             ("5.2.4", "where a liquid is drawn (ocean slot or painted) is terrain work (SF-33, SF-78)"),

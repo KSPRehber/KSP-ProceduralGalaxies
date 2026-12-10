@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using ProceduralGalaxies.Core.Astro;
 using ProceduralGalaxies.Core.Model;
@@ -40,6 +41,106 @@ namespace ProceduralGalaxies.Core.Tests.Surface.State
             Is(TectonicRegime.IceShellConvective, Of(SolarProbe.GanymedeId).PastRegime, Of(SolarProbe.GanymedeId));
             // Venus is active (hot draw), never a dead lid.
             Assert.NotEqual(TectonicRegime.DeadLid, Of(SolarProbe.VenusId).Regime);
+        }
+
+        /// <summary>The core-fraction roll that gives Mars's core mass fraction of about 0.24 (InSight): 0.15 + 0.55 r² at solar [Fe/H].</summary>
+        private const double MarsCoreFractionRoll = 0.4045;
+
+        /// <summary>Roll vectors for the robustness probes: the per-body state streams of made-up bodies (fixed, so the counts are exact).</summary>
+        private static StateRolls Vector(int k) => StateRolls.Draw(SystemGenerator.BodyHash(new Vbid(7, new SectorCoord(k, 3, -5), k)));
+
+        private static PlanetState With(Vbid id, StateRolls r) =>
+            SystemState.Compute(SolarProbe.System, PlanetState.FirstReadingVersion, b => b.Id.Equals(id) ? r : SolarProbe.RollsFor(b), SystemRolls.Median())
+                .For(id) ?? throw new InvalidOperationException("no state for " + id);
+
+        private static string Shares(Dictionary<TectonicRegime, int> counts, int n) =>
+            string.Join(", ", counts.OrderBy(kv => kv.Key).Select(kv => kv.Key + " " + (100.0 * kv.Value / n).ToString("0.0") + "%"));
+
+        /// <summary>
+        /// Mars over many roll vectors (review: a Wet draw under 0.5 sent it to the wet branch, plates 60 %, at its 0.6 kPa and
+        /// 210 K). Its thin air is Table A's A3 (brine seeps over frozen ground), never water at work, so Mars always takes the
+        /// dry draw: dead or stagnant wherever the regime roll falls in the stagnant-lid slice, a mobile lid only in the dry
+        /// draw's 1 % slice (research 30 §3.3), stagnant lid at every Wet roll, and stagnant lid the most common outcome with
+        /// its own core fraction. Over all rolls dead lids are about as common: Mars's 0.028 W/m² sits just above the dead-lid
+        /// line at the median core fraction, and iron-rich draws fall under it (measured: DL 43.0 %, SL 40.1 %, SG 6.8 %,
+        /// SQ 5.7 %, EP 4.1 %, ML 0.4 %; with Mars's core fraction SL 69.3 %, SG 12.3 %, SQ 10.2 %, EP 7.5 %, ML 0.7 %).
+        /// </summary>
+        [Fact]
+        public void Mars_DryDrawOverRollVectors_StagnantNeverWetPlates()
+        {
+            const int n = 2000;
+            var all = new Dictionary<TectonicRegime, int>();
+            var ownCore = new Dictionary<TectonicRegime, int>();
+            int wet = 0;
+            for (int k = 0; k < n; k++)
+            {
+                StateRolls r = Vector(k);
+                PlanetState m = With(SolarProbe.MarsId, r);
+                Is(AirRow.A3, m.AirRow, m);
+                Assert.False(m.PlateWater, m.Describe());
+                if (m.Water == WaterInventory.Wet) wet++;
+                if (r.Regime < 0.70)
+                    Assert.True(m.Regime == TectonicRegime.StagnantLid || m.Regime == TectonicRegime.DeadLid, m.Describe());
+                if (m.Regime == TectonicRegime.MobileLid) Assert.True(r.Regime >= 0.989, "Mars took plates outside the dry draw's 1 % slice\n" + m.Describe());
+                all[m.Regime] = all.TryGetValue(m.Regime, out int a) ? a + 1 : 1;
+
+                r.CoreFraction = MarsCoreFractionRoll;
+                PlanetState own = With(SolarProbe.MarsId, r);
+                Assert.False(own.PlateWater, own.Describe());
+                ownCore[own.Regime] = ownCore.TryGetValue(own.Regime, out int o) ? o + 1 : 1;
+            }
+            // The Wet inventory really is drawn about half the time (the case the review found), and never makes plates.
+            Assert.InRange(wet, n / 3, 2 * n / 3);
+            int Count(Dictionary<TectonicRegime, int> c, TectonicRegime regime) => c.TryGetValue(regime, out int v) ? v : 0;
+            string shares = Shares(all, n), ownShares = Shares(ownCore, n);
+            Assert.True(Count(all, TectonicRegime.MobileLid) <= n / 100, shares);
+            Assert.True(Count(all, TectonicRegime.StagnantLid) + Count(all, TectonicRegime.DeadLid) >= 0.8 * n, shares);
+            foreach (var kv in all)
+                if (kv.Key != TectonicRegime.StagnantLid && kv.Key != TectonicRegime.DeadLid)
+                    Assert.True(Count(all, TectonicRegime.StagnantLid) > 4 * kv.Value, shares);
+            foreach (var kv in ownCore)
+                if (kv.Key != TectonicRegime.StagnantLid) Assert.True(Count(ownCore, TectonicRegime.StagnantLid) > 4 * kv.Value, ownShares);
+            Assert.True(Count(ownCore, TectonicRegime.StagnantLid) >= 0.6 * n, ownShares);
+            Assert.True(Count(ownCore, TectonicRegime.MobileLid) <= n / 50, ownShares);
+
+            // Wet just below 0.5 (the review's case) and across the whole draw, median rolls otherwise: a stagnant lid.
+            foreach (double w in new[] { 0, 0.2, 0.35, 0.49, 0.4999, 0.5, 0.8, 0.99 })
+            {
+                StateRolls r = StateRolls.Median();
+                r.Wet = w;
+                PlanetState m = With(SolarProbe.MarsId, r);
+                Is(TectonicRegime.StagnantLid, m.Regime, m);
+                Assert.False(m.PlateWater, m.Describe());
+                if (w < 0.5) Is(WaterInventory.Wet, m.Water, m);
+            }
+        }
+
+        /// <summary>
+        /// Venus and Earth over many roll vectors: Venus is always the A12 acid deck on the hot draw (episodic, squishy or
+        /// stagnant; never dead, never plates); Earth always has water at work in A8 and takes plates at about the wet draw's
+        /// 60 % (measured: Venus EP 41.1 %, SQ 34.2 %, SL 24.8 %; Earth ML 60.5 %, SL 19.6 %, SQ 12.2 %, EP 7.7 %).
+        /// </summary>
+        [Fact]
+        public void VenusAndEarth_OverRollVectors()
+        {
+            const int n = 2000;
+            int earthPlates = 0;
+            for (int k = 0; k < n; k++)
+            {
+                StateRolls r = Vector(k);
+                PlanetState venus = With(SolarProbe.VenusId, r);
+                Is(AirRow.A12, venus.AirRow, venus);
+                Assert.False(venus.PlateWater, venus.Describe());
+                Assert.True(venus.Regime == TectonicRegime.Episodic || venus.Regime == TectonicRegime.Squishy ||
+                            venus.Regime == TectonicRegime.StagnantLid, venus.Describe());
+
+                PlanetState earth = With(SolarProbe.EarthId, r);
+                Is(AirRow.A8, earth.AirRow, earth);
+                Assert.True(earth.PlateWater, earth.Describe());
+                Assert.NotEqual(TectonicRegime.Sluggish, earth.Regime);
+                if (earth.Regime == TectonicRegime.MobileLid) earthPlates++;
+            }
+            Assert.InRange(earthPlates, 0.55 * n, 0.65 * n);
         }
 
         [Fact]
