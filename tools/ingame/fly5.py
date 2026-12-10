@@ -605,7 +605,8 @@ def place_near(key, star, out, outside=6e13):
     """Real-time drives: the ship put in the gap `outside` metres from `star` (beyond its approach radius, the star not
     loaded or the root elsewhere), at rest relative to it, before the leg."""
     call("/fly5/throttle", {"value": 0})
-    p = call("/fly4/place", {"star": star, "distanceM": outside})
+    # A little sideways speed: at rest about the root the orbit is degenerate ("sma 0, ecc 1") and the place is refused.
+    p = call("/fly4/place", {"star": star, "distanceM": outside, "lateralMps": 1000})
     log(key + ".placed", p)
     out["placed"] = p
     wait(in_flight, 60)
