@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using ProceduralGalaxies.Core.Ksp;
 
 namespace ProceduralGalaxies.Core.Surface.Variety
 {
@@ -8,14 +9,42 @@ namespace ProceduralGalaxies.Core.Surface.Variety
     /// The variety scorecard files in <c>tests/variety/</c> (research 30 §8.6): blocks of <c>name value</c> lines, one block
     /// per sample (<c>[reduced]</c>, <c>[audit]</c>, <c>[1m]</c>). The <c>keys.*</c> lines depend only on the frozen look keys
     /// and are computed here, so the reduced regression test and the audit tool write and read the same text; the audit
-    /// tool adds measured lines (<c>look.*</c>, <c>desc.*</c>, <c>nmi.*</c>). Numbers are formatted with fixed decimals in
-    /// the invariant culture, from <see cref="ProceduralGalaxies.Core.Determinism.DetMath"/> arithmetic, so a committed line
-    /// is reproduced character for character on every runtime.
+    /// tool puts <see cref="SampleLines"/> first and adds measured lines (<c>look.*</c>, <c>desc.*</c>, <c>nmi.*</c>).
+    /// Numbers are formatted with fixed decimals in the invariant culture, from
+    /// <see cref="ProceduralGalaxies.Core.Determinism.DetMath"/> arithmetic, so a committed line is reproduced character for
+    /// character on every runtime.
     /// </summary>
     public static class VarietyScorecard
     {
         /// <summary>Classes holding at least this share of bodies get a row of their own ("large classes", §8.6).</summary>
         public const double LargeClassShare = 0.02;
+
+        /// <summary>
+        /// Same-look pairs a large class needs in a sample before its collision-effective count can stand for the class in
+        /// <c>keys.class.smallestLarge</c>: the estimate's relative error is about 1 / √pairs (about 10 % at 100 pairs), and
+        /// a class with no pair at all reads "inf" and would pass any floor. At version 4 every large class clears it in
+        /// <c>[audit]</c> and <c>[1m]</c>; in <c>[reduced]</c> (3,444 bodies) two small, varied classes do not. Class floors
+        /// are meant for <c>[audit]</c> and <c>[1m]</c>; the reduced test only ratchets what the reduced sample can measure.
+        /// </summary>
+        public const long MinClassPairs = 100;
+
+        /// <summary>
+        /// The <c>sample.*</c> lines: what decides which bodies a sample holds and their keys besides the surface generator
+        /// (the mapper version and pool limits drop or reclassify bodies; the cloud look's version decides the cloud part of
+        /// L2). When one of these differs from a committed scorecard, the scorecard is out of date and is regenerated with
+        /// the audit tool; that is not a variety regression.
+        /// </summary>
+        public static IReadOnlyList<KeyValuePair<string, string>> SampleLines(PoolLimits pool)
+        {
+            if (pool == null) throw new ArgumentNullException(nameof(pool));
+            return new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>("sample.kspMapperVersion", Int(KspMapper.Version)),
+                new KeyValuePair<string, string>("sample.cloudLookVersion", Int(CloudLook.Version)),
+                new KeyValuePair<string, string>("sample.poolLimits", "giants " + Int(pool.MaxGiantPlanets) + " solid " + Int(pool.MaxSolidPlanets) +
+                    " ocean " + Int(pool.MaxOceanPlanets) + " moons " + Int(pool.MaxMoons) + " companions " + Int(pool.MaxCompanions)),
+            }.AsReadOnly();
+        }
 
         /// <summary>
         /// The <c>keys.*</c> lines of one sample: <paramref name="systemsSampled"/> systems drawn, and per counted body its
@@ -76,17 +105,25 @@ namespace ProceduralGalaxies.Core.Surface.Variety
             Add("keys.system.sameLookPairShare", Fix(rep.SiblingPairSameShare, 6));
             Add("keys.class.count", Int(classes.Count));
             Add("keys.class.weightedEntropyBits", Fix(ClassLooks.WeightedEntropyBits(classes), 4));
+            Add("keys.class.weightedMillerMadowBits", Fix(ClassLooks.WeightedMillerMadowBits(classes), 4));
+            Add("keys.class.weightedChaoShenBits", Fix(ClassLooks.WeightedChaoShenBits(classes), 4));
+            // The smallest collision-effective count among large classes with enough same-look pairs to measure it.
             ClassLooks? smallest = null;
             foreach (ClassLooks c in classes)
-                if (c.Share >= LargeClassShare && c.Looks.N > 1 && (smallest == null || c.Looks.CollisionEffective < smallest.Looks.CollisionEffective))
+                if (c.Share >= LargeClassShare && c.Looks.SamePairs >= MinClassPairs &&
+                    (smallest == null || c.Looks.CollisionEffective < smallest.Looks.CollisionEffective))
                     smallest = c;
             Add("keys.class.smallestLarge", smallest == null ? "-" : smallest.Name + " " + Fix(smallest.Looks.CollisionEffective, 1));
-            // One row per large class: bodies, share, collision-effective looks, entropy-effective looks, plug-in entropy.
+            // One row per large class: bodies, share, collision-effective looks, entropy-effective looks (plug-in), plug-in
+            // entropy (bits), entropy-effective looks (Miller-Madow, Chao-Shen), same-look pairs. The plug-in 2^H is biased
+            // low in a small class, so it can read below the collision count there; compare the corrected ones.
             foreach (ClassLooks c in classes)
             {
                 if (c.Share < LargeClassShare || c.Looks.N < 2) continue;
                 Add("keys.class." + c.Name, Int(c.Looks.N) + " " + Fix(c.Share, 4) + " " + Fix(c.Looks.CollisionEffective, 1) + " " +
-                    Fix(c.Looks.EffectiveLooks, 1) + " " + Fix(c.Looks.EntropyBits, 4));
+                    Fix(c.Looks.EffectiveLooks, 1) + " " + Fix(c.Looks.EntropyBits, 4) + " " +
+                    Fix(LookDistribution.Pow2(c.Looks.MillerMadowBits), 1) + " " + Fix(LookDistribution.Pow2(c.Looks.ChaoShenBits), 1) + " " +
+                    c.Looks.SamePairs.ToString(CultureInfo.InvariantCulture));
             }
             return lines.AsReadOnly();
         }

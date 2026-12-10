@@ -85,8 +85,10 @@ internal static class Program
 
         // Clusters over each block whose bodies all have descriptors; the largest such block labels the bodies.
         var clusterOf = new Dictionary<string, DescriptorClusters>();
+        var orbitClusterOf = new Dictionary<string, DescriptorClusters>();
+        var orbitK8Of = new Dictionary<string, DescriptorClusters>();
         List<Body>? described = null;
-        DescriptorClusters? describedClusters = null;
+        DescriptorClusters? describedClusters = null, describedOrbitClusters = null;
         foreach (var (name, k) in blocks)
         {
             List<Body> sub = bodies.Where(b => b.SystemNo % 1_000_000 < k).ToList();
@@ -95,16 +97,31 @@ internal static class Program
             DescriptorClusters c = DescriptorClusters.Run(sub.Select(b => b.Descriptor!.Vector()).ToArray(),
                 DescriptorClusters.BlockWeights(SurfaceDescriptor.VectorBlocks), parallel: true);
             Console.WriteLine($"clusters [{name}]: {sub.Count:N0} bodies, {c.Iterations} iterations, {t.Elapsed.TotalSeconds:0.0} s");
+            // The same k-means over the blocks seen from orbit only (SurfaceDescriptor.OrbitVisibleBlocks).
+            t.Restart();
+            DescriptorClusters o = DescriptorClusters.Run(sub.Select(b => b.Descriptor!.Vector()).ToArray(),
+                DescriptorClusters.BlockWeights(SurfaceDescriptor.VectorBlocks, SurfaceDescriptor.OrbitVisibleBlocks), parallel: true);
+            // And with k = 8: few enough clusters that one dominant look (the grey cratered ball) shows as one cluster.
+            DescriptorClusters o8 = DescriptorClusters.Run(sub.Select(b => b.Descriptor!.Vector()).ToArray(),
+                DescriptorClusters.BlockWeights(SurfaceDescriptor.VectorBlocks, SurfaceDescriptor.OrbitVisibleBlocks), k: 8, parallel: true);
+            orbitK8Of[name] = o8;
+            Console.WriteLine($"orbit-only clusters [{name}]: {o.Iterations} iterations (k = 8: {o8.Iterations}), {t.Elapsed.TotalSeconds:0.0} s");
             clusterOf[name] = c;
-            for (int i = 0; i < sub.Count; i++) sub[i].Cluster = c.Assignment[i];
+            orbitClusterOf[name] = o;
+            for (int i = 0; i < sub.Count; i++)
+            {
+                sub[i].Cluster = c.Assignment[i];
+                sub[i].OrbitCluster = o.Assignment[i];
+            }
             described = sub;
             describedClusters = c;
+            describedOrbitClusters = o;
         }
 
         string header = $"{versions}\nsample: {VarietySampler.Seeds.Count} seeds x {perSeed:N0} systems; descriptors on systems with sample number < {descriptorsBelow:N0}, {directions:N0} directions\n";
         string report = Analysis.Run(bodies, systems, withSolid, sampler.ExpectedStars, header);
         var sb = new StringBuilder(report);
-        Extras.Run(sb, bodies, describedClusters, described);
+        Extras.Run(sb, bodies, describedClusters, describedOrbitClusters, described);
         File.WriteAllText(Path.Combine(outDir, "analysis.txt"), sb.ToString());
         Console.WriteLine($"wrote analysis.txt, {watch.Elapsed.TotalSeconds:0} s");
 
@@ -133,7 +150,8 @@ internal static class Program
                 int subSystems = VarietySampler.Seeds.Count * k;
                 string comment = $"{VarietySampler.Seeds.Count} seeds x {k:N0} systems ({subSystems:N0}), surface version {version}; " +
                                  (clusterOf.ContainsKey(name) ? $"descriptors on every body ({directions:N0} directions)" : "no desc.* lines (descriptors cover only the audit prefix)");
-                results.Add(Scorecard.Block(name, comment, sub, subSystems, clusterOf.TryGetValue(name, out var c) ? c : null));
+                results.Add(Scorecard.Block(name, comment, sub, subSystems, clusterOf.TryGetValue(name, out var c) ? c : null,
+                    orbitClusterOf.TryGetValue(name, out var o) ? o : null, orbitK8Of.TryGetValue(name, out var o8) ? o8 : null));
                 Console.WriteLine($"scorecard block [{name}]: {sub.Count:N0} bodies, {watch.Elapsed.TotalSeconds:0} s");
             }
         }
@@ -145,8 +163,15 @@ internal static class Program
                 "# 0-249 of each seed (1,000 systems; VarietyRegressionTests pins its keys.* lines), [audit] = 0-4,999 (the 2026-12-09\n" +
                 "# audit's 20,000 systems), [1m] = 0-74,249 (about a million bodies). keys.* lines use the frozen L3-v4 key\n" +
                 "# (Core LookKeyV4); look.* the audit's 384-direction measurement; desc.* the descriptors (SurfaceDescriptor vector\n" +
-                "# version 1) and their k-means clusters; nmi.* MI / min(H). Class rows: bodies, share, collision-effective looks,\n" +
-                "# entropy-effective looks, plug-in entropy (bits).\n" +
+                "# version 1) and their k-means clusters; nmi.* MI / min(H). sample.* lines: what the sample depends on besides the\n" +
+                "# surface generator (mapper, cloud look, pool limits); when they differ, regenerate this file. Class rows: bodies,\n" +
+                "# share, collision-effective looks, entropy-effective looks (plug-in), plug-in entropy (bits), entropy-effective\n" +
+                "# looks (Miller-Madow, Chao-Shen), same-look pairs. keys.class.smallestLarge counts classes with at least\n" +
+                $"# {VarietyScorecard.MinClassPairs} same-look pairs. desc.clusterTop7Share / Top20Share (k = 64, all blocks) are\n" +
+                "# research 30's metric; at version 4 top 7 is well under its 25 % target and top 20 near its 45 %, although the grey\n" +
+                "# cratered ball is 31.8 % of bodies: relief and hypsometry split that look. desc.orbitCluster* (the same k-means over\n" +
+                "# the blocks seen from orbit) and desc.orbitK8Top1Share (the largest of 8 orbit-only clusters) do show it; which one\n" +
+                "# the floors use is for the owner's wave 0 review.\n" +
                 $"# {versions}\n\n";
             Scorecard.Write(scorecard, head, results);
             Console.WriteLine("wrote " + scorecard);

@@ -275,10 +275,22 @@ namespace ProceduralGalaxies.Core.Surface.Variety
         }
 
         /// <summary>Σ share × H(looks | class), bits: the variety inside classes, weighted by class size (plug-in).</summary>
-        public static double WeightedEntropyBits(IReadOnlyList<ClassLooks> rows)
+        public static double WeightedEntropyBits(IReadOnlyList<ClassLooks> rows) => Weighted(rows, l => l.EntropyBits);
+
+        /// <summary>
+        /// <see cref="WeightedEntropyBits"/> with each class's Miller-Madow entropy: the estimator research 30 §8.6 states
+        /// its "weighted mean H(L3 given class)" target in.
+        /// </summary>
+        public static double WeightedMillerMadowBits(IReadOnlyList<ClassLooks> rows) => Weighted(rows, l => l.MillerMadowBits);
+
+        /// <summary><see cref="WeightedEntropyBits"/> with each class's Chao-Shen entropy.</summary>
+        public static double WeightedChaoShenBits(IReadOnlyList<ClassLooks> rows) => Weighted(rows, l => l.ChaoShenBits);
+
+        private static double Weighted(IReadOnlyList<ClassLooks> rows, Func<LookDistribution, double> bits)
         {
+            if (rows == null) throw new ArgumentNullException(nameof(rows));
             double h = 0;
-            foreach (ClassLooks r in rows) h += r.Share * r.Looks.EntropyBits;
+            foreach (ClassLooks r in rows) h += r.Share * bits(r.Looks); // rows in their fixed order
             return h;
         }
     }

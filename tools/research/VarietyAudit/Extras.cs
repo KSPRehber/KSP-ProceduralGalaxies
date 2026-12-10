@@ -14,7 +14,7 @@ internal static class Extras
     private static string F(double v, string fmt = "0.00") => v.ToString(fmt, Inv);
     private static string P(double part, double whole, string fmt = "0.0") => (whole > 0 ? 100 * part / whole : 0).ToString(fmt, Inv) + "%";
 
-    public static void Run(StringBuilder sb, List<Body> B, DescriptorClusters? clusters, List<Body>? described)
+    public static void Run(StringBuilder sb, List<Body> B, DescriptorClusters? clusters, DescriptorClusters? orbitClusters, List<Body>? described)
     {
         int n = B.Count;
         sb.AppendLine("=== 12. Collision view: what a player meets (research 30 §8.5) ===");
@@ -36,13 +36,14 @@ internal static class Extras
                       $"{r3.SameLookSiblingPairs} of {r3.SiblingPairs} sibling pairs share one ({P(r3.SameLookSiblingPairs, r3.SiblingPairs, "0.00")})");
         sb.AppendLine();
         sb.AppendLine("  L3 inside each kind x style class (all classes; 'large' = at least 2% of bodies):");
-        sb.AppendLine("  class                  n       share   coll.eff  2^H     2^MM    2^CS    top look in class");
+        sb.AppendLine("  class                  n       share   coll.eff  2^H     2^MM    2^CS    pairs      top look in class");
         IReadOnlyList<ClassLooks> rows = ClassLooks.Of(B.Select(b => b.ClassKey).ToArray(), B.Select(b => b.L3Key).ToArray());
         foreach (ClassLooks c in rows)
             sb.AppendLine($"  {c.Name,-22} {c.Looks.N,6}  {P(c.Share * n, n, "0.00"),6}  {F(c.Looks.N > 1 ? c.Looks.CollisionEffective : 1, "0.0"),7}  " +
-                          $"{F(c.Looks.EffectiveLooks, "0"),6}  {F(Math.Pow(2, c.Looks.MillerMadowBits), "0"),6}  {F(Math.Pow(2, c.Looks.ChaoShenBits), "0"),6}  " +
+                          $"{F(c.Looks.EffectiveLooks, "0"),6}  {F(Math.Pow(2, c.Looks.MillerMadowBits), "0"),6}  {F(Math.Pow(2, c.Looks.ChaoShenBits), "0"),6}  {c.Looks.SamePairs,9}  " +
                           $"{P(c.Looks.TopShare * c.Looks.N, c.Looks.N, "0.0")}{(c.Share >= VarietyScorecard.LargeClassShare ? "  large" : "")}");
-        sb.AppendLine($"  weighted mean H(L3 | class) {F(ClassLooks.WeightedEntropyBits(rows))} bits");
+        sb.AppendLine($"  weighted mean H(L3 | class) {F(ClassLooks.WeightedEntropyBits(rows))} bits plug-in, {F(ClassLooks.WeightedMillerMadowBits(rows))} Miller-Madow, " +
+                      $"{F(ClassLooks.WeightedChaoShenBits(rows))} Chao-Shen");
         sb.AppendLine();
 
         // ===== 13. descriptors =====
@@ -57,6 +58,10 @@ internal static class Extras
             sb.AppendLine($"  {m} bodies with a descriptor ({described[0].Descriptor!.Directions} directions each); k-means k = {clusters.Sizes.Length}, " +
                           $"seed 0x{DescriptorClusters.DefaultSeed:X16}, {clusters.Iterations} iterations, inertia {F(clusters.Inertia, "0")}");
             sb.AppendLine($"  largest 7 clusters hold {P(clusters.TopShare(7) * m, m)}, largest 20 {P(clusters.TopShare(20) * m, m)} of described bodies");
+            if (orbitClusters != null)
+                sb.AppendLine($"  orbit-only clusters (blocks {string.Join(", ", SurfaceDescriptor.OrbitVisibleBlocks)}: albedo spectrum, colour, cover, features; " +
+                              $"{orbitClusters.Iterations} iterations): largest {P(orbitClusters.TopShare(1) * m, m)}, largest 7 {P(orbitClusters.TopShare(7) * m, m)}, " +
+                              $"largest 20 {P(orbitClusters.TopShare(20) * m, m)}");
             sb.AppendLine("  per class (median): relief P1-P99 km, height sd km, share of slopes over 8 deg, height power in l 1-4 / 5-32, albedo power l 1-4 share, bare OKLab L/a/b, OKLab L sd, biome entropy");
             foreach (var g in described.GroupBy(b => b.ClassKey).OrderByDescending(g => g.Count()).Take(20))
             {
@@ -88,6 +93,16 @@ internal static class Extras
                 double[] rel = g.Select(b => (b.Descriptor!.HeightP99M - b.Descriptor!.HeightP1M) / 1000).OrderBy(x => x).ToArray();
                 sb.AppendLine($"    cluster {g.Key,2}: {P(g.Count(), m),6}  orbit L {F(L[(L.Length - 1) / 2], "0.00")}  relief {F(rel[(rel.Length - 1) / 2], "0.0")} km  " +
                               string.Join(", ", g.GroupBy(b => b.ClassKey).OrderByDescending(x => x.Count()).Take(4).Select(x => x.Key + " " + P(x.Count(), g.Count(), "0"))));
+            }
+            if (orbitClusters != null)
+            {
+                sb.AppendLine("  the 10 largest orbit-only clusters: share, grey-ball share inside, the classes in it, median orbit OKLab L");
+                foreach (var g in described.GroupBy(b => b.OrbitCluster).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).Take(10))
+                {
+                    double[] L = g.Select(b => b.Descriptor!.OrbitMean[0]).OrderBy(x => x).ToArray();
+                    sb.AppendLine($"    orbit cluster {g.Key,2}: {P(g.Count(), m),6}  grey ball {P(g.Count(Metrics.GreyBall), g.Count(), "0"),4}  orbit L {F(L[(L.Length - 1) / 2], "0.00")}  " +
+                                  string.Join(", ", g.GroupBy(b => b.ClassKey).OrderByDescending(x => x.Count()).Take(4).Select(x => x.Key + " " + P(x.Count(), g.Count(), "0"))));
+                }
             }
         }
         sb.AppendLine();

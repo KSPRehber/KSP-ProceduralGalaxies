@@ -101,6 +101,9 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Variety
             Assert.Equal(0.5, rows[0].Share, 15);
             double hM = -(2 / 3.0 * Math.Log(2 / 3.0) + Math.Log(1 / 3.0) / 3) / Ln2;
             Assert.Equal(0.5 * hM, ClassLooks.WeightedEntropyBits(rows), 12);
+            // Miller-Madow adds (K − 1) / (2 N ln 2) per class: 1 / (6 ln 2) for M (K 2, N 3), 0 for R and I (K 1).
+            Assert.Equal(0.5 * (hM + 1 / (6 * Ln2)), ClassLooks.WeightedMillerMadowBits(rows), 12);
+            Assert.True(ClassLooks.WeightedChaoShenBits(rows) >= ClassLooks.WeightedEntropyBits(rows));
         }
 
         [Fact]

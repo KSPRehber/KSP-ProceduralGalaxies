@@ -83,6 +83,10 @@ namespace ProceduralGalaxies.Core.Surface.Variety
         public double[] BiomeShares { get; private set; } = new double[0];
         public double BiomeEntropyBits { get; private set; }
         public double OceanFraction { get; private set; }
+        /// <summary>
+        /// Share of directions where the polar cap covers the ground more than half (<see cref="GroundMaterial.Frost"/>
+        /// above 0.5: the field's ragged cap edge, never over the ocean), the same test that gives the field its Poles biome.
+        /// </summary>
         public double CapFraction { get; private set; }
         public double GlowFraction { get; private set; }
         /// <summary>Cloud coverage × opacity (0 without clouds).</summary>
@@ -123,7 +127,7 @@ namespace ProceduralGalaxies.Core.Surface.Variety
             for (int i = 0; i < directions; i++)
             {
                 SurfaceGenerator.FibonacciDirection(i, directions, out double x, out double y, out double z);
-                SurfaceSample p = field.Sample(x, y, z);
+                SurfaceSample p = field.Sample(x, y, z, out GroundMaterial material); // the same sample, plus the cap's cover
                 heights[i] = p.Height;
                 int cat = p.Biome >= 0 && p.Biome < catOf.Length ? catOf[p.Biome] : (int)BiomeCategory.Midlands;
                 biomes[cat]++;
@@ -153,7 +157,7 @@ namespace ProceduralGalaxies.Core.Surface.Variety
                 lb += bl;
                 albedo[i] = 0.2126 * rl + 0.7152 * gl + 0.0722 * bl;
                 if (p.Glow > 0.05f) glow++;
-                if (spec.HasPolarCaps && (y < 0 ? -y : y) > spec.PolarCapStart) cap++;
+                if (material.Frost > 0.5f) cap++; // where the field draws the cap more than half in (its Poles test)
                 if (i % SlopeEvery == 0)
                 {
                     Tangents(x, y, z, out double e1x, out double e1y, out double e1z, out double e2x, out double e2y, out double e2z);
@@ -363,6 +367,13 @@ namespace ProceduralGalaxies.Core.Surface.Variety
 
         /// <summary>Number of blocks in <see cref="VectorBlocks"/>.</summary>
         public const int BlockCount = 8;
+
+        /// <summary>
+        /// The blocks a player sees from orbit: the albedo spectrum, colour, cover (biome entropy, ocean, caps, glow, clouds)
+        /// and the feature bits. Hypsometry, relief, slopes and the height spectrum are left out; they split one look (the
+        /// grey cratered ball) into many clusters by relief alone. For the orbit-only clusters (<c>desc.orbitCluster*</c>).
+        /// </summary>
+        public static readonly IReadOnlyList<int> OrbitVisibleBlocks = Array.AsReadOnly(new[] { 4, 5, 6, 7 });
 
         /// <summary>
         /// The descriptor as one vector (version 1), for clustering after standardisation: hypsometry (16), log10 relief

@@ -7,11 +7,17 @@ namespace ProceduralGalaxies.Core.Surface.Variety
 {
     /// <summary>
     /// Deterministic k-means over standardised descriptor vectors (research 30 §8.7): the share of the largest 7 and 20
-    /// clusters catches a new dominant look even when look keys differ. Each column is standardised (z-score; constant
-    /// columns drop out), then scaled by a per-column weight (by default every <see cref="SurfaceDescriptor.VectorBlocks"/>
-    /// block gets equal total weight). Seeding is k-means++ on a fixed <see cref="Draw"/> stream; Lloyd iterations run
-    /// until no point moves or <c>maxIterations</c>; ties go to the lower index; an empty cluster takes the point farthest
-    /// from its centre. Sums run in point order, so the result does not depend on threads or runtime.
+    /// clusters is meant to catch a new dominant look even when look keys differ. Over the whole vector it does not
+    /// register version 4's own dominant look: the audit sample's top 7 / top 20 are 18.3 % / 45.7 % (targets: under
+    /// 25 % / 45 %) although the grey cratered ball is 31.8 % of bodies, because relief and hypsometry split that look
+    /// into many clusters. Over <see cref="SurfaceDescriptor.OrbitVisibleBlocks"/> only they are 31.8 % / 58.6 %, and the
+    /// largest of 8 orbit-only clusters holds 24.8 %; the tool reports both for the owner's wave 0 review. Each column is
+    /// standardised (z-score; constant columns drop out), then scaled by a per-column weight (by default every
+    /// <see cref="SurfaceDescriptor.VectorBlocks"/> block gets equal total weight;
+    /// <see cref="BlockWeights(IReadOnlyList{int}, IReadOnlyList{int})"/> can leave blocks out). Seeding is k-means++ on a
+    /// fixed <see cref="Draw"/> stream; Lloyd iterations run until no point moves or <c>maxIterations</c>; ties go to the
+    /// lower index; an empty cluster takes the point farthest from its centre. Sums run in point order, so the result does
+    /// not depend on threads or runtime.
     /// </summary>
     public sealed class DescriptorClusters
     {
@@ -54,7 +60,13 @@ namespace ProceduralGalaxies.Core.Surface.Variety
         }
 
         /// <summary>Equal total weight per block: 1 / √(block length) for each column of a block.</summary>
-        public static double[] BlockWeights(IReadOnlyList<int> blocks)
+        public static double[] BlockWeights(IReadOnlyList<int> blocks) => BlockWeights(blocks, null);
+
+        /// <summary>
+        /// <see cref="BlockWeights(IReadOnlyList{int})"/> over the blocks in <paramref name="include"/> only (all when null);
+        /// columns of other blocks get weight 0 and drop out of the distances.
+        /// </summary>
+        public static double[] BlockWeights(IReadOnlyList<int> blocks, IReadOnlyList<int>? include)
         {
             if (blocks == null) throw new ArgumentNullException(nameof(blocks));
             var count = new Dictionary<int, int>();
@@ -64,8 +76,16 @@ namespace ProceduralGalaxies.Core.Surface.Variety
                 count[b] = c + 1;
             }
             var w = new double[blocks.Count];
-            for (int i = 0; i < w.Length; i++) w[i] = 1 / DetMath.Sqrt(count[blocks[i]]);
+            for (int i = 0; i < w.Length; i++)
+                w[i] = include == null || Contains(include, blocks[i]) ? 1 / DetMath.Sqrt(count[blocks[i]]) : 0;
             return w;
+        }
+
+        private static bool Contains(IReadOnlyList<int> list, int value)
+        {
+            foreach (int v in list)
+                if (v == value) return true;
+            return false;
         }
 
         /// <summary>

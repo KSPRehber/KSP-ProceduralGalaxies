@@ -113,6 +113,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Variety
                 Assert.Equal(s.HasOcean, d.OceanFraction > 0);
                 Assert.True(d.Dominant.Count >= 1 && d.Dominant.Sum(c => c.Share) <= 1 + 1e-12);
                 Assert.Equal(s.HasCraters, (d.FeatureBits & 2) != 0);
+                if (!s.HasPolarCaps) Assert.Equal(0, d.CapFraction);
+                Assert.True(d.CapFraction + d.OceanFraction <= 1 + 1e-12, "no cap over the ocean");
             }
         }
 

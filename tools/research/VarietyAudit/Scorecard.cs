@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.Surface.Variety;
 
 internal static class Scorecard
@@ -47,9 +48,12 @@ internal static class Scorecard
     }
 
     /// <summary>One block: the keys.* lines, then look.*, desc.* (when every body has a descriptor) and nmi.*.</summary>
-    public static BlockResult Block(string name, string comment, List<Body> B, int systemsSampled, DescriptorClusters? clusters)
+    public static BlockResult Block(string name, string comment, List<Body> B, int systemsSampled, DescriptorClusters? clusters,
+        DescriptorClusters? orbitClusters, DescriptorClusters? orbitK8)
     {
-        var lines = new List<KeyValuePair<string, string>>(VarietyScorecard.KeyLines(systemsSampled,
+        // sample.* first (what the sample depends on besides the surface: mapper, pool limits, cloud look), then keys.*.
+        var lines = new List<KeyValuePair<string, string>>(VarietyScorecard.SampleLines(PoolLimits.Default));
+        lines.AddRange(VarietyScorecard.KeyLines(systemsSampled,
             B.Select(b => b.SystemNo).ToArray(), B.Select(b => b.ClassKey).ToArray(), B.Select(b => b.L2Key).ToArray(), B.Select(b => b.L3Key).ToArray()));
         void Add(string k, string v) => lines.Add(new KeyValuePair<string, string>(k, v));
         string Fx(double v, int d) => VarietyScorecard.Fix(v, d);
@@ -98,6 +102,13 @@ internal static class Scorecard
             Add("desc.clusters", clusters.Sizes.Length + " k-means, seed 0x" + DescriptorClusters.DefaultSeed.ToString("X16", Inv) + ", " + clusters.Iterations + " iterations");
             Add("desc.clusterTop7Share", Fx(clusters.TopShare(7), 6));
             Add("desc.clusterTop20Share", Fx(clusters.TopShare(20), 6));
+            if (orbitClusters != null)
+            {
+                Add("desc.orbitClusterTop7Share", Fx(orbitClusters.TopShare(7), 6));
+                Add("desc.orbitClusterTop20Share", Fx(orbitClusters.TopShare(20), 6));
+                Add("desc.orbitClusterTop1Share", Fx(orbitClusters.TopShare(1), 6));
+            }
+            if (orbitK8 != null) Add("desc.orbitK8Top1Share", Fx(orbitK8.TopShare(1), 6));
             Add("desc.orbitOkCells", B.Select(Metrics.OrbitOkCell).Distinct().Count().ToString(Inv));
             var albedoContrast = B.Select(b => b.Descriptor!.BareSd[0]).ToArray();
             Add("desc.bareLightnessSd", "median " + Fx(Median(albedoContrast), 4) + " sd " + Fx(Sd(albedoContrast), 4));

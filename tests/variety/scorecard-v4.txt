@@ -3,12 +3,22 @@
 # 0-249 of each seed (1,000 systems; VarietyRegressionTests pins its keys.* lines), [audit] = 0-4,999 (the 2026-12-09
 # audit's 20,000 systems), [1m] = 0-74,249 (about a million bodies). keys.* lines use the frozen L3-v4 key
 # (Core LookKeyV4); look.* the audit's 384-direction measurement; desc.* the descriptors (SurfaceDescriptor vector
-# version 1) and their k-means clusters; nmi.* MI / min(H). Class rows: bodies, share, collision-effective looks,
-# entropy-effective looks, plug-in entropy (bits).
+# version 1) and their k-means clusters; nmi.* MI / min(H). sample.* lines: what the sample depends on besides the
+# surface generator (mapper, cloud look, pool limits); when they differ, regenerate this file. Class rows: bodies,
+# share, collision-effective looks, entropy-effective looks (plug-in), plug-in entropy (bits), entropy-effective
+# looks (Miller-Madow, Chao-Shen), same-look pairs. keys.class.smallestLarge counts classes with at least
+# 100 same-look pairs. desc.clusterTop7Share / Top20Share (k = 64, all blocks) are
+# research 30's metric; at version 4 top 7 is well under its 25 % target and top 20 near its 45 %, although the grey
+# cratered ball is 31.8 % of bodies: relief and hypsometry split that look. desc.orbitCluster* (the same k-means over
+# the blocks seen from orbit) and desc.orbitK8Top1Share (the largest of 8 orbit-only clusters) do show it; which one
+# the floors use is for the owner's wave 0 review.
 # SurfaceGenerator.Version 4 (sampled at 4), KspMapper.Version 5, GroundLook.Version 2, CloudLook.Version 2, AtmosphereLook.Rules 2, GeneratorVersion 1
 
 [reduced]
 # 4 seeds x 250 systems (1,000), surface version 4; descriptors on every body (10,000 directions)
+sample.kspMapperVersion 5
+sample.cloudLookVersion 2
+sample.poolLimits giants 8 solid 8 ocean 2 moons 20 companions 1
 keys.systems 1000
 keys.systemsWithBodies 760
 keys.bodies 3444
@@ -52,20 +62,22 @@ keys.system.sameLookPairs 67
 keys.system.sameLookPairShare 0.005863
 keys.class.count 18
 keys.class.weightedEntropyBits 5.5062
+keys.class.weightedMillerMadowBits 5.7364
+keys.class.weightedChaoShenBits 5.9365
 keys.class.smallestLarge IcyMoon/TigerStripes 13.3
-keys.class.Rocky/Classic 585 0.1699 62.6 113.6 6.8277
-keys.class.Moon/Classic 523 0.1519 17.7 25.8 4.6894
-keys.class.IcyMoon/Classic 448 0.1301 27.0 45.8 5.5169
-keys.class.Ice/Classic 311 0.0903 62.8 72.7 6.1841
-keys.class.Rocky/IronRed 250 0.0726 444.6 179.8 7.4902
-keys.class.Moon/DarkRubble 239 0.0694 17.2 22.6 4.4963
-keys.class.IcyMoon/TigerStripes 228 0.0662 13.3 20.2 4.3385
-keys.class.IcyMoon/Nitrogen 152 0.0441 59.5 57.0 5.8324
-keys.class.Ice/Nitrogen 145 0.0421 65.7 52.8 5.7229
-keys.class.Moon/Sulfur 132 0.0383 15.4 18.3 4.1956
-keys.class.Rocky/Carbon 115 0.0334 31.2 36.4 5.1862
-keys.class.Moon/Carbon 97 0.0282 33.3 32.2 5.0103
-keys.class.Rocky/Desert 75 0.0218 86.7 48.0 5.5853
+keys.class.Rocky/Classic 585 0.1699 62.6 113.6 6.8277 136.6 157.4 2728
+keys.class.Moon/Classic 523 0.1519 17.7 25.8 4.6894 27.2 28.2 7696
+keys.class.IcyMoon/Classic 448 0.1301 27.0 45.8 5.5169 51.1 55.8 3702
+keys.class.Ice/Classic 311 0.0903 62.8 72.7 6.1841 86.1 94.4 767
+keys.class.Rocky/IronRed 250 0.0726 444.6 179.8 7.4902 265.6 509.2 70
+keys.class.Moon/DarkRubble 239 0.0694 17.2 22.6 4.4963 24.5 25.6 1658
+keys.class.IcyMoon/TigerStripes 228 0.0662 13.3 20.2 4.3385 22.0 23.4 1943
+keys.class.IcyMoon/Nitrogen 152 0.0441 59.5 57.0 5.8324 72.7 85.1 193
+keys.class.Ice/Nitrogen 145 0.0421 65.7 52.8 5.7229 65.6 70.5 159
+keys.class.Moon/Sulfur 132 0.0383 15.4 18.3 4.1956 20.5 21.8 561
+keys.class.Rocky/Carbon 115 0.0334 31.2 36.4 5.1862 45.6 53.7 210
+keys.class.Moon/Carbon 97 0.0282 33.3 32.2 5.0103 40.0 45.8 140
+keys.class.Rocky/Desert 75 0.0218 86.7 48.0 5.5853 68.8 115.9 32
 look.l5.distinct 2133
 look.l5.effective 1637.7
 look.l5.collisionEffective 1645.1
@@ -87,14 +99,18 @@ look.moonClassicAbSd 0.78 2.33
 look.kindByNearest 0.9181
 look.nearTwinShare 0.9419
 desc.bodies 3444
-desc.clusters 64 k-means, seed 0x5F3AC1D200000040, 37 iterations
-desc.clusterTop7Share 0.194541
+desc.clusters 64 k-means, seed 0x5F3AC1D200000040, 28 iterations
+desc.clusterTop7Share 0.196864
 desc.clusterTop20Share 0.465157
+desc.orbitClusterTop7Share 0.252613
+desc.orbitClusterTop20Share 0.555168
+desc.orbitClusterTop1Share 0.047909
+desc.orbitK8Top1Share 0.317654
 desc.orbitOkCells 152
 desc.bareLightnessSd median 0.0678 sd 0.0454
-desc.siblingDistance n 11428 p10 2.577 median 3.626 p90 4.824
-desc.randomPairDistance n 19989 p10 2.715 median 3.805 p90 4.982
-desc.nearestDistance n 2000 p10 0.964 median 1.344 p90 1.818
+desc.siblingDistance n 11428 p10 2.573 median 3.623 p90 4.831
+desc.randomPairDistance n 19989 p10 2.714 median 3.800 p90 4.984
+desc.nearestDistance n 2000 p10 0.964 median 1.345 p90 1.823
 nmi.kind.groundSet 0.780
 nmi.kind.scatterAsset 0.682
 nmi.kind.paletteBucket 0.576
@@ -153,6 +169,9 @@ nmi.archetype.mountains 0.035
 
 [audit]
 # 4 seeds x 5,000 systems (20,000), surface version 4; descriptors on every body (10,000 directions)
+sample.kspMapperVersion 5
+sample.cloudLookVersion 2
+sample.poolLimits giants 8 solid 8 ocean 2 moons 20 companions 1
 keys.systems 20000
 keys.systemsWithBodies 15279
 keys.bodies 67454
@@ -196,20 +215,22 @@ keys.system.sameLookPairs 1299
 keys.system.sameLookPairShare 0.005931
 keys.class.count 18
 keys.class.weightedEntropyBits 6.0561
+keys.class.weightedMillerMadowBits 6.0996
+keys.class.weightedChaoShenBits 6.1262
 keys.class.smallestLarge Moon/Sulfur 12.4
-keys.class.Rocky/Classic 11765 0.1744 68.2 198.7 7.6346
-keys.class.Moon/Classic 10037 0.1488 16.5 27.0 4.7573
-keys.class.IcyMoon/Classic 8227 0.1220 26.6 57.6 5.8475
-keys.class.Ice/Classic 5540 0.0821 63.1 105.2 6.7169
-keys.class.Rocky/IronRed 5142 0.0762 401.0 595.8 9.2188
-keys.class.Moon/DarkRubble 4829 0.0716 17.8 26.5 4.7296
-keys.class.IcyMoon/TigerStripes 4269 0.0633 13.0 22.5 4.4937
-keys.class.IcyMoon/Nitrogen 3108 0.0461 48.9 82.8 6.3712
-keys.class.Ice/Nitrogen 2777 0.0412 42.1 65.8 6.0410
-keys.class.Rocky/Carbon 2649 0.0393 31.5 66.9 6.0647
-keys.class.Moon/Sulfur 2327 0.0345 12.4 21.3 4.4102
-keys.class.Moon/Carbon 1961 0.0291 30.1 60.0 5.9066
-keys.class.Rocky/Desert 1580 0.0234 79.9 145.2 7.1821
+keys.class.Rocky/Classic 11765 0.1744 68.2 198.7 7.6346 206.9 216.4 1015290
+keys.class.Moon/Classic 10037 0.1488 16.5 27.0 4.7573 27.2 27.3 3048180
+keys.class.IcyMoon/Classic 8227 0.1220 26.6 57.6 5.8475 58.5 59.3 1273909
+keys.class.Ice/Classic 5540 0.0821 63.1 105.2 6.7169 107.8 108.7 243289
+keys.class.Rocky/IronRed 5142 0.0762 401.0 595.8 9.2188 660.4 675.6 32959
+keys.class.Moon/DarkRubble 4829 0.0716 17.8 26.5 4.7296 26.7 26.8 655727
+keys.class.IcyMoon/TigerStripes 4269 0.0633 13.0 22.5 4.4937 22.7 22.9 699802
+keys.class.IcyMoon/Nitrogen 3108 0.0461 48.9 82.8 6.3712 85.5 86.2 98807
+keys.class.Ice/Nitrogen 2777 0.0412 42.1 65.8 6.0410 67.7 68.4 91550
+keys.class.Rocky/Carbon 2649 0.0393 31.5 66.9 6.0647 69.8 72.2 111498
+keys.class.Moon/Sulfur 2327 0.0345 12.4 21.3 4.4102 21.6 21.8 217893
+keys.class.Moon/Carbon 1961 0.0291 30.1 60.0 5.9066 63.0 66.7 63743
+keys.class.Rocky/Desert 1580 0.0234 79.9 145.2 7.1821 160.8 169.0 15620
 look.l5.distinct 13748
 look.l5.effective 4423.2
 look.l5.collisionEffective 1596.5
@@ -231,14 +252,18 @@ look.moonClassicAbSd 0.78 2.31
 look.kindByNearest 0.9413
 look.nearTwinShare 0.9970
 desc.bodies 67454
-desc.clusters 64 k-means, seed 0x5F3AC1D200000040, 100 iterations
-desc.clusterTop7Share 0.181324
-desc.clusterTop20Share 0.438521
+desc.clusters 64 k-means, seed 0x5F3AC1D200000040, 92 iterations
+desc.clusterTop7Share 0.182851
+desc.clusterTop20Share 0.456504
+desc.orbitClusterTop7Share 0.317520
+desc.orbitClusterTop20Share 0.586400
+desc.orbitClusterTop1Share 0.061494
+desc.orbitK8Top1Share 0.248080
 desc.orbitOkCells 191
 desc.bareLightnessSd median 0.0665 sd 0.0457
-desc.siblingDistance n 219011 p10 2.586 median 3.635 p90 4.838
-desc.randomPairDistance n 20000 p10 2.714 median 3.779 p90 4.962
-desc.nearestDistance n 2000 p10 0.715 median 1.009 p90 1.388
+desc.siblingDistance n 219011 p10 2.583 median 3.631 p90 4.844
+desc.randomPairDistance n 20000 p10 2.711 median 3.776 p90 4.970
+desc.nearestDistance n 2000 p10 0.714 median 1.008 p90 1.390
 nmi.kind.groundSet 0.780
 nmi.kind.scatterAsset 0.670
 nmi.kind.paletteBucket 0.569
@@ -297,6 +322,9 @@ nmi.archetype.mountains 0.026
 
 [1m]
 # 4 seeds x 74,250 systems (297,000), surface version 4; no desc.* lines (descriptors cover only the audit prefix)
+sample.kspMapperVersion 5
+sample.cloudLookVersion 2
+sample.poolLimits giants 8 solid 8 ocean 2 moons 20 companions 1
 keys.systems 297000
 keys.systemsWithBodies 227554
 keys.bodies 1008559
@@ -340,20 +368,22 @@ keys.system.sameLookPairs 18532
 keys.system.sameLookPairShare 0.005619
 keys.class.count 18
 keys.class.weightedEntropyBits 6.1357
+keys.class.weightedMillerMadowBits 6.1409
+keys.class.weightedChaoShenBits 6.1430
 keys.class.smallestLarge Moon/Sulfur 12.5
-keys.class.Rocky/Classic 177742 0.1762 70.6 218.2 7.7695
-keys.class.Moon/Classic 152083 0.1508 16.4 27.5 4.7819
-keys.class.IcyMoon/Classic 122919 0.1219 26.2 58.7 5.8751
-keys.class.Ice/Classic 82856 0.0822 63.7 110.0 6.7814
-keys.class.Rocky/IronRed 76801 0.0761 397.7 706.3 9.4642
-keys.class.Moon/DarkRubble 71426 0.0708 17.7 27.1 4.7585
-keys.class.IcyMoon/TigerStripes 62836 0.0623 13.1 22.6 4.5003
-keys.class.IcyMoon/Nitrogen 44739 0.0444 50.0 86.9 6.4410
-keys.class.Ice/Nitrogen 40835 0.0405 42.8 67.8 6.0832
-keys.class.Rocky/Carbon 40081 0.0397 36.2 76.9 6.2650
-keys.class.Moon/Sulfur 34362 0.0341 12.5 21.5 4.4287
-keys.class.Moon/Carbon 28868 0.0286 29.6 63.0 5.9765
-keys.class.Rocky/Desert 23306 0.0231 82.2 180.7 7.4972
+keys.class.Rocky/Classic 177742 0.1762 70.6 218.2 7.7695 219.3 220.0 223603072
+keys.class.Moon/Classic 152083 0.1508 16.4 27.5 4.7819 27.5 27.5 704232004
+keys.class.IcyMoon/Classic 122919 0.1219 26.2 58.7 5.8751 58.8 58.8 288814895
+keys.class.Ice/Classic 82856 0.0822 63.7 110.0 6.7814 110.3 110.3 53913139
+keys.class.Rocky/IronRed 76801 0.0761 397.7 706.3 9.4642 715.4 716.4 7415731
+keys.class.Moon/DarkRubble 71426 0.0708 17.7 27.1 4.7585 27.1 27.1 144349339
+keys.class.IcyMoon/TigerStripes 62836 0.0623 13.1 22.6 4.5003 22.7 22.6 150739054
+keys.class.IcyMoon/Nitrogen 44739 0.0444 50.0 86.9 6.4410 87.2 87.2 20018115
+keys.class.Ice/Nitrogen 40835 0.0405 42.8 67.8 6.0832 68.0 68.2 19465797
+keys.class.Rocky/Carbon 40081 0.0397 36.2 76.9 6.2650 77.3 77.4 22163486
+keys.class.Moon/Sulfur 34362 0.0341 12.5 21.5 4.4287 21.6 21.6 47167096
+keys.class.Moon/Carbon 28868 0.0286 29.6 63.0 5.9765 63.5 64.3 14097278
+keys.class.Rocky/Desert 23306 0.0231 82.2 180.7 7.4972 183.6 185.4 3305009
 look.l5.distinct 43630
 look.l5.effective 5565.7
 look.l5.collisionEffective 1591.7

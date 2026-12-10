@@ -17,7 +17,9 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Variety
     /// (1,000 systems, about 3,400 solid bodies). At surface version 4 every <c>keys.*</c> line must equal the
     /// <c>[reduced]</c> block of <c>tests/variety/scorecard-v4.txt</c>, which <c>tools/research/VarietyAudit</c> wrote with the
     /// same Core code; at the current version the headline numbers may not fall below version 4. A change that moves the
-    /// pin on purpose (a new cloud kind, a mapping change) regenerates the scorecard with the tool, never by hand.
+    /// pin on purpose (a new cloud kind, a mapping change) regenerates the scorecard with the tool, never by hand. The
+    /// block's <c>sample.*</c> lines (KspMapper and CloudLook versions, pool limits) are checked first, so such a change
+    /// reads as "regenerate", not as a variety regression.
     /// </summary>
     public class VarietyRegressionTests
     {
@@ -74,7 +76,15 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Variety
         [Fact]
         public void ReducedSampleReproducesTheV4Scorecard()
         {
-            string[] expected = Text(ScorecardV4()["reduced"].Where(kv => kv.Key.StartsWith("keys.", StringComparison.Ordinal)));
+            var block = ScorecardV4()["reduced"];
+            // What the sample depends on besides the surface: when this differs, the committed file is out of date.
+            string[] pins = Text(block.Where(kv => kv.Key.StartsWith("sample.", StringComparison.Ordinal)));
+            string[] now = Text(VarietyScorecard.SampleLines(PoolLimits.Default));
+            Assert.True(pins.SequenceEqual(now),
+                "tests/variety/scorecard-v4.txt was written with other mapper, cloud-look or pool settings (committed: " +
+                string.Join("; ", pins) + "; now: " + string.Join("; ", now) + "). This is not a variety regression: regenerate " +
+                "the file with tools/research/VarietyAudit (--sample 1m --surface-version 4 --scorecard tests/variety/scorecard-v4.txt).");
+            string[] expected = Text(block.Where(kv => kv.Key.StartsWith("keys.", StringComparison.Ordinal)));
             Assert.True(expected.Length > 40, "the [reduced] block has " + expected.Length + " keys.* lines");
             Assert.Equal(expected, Text(ReducedKeyLines(4)));
         }
@@ -90,6 +100,23 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Variety
             Assert.True(V(now, "keys.l3.pairsPer1000") <= V(v4, "keys.l3.pairsPer1000"), "more same-look pairs per 1,000 bodies than v4");
             Assert.True(V(now, "keys.system.repeatShare") <= V(v4, "keys.system.repeatShare"), "more systems repeat a look than in v4");
             Assert.True(V(now, "keys.l3.effective") >= V(v4, "keys.l3.effective"), "fewer entropy-effective looks than v4");
+            // The smallest large class (plan, Test strategy: "Smallest class >= 2 % of bodies"), among classes with at least
+            // VarietyScorecard.MinClassPairs same-look pairs. "-" means no large class repeats a look that often in the
+            // reduced sample: each then has at least 2 % of the bodies and fewer than MinClassPairs pairs, so more than
+            // C(n, 2) / MinClassPairs collision-effective looks for its n bodies. The wave audit checks the class floors on
+            // [audit] and [1m], where every large class has pairs enough.
+            string Smallest(IReadOnlyList<KeyValuePair<string, string>> lines) => VarietyScorecard.Value(lines, "keys.class.smallestLarge")!;
+            double v4Smallest = double.Parse(Smallest(v4).Split(' ')[1], CultureInfo.InvariantCulture);
+            double nowSmallest;
+            if (Smallest(now) != "-") nowSmallest = double.Parse(Smallest(now).Split(' ')[1], CultureInfo.InvariantCulture);
+            else
+            {
+                double least = Math.Ceiling(VarietyScorecard.LargeClassShare * V(now, "keys.bodies"));
+                nowSmallest = least * (least - 1) / 2 / VarietyScorecard.MinClassPairs;
+            }
+            Assert.True(nowSmallest >= v4Smallest, "a large class has fewer collision-effective looks than v4's smallest (" +
+                Smallest(now) + " against " + Smallest(v4) + ")");
+            // The flagged-bodies floor needs the F1-F30 checker, which a later wave 0 unit adds.
         }
 
         [Fact]

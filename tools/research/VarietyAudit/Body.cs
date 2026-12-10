@@ -62,7 +62,7 @@ internal sealed class Body
     // frozen keys (Core: LookKeyV4) and the descriptor (Core: SurfaceDescriptor), when measured
     public string ClassKey = "", L2Key = "", L3Key = "";
     public SurfaceDescriptor? Descriptor;
-    public int Cluster = -1;
+    public int Cluster = -1, OrbitCluster = -1;
 
     private const int MeasureDirs = 384;
     private static readonly double[] WaterTint = { 0.09, 0.22, 0.42 };
