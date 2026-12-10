@@ -1,0 +1,879 @@
+"""Probe M0.1 of docs/multi-galaxy-plan.md (step 0): Kerbol far from the moving root, in game.
+
+Other galaxies would put the root 1.5e21 to 5e22 m from Kerbol. This probe moves the root (dev route
+POST /origin/move-far, Dev/OriginProbe.cs) to a point anchor that far from Kerbol, given as home's sector plus a large
+whole-sector offset, with home vessels present, L loaded and ships in the gap, and reads what breaks.
+
+Runs on its own install (KAB_KSP_DIR, e.g. Fly-3) with main's build plus the probe routes. Save: pgm01, a fresh copy of the
+install's own pgfly (a pgtravel copy made before the root: migrated on load); never the owner's saves.
+
+Vessels the setup adds: P-FlyGapA/B (fly2's pair, 100 m apart, 5e12 m beyond L's star), M01-Far (one ship flown at the far
+anchor), P-M01A/B (a pair 100 m apart at the far anchor, 1e9 m from M01-Far), M01-HomeRover (landed on Kerbin's runway).
+
+Cases:
+  copy      saves/pgfly -> saves/pgm01 (persistent.sfs and Ships only)
+  setup     load pgm01; the root and patches; the vessels above; reference readings (L's orbiter, L's lander, the home
+            rover, the pair near L)
+  home      the baseline: the same sequence as a distance with distanceM 0 (M01-Far 5e12 m from Kerbol, anchored home)
+  d1e18     a control inside the home galaxy (100 ly, past FD18's 1e16 m line)
+  d1.5e21 d2.4e22 d1e24
+            the root moved so Kerbol is that far; M01-Far and P-M01A/B placed at the anchor; then: flight on M01-Far
+            (anchor, distances, non-finite values, frame time) and its map view; stock F9; the Tracking Station focused
+            on M01-Far; the Space Center; the VAB; a main-menu reload and the flight again; the pair at the anchor read
+            about the root after each move; then the root moved back home: every non-gap vessel's saved orbit and landed
+            place against before, and the readings against the reference. KSP.log counted per scene (exceptions,
+            errors, warnings, look rotation, AABB, NaN).
+  home2     the baseline again (frame times bracket the run)
+Results in PG_TEST_OUT (mg01.json, shots/).
+"""
+import json, os, re, shutil, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import fly2  # noqa: E402
+
+s2 = fly2.s2
+OUT = fly2.OUT
+s2.JSON = os.path.join(OUT, "mg01.json")
+s2.R = json.load(open(s2.JSON)) if os.path.exists(s2.JSON) else {}
+fly2.R = s2.R
+R = s2.R
+log, verdict, call, tp, ksp, pg = s2.log, s2.verdict, s2.call, s2.tp, s2.ksp, s2.pg
+
+SAVE = os.environ.get("MG01_SAVE", "pgm01")
+SOURCE = os.environ.get("MG01_SOURCE", "pgfly")
+fly2.SAVE = SAVE
+s2.SAVE = SAVE
+fly2.ensure.__defaults__ = (SAVE,)
+
+FAR, PAIR_A, PAIR_B, HOME_ROVER = "M01-Far", "P-M01A", "P-M01B", "M01-HomeRover"
+GAP_A, GAP_B = fly2.GAP_A, fly2.GAP_B
+HOME_TEXT = "2147483647"                      # home's star index in its VBID
+DISTANCES = {"home": 0.0, "d1e18": 1e18, "d1.5e21": 1.5e21, "d2.4e22": 2.4e22, "d1e24": 1e24, "home2": 0.0}
+UP_M, PAIR_SIDE_M, SPACING_M = 5e12, 1e9, 100.0
+CASES = [a for a in sys.argv[1:] if not a.startswith("--")]
+KSPLOG = os.path.join(ksp.root, "KSP.log")
+
+origin, fly, save_now = fly2.origin, fly2.fly, fly2.save_now
+
+
+def mark(tag):
+    return ksp.mark("mg01-" + tag)
+
+
+# ------------------------------------------------------------------ the save file
+
+def sfs_vessels():
+    """Every vessel of the saved flight state: name, sit, landed lat/lon/alt and the ORBIT values, by pid."""
+    text = open(os.path.join(fly2.saves_dir(), SAVE, "persistent.sfs")).read()
+    out = {}
+    for m in re.finditer(r"\n\t\tVESSEL\n\t\t\{\n(.*?)\n\t\t\}", text, re.S):
+        b = m.group(1)
+
+        def g(k, src=b, ind="\t\t\t"):
+            mm = re.search(r"(?:^|\n)%s%s = ([^\n]*)" % (ind, k), src)
+            return mm.group(1) if mm else None
+        o = re.search(r"\n\t\t\tORBIT\n\t\t\t\{\n(.*?)\n\t\t\t\}", b, re.S)
+        ob = o.group(1) if o else ""
+        orb = {k: g(k, ob, "\t\t\t\t") for k in ("SMA", "ECC", "INC", "LPE", "LAN", "MNA", "EPH", "REF")}
+        out[g("pid")] = {"name": g("name"), "type": g("type"), "sit": g("sit"), "lat": g("lat"), "lon": g("lon"), "alt": g("alt"),
+                         "orbit": orb}
+    return out
+
+
+def num(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def drift(before, after, root_index):
+    """Largest change of each saved orbital element (relative for SMA, absolute otherwise) and of landed places, over the
+    vessels that do not orbit the root (gap ships are carried on purpose)."""
+    worst = {k: 0.0 for k in ("SMA", "ECC", "INC", "LPE", "LAN", "MNA", "EPH")}
+    worst_who = {}
+    landed = {"lat": 0.0, "lon": 0.0, "alt": 0.0}
+    missing, changed_ref, compared = [], [], 0
+    for pid, a in before.items():
+        if a["orbit"].get("REF") == str(root_index) or a.get("type") in ("SpaceObject",):
+            continue
+        b = after.get(pid)
+        if b is None:
+            missing.append(a["name"])
+            continue
+        if a["orbit"].get("REF") != b["orbit"].get("REF") or a.get("sit") != b.get("sit"):
+            changed_ref.append((a["name"], a["orbit"].get("REF"), b["orbit"].get("REF"), a.get("sit"), b.get("sit")))
+            continue
+        compared += 1
+        if a.get("sit") in ("LANDED", "SPLASHED", "PRELAUNCH"):
+            # A landed vessel's ORBIT is rewritten from its place and the body's rotation at every save: compare the place.
+            for k in landed:
+                x, y = num(a.get(k)), num(b.get(k))
+                if x is not None and y is not None:
+                    landed[k] = max(landed[k], abs(y - x))
+            continue
+        for k in worst:
+            x, y = num(a["orbit"].get(k)), num(b["orbit"].get(k))
+            if x is None or y is None or x != x or y != y:
+                continue
+            d = abs(y - x) / abs(x) if k == "SMA" and x not in (0.0,) else abs(y - x)
+            if d > worst[k]:
+                worst[k] = d
+                worst_who[k] = a["name"]
+    return {"compared": compared, "worst": worst, "worstWho": worst_who, "landedMax": landed, "missing": missing, "changedRefOrSit": changed_ref}
+
+
+# ------------------------------------------------------------------ KSP.log
+
+def ksplog_segments(markers, wait=90):
+    """KSP.log (flushed lazily) cut at the given markers, in order; counts per segment."""
+    last = "[KAB] marker " + markers[-1]
+    text = ""
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        text = open(KSPLOG, encoding="utf-8", errors="replace").read()
+        if last in text:
+            break
+        time.sleep(3)
+    out = {}
+    for i in range(len(markers) - 1):
+        a, b = "[KAB] marker " + markers[i], "[KAB] marker " + markers[i + 1]
+        ia = text.rfind(a)
+        ib = text.find(b, ia) if ia >= 0 else -1
+        if ia < 0 or ib < 0:
+            out[markers[i].split("#")[0]] = {"error": "markers not in KSP.log"}
+            continue
+        out[markers[i].split("#")[0]] = count_lines(text[ia:ib].splitlines()[1:])
+    return out
+
+
+def count_lines(lines):
+    c = {"exc": 0, "err": 0, "wrn": 0, "exceptionMentions": 0, "lookRotation": 0, "aabb": 0, "isFinite": 0, "nan": 0, "infinity": 0,
+         "soiTransitions": 0}
+    uniq = {}
+    for ln in lines:
+        lvl = ln[1:4] if ln.startswith("[") else ""
+        msg = re.sub(r"^\[[A-Z]{3} [0-9:.]+\] ", "", ln).strip()
+        if lvl == "EXC":
+            c["exc"] += 1
+        elif lvl == "ERR":
+            c["err"] += 1
+        elif lvl == "WRN":
+            c["wrn"] += 1
+        if "Exception" in msg:
+            c["exceptionMentions"] += 1
+        if "Look rotation viewing vector is zero" in msg:
+            c["lookRotation"] += 1
+        if "AABB" in msg:
+            c["aabb"] += 1
+        if "IsFinite" in msg:
+            c["isFinite"] += 1
+        if re.search(r"\bNaN\b", msg):
+            c["nan"] += 1
+        if "Infinity" in msg:
+            c["infinity"] += 1
+        if "SOI Transition" in msg:
+            c["soiTransitions"] += 1
+        if lvl in ("EXC", "ERR", "WRN") or "SOI Transition" in msg or "AABB" in msg or "IsFinite" in msg or "Look rotation" in msg or re.search(r"\bNaN\b", msg) or "Infinity" in msg:
+            key = lvl + " " + re.sub(r"\d+(\.\d+)?(E[+-]?\d+)?", "#", msg)[:160]
+            uniq[key] = uniq.get(key, 0) + 1
+    c["messages"] = sorted(([k, n] for k, n in uniq.items()), key=lambda x: -x[1])[:25]
+    return c
+
+
+# ------------------------------------------------------------------ readings
+
+def frametime(tag, settle=6):
+    """Frame times uncapped (vsync off, no frame limit) for a few seconds, then the install's own cap back."""
+    try:
+        pg("/frame-cap", {"fps": -1, "vsync": 0})
+    except Exception as e:
+        return {"error": str(e)}
+    time.sleep(settle)
+    f1 = ksp.frames()
+    time.sleep(3)
+    f2 = ksp.frames()
+    try:
+        pg("/frame-cap", {"fps": 120, "vsync": 1})
+    except Exception as e:
+        print("frame-cap restore failed:", e, flush=True)
+    keys = ("meanMs", "p50Ms", "p95Ms", "p99Ms", "maxMs", "fps", "frames")
+    out = {"a": {k: f1.get(k) for k in keys}, "b": {k: f2.get(k) for k in keys}}
+    out["p50Ms"] = round((f1.get("p50Ms", 0) + f2.get("p50Ms", 0)) / 2, 3)
+    out["meanMs"] = round((f1.get("meanMs", 0) + f2.get("meanMs", 0)) / 2, 3)
+    log("ft." + tag, out)
+    return out
+
+
+def gap_rows_by_name():
+    return {g["name"]: g for g in origin().get("gap") or []}
+
+
+def pair_sep(a=PAIR_A, b=PAIR_B):
+    rows = gap_rows_by_name()
+    ra, rb = rows.get(a), rows.get(b)
+    if not ra or not rb or not ra.get("posRoot") or not rb.get("posRoot"):
+        return {"sep": None, "why": "not both in the gap", "a": bool(ra), "b": bool(rb)}
+    pa, pb = ra["posRoot"], rb["posRoot"]
+    sep = sum((x - y) ** 2 for x, y in zip(pa, pb)) ** 0.5
+    return {"sep": sep, "aFromRootM": ra.get("fromRootM"), "nearestStarM": ra.get("nearestStarM"), "nearestStar": ra.get("nearestStar")}
+
+
+def active_row(o=None):
+    o = o or origin()
+    a = o.get("active") or {}
+    return {k: a.get(k) for k in ("name", "mainBody", "refBody", "situation", "packed", "fromRootM", "fromKerbolM", "distanceToSun", "sunBody", "sma", "ecc", "parts")}
+
+
+def wait_flight(name, timeout=120):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        try:
+            st = ksp.state()
+            if st.get("scene") == "FLIGHT":
+                a = (origin().get("active") or {})
+                if a.get("name") == name and a.get("packed") is False:
+                    return True
+        except Exception:
+            pass
+        time.sleep(2)
+    return False
+
+
+def landed_reading(name):
+    fly(name)
+    s2.calm_landed(60)
+    try:
+        ksp.group("brakes", True)
+    except Exception as e:
+        print("brakes:", e, flush=True)
+    time.sleep(3)
+    a = origin().get("active") or {}
+    return {k: a.get(k) for k in ("mainBody", "situation", "altitude", "heightFromTerrain", "srfSpeed", "parts", "fromRootM")}
+
+
+def readings(tag):
+    names = R["names"]
+    out = {"tag": tag}
+    fly(names["orbit"])
+    a = origin().get("active") or {}
+    out["orbit"] = {"active": {k: a.get(k) for k in ("mainBody", "situation", "fromRootM", "sunBody", "parts")}, "sample": fly2.sample_orbit(8),
+                    "anchor": origin().get("anchorText")}
+    out["landed"] = landed_reading(names["landed"])
+    s2.shot(tag + "-landedL")
+    try:
+        out["homeRover"] = landed_reading(HOME_ROVER)
+        s2.shot(tag + "-homeRover")
+    except Exception as e:
+        # A launch from the SPH clears the runway: smallsoi's launches remove the rover.
+        out["homeRover"] = {"missing": str(e)}
+    fly(GAP_A)
+    gaps = []
+    for _ in range(10):
+        a = origin().get("active") or {}
+        nb = [n for n in a.get("nearby") or [] if n.get("name") == GAP_B]
+        gaps.append(nb[0]["distanceM"] if nb else None)
+        time.sleep(1)
+    good = [g for g in gaps if isinstance(g, (int, float))]
+    out["gapL"] = {"distances": good, "spread": (max(good) - min(good)) if good else None, "first": good[0] if good else None,
+                   "anchor": origin().get("anchorText")}
+    s2.shot(tag + "-gapL")
+    s2.to_ts(save=True)
+    return out
+
+
+def compare(key, ref, now):
+    o, r = now["orbit"], ref["orbit"]
+    sp = o["sample"].get("smaRelSpread")
+    dsma = None
+    if isinstance(o["sample"].get("smaFirst"), (int, float)) and isinstance(r["sample"].get("smaFirst"), (int, float)):
+        dsma = abs(o["sample"]["smaFirst"] - r["sample"]["smaFirst"]) / abs(r["sample"]["smaFirst"])
+    verdict(key + ".back.orbitL", sp is not None and sp < 1e-6 and dsma is not None and dsma < 1e-6,
+            "sma spread %s, sma vs reference %s (relative), body %s" % (sp, dsma, o["active"].get("mainBody")))
+    for k, label in (("landed", "landerL"), ("homeRover", "homeRover")):
+        l, rl = now[k], ref[k]
+        dh = None
+        if isinstance(l.get("heightFromTerrain"), (int, float)) and isinstance(rl.get("heightFromTerrain"), (int, float)):
+            dh = l["heightFromTerrain"] - rl["heightFromTerrain"]
+        # fly2's 10 cm: a flown lander settles by a centimetre or two each time it unpacks (the home baseline shows it);
+        # the saved place (savedLanded) is the exact check.
+        verdict(key + ".back." + label, l.get("situation") in ("LANDED", "PRELAUNCH") and dh is not None and abs(dh) < 0.1 and l.get("parts") == rl.get("parts"),
+                "situation %s, height change %s m, parts %s/%s" % (l.get("situation"), dh, l.get("parts"), rl.get("parts")))
+    gap_check(key, now, ref)
+
+
+def gap_check(key, now, ref):
+    """fly2's ladder check: the pair steady to 1 mm while both are in physics, and within 1 m of its placed 100 m (the two
+    drift apart slowly on their own orbits; the spacing is reported to the millimetre). Each case places the pair afresh."""
+    g, rg = now["gapL"], ref["gapL"]
+    ds = None
+    if isinstance(g.get("first"), (int, float)) and isinstance(rg.get("first"), (int, float)):
+        ds = g["first"] - rg["first"]
+    first = g.get("first")
+    verdict(key + ".back.gapPairL", g.get("spread") is not None and g["spread"] < 0.001 and isinstance(first, (int, float)) and abs(first - SPACING_M) < 1.0,
+            "spacing %s m (placed 100 m; reference reading %s, change %s m), spread %s m" % (first, rg.get("first"), ds, g.get("spread")))
+
+
+# ------------------------------------------------------------------ setup
+
+def copy():
+    st = ksp.state()
+    if st.get("gameLoaded"):
+        if st.get("scene") == "FLIGHT":
+            s2.scene("TRACKSTATION", save=False); time.sleep(4)
+        s2.scene("MAINMENU", save=False); time.sleep(4)
+    src, dst = os.path.join(fly2.saves_dir(), SOURCE), os.path.join(fly2.saves_dir(), SAVE)
+    if SAVE in s2.FORBIDDEN or not os.path.isfile(os.path.join(src, "persistent.sfs")):
+        raise SystemExit("Bad copy %s -> %s" % (src, dst))
+    if os.path.isdir(dst):
+        shutil.rmtree(dst)
+    os.makedirs(dst)
+    for f in ("persistent.sfs", "persistent.loadmeta"):
+        if os.path.isfile(os.path.join(src, f)):
+            shutil.copy2(os.path.join(src, f), os.path.join(dst, f))
+    if os.path.isdir(os.path.join(src, "Ships")):
+        shutil.copytree(os.path.join(src, "Ships"), os.path.join(dst, "Ships"))
+    log("copy", {"from": src, "to": dst})
+
+
+def make_gap_ship(name, mna):
+    pid, where = s2.find(name)
+    if pid is not None:
+        return "exists"
+    s2.launch("Bug-E Buggy", "SPH")
+    tp("rename", {"name": name})
+    t = tp("teleport", {"shape": "circular", "body": "PGOrigin", "radiusM": 1.5e13, "meanAnomalyDeg": mna, "watchS": 5})
+    s2.wait_unpacked(30)
+    time.sleep(2)
+    s2.to_ts(save=True)
+    return {"message": t.get("message"), "ok": t.get("ok", True), "reason": t.get("reason")}
+
+
+# Home vessels around small spheres of influence (stock: Gilly 126 km, Ike 1.05e6 m, Mun 2.43e6 m; PGSlot20 is L's moon
+# in this save, 415 km): the world-position step at the root's distance against each SOI.
+SMALL_SOI = {"M01-S-Gilly": ("Gilly", 23000.0), "M01-S-GillyHi": ("Gilly", 100000.0), "M01-S-GillyEdge": ("Gilly", 120000.0),
+             "M01-S-Ike": ("Ike", 180000.0),
+             "M01-S-Mun": ("Mun", 250000.0), "M01-S-LI": ("PGSlot20", 170000.0)}
+
+
+def make_small_soi():
+    s2.to_ts(save=True)
+    call("/origin/move", {"anchor": "home"})
+    save_now()
+    made = {}
+    for name, (body, radius) in SMALL_SOI.items():
+        pid, where = s2.find(name)
+        if pid is not None:
+            made[name] = "exists"
+            continue
+        s2.launch("Bug-E Buggy", "SPH")
+        tp("rename", {"name": name})
+        t = tp("teleport", {"shape": "circular", "body": body, "radiusM": radius, "meanAnomalyDeg": 0, "watchS": 5})
+        s2.wait_unpacked(30)
+        time.sleep(2)
+        s2.to_ts(save=True)
+        made[name] = {"message": t.get("message"), "ok": t.get("ok", True), "reason": t.get("reason")}
+    call("/origin/move", {"anchor": "home"})
+    save_now()
+    rows = {a["name"]: a["orbit"] for a in sfs_vessels().values() if a["name"] in SMALL_SOI}
+    R["smallSoi"] = {"made": made, "saved": rows}
+    log("smallSoi", R["smallSoi"])
+    verdict("smallSoi.made", len(rows) == len(SMALL_SOI), rows)
+    s2.save_results()
+
+
+def make_home_rover():
+    pid, where = s2.find(HOME_ROVER)
+    if pid is not None:
+        return "exists"
+    s2.launch("Bug-E Buggy", "SPH")
+    tp("rename", {"name": HOME_ROVER})
+    v = s2.calm_landed(60)
+    try:
+        ksp.group("brakes", True)
+    except Exception as e:
+        print("brakes:", e, flush=True)
+    time.sleep(3)
+    s2.to_ts(save=True)
+    return {"situation": (v or {}).get("situation")}
+
+
+def setup():
+    m = mark("setup")
+    fly2.load(SAVE)
+    o = origin()
+    log("setup.origin", {k: o.get(k) for k in ("exists", "patchesOk", "anchorText", "migrated", "treeRoot", "planetariumSun", "poolVersion", "origin")})
+    verdict("setup.root", o.get("exists") and o.get("patchesOk") and o.get("treeRoot") == "PGOrigin" and o.get("poolVersion") == 4,
+            "exists %s patches %s tree %s" % (o.get("exists"), o.get("patchesOk"), o.get("treeRoot")))
+    R["rootIndex"] = (o.get("origin") or {}).get("index")
+    orbit, landed, home = fly2.pick_vessels()
+    log("setup.vessels", {"orbit": [v["name"] for v in orbit], "landed": [v["name"] for v in landed], "home": [v["name"] for v in home]})
+    if not orbit or not landed:
+        raise SystemExit("pgm01 lacks an L orbiter or an L lander")
+
+    def prefer(rows, name):
+        return name if any(v["name"] == name for v in rows) else rows[0]["name"]
+    R["names"] = {"orbit": prefer(orbit, "P4T-L-orbit"), "landed": prefer(landed, "P4T-L-lander")}
+    s2.save_results()
+    made = {}
+    for name, mna in ((GAP_A, 0.0), (GAP_B, 1.0), (FAR, 90.0), (PAIR_A, 180.0), (PAIR_B, 181.0)):
+        made[name] = make_gap_ship(name, mna)
+    made[HOME_ROVER] = make_home_rover()
+    log("setup.made", made)
+    s2.to_ts(save=True)
+    call("/origin/move", {"anchor": "0"})
+    log("setup.placeGapL", fly2.place_gap())
+    st = s2.galaxy()
+    log("setup.pool", {"current": st.get("currentSystem"), "groups": st.get("groups") or st.get("pool")})
+    R["reference"] = readings("reference")
+    log("reference", R["reference"])
+    verdict("setup.noExceptions", not fly2.exceptions_since(m), fly2.exceptions_since(m)[:5])
+
+
+# ------------------------------------------------------------------ one distance
+
+def distance_case(key):
+    D = DISTANCES[key]
+    fly2.ensure(SAVE)
+    if not R.get("reference"):
+        raise SystemExit("Run setup first.")
+    s2.to_ts(save=True)
+    # The pair near L placed afresh with the root at L, as fly2's ladder does before each anchor (so earlier flights'
+    # physics, which leave the two a little relative speed, do not add up across cases), then the root home.
+    call("/origin/move", {"anchor": "0"})
+    fly2.place_gap()
+    call("/origin/move", {"anchor": "home"})
+    save_now()
+    root_index = R.get("rootIndex") or 97
+    before = sfs_vessels()
+    marks = [mark(key + ".move")]
+    out = {"distanceM": D}
+
+    # The root moved far, the ships placed at the anchor.
+    r = call("/origin/move-far", {"distanceM": D})
+    out["move"] = {k: r.get(k) for k in ("ok", "reason", "moved", "anchorText", "sectorOffset", "kerbolWantFromRootM", "kerbolNowFromRootM")}
+    out["move"]["stars"] = {s["name"]: (s.get("system"), s.get("fromRootM"), s.get("offTargetM"), s.get("driftAllowanceM")) for s in r.get("stars") or [] if s.get("system")}
+    log(key + ".move", out["move"])
+    want, now = r.get("kerbolWantFromRootM"), r.get("kerbolNowFromRootM")
+    verdict(key + ".move", r.get("ok") and isinstance(now, (int, float)) and isinstance(want, (int, float)) and abs(now - want) <= max(1.0, 1e-14 * want),
+            "Kerbol %s m from the root (layout wants %s), anchor %s" % (now, want, r.get("anchorText")))
+    fly2.placed_ok(key + ".move", r)
+    p1 = call("/origin/place-at-anchor", {"names": FAR, "upM": UP_M})
+    p2 = call("/origin/place-at-anchor", {"names": PAIR_A + "," + PAIR_B, "upM": UP_M, "sideM": PAIR_SIDE_M, "spacingM": SPACING_M})
+    log(key + ".placed", {"far": p1.get("placed"), "pair": p2.get("placed")})
+    save_now()
+    out["pairPlaced"] = pair_sep(); log(key + ".pairPlaced", out["pairPlaced"])
+    out["farTs0"] = call("/origin/far")
+    s2.shot(key + "-ts-placed")
+
+    # Flight at the far anchor (FD18 for a ship far from every star), and its map view.
+    marks.append(mark(key + ".flight"))
+    fly(FAR)
+    ok = wait_flight(FAR, 60)
+    o = origin()
+    out["flight"] = {"ok": ok, "anchor": o.get("anchorText"), "anchorRaw": o.get("anchor"), "active": active_row(o), "last": o.get("last")}
+    out["flight"]["far"] = call("/origin/far")
+    out["pairAfterFlightStart"] = pair_sep(); log(key + ".pairAfterFlightStart", out["pairAfterFlightStart"])
+    log(key + ".flight", out["flight"])
+    a = out["flight"]["active"]
+    want_anchor = (HOME_TEXT in (o.get("anchor") or "")) if D < 1e16 else ((o.get("anchor") or "").startswith("point"))
+    verdict(key + ".flight.anchor", ok and want_anchor, "%s; active %s" % (o.get("anchorText"), a))
+    fk = a.get("fromKerbolM")
+    # The anchor lands on a whole 64 ly sector, so the distance asked is met to a sector (14% at 1e18, 0.04% at 1.5e21):
+    # the check is against the layout's own Kerbol distance from the root.
+    kw = (out["move"].get("kerbolWantFromRootM") or 0.0) if D >= 1e16 else D
+    verdict(key + ".flight.kerbolDistance", isinstance(fk, (int, float)) and (D < 1e16 or abs(fk - kw) / kw < 0.01),
+            "ship %s m from Kerbol (asked %s, layout %s), %s m from the root, sun body %s, distanceToSun %s" % (fk, D, kw, a.get("fromRootM"), a.get("sunBody"), a.get("distanceToSun")))
+    verdict(key + ".flight.finite", not out["flight"]["far"].get("nonFinite"), (out["flight"]["far"].get("nonFinite") or [])[:5])
+    out["ft"] = {"flight": frametime(key + ".flight")}
+    s2.shot(key + "-flight")
+    marks.append(mark(key + ".map"))
+    pg("/map", {"on": "true"}); time.sleep(5)
+    out["map"] = {"far": call("/origin/far"), "anchor": origin().get("anchorText")}
+    out["ft"]["map"] = frametime(key + ".map")
+    s2.shot(key + "-map")
+    try:
+        pg("/map-camera", {"distance": 1e9})
+        time.sleep(3)
+        s2.shot(key + "-map-wide")
+    except Exception as e:
+        print("map zoom:", e, flush=True)
+    verdict(key + ".map.finite", not out["map"]["far"].get("nonFinite"), (out["map"]["far"].get("nonFinite") or [])[:5])
+    pg("/map", {"on": "false"}); time.sleep(2)
+
+    # Stock F9 in flight.
+    marks.append(mark(key + ".f9"))
+    a0 = active_row()
+    o0 = origin()
+    f5 = call("/origin/f5", {})
+    time.sleep(4)
+    f9 = call("/origin/f9", {})
+    time.sleep(8)
+    ok = wait_flight(FAR, 120)
+    o1 = origin()
+    a1 = active_row(o1)
+    out["f9"] = {"f5": f5, "route": f9, "ok": ok, "scene": ksp.state().get("scene"), "anchorBefore": o0.get("anchorText"), "anchorAfter": o1.get("anchorText"), "before": a0, "after": a1}
+    log(key + ".f9", out["f9"])
+    dk = (a1.get("fromKerbolM") or 0) - (a0.get("fromKerbolM") or 0)
+    same_kind = (o0.get("anchor") or "").split(" ")[0] == (o1.get("anchor") or "").split(" ")[0]
+    verdict(key + ".f9", ok and f9.get("ok") and same_kind and a1.get("name") == FAR and a1.get("mainBody") == a0.get("mainBody"),
+            "anchor %s -> %s; distance from Kerbol changed %s m; from root %s -> %s" % (o0.get("anchorText"), o1.get("anchorText"), dk, a0.get("fromRootM"), a1.get("fromRootM")))
+    out["f9"]["fromKerbolChangeM"] = dk
+    out["pairAfterF9"] = pair_sep(); log(key + ".pairAfterF9", out["pairAfterF9"])
+
+    # Tracking Station, focused on the far ship.
+    marks.append(mark(key + ".ts"))
+    s2.to_ts(save=True); time.sleep(3)
+    ts_first = origin().get("anchorText")
+    fo = call("/origin/focus", {"vessel": FAR})
+    time.sleep(4)
+    o = origin()
+    out["ts"] = {"firstAnchor": ts_first, "focus": fo, "anchor": o.get("anchorText"), "far": call("/origin/far")}
+    out["ft"]["ts"] = frametime(key + ".ts")
+    s2.shot(key + "-ts")
+    log(key + ".ts", {k: v for k, v in out["ts"].items() if k != "far"})
+    verdict(key + ".ts", fo.get("ok") and ((HOME_TEXT in (o.get("anchor") or "")) if D < 1e16 else (o.get("anchor") or "").startswith("point")) and not out["ts"]["far"].get("nonFinite"),
+            "first %s, on %s: %s; non-finite %s" % (ts_first, FAR, o.get("anchorText"), (out["ts"]["far"].get("nonFinite") or [])[:3]))
+    out["pairAfterTs"] = pair_sep(); log(key + ".pairAfterTs", out["pairAfterTs"])
+
+    # Space Center and VAB (anchored home).
+    marks.append(mark(key + ".sc"))
+    s2.to_sc(save=True); time.sleep(4)
+    o = origin()
+    out["sc"] = {"anchor": o.get("anchorText"), "far": call("/origin/far")}
+    out["ft"]["sc"] = frametime(key + ".sc")
+    s2.shot(key + "-sc")
+    verdict(key + ".sc", HOME_TEXT in (o.get("anchor") or "") and not out["sc"]["far"].get("nonFinite"), o.get("anchorText"))
+    marks.append(mark(key + ".vab"))
+    s2.scene("VAB", save=True)
+    time.sleep(6)
+    o = origin()
+    out["vab"] = {"anchor": o.get("anchorText"), "scene": ksp.state().get("scene")}
+    out["ft"]["vab"] = frametime(key + ".vab")
+    s2.shot(key + "-vab")
+    verdict(key + ".vab", out["vab"]["scene"] == "EDITOR" and HOME_TEXT in (o.get("anchor") or ""), out["vab"])
+    s2.to_sc(save=False); time.sleep(3)
+
+    # A main-menu reload of a save written with the far anchor, then the flight again.
+    marks.append(mark(key + ".menu"))
+    s2.to_ts(save=True); time.sleep(3)
+    call("/origin/focus", {"vessel": FAR}); time.sleep(3)
+    save_now()
+    saved = origin().get("anchor")
+    s2.scene("MAINMENU", save=False); time.sleep(4)
+    m_load = mark(key + ".menuload")
+    fly2.load(SAVE)
+    applied = [ln for ln in ksp.log_since(m_load).splitlines() if "OriginRoot: the save's layout applied" in ln or "OriginRoot: layout: anchor" in ln]
+    out["menu"] = {"saved": saved, "applied": applied[:4], "anchorInTs": origin().get("anchorText")}
+    fly(FAR)
+    ok = wait_flight(FAR, 60)
+    o = origin()
+    out["menu"]["flightAnchor"] = o.get("anchorText")
+    out["menu"]["active"] = active_row(o)
+    out["pairAfterMenu"] = pair_sep(); log(key + ".pairAfterMenu", out["pairAfterMenu"])
+    log(key + ".menu", out["menu"])
+    saved_kind = (saved or "").split(" ")[0]
+    applied_ok = any("the save's layout applied" in x and (D < 1e16 or "point" in x) for x in applied)
+    verdict(key + ".menuReload", ok and applied_ok and
+            ((HOME_TEXT in (o.get("anchor") or "")) if D < 1e16 else (o.get("anchor") or "").startswith("point")),
+            "saved %s...; applied %s; flight %s" % ((saved or "")[:60], [x[-140:] for x in applied[:2]], o.get("anchorText")))
+    s2.shot(key + "-menu-flight")
+
+    # Back home: the saved orbits and landed places against before, then the readings against the reference.
+    marks.append(mark(key + ".home"))
+    s2.to_ts(save=True); time.sleep(2)
+    call("/origin/move", {"anchor": "home"})
+    save_now()
+    after = sfs_vessels()
+    out["drift"] = drift(before, after, root_index)
+    log(key + ".drift", out["drift"])
+    w = out["drift"]["worst"]
+    verdict(key + ".back.savedOrbits", out["drift"]["compared"] > 0 and not out["drift"]["missing"] and not out["drift"]["changedRefOrSit"] and
+            w["SMA"] == 0 and w["ECC"] == 0 and w["INC"] == 0 and w["LAN"] == 0 and w["LPE"] == 0 and w["MNA"] == 0 and w["EPH"] == 0,
+            "%d vessels; worst %s; landed %s; missing %s; changed %s" % (out["drift"]["compared"], w, out["drift"]["landedMax"], out["drift"]["missing"][:3], out["drift"]["changedRefOrSit"][:3]))
+    verdict(key + ".back.savedLanded", all(v == 0 for v in out["drift"]["landedMax"].values()), out["drift"]["landedMax"])
+    small = {}
+    for pid, a in before.items():
+        if a["name"] in SMALL_SOI:
+            b = after.get(pid) or {"orbit": {}}
+            small[a["name"]] = {"before": {k: a["orbit"].get(k) for k in ("REF", "SMA", "ECC")},
+                                "after": {k: b["orbit"].get(k) for k in ("REF", "SMA", "ECC")}}
+    if small:
+        out["smallSoi"] = small
+        log(key + ".smallSoi", small)
+        same = all(v["before"] == v["after"] for v in small.values())
+        verdict(key + ".back.smallSoi", same, {n: "%s %s -> %s %s" % (v["before"].get("REF"), v["before"].get("SMA"), v["after"].get("REF"),
+                                                                      v["after"].get("SMA")) for n, v in small.items()})
+    out["pairHome"] = pair_sep(); log(key + ".pairHome", out["pairHome"])
+    now = readings(key)
+    out["readings"] = now
+    compare(key, R["reference"], now)
+    marks.append(mark(key + ".end"))
+    out["markers"] = marks
+    out["log"] = ksplog_segments(marks, wait=30)
+    log(key + ".log", {seg: {k: v for k, v in c.items() if k != "messages"} for seg, c in out["log"].items()})
+    total_exc = sum(c.get("exc", 0) for c in out["log"].values() if isinstance(c, dict))
+    verdict(key + ".noExceptions", total_exc == 0, {seg: c.get("messages", [])[:3] for seg, c in out["log"].items() if isinstance(c, dict) and c.get("exc")})
+    pairs = {k: out[k] for k in ("pairPlaced", "pairAfterFlightStart", "pairAfterF9", "pairAfterTs", "pairAfterMenu", "pairHome")}
+    log(key + ".pairAtAnchor", pairs)
+    seps = [p.get("sep") for p in pairs.values()]
+    # 1 cm: a pair 5e12 m from the star it is carried with comes back to that distance's double step (about 1 mm, a few
+    # mm summed over moves: the home baseline).
+    verdict(key + ".pairAtAnchor", all(isinstance(x, (int, float)) and abs(x - SPACING_M) < 0.01 for x in seps),
+            "separations %s m" % [None if x is None else round(x, 4) for x in seps])
+    out["mem"] = mem(key)
+    R.setdefault("runs", {})[key] = out
+    s2.save_results()
+
+
+def logs():
+    """KSP.log is flushed lazily: count every run's segments again from its stored markers (best after KSP has quit)."""
+    for key, out in (R.get("runs") or {}).items():
+        if out.get("markers"):
+            out["log"] = ksplog_segments(out["markers"], wait=5)
+            log(key + ".log", {seg: {k: v for k, v in c.items() if k != "messages"} for seg, c in out["log"].items()})
+    s2.save_results()
+
+
+def cpu_others():
+    """The busiest other processes (the host is shared: a background build skews frame times)."""
+    try:
+        import subprocess
+        top = subprocess.run(["top", "-bn1", "-w", "200"], capture_output=True, text=True, timeout=20).stdout.splitlines()
+        rows = [ln.split() for ln in top[7:12]]
+        return [(r[-1], r[8]) for r in rows if len(r) > 11]
+    except Exception as e:
+        return str(e)
+
+
+def ftcheck():
+    """Flight frame time with the root home and 1e24 m away, alternated three times, the host's load beside each: whether
+    the far flight costs more than home or the run happened to share the CPU."""
+    fly2.ensure(SAVE)
+    rows = []
+    for i, D in enumerate((0.0, 1e24, 0.0, 1e24, 0.0, 1e24)):
+        s2.to_ts(save=True)
+        if D:
+            call("/origin/move-far", {"distanceM": D})
+            call("/origin/place-at-anchor", {"names": FAR, "upM": UP_M})
+        else:
+            call("/origin/move", {"anchor": "home"})
+            call("/origin/place-at-anchor", {"names": FAR, "upM": UP_M})
+        save_now()
+        fly(FAR)
+        ok = wait_flight(FAR, 60)
+        ft = frametime("ftcheck%d.%s" % (i, "far" if D else "home"))
+        rows.append({"D": D, "ok": ok, "anchor": origin().get("anchorText"), "p50Ms": ft.get("p50Ms"), "meanMs": ft.get("meanMs"), "cpu": cpu_others()})
+        log("ftcheck", rows[-1])
+    s2.to_ts(save=True)
+    call("/origin/move", {"anchor": "home"})
+    save_now()
+    R["ftcheck"] = rows
+    mem("ftcheck")
+    s2.save_results()
+
+
+# ------------------------------------------------------------------ memory
+
+def ksp_pids():
+    """The Linux processes of this install's KSP (Wine: a few; the game is the largest)."""
+    out = []
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            cmd = open("/proc/%s/cmdline" % d, "rb").read().replace(b"\0", b" ").decode("utf-8", "replace")
+            if "KSP_x64.exe" in cmd and os.path.realpath("/proc/%s/cwd" % d) == os.path.realpath(ksp.root):
+                out.append(int(d))
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def mem(tag, gc=True):
+    """KSP's resident memory plus swap (/proc/<pid>/status, the largest of the install's processes), and, after a full
+    collection, the game's own Mono and Unity figures (POST /gc). Logged and kept under R["memRows"]."""
+    row = {"tag": tag, "t": round(time.time(), 1)}
+    best = None
+    for pid in ksp_pids():
+        try:
+            st = dict(ln.split(":", 1) for ln in open("/proc/%d/status" % pid).read().splitlines() if ":" in ln)
+            rss = int(st.get("VmRSS", "0 kB").split()[0]) / 1024.0
+            swap = int(st.get("VmSwap", "0 kB").split()[0]) / 1024.0
+            if best is None or rss + swap > best[1] + best[2]:
+                best = (pid, rss, swap)
+        except (OSError, ValueError):
+            pass
+    if best:
+        row.update({"pid": best[0], "rssMB": round(best[1]), "swapMB": round(best[2]), "totalMB": round(best[1] + best[2])})
+    if gc:
+        try:
+            m = pg("/gc", {}).get("memory") or {}
+            row.update({k: round(m[k] / 1048576.0) for k in ("monoUsed", "unityAllocated", "unityReserved", "privateBytes") if k in m})
+        except Exception as e:
+            row["gcError"] = str(e)
+    rows = R.get("memRows")
+    if not isinstance(rows, list):
+        rows = R["memRows"] = []
+    rows.append(row)
+    log("mem." + tag, row)
+    return row
+
+
+def census():
+    """The P4-1 leak census (GET /leaks): per tag, objects alive and how many come from earlier scenes."""
+    try:
+        c = pg("/leaks")
+    except Exception as e:
+        return {"error": str(e)}
+    tags = c.get("tags") if isinstance(c, dict) else None
+    if isinstance(tags, dict):
+        return {"scene": c.get("scene"), "monoUsedMb": c.get("monoUsedMb"),
+                "tags": {k: {kk: v.get(kk) for kk in ("alive", "fromEarlierScenes", "mb") if isinstance(v, dict) and kk in v} for k, v in tags.items()}}
+    return c
+
+
+def memloop(kind, n=6):
+    """n rounds of: the root moved (home kind: to L's star; far kind: 1.5e21, 2.4e22 and 1e24 m in turn), M01-Far placed
+    at the anchor and flown, the Tracking Station again, the root home; memory after each round. The same number of
+    root moves and scene loads either way, so the two slopes compare."""
+    fly2.ensure(SAVE)
+    far = (1.5e21, 2.4e22, 1e24)
+    rows = []
+    mem("memloop.%s.start" % kind)
+    for i in range(n):
+        s2.to_ts(save=True)
+        # plain kind: the same scene loads with no root move (a Mun orbiter at home, so flight start keeps the anchor).
+        ship = "M01-S-Mun" if kind == "plain" else FAR
+        if kind == "far":
+            call("/origin/move-far", {"distanceM": far[i % len(far)]})
+        elif kind == "home":
+            call("/origin/move", {"anchor": "0"})
+        if kind != "plain":
+            call("/origin/place-at-anchor", {"names": FAR, "upM": UP_M})
+        save_now()
+        fly(ship)
+        ok = wait_flight(ship, 90)
+        time.sleep(5)
+        s2.to_ts(save=True)
+        if kind != "plain":
+            call("/origin/move", {"anchor": "home"})
+        save_now()
+        row = mem("memloop.%s.%d" % (kind, i))
+        row["flown"] = ok
+        rows.append(row)
+    R.setdefault("memloops", []).append({"kind": kind, "rows": rows, "census": census()})
+    log("memloop." + kind + ".census", R["memloops"][-1]["census"])
+    s2.save_results()
+
+
+# ------------------------------------------------------------------ R22: small spheres of influence
+
+SOI_DISTANCES = {"soi1e20": 1e20, "soi3e20": 3e20, "soi7e20": 7e20, "soi1e21": 1e21, "soi1.5e21": 1.5e21, "soi2.4e22": 2.4e22}
+
+
+def soi_case(key, warp_s=30000.0):
+    """The root moved so Kerbol is D away (as a flight to a far star would), time passed there (stock warp in the
+    Tracking Station, then a short flight on M01-Far), the root home: the small-sphere orbiters' saved orbits against
+    before, and stock's on-rails SOI transitions in the log."""
+    D = SOI_DISTANCES[key]
+    fly2.ensure(SAVE)
+    s2.to_ts(save=True)
+    call("/origin/move", {"anchor": "home"})
+    save_now()
+    before = sfs_vessels()
+    m = mark(key + ".move")
+    r = call("/origin/move-far", {"distanceM": D})
+    out = {"D": D, "kerbolFromRootM": r.get("kerbolNowFromRootM"), "anchor": r.get("anchorText")}
+    call("/origin/place-at-anchor", {"names": FAR, "upM": UP_M})
+    save_now()
+    ut0 = ksp.state().get("ut")
+    try:
+        w = ksp.warp(seconds=warp_s)
+        out["warp"] = {k: w.get(k) for k in ("ok", "rate", "reason", "message") if k in w}
+    except Exception as e:
+        out["warp"] = {"error": str(e)}
+    t0 = time.time()
+    while time.time() - t0 < 150:
+        ut = ksp.state().get("ut")
+        if isinstance(ut, (int, float)) and isinstance(ut0, (int, float)) and ut >= ut0 + warp_s - 5:
+            break
+        time.sleep(3)
+    try:
+        ksp.warp(stop=True)
+    except Exception:
+        pass
+    out["utPassedS"] = (ksp.state().get("ut") or 0) - (ut0 or 0)
+    fly(FAR)
+    out["flown"] = wait_flight(FAR, 90)
+    time.sleep(15)
+    s2.to_ts(save=True)
+    call("/origin/move", {"anchor": "home"})
+    save_now()
+    after = sfs_vessels()
+    text = ksp.log_since(m)
+    out["soiTransitions"] = [ln.strip() for ln in text.splitlines() if "SOI Transition" in ln]
+    small = {}
+    for pid, a in before.items():
+        if a["name"] in SMALL_SOI:
+            b = after.get(pid) or {"orbit": {}}
+            small[a["name"]] = {"before": {k: a["orbit"].get(k) for k in ("REF", "SMA", "ECC", "INC", "MNA")},
+                                "after": {k: b["orbit"].get(k) for k in ("REF", "SMA", "ECC", "INC", "MNA")}}
+    out["smallSoi"] = small
+    out["drift"] = drift(before, after, R.get("rootIndex"))
+    damaged = sorted(n for n, v in small.items() if v["before"] != v["after"])
+    out["damaged"] = damaged
+    log(key, out)
+    verdict(key + ".smallSoiKept", not damaged and not out["soiTransitions"],
+            "%d transitions; damaged %s; %s" % (len(out["soiTransitions"]), damaged,
+                                                 {n: "%s %s/%s -> %s %s/%s" % (v["before"]["REF"], v["before"]["SMA"], v["before"]["ECC"], v["after"]["REF"],
+                                                                               v["after"]["SMA"], v["after"]["ECC"]) for n, v in small.items() if n in damaged}))
+    out["mem"] = mem(key)
+    R.setdefault("soi", {})[key] = out
+    s2.save_results()
+
+
+def recheck():
+    """Verdicts whose check changed during the probe, again from the stored numbers (no game needed): the pair near L
+    (fly2's ladder check), the ship's distance from Kerbol (against the layout's, since the anchor lands on a whole
+    sector) and the pair at the anchor (1 cm)."""
+    for key, out in (R.get("runs") or {}).items():
+        if out.get("readings") and R.get("reference"):
+            gap_check(key, out["readings"], R["reference"])
+        D = DISTANCES.get(key, 0.0)
+        fk = ((out.get("flight") or {}).get("active") or {}).get("fromKerbolM")
+        kw = ((out.get("move") or {}).get("kerbolWantFromRootM") or 0.0) if D >= 1e16 else D
+        if isinstance(fk, (int, float)):
+            verdict(key + ".flight.kerbolDistance", D < 1e16 or (kw and abs(fk - kw) / kw < 0.01),
+                    "ship %s m from Kerbol (asked %s, layout %s)" % (fk, D, kw))
+        seps = [(out.get(p) or {}).get("sep") for p in ("pairPlaced", "pairAfterFlightStart", "pairAfterF9", "pairAfterTs", "pairAfterMenu", "pairHome")]
+        if any(x is not None for x in seps):
+            verdict(key + ".pairAtAnchor", all(isinstance(x, (int, float)) and abs(x - SPACING_M) < 0.01 for x in seps),
+                    "separations %s m" % [None if x is None else round(x, 4) for x in seps])
+    s2.save_results()
+
+
+FUNCS = {"copy": copy, "setup": setup, "smallsoi": make_small_soi, "logs": logs, "recheck": recheck, "ftcheck": ftcheck,
+         "mem": lambda: mem("now"), "memhome": lambda: memloop("home"), "memfar": lambda: memloop("far"),
+         "memplain": lambda: memloop("plain")}
+for _k in DISTANCES:
+    FUNCS[_k] = (lambda k: (lambda: distance_case(k)))(_k)
+for _k in SOI_DISTANCES:
+    FUNCS[_k] = (lambda k: (lambda: soi_case(k)))(_k)
+
+if __name__ == "__main__":
+    for c in CASES or ["setup", "home", "d1.5e21", "d2.4e22", "d1e24", "home2"]:
+        print("== " + c, flush=True)
+        try:
+            FUNCS[c]()
+        except SystemExit:
+            raise
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            verdict(c + ".ran", False, "%s: %s" % (type(e).__name__, e))
+        s2.save_results()
+    v = R.get("verdicts", {})
+    bad = [k for k, x in v.items() if not x.get("pass")]
+    print("DONE; %d PASS, %d FAIL%s" % (len(v) - len(bad), len(bad), (": " + ", ".join(bad)) if bad else ""), flush=True)
