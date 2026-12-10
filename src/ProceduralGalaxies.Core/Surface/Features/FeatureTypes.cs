@@ -275,7 +275,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
         Anorthositic = 2,
         /// <summary>Dark, metal-rich (high core fraction or an iron-rich system).</summary>
         IronRich = 3,
-        /// <summary>Very dark carbonaceous ground (captured moons, carbon-rich systems).</summary>
+        /// <summary>Very dark carbonaceous ground (captured moons; every rocky body of a carbon-rich system, SF-152).</summary>
         Carbonaceous = 4,
         /// <summary>Rust-red ferric units (past water or oxygen).</summary>
         Oxidised = 5,
@@ -283,9 +283,9 @@ namespace ProceduralGalaxies.Core.Surface.Features
         Sulfurous = 6,
         /// <summary>Pale clays and salts (past water).</summary>
         Evaporite = 7,
-        /// <summary>Bright, clean water ice (young or active ice).</summary>
+        /// <summary>Bright, clean water ice (young or active ice; never in a carbon-rich system, F26).</summary>
         CleanIce = 8,
-        /// <summary>Grey-brown ice with rock and dust.</summary>
+        /// <summary>Grey-brown water ice with rock and dust (never in a carbon-rich system, F26).</summary>
         DirtyIce = 9,
         /// <summary>Red-brown organics on ice (methane under UV).</summary>
         Tholin = 10,

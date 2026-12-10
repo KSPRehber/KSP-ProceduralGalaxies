@@ -17,7 +17,8 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// each feature's share of the eligible bodies per tier against the tier's band (<see cref="FeatureSelection.TierBand"/>),
     /// how the system pass settled each body, and a digest of every selection, over the variety audit's sample
     /// (<see cref="VarietySampler"/>) with a given registry. It also re-checks the two system-pass promises independently
-    /// of the pass: no signature twice among same-regime siblings, no look twice in a system. Systems are added in sample
+    /// of the pass: no signature twice among same-regime siblings, no look twice in a system; and the carbon look of a
+    /// carbon-rich system (SF-152, F26) independently of <see cref="Palettes.Allowed"/>. Systems are added in sample
     /// order, so the output and the digest are the same on every run, thread count and runtime. Measurement only.
     /// </summary>
     public sealed class FeatureCensus
@@ -187,6 +188,12 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 Count("palette." + kind + "." + c.Palette);
                 Count("palette." + (c.Palette == Palettes.OnAxis(s) ? "onAxis" : "offAxis"));
                 if (!Palettes.Allowed(s).Contains(c.Palette)) Count("check.paletteNotAllowed");
+                if ((s.Theme & SystemTheme.CarbonRich) != 0)
+                {
+                    Count("carbon.bodies");
+                    Count("carbon." + kind + "." + c.Palette);
+                    if (!KeepsCarbonLook(s.Kind, c.Palette)) Count("check.carbonSystemPalette");
+                }
                 if (c.Mare != MareClass.None) Count("mare." + RegimeKey(s.Regime) + "." + c.Mare);
                 Count("regime." + RegimeKey(s.Regime));
                 Count("settle." + b.Settle);
@@ -262,6 +269,15 @@ namespace ProceduralGalaxies.Core.Surface.Features
                     if (groups[i].Key == groups[j].Key && groups[i].Value == groups[j].Value) Count("check.siblingSignatureRepeats");
             if (repeatInSystem) Count("systems.withRepeat");
         }
+
+        /// <summary>
+        /// SF-152 and F26, written out here rather than read from <see cref="Palettes.Allowed"/> so the census checks the rule
+        /// and not the list: in a carbon-rich system a rocky body is Carbonaceous, an icy body Carbonaceous, Tholin or
+        /// VolatileIce (never a water-ice family).
+        /// </summary>
+        internal static bool KeepsCarbonLook(BodyKind kind, PaletteFamily family) =>
+            family == PaletteFamily.Carbonaceous ||
+            (BodyCharacter.IcyKind(kind) && (family == PaletteFamily.Tholin || family == PaletteFamily.VolatileIce));
 
         private long[] Feature(int number)
         {

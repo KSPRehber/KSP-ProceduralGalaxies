@@ -7,9 +7,15 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// <summary>
     /// The palette family dial (research 30 §8.2, SF-133): the family composition suggests ("on axis"), and the families the
     /// body's physics allows for the minority off-axis draw and for within-system redraws. A family is never allowed
-    /// against the state: no sulfur without a sulfur supply (F20, SF-115), no rust or salts without water or oxygen, and
-    /// none of either in a carbon-rich system (F26); no tholin with oxygen (F7) or without methane; no volatile frosts on
-    /// a body that holds no N2 or CH4 ice (F25). The colours are W13's; the thresholds here are taste until version 5 ships.
+    /// against the state: no sulfur without a sulfur supply (F20, SF-115), no rust or salts without water or oxygen; no
+    /// tholin with oxygen (F7) or without methane; no volatile frosts on a body that holds no N2 or CH4 ice (F25).
+    /// <para>A carbon-rich system (PS-28) narrows the list to the carbon look (SF-152: "every rocky body in such a system
+    /// takes this look"; F26: no water or white water caps): a rocky body allows only <see cref="PaletteFamily.Carbonaceous"/>,
+    /// an icy body only Carbonaceous, Tholin and VolatileIce (the tinted CO, CH4 and N2 frosts) where their own gates allow
+    /// them, never CleanIce or DirtyIce. The off-axis draw, the system pass's redraws and its exhaustive step all choose
+    /// from this list, so siblings of a carbon system are told apart by busyness, signatures or the icy families, never by
+    /// leaving the carbon look.</para>
+    /// The colours are W13's; the thresholds here are taste until version 5 ships.
     /// </summary>
     public static class Palettes
     {
@@ -33,15 +39,20 @@ namespace ProceduralGalaxies.Core.Surface.Features
                     return PaletteFamily.CleanIce;
                 return PaletteFamily.DirtyIce;
             }
+            if (carbonSystem) return PaletteFamily.Carbonaceous; // SF-152: every rocky body of a carbon-rich system
             if (s.SulfurSupply && s.Regime == TectonicRegime.HeatPipe) return PaletteFamily.Sulfurous;
-            if (carbonSystem || s.CarbonFraction > CarbonaceousFraction) return PaletteFamily.Carbonaceous;
+            if (s.CarbonFraction > CarbonaceousFraction) return PaletteFamily.Carbonaceous;
             if (s.HasOxygen || (s.PastWet && s.Liquid == LiquidKind.None && s.Kind == BodyKind.Rocky)) return PaletteFamily.Oxidised;
             if ((s.Theme & SystemTheme.IronRich) != 0 || s.CoreMassFraction >= IronRichCoreFraction) return PaletteFamily.IronRich;
             if (s.IsMoon && s.CoreMassFraction < ImpactMoonCoreFraction && s.Kind != BodyKind.Lava) return PaletteFamily.Anorthositic;
             return PaletteFamily.Basaltic;
         }
 
-        /// <summary>Every family the body's physics allows, in enum order.</summary>
+        /// <summary>
+        /// Every family the body's physics allows, in enum order; in a carbon-rich system only the carbon look's families
+        /// (Carbonaceous; on icy bodies also Tholin and VolatileIce where allowed). Never empty, and always holds
+        /// <see cref="OnAxis"/>.
+        /// </summary>
         public static List<PaletteFamily> Allowed(PlanetState s)
         {
             var list = new List<PaletteFamily>(8);
@@ -49,13 +60,21 @@ namespace ProceduralGalaxies.Core.Surface.Features
             if (BodyCharacter.IcyKind(s.Kind))
             {
                 list.Add(PaletteFamily.Carbonaceous);
-                list.Add(PaletteFamily.CleanIce);
-                list.Add(PaletteFamily.DirtyIce);
+                if (!carbonSystem)
+                {
+                    list.Add(PaletteFamily.CleanIce); // water ice: never in a carbon-rich system (F26)
+                    list.Add(PaletteFamily.DirtyIce);
+                }
                 if (TholinAllowed(s)) list.Add(PaletteFamily.Tholin);
                 if (VolatileIceAllowed(s)) list.Add(PaletteFamily.VolatileIce);
                 return list;
             }
-            bool water = !carbonSystem && (s.HasOxygen || s.PastWet || s.Water == WaterInventory.Wet);
+            if (carbonSystem)
+            {
+                list.Add(PaletteFamily.Carbonaceous); // SF-152: graphite and tar on every rocky body
+                return list;
+            }
+            bool water = s.HasOxygen || s.PastWet || s.Water == WaterInventory.Wet;
             list.Add(PaletteFamily.Basaltic);
             if (s.Kind != BodyKind.Lava) list.Add(PaletteFamily.Anorthositic);
             list.Add(PaletteFamily.IronRich);

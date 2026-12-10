@@ -288,6 +288,84 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             Assert.True(redrawn > 50, redrawn + " redrawn of " + bodies); // the redraw path is exercised
         }
 
+        /// <summary>
+        /// SF-152 and F26 (the W5 review's carbon case): in a carbon-rich system every rocky body keeps the carbon look and no
+        /// icy body takes a water-ice palette, through the natural draw, the off-axis draw, the system pass's redraws, its
+        /// forced signatures and its exhaustive step. The sample's 3,000 systems are recomputed with the carbon roll forced
+        /// (vetoed where a system holds an ocean or oxygen): about 2,900 carbon systems and 10,000 bodies instead of the
+        /// sample's handful. The assertions spell the rule out rather than reading <see cref="Palettes.Allowed"/>.
+        /// </summary>
+        [Fact]
+        public void CarbonSystems_KeepTheCarbonLook()
+        {
+            var carbonRoll = new SystemRolls { CarbonTheme = 0, CarbonToOxygen = 0, CarbonRichRatio = 0.5 };
+            var census = new FeatureCensus();
+            int systems = 0, rocky = 0, icy = 0, icyOther = 0, redrawn = 0, offAxis = 0, exhaustive = 0, repeats = 0;
+            void Keeps(PlanetState s, PaletteFamily p, string where)
+            {
+                string why = where + " " + p + " on " + s.Kind + " " + s.Id;
+                Assert.True(p != PaletteFamily.CleanIce && p != PaletteFamily.DirtyIce, why);
+                if (BodyCharacter.IcyKind(s.Kind))
+                    Assert.True(p == PaletteFamily.Carbonaceous || p == PaletteFamily.Tholin || p == PaletteFamily.VolatileIce, why);
+                else
+                    Assert.True(p == PaletteFamily.Carbonaceous, why);
+            }
+
+            foreach (SystemState plain in FeatureSample.Systems)
+            {
+                SystemState state = SystemState.Compute(plain.System, FeatureSample.Version, null, carbonRoll);
+                if ((state.Theme & SystemTheme.CarbonRich) == 0) continue; // vetoed: the system holds an ocean or oxygen
+                systems++;
+                foreach (PlanetState s in state.Bodies)
+                {
+                    if (!s.HasSolidSurface) continue;
+                    Assert.False(s.HasWater, s.Describe());
+                    if (BodyCharacter.IcyKind(s.Kind)) icy++;
+                    else rocky++;
+                    ulong bodyBase = FeatureStreams.BodyBase(s.Id);
+                    BodyCharacter natural = BodyCharacter.Draw(s, bodyBase);
+                    Keeps(s, natural.Palette, "natural");
+                    Keeps(s, Palettes.OnAxis(s), "on axis");
+                    Assert.Contains(Palettes.OnAxis(s), Palettes.Allowed(s));
+                    foreach (PaletteFamily p in Palettes.Allowed(s)) Keeps(s, p, "allowed");
+                    for (int i = 0; i < 64; i++) Keeps(s, Palettes.OffAxis(s, (i + 0.5) / 64), "off axis");
+                    if (natural.Palette != Palettes.OnAxis(s)) offAxis++;
+                    for (int attempt = 1; attempt <= FeatureSelection.MaxRedraws; attempt++)
+                        Keeps(s, BodyCharacter.Redraw(s, natural, bodyBase, attempt).Palette, "redraw " + attempt);
+                }
+
+                SystemSelection withStubs = SystemSelection.Compute(state, FeatureStubs.Registry);
+                census.Add(withStubs);
+                repeats += withStubs.Repeats;
+                // The Core registry (empty in wave 0) and no redraws send the repeats on to the forced and exhaustive steps.
+                foreach (SystemSelection sel in new[] { withStubs, SystemSelection.Compute(state, FeatureRegistry.Default),
+                             SystemSelection.Compute(state, FeatureStubs.Registry, 0), SystemSelection.Compute(state, FeatureRegistry.Default, 0) })
+                    foreach (BodySelection b in sel.Bodies)
+                    {
+                        if (!b.Features.Any) continue;
+                        Keeps(b.State, b.Features.Character.Palette, b.Settle.ToString());
+                        if (b.Settle == SettleKind.Exhaustive) exhaustive++;
+                        if (sel != withStubs) continue;
+                        if (b.Settle == SettleKind.Redrawn) redrawn++;
+                        if (BodyCharacter.IcyKind(b.State.Kind) && b.Features.Character.Palette != PaletteFamily.Carbonaceous) icyOther++;
+                    }
+            }
+            Assert.True(systems > 2500, systems + " carbon systems");
+            Assert.True(rocky > 5000 && icy > 3000, rocky + " rocky, " + icy + " icy carbon-system bodies");
+            Assert.True(redrawn > 300, redrawn + " redrawn"); // the redraws that used to leave the carbon look
+            Assert.True(exhaustive > 100, exhaustive + " exhaustive");
+            Assert.True(offAxis > 50, offAxis + " off axis"); // icy bodies only: a rocky carbon body has one family
+            Assert.True(icyOther > 1000, icyOther + " icy bodies in Tholin or VolatileIce"); // the icy families still vary
+            Assert.Equal(rocky + icy, census["carbon.bodies"]);
+            Assert.Equal(0, census["check.carbonSystemPalette"]);
+            Assert.Equal(0, census["check.paletteNotAllowed"]);
+            Assert.Equal(rocky, census["carbon.rocky.Carbonaceous"]);
+            Assert.Equal(0, census["carbon.icy.CleanIce"] + census["carbon.icy.DirtyIce"]);
+            // One rocky family leaves busyness and signatures to tell siblings apart. With the stubs a single body of the
+            // 10,000 repeats a look (a 29-body system with 15 dead-ice moons); carbon systems are 1 in 1,000 of the galaxy.
+            Assert.True(repeats * 5000 <= rocky + icy, repeats + " repeated looks");
+        }
+
         /// <summary>With no redraws allowed, repeated looks are broken by a forced signature, flagged as such.</summary>
         [Fact]
         public void ForcedSignature_BreaksARepeatWhenRedrawsCannot()
@@ -589,7 +667,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             Assert.Equal(0, c.SystemLookRepeats);
             Assert.Equal(0, c.Repeats);
             foreach (string check in new[] { "check.overBudget", "check.badSet", "check.badCharacter", "check.lookMismatch", "check.paletteNotAllowed",
-                         "check.signaturesOverCap" })
+                         "check.carbonSystemPalette", "check.signaturesOverCap" })
                 Assert.Equal(0, c[check]);
             Assert.True(c["records.anomalies"] >= 0);
             List<string> lines = c.Lines(FeatureStubs.Registry);
