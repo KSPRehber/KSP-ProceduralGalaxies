@@ -112,6 +112,7 @@ namespace ProceduralGalaxies.Dev
                     { "stopRadiusM", g.StopRadiusM }, { "running", g.Running }, { "worstShare", ApproachGuard.WorstShare },
                     { "throttleSeconds", float.IsNaN(ApproachGuard.ThrottleSeconds) ? (float?)null : ApproachGuard.ThrottleSeconds },
                     { "events", ev.Count > 12 ? ev.GetRange(ev.Count - 12, 12) : ev }, { "lastError", ApproachGuard.LastError },
+                    { "dropOutMarginM", ApproachGuard.LastDropOutMarginM },
                 };
             }
             return d;

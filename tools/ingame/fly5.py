@@ -161,6 +161,26 @@ def stars():
     return R.get("setup.stars") or {}
 
 
+def event_real(e):
+    """'UT 8508502478.4, real 317.82: ...' -> 317.82."""
+    try:
+        return float(e.split("real ", 1)[1].split(":", 1)[0])
+    except (IndexError, ValueError):
+        return None
+
+
+def drop_to_load_seconds(events):
+    """Real seconds from the guard's last warp drop to 1x to its approach-radius load (R18), or None."""
+    load = next((e for e in reversed(events) if ": approach radius:" in e), None)
+    if load is None:
+        return None
+    t_load = event_real(load)
+    drops = [event_real(e) for e in events if "× -> 1×" in e and (event_real(e) or 1e99) <= (t_load or -1)]
+    if not drops or t_load is None:
+        return None
+    return round(t_load - drops[-1], 2)
+
+
 # ------------------------------------------------------------------ cases
 
 def setup():
@@ -270,6 +290,11 @@ def fly_to(key, star, ly, *, leg_timeout):
     out["legRealS"] = round(time.time() - t0, 1)
     log(key + ".approach", {"took": took, "record": rec(st), "guard": st.get("guard"), "drive": drive(st)})
     verdict(key + ".starLoadedRootMoved", took is not None, {"record": rec(st), "guard": (st.get("guard") or {}).get("events")})
+    # R18: Blueshift leaves warp by itself when the guard reaches 1x, short of the approach radius; the load follows at once.
+    gap = drop_to_load_seconds((st.get("guard") or {}).get("events") or [])
+    out["dropToLoadS"] = gap
+    log(key + ".dropToLoad", gap)
+    verdict(key + ".loadRightAfterDrop", gap is not None and gap < 10, gap)
     st, _ = wait(in_flight, 90)
     time.sleep(3)
     # The cruise was taken off at the stop: the ship moves at its own speed, not 30 c.

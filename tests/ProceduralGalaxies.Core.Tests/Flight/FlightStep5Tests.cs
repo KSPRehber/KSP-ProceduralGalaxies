@@ -119,6 +119,47 @@ namespace ProceduralGalaxies.Core.Tests.Flight
             Assert.InRange(stoppedAt - Soi, 0, 10 * 30 * C * ApproachRules.FrameSeconds);
         }
 
+        // ---------- R18: a drive that drops out by itself just short of the approach radius
+
+        [Fact]
+        public void Guard_DriveDroppedOutShortOfTheApproachRadius_LoadsTheStar()
+        {
+            // fly5 near: the guard took 30 c to 1x 8.4e9 m before 4e13 m, Blueshift left warp there with the throttle at 0.
+            double stop = ApproachRules.ApproachRadiusM(Soi);
+            double margin = ApproachGuardRules.DropOutMarginFor(30 * C);
+            Assert.Equal(30 * C * ApproachGuardRules.DropOutSeconds, margin, 0);
+            var stopped = new GuardInput(stop + 8.4e9, 7650, false, false, Soi, false, 0, Rates, dropOutMarginM: margin);
+            GuardDecision g = ApproachGuardRules.Decide(stopped);
+            Assert.Equal(GuardStage.LoadStar, g.Stage);
+            Assert.True(g.Load);
+            Assert.False(g.Disengage);
+            // The same for a loaded star the root is not on (no load, the reload moves the root).
+            var loaded = new GuardInput(stop + 8.4e9, 7650, true, false, Soi, false, 3, Rates, rootOnStar: false, dropOutMarginM: margin);
+            GuardDecision l = ApproachGuardRules.Decide(loaded);
+            Assert.Equal(GuardStage.LoadStar, l.Stage);
+            Assert.False(l.Load);
+            Assert.Equal(0, l.SetRateIndex);
+        }
+
+        [Fact]
+        public void Guard_DropOutMargin_OnlyWhenSetAndClose()
+        {
+            double stop = ApproachRules.ApproachRadiusM(Soi);
+            double margin = ApproachGuardRules.DropOutMarginFor(30 * C);
+            // No margin: the stopped ship only watches (step 4's behaviour).
+            Assert.Equal(GuardStage.Watching, ApproachGuardRules.Decide(new GuardInput(stop + 8.4e9, 7650, false, false, Soi, false, 0, Rates)).Stage);
+            // Beyond the margin: watching.
+            Assert.Equal(GuardStage.Watching, ApproachGuardRules.Decide(new GuardInput(stop + 2 * margin, 7650, false, false, Soi, false, 0, Rates, dropOutMarginM: margin)).Stage);
+            // A ready star ignores it: the SOI edge is the stop there, and without a drive there is none.
+            Assert.Equal(GuardStage.Idle, ApproachGuardRules.Decide(new GuardInput(stop + 8.4e9, 7650, true, false, Soi, false, 0, Rates, dropOutMarginM: margin)).Stage);
+            // Bad speeds give no margin; a huge one is capped at half the way to the SOI.
+            Assert.Equal(0, ApproachGuardRules.DropOutMarginFor(double.NaN));
+            Assert.Equal(0, ApproachGuardRules.DropOutMarginFor(-1));
+            Assert.Equal(0, ApproachGuardRules.DropOutMarginFor(double.PositiveInfinity));
+            Assert.Equal((stop - Soi) * ApproachGuardRules.DropOutMarginCapShare, ApproachGuardRules.DropOutMarginM(1e20, stop, Soi), 0);
+            Assert.Equal(0, ApproachGuardRules.DropOutMarginM(margin, double.NaN, Soi));
+        }
+
         // ---------- the gate row (FD13)
 
         private static TravelGateInput Ready(TravelMode mode = TravelMode.Jump) => new TravelGateInput

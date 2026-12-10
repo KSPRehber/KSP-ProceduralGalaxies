@@ -73,6 +73,14 @@ namespace ProceduralGalaxies.Flight
         // clearly away from the edge, or arrives).
         private Guid soiStopVessel;
         private Vbid soiStopStar;
+        // R18: a drive the guard brought to 1x short of a star's approach radius, and its speed then (Blueshift drops out by
+        // itself at 1x, about a second short): within that margin the star loads as if the ship were there.
+        private Guid dropVessel;
+        private Vbid dropStar;
+        private double dropSpeedMps;
+
+        /// <summary>The last drop-out margin used (dev builds read it), metres.</summary>
+        internal static double LastDropOutMarginM { get; private set; }
 
         /// <summary>Beyond this many SOIs from the star a past SOI stop no longer counts: coming back, the drive stops again.</summary>
         internal const double SoiStopForgetMultiple = 1.5;
@@ -215,7 +223,11 @@ namespace ProceduralGalaxies.Flight
             if (soiStopStar != null && (soiStopVessel != v.id || !soiStopStar.Equals(r.Star) || inSystem || !(d < soi * SoiStopForgetMultiple)))
                 soiStopStar = null;
             bool soiStopDone = soiStopStar != null;
-            var input = new GuardInput(d, speed, loaded, inSystem, soi, drive, stepIndex, rateList, frame, rootOn, soiStopDone);
+            if (dropStar != null && (dropVessel != v.id || !dropStar.Equals(r.Star) || inSystem || (loaded && rootOn)))
+                dropStar = null;
+            double dropMargin = dropStar != null ? ApproachGuardRules.DropOutMarginFor(dropSpeedMps) : 0;
+            LastDropOutMarginM = dropMargin;
+            var input = new GuardInput(d, speed, loaded, inSystem, soi, drive, stepIndex, rateList, frame, rootOn, soiStopDone, dropMargin);
             GuardDecision g = ApproachGuardRules.Decide(input);
             Trace(ut, d, speed, v.obt_speed, rateIndex, frame, g, v);
             DistanceM = d;
@@ -280,6 +292,13 @@ namespace ProceduralGalaxies.Flight
                         soiStopVessel = v.id;
                         soiStopStar = r.Star;
                     }
+                    // The same drop short of the approach radius (R18): remember the drive's speed for the margin.
+                    if (target == 0 && !(loaded && rootOn) && drive)
+                    {
+                        dropVessel = v.id;
+                        dropStar = r.Star;
+                        dropSpeedMps = speed;
+                    }
                     return;
                 }
                 case GuardStage.FlyingIn:
@@ -312,7 +331,8 @@ namespace ProceduralGalaxies.Flight
                     SetStage(g.Stage, g.Stage == GuardStage.Overshoot ? "inside the SOI: converting" : "at the approach radius: loading");
                     AddEvent((g.Stage == GuardStage.Overshoot ? "overshoot" : "approach radius") + ": " + d.ToString("E4", CultureInfo.InvariantCulture) +
                              " m from " + StarPlaces.NameOf(r.Star) + " (" + r.Star + "), loaded " + loaded + ", root on it " + rootOn + ", speed " +
-                             speed.ToString("E3", CultureInfo.InvariantCulture) + " m/s, worst step share " + WorstShare.ToString("F4", CultureInfo.InvariantCulture));
+                             speed.ToString("E3", CultureInfo.InvariantCulture) + " m/s, worst step share " + WorstShare.ToString("F4", CultureInfo.InvariantCulture) +
+                             (dropMargin > 0 && g.LeftM > 0 ? ", the drive dropped out " + g.LeftM.ToString("E3", CultureInfo.InvariantCulture) + " m short (R18)" : ""));
                     StartCoroutine(Approach(v, r.Star, g.Stage == GuardStage.Overshoot));
                     return;
             }

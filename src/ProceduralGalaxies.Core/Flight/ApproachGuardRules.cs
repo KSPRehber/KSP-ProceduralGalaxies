@@ -43,9 +43,10 @@ namespace ProceduralGalaxies.Core.Flight
     {
         public GuardInput(double distanceM, double speedMps, bool starLoaded, bool inStarSystem, double sphereOfInfluenceM, bool driveEngaged,
             int currentRateIndex, IReadOnlyList<double>? warpRates = null, double frameSeconds = ApproachRules.FrameSeconds, bool rootOnStar = true,
-            bool soiStopDone = false)
+            bool soiStopDone = false, double dropOutMarginM = 0)
         {
             SoiStopDone = soiStopDone;
+            DropOutMarginM = dropOutMarginM;
             DistanceM = distanceM;
             SpeedMps = speedMps;
             StarLoaded = starLoaded;
@@ -89,6 +90,13 @@ namespace ProceduralGalaxies.Core.Flight
         /// again there is the player flying in (<see cref="GuardStage.FlyingIn"/>), not a new stop.
         /// </summary>
         public bool SoiStopDone { get; }
+
+        /// <summary>
+        /// How far short of the approach radius a drive that dropped out by itself still counts as there (R18): Blueshift
+        /// leaves warp when time warp reaches 1×, about a second at its speed before the guard's stop. 0 when no drive was
+        /// throttled down for this approach. Capped by <see cref="ApproachGuardRules.DropOutMarginCapShare"/>.
+        /// </summary>
+        public double DropOutMarginM { get; }
 
         /// <summary>The warp rate in use, as an index into <see cref="WarpRates"/>.</summary>
         public int CurrentRateIndex { get; }
@@ -186,6 +194,9 @@ namespace ProceduralGalaxies.Core.Flight
             if (inside)
                 return new GuardDecision(GuardStage.Overshoot, Drop(i), i.DriveEngaged, !i.StarLoaded, true, stop, left, 1);
             if (double.IsNaN(stop)) return new GuardDecision(GuardStage.Idle, -1, false, false, false, stop, left, double.NaN);
+            // A drive that dropped out by itself just short of the approach radius (R18): load as if the ship were there.
+            if (!i.StarReady && left > 0 && left <= DropOutMarginM(i.DropOutMarginM, stop, soi))
+                return new GuardDecision(GuardStage.LoadStar, Drop(i), i.DriveEngaged, !i.StarLoaded, false, stop, left, 1);
             ThrottleDecision t = ApproachRules.Throttle(i.DistanceM, stop, i.SpeedMps, i.WarpRates, i.FrameSeconds);
             if (t.Action != ThrottleAction.Warp)
             {
@@ -202,6 +213,23 @@ namespace ProceduralGalaxies.Core.Flight
         }
 
         private static int Drop(GuardInput i) => i.CurrentRateIndex > 0 ? 0 : -1;
+
+        /// <summary>Real seconds at 1× a drive may stop short of the approach radius and still count as there (R18).</summary>
+        public const double DropOutSeconds = 3;
+
+        /// <summary>The drop-out margin never reaches more than this share of the way from the approach radius to the SOI.</summary>
+        public const double DropOutMarginCapShare = 0.5;
+
+        /// <summary>The margin for a drive that was moving at <paramref name="driveSpeedMps"/> when the guard brought warp to 1×.</summary>
+        public static double DropOutMarginFor(double driveSpeedMps) =>
+            double.IsNaN(driveSpeedMps) || driveSpeedMps <= 0 || double.IsInfinity(driveSpeedMps) ? 0 : driveSpeedMps * DropOutSeconds;
+
+        /// <summary>The margin in effect: never negative, never more than half the way from the approach radius to the SOI.</summary>
+        public static double DropOutMarginM(double marginM, double stopRadiusM, double sphereOfInfluenceM)
+        {
+            if (!(marginM > 0) || double.IsNaN(stopRadiusM)) return 0;
+            return Math.Min(marginM, Math.Max(0, (stopRadiusM - sphereOfInfluenceM) * DropOutMarginCapShare));
+        }
 
         /// <summary>
         /// Real seconds the guard may skip its checks (FD22's budget: nothing per frame when no star is near). At the top warp
