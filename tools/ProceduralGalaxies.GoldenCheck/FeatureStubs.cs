@@ -13,6 +13,11 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     /// requirements (one on a signature), favoured features, an anomaly, every stage and every parameter kind. They draw
     /// parameters only; they change no terrain. Kept in one file because they are scaffolding, not features (the
     /// one-file-per-feature rule, SFD3, is for real features).
+    /// <para>Their declarations are consistent like a real feature's must be: every signature stub's share of its eligible
+    /// bodies lies in its tier's band (<see cref="FeatureSelection.TierBand"/>; the contract and the census check it), so a
+    /// stub whose favours and theme multiply its chance sets a lower one. The one deliberate exception is SF-925, a
+    /// non-signature anomaly far above its band so the out-of-budget path is met on the sample; the census lists it outside
+    /// its band.</para>
     /// </summary>
     public static class FeatureStubs
     {
@@ -60,6 +65,9 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     {
         public override Eligibility Needs(PlanetState s) => When(s.HasSolidSurface && s.Regime != TectonicRegime.MagmaSurface, Dead(s));
 
+        /// <summary>Favoured on most eligible bodies and doubled by its theme: 6 % keeps the share inside the uncommon band.</summary>
+        public override double Chance(PlanetState s) => 0.06;
+
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
             Place(ref r, w, 2e4, 4e5);
@@ -67,7 +75,7 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
         }
     }
 
-    [Feature(902, "Stub ray crater", Stage = Stage.Craters, Tier = Tier.Rare, Signature = true, Themes = Theme.Ray, Channels = Channels.Colour,
+    [Feature(902, "Stub ray crater", Stage = Stage.Craters, Tier = Tier.Uncommon, Signature = true, Themes = Theme.Ray, Channels = Channels.Colour,
         Cost = CostClass.Points)]
     public sealed class StubRayCrater : StubFeature
     {
@@ -127,12 +135,15 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
         }
     }
 
-    [Feature(906, "Stub wrinkle ridges", Themes = Theme.Mare, Band = Band.Local, Channels = Channels.Height)]
+    [Feature(906, "Stub wrinkle ridges", Tier = Tier.Uncommon, Themes = Theme.Mare, Band = Band.Local, Channels = Channels.Height)]
     public sealed class StubWrinkleRidges : StubFeature
     {
         private static readonly int[] Req = { 903 };
 
         public override IReadOnlyList<int> Requires => Req;
+
+        /// <summary>A common roll, but it needs the mare fill, so it is uncommon among its eligible bodies.</summary>
+        public override double Chance(PlanetState s) => FeatureSelection.CommonChance;
 
         public override Eligibility Needs(PlanetState s) => When(!s.IsIcy && In(s, TectonicRegime.DeadLid, TectonicRegime.StagnantLid));
 
@@ -162,6 +173,9 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
         public override Eligibility Needs(PlanetState s) =>
             When(In(s, TectonicRegime.StagnantLid, TectonicRegime.MobileLid, TectonicRegime.Sluggish) || In(s, TectonicRegime.HeatPipe, TectonicRegime.MagmaSurface),
                 s.Regime == TectonicRegime.StagnantLid);
+
+        /// <summary>Favoured on stagnant lids, the most of its eligible bodies: 7 % keeps the share inside the uncommon band.</summary>
+        public override double Chance(PlanetState s) => 0.07;
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
@@ -196,6 +210,9 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     {
         public override Eligibility Needs(PlanetState s) => When(In(s, TectonicRegime.HeatPipe, TectonicRegime.IceShellTidal), s.Regime == TectonicRegime.IceShellTidal);
 
+        /// <summary>Favoured on tidal ice shells, most of its eligible bodies: 6 % keeps the share inside the uncommon band.</summary>
+        public override double Chance(PlanetState s) => 0.06;
+
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w) => Place(ref r, w, 1e5, 6e5);
     }
 
@@ -203,8 +220,6 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     public sealed class StubChaosTerrain : StubFeature
     {
         public override Eligibility Needs(PlanetState s) => When(IceShell(s));
-
-        public override double Chance(PlanetState s) => 0.1;
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
@@ -239,8 +254,6 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     public sealed class StubPalimpsest : StubFeature
     {
         public override Eligibility Needs(PlanetState s) => When(s.IsIcy && In(s, TectonicRegime.DeadIce, TectonicRegime.IceShellConvective));
-
-        public override double Chance(PlanetState s) => 0.1;
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w) => Place(ref r, w, 5e4, 3e5);
     }
@@ -339,8 +352,6 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
         public override Eligibility Needs(PlanetState s) => When(!s.IsIcy && s.HasSolidSurface && s.Regime != TectonicRegime.MagmaSurface,
             s.Regime == TectonicRegime.StagnantLid);
 
-        public override double Chance(PlanetState s) => 0.02;
-
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
             r.UnitVector(out double x, out double y, out double z);
@@ -354,7 +365,10 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     {
         public override Eligibility Needs(PlanetState s) => When(s.HasSolidSurface && !s.HasAir);
 
-        /// <summary>Far above an anomaly's chance, so the census and tests meet the out-of-budget path.</summary>
+        /// <summary>
+        /// Far above an anomaly's chance, so the census and tests meet the out-of-budget path (the census lists it above its
+        /// band on purpose; not a signature, so the signature band contract does not apply).
+        /// </summary>
         public override double Chance(PlanetState s) => 0.004;
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w) => Place(ref r, w, 10, 100);
@@ -435,12 +449,16 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w) => w.Count(r.Int(10, 500));
     }
 
-    [Feature(934, "Stub secondary craters", Stage = Stage.Craters, Band = Band.Local, Themes = Theme.Impact | Theme.Ray, Channels = Channels.Height)]
+    [Feature(934, "Stub secondary craters", Stage = Stage.Craters, Band = Band.Local, Tier = Tier.Uncommon, Themes = Theme.Impact | Theme.Ray,
+        Channels = Channels.Height)]
     public sealed class StubSecondaryCraters : StubFeature
     {
         private static readonly int[] Req = { 901, 902 };
 
         public override IReadOnlyList<int> Requires => Req;
+
+        /// <summary>A common roll, but it needs an impact basin or a ray crater, so it is uncommon among its eligible bodies.</summary>
+        public override double Chance(PlanetState s) => FeatureSelection.CommonChance;
 
         public override Eligibility Needs(PlanetState s) => When(s.HasSolidSurface && s.Regime != TectonicRegime.MagmaSurface);
 

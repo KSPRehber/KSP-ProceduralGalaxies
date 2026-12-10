@@ -335,7 +335,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
         Signature = 1 << 0,
         /// <summary>A signature taken to keep two bodies of one system from sharing a look (research 30 §8.3).</summary>
         Forced = 1 << 1,
-        /// <summary>Reserved for the anomaly roll (W24), which sets a feature's extremes.</summary>
+        /// <summary>An anomaly-tier feature, taken outside the budget (kept when it is also a signature); W24's anomaly roll sets its extremes.</summary>
         Anomaly = 1 << 2,
         /// <summary>A regime default, outside the budget.</summary>
         Default = 1 << 3,

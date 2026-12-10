@@ -182,6 +182,36 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
         }
 
         /// <summary>
+        /// A signature feature's share of its eligible bodies lies in its tier's band (research 30 §4.0,
+        /// <see cref="FeatureSelection.TierBand"/>), per tier when <see cref="FeatureDef.Rarity"/> varies by body, within the
+        /// census's binomial tolerance (<see cref="FeatureCensus.BandVerdict"/>). Only roll winners become signatures, so the
+        /// share follows the chance; a forced signature (common to rare only) counts as held. W8's ledger partial extends the
+        /// band to every feature.
+        /// </summary>
+        [Fact]
+        public void SignatureShare_InsideItsTierBand()
+        {
+            FeatureDef d = Def;
+            if (!d.Info.Signature) return;
+            var eligible = new long[(int)Tier.Anomaly + 1];
+            var held = new long[eligible.Length];
+            foreach (SystemSelection sel in FeatureSample.Selections(Registry))
+                foreach (BodySelection b in sel.Bodies)
+                {
+                    if (!b.State.HasSolidSurface || d.Needs(b.State) == Eligibility.No) continue;
+                    int t = (int)d.Rarity(b.State);
+                    eligible[t]++;
+                    if (b.Features.Contains(d.Number)) held[t]++;
+                }
+            for (Tier t = Tier.Common; t <= Tier.Anomaly; t++)
+            {
+                FeatureSelection.TierBand(t, out double low, out double high);
+                Assert.True(FeatureCensus.BandVerdict(t, eligible[(int)t], held[(int)t]) == 0,
+                    d + " is held on " + held[(int)t] + " of " + eligible[(int)t] + " eligible " + t + " bodies, outside the band " + low + "-" + high);
+            }
+        }
+
+        /// <summary>
         /// The feature's share of sampled solid bodies, eligible and selected (the census prints the same per SF line). The
         /// rarity ledger's tolerance (W8) is asserted by its partial; here the share must be a share, and a regime default
         /// with no exclusions or requirements is on every eligible body with a chance above 0.

@@ -45,6 +45,17 @@ namespace ProceduralGalaxies.Core.Surface.Features
             Line(sb, "selection.tierRank", "common " + N(FeatureSelection.TierRank(Tier.Common)) + " uncommon " + N(FeatureSelection.TierRank(Tier.Uncommon)) +
                                            " rare " + N(FeatureSelection.TierRank(Tier.Rare)) + " veryRare " + N(FeatureSelection.TierRank(Tier.VeryRare)) +
                                            " anomaly " + N(FeatureSelection.TierRank(Tier.Anomaly)));
+            var bands = new StringBuilder();
+            var forceable = new StringBuilder();
+            for (Tier t = Tier.Common; t <= Tier.Anomaly; t++)
+            {
+                FeatureSelection.TierBand(t, out double low, out double high);
+                string name = char.ToLowerInvariant(t.ToString()[0]) + t.ToString().Substring(1);
+                bands.Append(bands.Length > 0 ? " " : "").Append(name).Append(' ').Append(N(low)).Append('-').Append(N(high));
+                if (FeatureSelection.Forceable(t)) forceable.Append(forceable.Length > 0 ? " " : "").Append(name);
+            }
+            Line(sb, "selection.tierBand", bands.ToString());
+            Line(sb, "selection.forceable", forceable.ToString());
             Line(sb, "selection.boost", "theme " + N(FeatureSelection.ThemeBoost) + " favoured " + N(FeatureSelection.FavouredBoost));
             Line(sb, "selection.signatures", "quietNoneDead " + N(FeatureSelection.QuietNoSignatureDead) + " quietNoneOther " +
                                              N(FeatureSelection.QuietNoSignatureOther) + " redraws " + FeatureSelection.MaxRedraws.ToString(Inv));

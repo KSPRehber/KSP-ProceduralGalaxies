@@ -74,8 +74,56 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features.Synthetic
     [Feature(986, "Later", Since = 6)] public sealed class Later : Always { }
 }
 
+namespace ProceduralGalaxies.Core.Tests.Surface.Features.Probes
+{
+    /// <summary>
+    /// Signature features at the rare end of the ladder (the W5 review's failing case): before the roll gate, a very rare or
+    /// anomaly-tier hero was held by 1-4 % of its eligible bodies whatever its chance. Kept out of the synthetic namespace.
+    /// </summary>
+    public abstract class ProbeHero : FeatureDef
+    {
+        public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w) => w.Param(r.Uniform());
+    }
+
+    /// <summary>Eligible on dead-ice moons (the shape of research 30's SF-24, SF-109 and SF-136).</summary>
+    public abstract class DeadIceMoonHero : ProbeHero
+    {
+        public override Eligibility Needs(PlanetState s) => s.Regime == TectonicRegime.DeadIce && s.IsMoon ? Eligibility.Eligible : Eligibility.No;
+    }
+
+    /// <summary>Eligible on any solid body with a regime (the shape of SF-198).</summary>
+    public abstract class AnySolidHero : ProbeHero
+    {
+        public override Eligibility Needs(PlanetState s) => s.HasSolidSurface && s.Regime != TectonicRegime.None ? Eligibility.Eligible : Eligibility.No;
+    }
+
+    [Feature(941, "Probe very rare hero", Tier = Tier.VeryRare, Signature = true)] public sealed class VeryRareHero : DeadIceMoonHero { }
+
+    [Feature(942, "Probe very rare hero at a vanishing chance", Tier = Tier.VeryRare, Signature = true)]
+    public sealed class FaintVeryRareHero : DeadIceMoonHero
+    {
+        public override double Chance(PlanetState s) => 1e-6;
+    }
+
+    [Feature(943, "Probe anomaly hero", Tier = Tier.Anomaly, Signature = true)] public sealed class AnomalyHero : AnySolidHero { }
+
+    [Feature(944, "Probe anomaly hero at a vanishing chance", Tier = Tier.Anomaly, Signature = true)]
+    public sealed class FaintAnomalyHero : AnySolidHero
+    {
+        public override double Chance(PlanetState s) => 1e-9;
+    }
+
+    /// <summary>An anomaly-tier hero that always wins its roll (its own registry only): it must keep the anomaly flag.</summary>
+    [Feature(945, "Probe anomaly hero that always rolls", Tier = Tier.Anomaly, Signature = true)]
+    public sealed class AlwaysAnomalyHero : AnySolidHero
+    {
+        public override double Chance(PlanetState s) => 1;
+    }
+}
+
 namespace ProceduralGalaxies.Core.Tests.Surface.Features
 {
+    using Probes;
     using Synthetic;
 
     /// <summary>
@@ -89,6 +137,16 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             FeatureRegistry.Build(typeof(Always).Assembly.GetTypes().Where(t => t.Namespace == typeof(Always).Namespace && !t.IsAbstract)));
 
         private static FeatureRegistry Synthetic => SyntheticRegistry.Value;
+
+        /// <summary>The stubs plus the four rare-end probe heroes (941-944).</summary>
+        private static readonly Lazy<FeatureRegistry> ProbeRegistryLazy = new Lazy<FeatureRegistry>(() =>
+        {
+            List<Type> types = FeatureStubs.Types();
+            types.AddRange(new[] { typeof(VeryRareHero), typeof(FaintVeryRareHero), typeof(AnomalyHero), typeof(FaintAnomalyHero) });
+            return FeatureRegistry.Build(types);
+        });
+
+        private static FeatureRegistry ProbeRegistry => ProbeRegistryLazy.Value;
 
         /// <summary>
         /// Optional winners on every solid body of the synthetic registry: 960-975, 977, 978, 981 (979 never has its
@@ -351,19 +409,153 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             Assert.InRange(offAxis / (double)bodies, 0.12, 0.21);
         }
 
-        /// <summary>Research 30 §8.3: about 20 % of quiet-heavy dead lids and dead ice have no signature (with stubs as candidates).</summary>
+        /// <summary>
+        /// Research 30 §8.2-§8.3: the signature cap leaves about 20 % of dead lids and dead ice without a hero. The cap is a
+        /// ceiling filled only from the body's roll winners, so with few candidates more bodies go without (the census prints
+        /// both shares; W8 sets the real candidates' chances against them); a body whose cap is 0 holds no hero but a forced one.
+        /// </summary>
         [Fact]
-        public void Signatures_NoneOnAboutAFifthOfDeadBodies()
+        public void Signatures_CapLeavesAboutAFifthOfDeadBodiesWithout()
         {
-            int dead = 0, none = 0;
+            int dead = 0, capZero = 0, none = 0;
             foreach (SystemSelection sel in FeatureSample.Selections(FeatureStubs.Registry))
                 foreach (BodySelection b in sel.Bodies)
                 {
                     if (b.State.Regime != TectonicRegime.DeadLid && b.State.Regime != TectonicRegime.DeadIce) continue;
                     dead++;
+                    int cap = FeatureSelection.SignatureCount(b.Features.Character.Busyness, b.State.Regime,
+                        FeatureSelection.SignatureCountRoll(FeatureStreams.BodyBase(b.Id)));
                     if (b.Features.Signatures().Count == 0) none++;
+                    if (cap != 0) continue;
+                    capZero++;
+                    Assert.DoesNotContain(b.Features.Records, r => r.IsSignature && (r.Flags & RecordFlags.Forced) == 0);
                 }
-            Assert.InRange(none / (double)dead, 0.15, 0.25);
+            Assert.InRange(capZero / (double)dead, 0.15, 0.25);
+            Assert.True(none >= capZero * 0.95, none + " of " + dead + " dead bodies without a signature, cap 0 on " + capZero);
+        }
+
+        /// <summary>
+        /// The W5 review's failing case: a signature's share follows its chance. Every held feature but a default or a forced
+        /// signature won its roll (under chance × weight); a signature never exceeds the body's cap; a forced signature is
+        /// common, uncommon or rare; an anomaly-tier record is flagged as one; heroes go to the rarest winners first (a
+        /// signature-capable winner held as a plain feature is never rarer than a hero, unless an earlier sibling of its
+        /// regime took it). Checked with the natural redraws and with none (which forces many signatures).
+        /// </summary>
+        [Fact]
+        public void Signatures_ComeOnlyFromRollWinners_ForcedNeverVeryRareOrAnomaly()
+        {
+            FeatureRegistry reg = ProbeRegistry;
+            SystemSelection[] natural = FeatureSample.Selections(reg);
+            IReadOnlyList<SystemState> systems = FeatureSample.Systems;
+            foreach (int redraws in new[] { FeatureSelection.MaxRedraws, 0 })
+            {
+                int signatures = 0, forced = 0, rareFirst = 0;
+                for (int k = 0; k < systems.Count; k++)
+                {
+                    SystemSelection sel = redraws == FeatureSelection.MaxRedraws ? natural[k] : SystemSelection.Compute(systems[k], reg, redraws);
+                    var used = new HashSet<string>(); // parent/regime/SF of earlier siblings' signatures
+                    foreach (BodySelection b in sel.Bodies)
+                    {
+                        if (!b.Features.Any) continue;
+                        string group = (b.State.ParentId?.ToString() ?? "*") + "/" + (int)b.State.Regime + "/";
+                        ulong bodyBase = FeatureStreams.BodyBase(b.Id);
+                        var planner = new BodyPlanner(b.State, reg, sel.Version, bodyBase, BodyCharacter.Draw(b.State, bodyBase));
+                        BodyCharacter c = b.Features.Character;
+                        int cap = FeatureSelection.SignatureCount(c.Busyness, b.State.Regime, FeatureSelection.SignatureCountRoll(bodyBase));
+                        int heroes = 0;
+                        foreach (FeatureRecord r in b.Features.Records)
+                        {
+                            int i = reg.IndexOf(r.Number);
+                            Tier tier = planner.TierOf(i);
+                            Assert.Equal(tier == Tier.Anomaly, (r.Flags & RecordFlags.Anomaly) != 0);
+                            if ((r.Flags & RecordFlags.Default) != 0) continue;
+                            if ((r.Flags & RecordFlags.Forced) != 0)
+                            {
+                                forced++;
+                                Assert.True(r.IsSignature);
+                                Assert.True(FeatureSelection.Forceable(tier), "forced " + tier + " SF-" + r.Number + " on " + b.Id);
+                                continue;
+                            }
+                            Assert.True(planner.Won(i, c), "SF-" + r.Number + " held on " + b.Id + " without winning its roll");
+                            if (!r.IsSignature) continue;
+                            signatures++;
+                            heroes++;
+                        }
+                        Assert.True(heroes <= cap, b.Id + ": " + heroes + " signatures over its cap " + cap);
+                        // Rarest first: no plain signature-capable winner (free of requirements and not taken by a sibling)
+                        // is rarer than a non-forced hero.
+                        foreach (FeatureRecord plain in b.Features.Records)
+                        {
+                            int pi = reg.IndexOf(plain.Number);
+                            if (plain.Flags != RecordFlags.None || !reg.Features[pi].Info.Signature || reg.RequiresOf(pi).Count > 0) continue;
+                            if (used.Contains(group + plain.Number)) continue;
+                            foreach (FeatureRecord hero in b.Features.Records)
+                            {
+                                if (!hero.IsSignature || (hero.Flags & RecordFlags.Forced) != 0) continue;
+                                Assert.False(planner.TierOf(pi) > planner.TierOf(reg.IndexOf(hero.Number)),
+                                    b.Id + ": " + planner.TierOf(pi) + " SF-" + plain.Number + " is plain while " + planner.TierOf(reg.IndexOf(hero.Number)) +
+                                    " SF-" + hero.Number + " is a hero");
+                                rareFirst++;
+                            }
+                        }
+                        foreach (int sf in b.Features.Signatures()) used.Add(group + sf);
+                    }
+                }
+                Assert.True(signatures > 3000, signatures + " signatures");
+                Assert.True(rareFirst > 1000, rareFirst + " hero and plain-winner pairs compared");
+                if (redraws == 0) Assert.True(forced > 20, forced + " forced signatures");
+            }
+        }
+
+        /// <summary>
+        /// The review's probes on the sample: at a vanishing chance a very rare or anomaly-tier hero is on no body (before the
+        /// roll gate: 87 and 135 bodies); at its tier's chance its share of eligible bodies sits in the tier's band, and the
+        /// very rare one occurs. An anomaly-tier hero stays flagged as an anomaly.
+        /// </summary>
+        [Fact]
+        public void RareEndHeroes_ShareFollowsTheChance()
+        {
+            long deadIceMoons = 0, solid = 0;
+            var held = new Dictionary<int, long> { [941] = 0, [942] = 0, [943] = 0, [944] = 0 };
+            foreach (SystemSelection sel in FeatureSample.Selections(ProbeRegistry))
+                foreach (BodySelection b in sel.Bodies)
+                {
+                    if (!b.State.HasSolidSurface) continue;
+                    if (b.State.Regime == TectonicRegime.DeadIce && b.State.IsMoon) deadIceMoons++;
+                    if (b.State.Regime != TectonicRegime.None) solid++;
+                    foreach (FeatureRecord r in b.Features.Records)
+                    {
+                        if (!held.ContainsKey(r.Number)) continue;
+                        held[r.Number]++;
+                        Assert.Equal(0, (int)(r.Flags & RecordFlags.Forced));
+                        if (r.Number >= 943) Assert.NotEqual(0, (int)(r.Flags & RecordFlags.Anomaly));
+                    }
+                }
+            Assert.True(deadIceMoons > 1000 && solid > 10_000, deadIceMoons + " dead-ice moons, " + solid + " solid bodies");
+            Assert.Equal(0, held[942]);
+            Assert.Equal(0, held[944]);
+            Assert.True(held[941] > 0, "the very rare hero never occurs");
+            Assert.Equal(0, FeatureCensus.BandVerdict(Tier.VeryRare, deadIceMoons, held[941]));
+            Assert.Equal(0, FeatureCensus.BandVerdict(Tier.Anomaly, solid, held[943]));
+        }
+
+        /// <summary>An anomaly-tier feature keeps <see cref="RecordFlags.Anomaly"/> whether it is a body's hero or not.</summary>
+        [Fact]
+        public void AnomalyTierHero_KeepsTheAnomalyFlag()
+        {
+            FeatureRegistry reg = FeatureRegistry.Build(new[] { typeof(AlwaysAnomalyHero) });
+            int asSignature = 0, outsideBudget = 0;
+            foreach (SystemSelection sel in FeatureSample.Selections(reg))
+                foreach (BodySelection b in sel.Bodies)
+                {
+                    if (!b.State.HasSolidSurface || b.State.Regime == TectonicRegime.None) continue;
+                    FeatureRecord? r = b.Features.Find(945);
+                    Assert.NotNull(r);
+                    Assert.NotEqual(0, (int)(r!.Flags & RecordFlags.Anomaly));
+                    if (r.IsSignature) asSignature++;
+                    else outsideBudget++;
+                }
+            Assert.True(asSignature > 1000 && outsideBudget > 1000, asSignature + " as a signature, " + outsideBudget + " outside the budget");
         }
 
         [Fact]
@@ -396,10 +588,18 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             Assert.Equal(0, c.SiblingSignatureRepeats);
             Assert.Equal(0, c.SystemLookRepeats);
             Assert.Equal(0, c.Repeats);
-            foreach (string check in new[] { "check.overBudget", "check.badSet", "check.badCharacter", "check.lookMismatch", "check.paletteNotAllowed" })
+            foreach (string check in new[] { "check.overBudget", "check.badSet", "check.badCharacter", "check.lookMismatch", "check.paletteNotAllowed",
+                         "check.signaturesOverCap" })
                 Assert.Equal(0, c[check]);
             Assert.True(c["records.anomalies"] >= 0);
-            Assert.Contains(c.Lines(FeatureStubs.Registry), l => l.StartsWith("SF-901 ", StringComparison.Ordinal) && l.EndsWith("Stub impact basin", StringComparison.Ordinal));
+            List<string> lines = c.Lines(FeatureStubs.Registry);
+            Assert.Contains(lines, l => l.StartsWith("SF-901 ", StringComparison.Ordinal) && l.EndsWith("Stub impact basin", StringComparison.Ordinal));
+            // Per tier: every signature stub inside its band; SF-925, the deliberate non-signature anomaly, above.
+            Assert.Empty(c.SignatureSharesOutOfBand());
+            Assert.Contains("check.signatureTierOutOfBand 0", lines);
+            for (Tier t = Tier.Common; t <= Tier.Anomaly; t++) Assert.Contains(lines, l => l.StartsWith("tierSummary." + t + " band ", StringComparison.Ordinal));
+            Assert.Contains(c.TierShares(), s => s.Number == 925 && s.Tier == Tier.Anomaly && s.Verdict > 0 && !s.SignatureCapable);
+            Assert.Contains(lines, l => l.StartsWith("tier.SF-924.VeryRare ", StringComparison.Ordinal) && l.Contains(" inside "));
         }
 
         /// <summary>The Core registry is empty in wave 0: selection then sets only the character, and the census says so.</summary>

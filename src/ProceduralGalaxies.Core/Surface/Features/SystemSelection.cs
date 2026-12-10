@@ -14,7 +14,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
         Natural = 0,
         /// <summary>Busyness and palette redrawn (1 to <see cref="FeatureSelection.MaxRedraws"/> times).</summary>
         Redrawn = 1,
-        /// <summary>A forced signature after the redraws.</summary>
+        /// <summary>A forced signature after the redraws (common, uncommon or rare tier only).</summary>
         ForcedSignature = 2,
         /// <summary>Every allowed palette and busyness tried in order after the forced signatures.</summary>
         Exhaustive = 3,
@@ -90,7 +90,9 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// moons of one giant never share their hero feature.</item>
     /// <item>No two solid bodies of one system share a selection look (<see cref="SelectionLook"/>): a later body whose
     /// look repeats redraws its busyness and palette family on sub-streams up to <see cref="FeatureSelection.MaxRedraws"/>
-    /// times, then takes a forced signature, then tries every allowed palette and busyness in a fixed order.</item>
+    /// times, then takes a forced signature (beyond its cap and whether or not it won its roll, but never a very rare or
+    /// anomaly-tier feature, <see cref="FeatureSelection.Forceable"/>), then tries every allowed palette and busyness in a
+    /// fixed order.</item>
     /// </list>
     /// The pass couples siblings, so it is frozen with the surface version that introduces it. Cost: O(bodies × features)
     /// plus a few re-evaluations for the bodies that repeat a look.
@@ -205,7 +207,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 settle = SettleKind.Redrawn;
                 return true;
             }
-            foreach (int candidate in planner.SignatureOrder)
+            foreach (int candidate in planner.ForcedOrder)
             {
                 SelectionPlan p = planner.Evaluate(natural, used, candidate);
                 if (!p.ForcedTaken) continue;

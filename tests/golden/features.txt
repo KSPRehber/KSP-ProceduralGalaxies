@@ -7,6 +7,8 @@ featureSet.maxRecords 48 maxValues 256
 selection.budgets quiet 3 moderate 6 busy 12
 selection.tierChance common 0.35 uncommon 0.1 rare 0.02 veryRare 0.002 anomaly 0.00005
 selection.tierRank common 1 uncommon 2 rare 4 veryRare 8 anomaly 16
+selection.tierBand common 0.2-1 uncommon 0.05-0.2 rare 0.005-0.05 veryRare 0.0001-0.005 anomaly 0-0.0001
+selection.forceable common uncommon rare
 selection.boost theme 2 favoured 2
 selection.signatures quietNoneDead 0.45 quietNoneOther 0.25 redraws 4
 character.shares quiet 0.45 moderate 0.4 lowContrast 0.25 highContrast 0.25 offAxisPalette 0.2 noMaria 0.4 partialMaria 0.4

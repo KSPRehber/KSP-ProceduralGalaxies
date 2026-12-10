@@ -160,7 +160,7 @@ namespace ProceduralGalaxies.GoldenCheck
             }
             bool ok = census.SiblingSignatureRepeats == 0 && census.SystemLookRepeats == census.Repeats && census["check.overBudget"] == 0 &&
                       census["check.badSet"] == 0 && census["check.badCharacter"] == 0 && census["check.lookMismatch"] == 0 &&
-                      census["check.paletteNotAllowed"] == 0;
+                      census["check.paletteNotAllowed"] == 0 && census["check.signaturesOverCap"] == 0 && census.SignatureSharesOutOfBand().Count == 0;
             if (!ok) Console.Error.WriteLine("feature census: a check failed (see the check.* lines)");
             return ok ? 0 : 1;
         }

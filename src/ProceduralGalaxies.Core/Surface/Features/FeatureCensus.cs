@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using System.Threading.Tasks;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Generation;
@@ -13,6 +14,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
 {
     /// <summary>
     /// The selection census (W5): body character shares, signatures, budgets, per-feature eligibility and selection shares,
+    /// each feature's share of the eligible bodies per tier against the tier's band (<see cref="FeatureSelection.TierBand"/>),
     /// how the system pass settled each body, and a digest of every selection, over the variety audit's sample
     /// (<see cref="VarietySampler"/>) with a given registry. It also re-checks the two system-pass promises independently
     /// of the pass: no signature twice among same-regime siblings, no look twice in a system. Systems are added in sample
@@ -20,8 +22,16 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// </summary>
     public sealed class FeatureCensus
     {
+        /// <summary>
+        /// The band check's tolerance: a share is outside its tier's band when the held count is more than this many binomial
+        /// standard deviations (plus one body) beyond the band's edge, so a small eligible class is not flagged by chance.
+        /// </summary>
+        public const double BandSigmas = 3;
+
         private readonly SortedDictionary<string, long> _counts = new SortedDictionary<string, long>(StringComparer.Ordinal);
         private readonly SortedDictionary<int, long[]> _perFeature = new SortedDictionary<int, long[]>(); // eligible, selected, signature, forced
+        private readonly SortedDictionary<int, long[]> _perTier = new SortedDictionary<int, long[]>(); // number × 8 + tier: eligible, held, signature, forced
+        private readonly SortedDictionary<int, bool> _signatureCapable = new SortedDictionary<int, bool>();
         private readonly List<int> _bytes = new List<int>();
         private ulong _digest = 0x4645_4154_4345_4E53UL; // "FEATCENS"
 
@@ -43,6 +53,70 @@ namespace ProceduralGalaxies.Core.Surface.Features
 
         /// <summary>Per SF number: eligible bodies, bodies holding it, as a signature, as a forced signature.</summary>
         public IReadOnlyDictionary<int, long[]> PerFeature => _perFeature;
+
+        /// <summary>One feature's share among the eligible bodies on which it has one tier.</summary>
+        public sealed class TierShare
+        {
+            internal TierShare(int number, Tier tier, bool signature, long[] a)
+            {
+                Number = number;
+                Tier = tier;
+                SignatureCapable = signature;
+                Eligible = a[0];
+                Held = a[1];
+                AsSignature = a[2];
+                Forced = a[3];
+                Verdict = BandVerdict(tier, Eligible, Held);
+            }
+
+            public int Number { get; }
+            public Tier Tier { get; }
+            /// <summary>Whether the feature is declared <see cref="FeatureAttribute.Signature"/>.</summary>
+            public bool SignatureCapable { get; }
+            public long Eligible { get; }
+            public long Held { get; }
+            public long AsSignature { get; }
+            public long Forced { get; }
+            /// <summary>−1 below the tier's band, 0 inside, +1 above (<see cref="BandVerdict"/>).</summary>
+            public int Verdict { get; }
+            public double Share => Eligible == 0 ? 0 : Held / (double)Eligible;
+        }
+
+        /// <summary>
+        /// Where <paramref name="held"/> of <paramref name="eligible"/> bodies sits against the band of <paramref name="tier"/>
+        /// (research 30 §4.0): −1 below, 0 inside, +1 above, with a tolerance of <see cref="BandSigmas"/> binomial standard
+        /// deviations plus one body at each edge.
+        /// </summary>
+        public static int BandVerdict(Tier tier, long eligible, long held)
+        {
+            if (eligible <= 0) return 0;
+            FeatureSelection.TierBand(tier, out double low, out double high);
+            double n = eligible;
+            if (held > n * high + BandSigmas * Math.Sqrt(n * high * (1 - high)) + 1) return 1;
+            if (held < n * low - BandSigmas * Math.Sqrt(n * low * (1 - low)) - 1) return -1;
+            return 0;
+        }
+
+        /// <summary>Every feature's share per tier, by SF number then tier.</summary>
+        public List<TierShare> TierShares()
+        {
+            var list = new List<TierShare>();
+            foreach (KeyValuePair<int, long[]> kv in _perTier)
+            {
+                int number = kv.Key / 8;
+                list.Add(new TierShare(number, (Tier)(kv.Key % 8), _signatureCapable.TryGetValue(number, out bool sig) && sig, kv.Value));
+            }
+            return list;
+        }
+
+        /// <summary>Signature features whose share of their eligible bodies lies outside their tier's band (must be none).</summary>
+        public List<TierShare> SignatureSharesOutOfBand()
+        {
+            var list = new List<TierShare>();
+            foreach (TierShare t in TierShares())
+                if (t.SignatureCapable && t.Verdict != 0) list.Add(t);
+            return list;
+        }
 
         /// <summary>
         /// The census over <paramref name="systemsPerSeed"/> systems of each seed at <paramref name="surfaceVersion"/>: systems are
@@ -143,12 +217,26 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 for (int i = 0; i < sel.Registry.Count; i++)
                 {
                     FeatureDef d = sel.Registry.Features[i];
-                    if (d.Info.Since <= sel.Version && d.Needs(s) != Eligibility.No) Feature(d.Number)[0]++;
+                    if (d.Info.Since > sel.Version || d.Needs(s) == Eligibility.No) continue;
+                    Feature(d.Number)[0]++;
+                    _signatureCapable[d.Number] = d.Info.Signature;
+                    long[] t = TierRow(d.Number, d.Rarity(s));
+                    t[0]++;
+                    FeatureRecord? held = f.Find(d.Number);
+                    if (held == null) continue;
+                    t[1]++;
+                    if (held.IsSignature) t[2]++;
+                    if ((held.Flags & RecordFlags.Forced) != 0) t[3]++;
                 }
+                // The cap the body's busyness and roll allow, against what its roll winners filled (research 30 §8.2-§8.3).
+                int cap = FeatureSelection.SignatureCount(c.Busyness, s.Regime, FeatureSelection.SignatureCountRoll(FeatureStreams.BodyBase(s.Id)));
+                if (sigs - forced > cap) Count("check.signaturesOverCap");
                 Count("signatures." + sigs);
+                Count("signatures.cap." + cap);
                 if (s.Regime == TectonicRegime.DeadLid || s.Regime == TectonicRegime.DeadIce)
                 {
                     Count("signatures.dead." + sigs);
+                    Count("signatures.dead.cap." + cap);
                     Count("dead.bodies");
                 }
                 if (forced > 0) Count("signatures.forcedBodies");
@@ -185,11 +273,24 @@ namespace ProceduralGalaxies.Core.Surface.Features
             return a;
         }
 
+        private long[] TierRow(int number, Tier tier)
+        {
+            int key = number * 8 + (int)tier;
+            if (!_perTier.TryGetValue(key, out long[]? a))
+            {
+                a = new long[4];
+                _perTier.Add(key, a);
+            }
+            return a;
+        }
+
         private void Count(string key, long n = 1)
         {
             _counts.TryGetValue(key, out long v);
             _counts[key] = v + n;
         }
+
+        private static string VerdictName(int verdict) => verdict > 0 ? "ABOVE" : verdict < 0 ? "BELOW" : "inside";
 
         private static string RegimeKey(TectonicRegime r)
         {
@@ -222,7 +323,9 @@ namespace ProceduralGalaxies.Core.Surface.Features
             foreach (KeyValuePair<string, long> kv in _counts)
                 lines.Add(string.Format(ci, "{0} {1} ({2:0.0000})", kv.Key, kv.Value, Bodies == 0 ? 0 : kv.Value / (double)Bodies));
             long dead = this["dead.bodies"];
-            if (dead > 0) lines.Add(string.Format(ci, "derived.dead.noSignatureShare {0:0.0000}", this["signatures.dead.0"] / (double)dead));
+            if (dead > 0)
+                lines.Add(string.Format(ci, "derived.dead.noSignatureShare {0:0.0000} capZeroShare {1:0.0000}", this["signatures.dead.0"] / (double)dead,
+                    this["signatures.dead.cap.0"] / (double)dead));
             long withSet = Bodies - this["character.none"];
             if (withSet > 0)
                 lines.Add(string.Format(ci, "derived.recordsPerBody {0:0.000} optionalPerBody {1:0.000} attemptsPerBody {2:0.0000}",
@@ -245,6 +348,44 @@ namespace ProceduralGalaxies.Core.Surface.Features
                     kv.Key, Bodies == 0 ? 0 : a[0] / (double)Bodies, Bodies == 0 ? 0 : a[1] / (double)Bodies, a[0] == 0 ? 0 : a[1] / (double)a[0],
                     Bodies == 0 ? 0 : a[2] / (double)Bodies, a[3], name).TrimEnd());
             }
+
+            // Shares of eligible bodies per tier against the tier's band (research 30 §4.0), then a summary per tier.
+            List<TierShare> shares = TierShares();
+            foreach (TierShare t in shares)
+            {
+                FeatureSelection.TierBand(t.Tier, out double low, out double high);
+                lines.Add(string.Format(ci, "tier.SF-{0:000}.{1} eligible {2} held {3} share {4:0.00000} band {5:0.####}-{6:0.####} {7} signatureFeature {8} asSignature {9} forced {10}",
+                    t.Number, t.Tier, t.Eligible, t.Held, t.Share, low, high, VerdictName(t.Verdict), t.SignatureCapable ? 1 : 0, t.AsSignature, t.Forced));
+            }
+            for (Tier tier = Tier.Common; tier <= Tier.Anomaly; tier++)
+            {
+                FeatureSelection.TierBand(tier, out double low, out double high);
+                var sb = new StringBuilder();
+                sb.Append("tierSummary.").Append(tier).Append(string.Format(ci, " band {0:0.####}-{1:0.####}", low, high));
+                foreach (bool signature in new[] { true, false })
+                {
+                    int features = 0, inside = 0, above = 0, below = 0;
+                    long eligible = 0, held = 0;
+                    var outside = new List<string>();
+                    foreach (TierShare t in shares)
+                    {
+                        if (t.Tier != tier || t.SignatureCapable != signature) continue;
+                        features++;
+                        eligible += t.Eligible;
+                        held += t.Held;
+                        if (t.Verdict > 0) above++;
+                        else if (t.Verdict < 0) below++;
+                        else inside++;
+                        if (t.Verdict != 0) outside.Add("SF-" + t.Number.ToString("000", ci) + (t.Verdict > 0 ? "+" : "-"));
+                    }
+                    sb.Append(signature ? " signatureFeatures " : " otherFeatures ").Append(features.ToString(ci))
+                      .Append(" inside ").Append(inside.ToString(ci)).Append(" above ").Append(above.ToString(ci)).Append(" below ").Append(below.ToString(ci))
+                      .Append(string.Format(ci, " pooledShare {0:0.00000}", eligible == 0 ? 0 : held / (double)eligible))
+                      .Append(" outside ").Append(outside.Count == 0 ? "-" : string.Join(",", outside.ToArray()));
+                }
+                lines.Add(sb.ToString());
+            }
+            lines.Add(string.Format(ci, "check.signatureTierOutOfBand {0}", SignatureSharesOutOfBand().Count));
             return lines;
         }
     }
