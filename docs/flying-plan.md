@@ -857,9 +857,13 @@ Each is off after its first reflection failure, logged once.
     ship that is not the active vessel (R34). `CruiseKeeper` does R34 in the Space Center and the Tracking Station.
   - `Flight/WarpDrives.cs`: `IWarpDriveCourse`, optional, the direction a by-position drive moves the ship. USI moves it
     along its own drive part's up, not the control part's, and the course watch now uses that direction.
+  - R36 (below): `StockFixes/NavBallRootNorth.cs`, the navball's north about the root in double precision, and
+    `Flight/CruiseView.cs`, the orbit lines hidden at drive speed with a course line and a closest-approach marker
+    drawn instead (Core: `Core/Flight/CourseCue.cs`).
   - Dev builds: `Dev/WarpProbe.cs` (`/warp` routes: readings, the frame, part actions by name, KSPIE's speed, fields,
     USI's ignition, cheats, each fix on or off, every ship with a KSPIE drive loaded or not, a vessel switch) and
-    `Dev/FrameTrace.cs` (`/trace`: the active vessel's orbit and frames, one sample per frame, for R36).
+    `Dev/FrameTrace.cs` (`/trace`: the active vessel's orbit and frames, the navball's north and the lines' state, one
+    sample per frame, for R36; `/cruise`: the course cue's readings, and R36's fixes off for the before pictures).
 - **Test craft:** `tools/ingame/craft/PG KSPIE Test.craft` (RC-001S on KSPIE's Alcubierre Drive (Light)) and
   `PG USI Test.craft` (RC-001S on USI's Alcubierre Drive Z-model 1.25m). `fly5.py` takes `--drive=blueshift|kspie|usi`
   (or `PG_DRIVE`). Each drive is a small class (craft, adapter check, prepare, start, restart, stop, cruise test).
@@ -1083,12 +1087,67 @@ New since round 1: `switch` (R34) for KSPIE, and, from the step 5 fixes, `notarg
     not the active one from its part menu. That ship warps until it goes on rails or the next flight start. At warp
     speed it leaves the physics range, and so goes on rails, within a frame, unless it flies alongside the active
     vessel.
-- **R36 (limit, display only; looked into, not fixed):** at drive speed under time warp in the gap, the navball flips
-  and the flight view's orbit lines and AN/DN markers jump at every physics step. The owner recorded it in Blueshift's
-  100 ly leg at 100,000×, 30 c, about 60 ly out.
-  - **Traced** (`/trace`, one sample per frame; `test-output/flying/step5bc-2026-12-10/round2/r36/`): the dev drive,
-    Blueshift and KSPIE at 30 to 32 c, at 1,000× and 100,000×, 5e17 m from the root; the dev drive also 1e14 m out
-    and at 1×. In every case the orbit is not rewritten on rails, the main body stays the root, and the velocity's
+- **R36 (fixed; display only; the owner chose options (a) and (b) below, and asked for a sense of direction in place of
+  the lines):** at drive speed under time warp in the gap, the navball flips and the map view's orbit lines and AN/DN
+  markers jump at every physics step. The owner recorded it in Blueshift's 100 ly leg at 100,000×, 30 c, about 60 ly
+  out.
+  - **The navball** (`StockFixes/NavBallRootNorth.cs`): a postfix to stock's `NavBall.Update`, only while the active
+    vessel's main body is the root. It takes north from the root's own axis, projected onto the plane under the ship,
+    in doubles, and sets the ball's rotation and the heading from it as stock does (stock's own formula, without the
+    float sum that loses the root's 1,000 m radius). The markers (prograde, retrograde, target, maneuver) use stock's
+    attitude, which the patch leaves alone. Everywhere else stock is unchanged. In the gap the heading now reads
+    against the root's pole: at rest stock's north there was float noise too, steady at 1× but 80 to 94 degrees off
+    the axis.
+  - **The lines** (`Flight/CruiseView.cs`): while the active vessel orbits the root at drive speed, its orbit line,
+    the target's, their Ap/Pe and AN/DN nodes and the target's approach markers are not drawn. Drive speed is a drive
+    engaged, or over 1e7 m/s about the root (`CourseCue.DriveSpeedMps`): rockets reach 1e4 to 1e5 m/s, a star moves
+    under 10 m/s about the root, and the slowest drive step (KSPIE's 0.001 c, 3e5 m/s) is engaged anyway. The patches
+    skip stock's drawing and change no map setting, so the lines come back with the player's own settings the frame
+    the cruise ends: the drive off and the ship slowed, the approach or SOI stop, a drop-out (another main body),
+    another vessel active, or a scene change. In a star system the cost is one compare a frame; in the gap, a drive
+    check four times a second.
+  - **In their place** (the owner: "we need some kind of indicator of direction if we gotta replace lines at such
+    speeds"): a straight lime course line from the ship along its velocity (the orbit's velocity plus a by-position
+    drive's), in flight view and map view, worked out in doubles relative to the camera. It runs to the closest-approach
+    point when there is a star, else toward the vanishing point. A diamond marks the closest approach to the target's
+    star, else the flight record's, else the course watch's (R19), with a three-line label, the verdict first: "PG
+    420.0.0-1546: will enter its SOI" or "...: will miss its SOI by 15,999.2 Gm"; "passes 999.7 Gm from it (SOI 4,000.0
+    Gm)"; and "closest in 15d 1h 52m, 5m 30s at 1,000x". A hand-aimed course from 5 ly must be within about 0.005
+    degrees, and the course watch stops only for a star whose SOI the course enters, so this tells the player whether
+    they will arrive. The label sits beside the marker, clear of KSP's panels and the star's own ring, or at the top left
+    (top right if the marker or the ring is there) while the marker is held at the screen's edge. Nothing is drawn
+    outside a cruise, and the drawing behaviour is disabled then.
+  - **In game, fixed** (`/trace` one sample per frame, `/cruise` for the cue; `r36b.py`, results and the pictures for
+    the owner in `test-output/flying/step5bc-2026-12-10/r36/`): 5e17 m from the root, toward the 100 ly star, at
+    100,000× and 1,000×; "before" is the same run with both fixes off (`POST /cruise {off}`). A step below is a
+    physics step; the ball's north is read from the ball itself.
+
+    | drive, view | before: steps north turned > 1° (> 10°) | after: largest step turn | after: steps > 1° |
+    |---|---|---|---|
+    | dev drive 30 c, flight / map, 100,000× | 55 of 55 (42) / 126 of 127 (96) | 0.045° / 0.046° | 0 / 0 |
+    | dev drive, flight / map, 1,000× | stock's formula alongside: 52 of 52 / 132 of 132 | 0.043° / 0.047° | 0 / 0 |
+    | Blueshift 30 c, flight / map, 100,000× | 52 of 52 (51) / 128 of 128 (120) | 0.026° / 0.019° | 0 / 0 |
+    | Blueshift, flight / map, 1,000× | stock's formula alongside: 52 of 52 / 116 of 116 | 0.031° / 0.019° | 0 / 0 |
+    | KSPIE 32 c, flight / map, 100,000× | 84 of 85 (68) / 145 of 148 (115) | 0.018° / 0.000° | 0 / 0 |
+    | KSPIE, flight / map, 1,000× | stock's formula alongside: 53 of 53 / 122 of 122 | 0.000° / 0.000° | 0 / 0 |
+
+    Again on the final build (only the label's wording and placement changed since), the dev drive: before 52 of 52
+    and 118 of 118 steps over 1°, after at most 0.011°. The heading held at 212° through every cruise and after it.
+    The ball's north matched the root's axis north, worked out separately by `/trace` in doubles, to float precision
+    in every trace with the fix (0.000°); before, it was 97 to 135 degrees off. In Kerbin's orbit the patch did nothing (never applied) and the ball matched stock's
+    north (0.0°). Lines: with the fixes off the map drew the patch's 3 line pieces; with them, none during every
+    cruise (all three drives, both warps, with and without a target), and the course line and marker on every frame.
+    After the drive was stopped, the approach stop and the SOI stop, stock's line was back (1 piece) and the log gave
+    the reason ("the drive is off and the ship is below drive speed"). The cue: toward PG 419.-1.-1-278 "will enter"
+    (passes 1.26e11 m, 4.07e11 m and 6.85e10 m for the three drives, against a 4e12 m SOI); 3e15 m from PG
+    420.0.0-1546 with the dev drive (its flight record's star) 3.3e8 m and 15 days ahead, and the approach stop 19 s
+    after 100,000×. With no target toward the 100 ly star the line alone shows (no star within the course look-ahead).
+    With no target and no record, Blueshift's drive 3e15 m from PG 420.0.0-1546: the course watch's star on the cue
+    at once (2.5e10 m, will enter), the approach stop 18 s after 100,000×, and the lines back. Aimed 2e13 m off the
+    star: "will miss its SOI by 15,999.2 Gm"; 1e12 m off: "will enter" (999.7 Gm).
+  - **Traced before the fix** (`/trace`, one sample per frame; `test-output/flying/step5bc-2026-12-10/round2/r36/`):
+    the dev drive, Blueshift and KSPIE at 30 to 32 c, at 1,000× and 100,000×, 5e17 m from the root; the dev drive
+    also 1e14 m out and at 1×. In every case the orbit is not rewritten on rails, the main body stays the root, and the velocity's
     direction and the ship's attitude hold. Neither the camera nor the planetarium frame turns, so the sky holds too.
     The course, the guard's readings and the numbers are not affected; the 100 ly legs passed as before.
   - **The navball:** stock's `NavBall.Update` takes north from `body.position + body.up × Radius − ship.position` as a
@@ -1102,10 +1161,22 @@ New since round 1: `switch` (R34) for KSPIE, and, from the step 5 fixes, `notarg
     and that rounding changes as the ship moves. This is read from stock's code and the recording, not traced.
   - **Options:** (a) a postfix to `NavBall.Update` for a ship orbiting the root: north from the root's axis alone, in
     doubles (about 20 lines; the heading would then read against the root's pole); (b) hide the active vessel's and
-    the target's orbit lines while the ship orbits the root at drive speed; (c) keep both as display limits. Not built,
-    since the code at fault is stock's.
+    the target's orbit lines while the ship orbits the root at drive speed; (c) keep both as display limits. The owner
+    chose (a) and (b), built as above.
 
 **Regressions with this build.**
+- **R36 (KSP relaunched before each script; results in `test-output/flying/step5bc-2026-12-10/r36/regress-*`):**
+  - `fly5.py`, Blueshift (`Root-1`): 94/6. The six are `anomalies.load0-5.liveKept`, one cause: the live anomaly that
+    Blueshift's own generator drew this time sat at a 89.5 km semi-major axis about PGSlot60, an icy moon 161 km in
+    radius, and crashed through the terrain at the first load ("Vessel UNK-ELC-634 crashed through terrain"). Not
+    R36's: the host is a random draw (round 2's was a star, at 2.7e11 m), and R24's host check takes any finite orbit.
+    A check that the periapsis clears the host's radius would refuse such an orbit and draw again. Every other case
+    passed, the 100 ly `far` leg among them.
+  - `fly5.py`, KSPIE (`Warp-KSPIE`): 93/0.
+  - `Warp-USI`: `r36b.py drive` (USI at 1×: the cue and the lines, the ball steady, the lines back after the stop),
+    `fly4.py` all twelve cases 66/0, `fly2.py pgfly pgfly5r scenes trips` 81/0.
+  - The two `fly5.py` runs were on the build before the label's last change (its wording and placement only); USI's
+    and the final proof run on the final build. Core tests 933/0.
 - **Round 2, on the build with both merges (`Warp-USI`, KSP relaunched before each script; results in
   `test-output/flying/step5bc-2026-12-10/round2/usi/regress-final-*`):**
   - `fly4.py`, all twelve cases: 65/1. The one is `formation.keptAcrossWarp` again: 1.27 cm across the rails cycle

@@ -112,13 +112,7 @@ namespace ProceduralGalaxies.Flight
                 return;
             }
             Checks++;
-            Vector3d vel = OriginRoot.ReadVel(v.orbit, ut);
-            double drive = WarpDrives.TranslationSpeedMps(v);
-            // A drive that moves the ship by position (Blueshift at 1x) does so along the control part's up; USI along its own
-            // part's up (IWarpDriveCourse).
-            Vector3d? along = drive > 0 ? WarpDrives.TranslationDirection(v) : null;
-            if (drive > 0 && (along.HasValue || v.ReferenceTransform != null))
-                vel += Planetarium.Zup.LocalToWorld((along ?? (Vector3d)v.ReferenceTransform.up).xzy).normalized * drive;
+            Vector3d vel = CourseVelocity(v, ut);
             double speed = vel.magnitude;
             double look = CourseRules.LookAheadM(speed, TopRate());
             LastLookAheadM = look;
@@ -133,6 +127,22 @@ namespace ProceduralGalaxies.Flight
                 return;
             }
             if (held != null) Release("no longer on the course");
+        }
+
+        /// <summary>
+        /// The ship's velocity along its course about the root, in the layout frame (as <see cref="OriginRoot.ReadVel"/>): its
+        /// orbital velocity, plus the speed of an engaged drive that moves it by position. Also R36's course cue.
+        /// </summary>
+        internal static Vector3d CourseVelocity(Vessel v, double ut)
+        {
+            Vector3d vel = OriginRoot.ReadVel(v.orbit, ut);
+            double drive = WarpDrives.TranslationSpeedMps(v);
+            // A drive that moves the ship by position (Blueshift at 1x) does so along the control part's up; USI along its own
+            // part's up (IWarpDriveCourse).
+            Vector3d? along = drive > 0 ? WarpDrives.TranslationDirection(v) : null;
+            if (drive > 0 && (along.HasValue || v.ReferenceTransform != null))
+                vel += Planetarium.Zup.LocalToWorld((along ?? (Vector3d)v.ReferenceTransform.up).xzy).normalized * drive;
+            return vel;
         }
 
         private static void Hold(Vessel v, CourseHit hit, double speed)
