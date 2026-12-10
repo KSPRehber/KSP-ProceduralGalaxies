@@ -21,9 +21,10 @@ namespace ProceduralGalaxies.Dev
     /// <item><c>POST /btw/select {name}</c>: BTW's <c>SetWarpRates</c> for that set, as a click in its window.</item>
     /// <item><c>POST /btw/rate {index, instant, mode}</c>: stock's <c>TimeWarp.SetRate</c>; <c>instant=false</c> glides
     /// over a second as a warp key does; <c>mode=physics|rails</c> first.</item>
-    /// <item><c>POST /btw/speed {speedC, inFixedUpdate, atDistanceM}</c>: the dev drive's speed changed with time warp kept
-    /// (R32), at once, or inside a physics step: the next one, or the first one the ship starts within <c>atDistanceM</c> of
-    /// its guarded star.</item>
+    /// <item><c>POST /btw/speed {speedC, inFixedUpdate, inUpdate, atDistanceM}</c>: the dev drive's speed changed with time
+    /// warp kept (R32), at once, or inside a physics step (the probe's FixedUpdate, before the guard's), or between physics
+    /// steps (its Update, as a button's handler would): the next one, or the first one the ship starts within
+    /// <c>atDistanceM</c> of its guarded star.</item>
     /// <item><c>POST /btw/sample {steps}</c>, <c>GET /btw/samples</c>: per physics step, the UT, the warp, the distance to the
     /// guarded star and the guard's stage (also while the guard sleeps).</item>
     /// </list>
@@ -35,6 +36,7 @@ namespace ProceduralGalaxies.Dev
         private static readonly List<Dictionary<string, object>> samples = new List<Dictionary<string, object>>();
         private static int sampleLeft;
         private static double pendingSpeed = double.NaN, pendingAtM = double.NaN;
+        private static bool pendingInUpdate;
         private static string pendingResult;
 
         public static object Dispatch(string method, string path, IDictionary<string, object> body)
@@ -178,11 +180,12 @@ namespace ProceduralGalaxies.Dev
         {
             Vessel v = FlightGlobals.ActiveVessel;
             double speed = Num(body, "speedC", 30) * FlightConstants.SpeedOfLight;
-            if (Str(body, "inFixedUpdate") == "true" || Str(body, "atDistanceM") != null)
+            if (Str(body, "inFixedUpdate") == "true" || Str(body, "inUpdate") == "true" || Str(body, "atDistanceM") != null)
             {
                 Ensure();
                 pendingSpeed = speed;
                 pendingAtM = Num(body, "atDistanceM", double.NaN);
+                pendingInUpdate = Str(body, "inUpdate") == "true";
                 pendingResult = "pending";
                 return new Dictionary<string, object> { { "ok", true }, { "pending", true } };
             }
@@ -198,18 +201,28 @@ namespace ProceduralGalaxies.Dev
             return new Dictionary<string, object> { { "ok", true }, { "steps", sampleLeft } };
         }
 
+        private void Update()
+        {
+            if (pendingInUpdate) ApplyPending(" (Update)");
+        }
+
+        private static void ApplyPending(string where)
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (double.IsNaN(pendingSpeed) || !(double.IsNaN(pendingAtM) || GuardedDistance(v) <= pendingAtM)) return;
+            double s = pendingSpeed;
+            pendingSpeed = double.NaN;
+            pendingInUpdate = false;
+            string why = DevDrive.Instance.SetSpeedKeepingWarp(v, s);
+            pendingResult = why ?? ("set at UT " + Planetarium.GetUniversalTime().ToString("R", CultureInfo.InvariantCulture) + " under " +
+                                    TimeWarp.CurrentRate.ToString("0", CultureInfo.InvariantCulture) + "×, " +
+                                    GuardedDistance(v).ToString("E4", CultureInfo.InvariantCulture) + " m from the star" + where);
+        }
+
         private void FixedUpdate()
         {
             Vessel v = FlightGlobals.ActiveVessel;
-            if (!double.IsNaN(pendingSpeed) && (double.IsNaN(pendingAtM) || GuardedDistance(v) <= pendingAtM))
-            {
-                double s = pendingSpeed;
-                pendingSpeed = double.NaN;
-                string why = DevDrive.Instance.SetSpeedKeepingWarp(v, s);
-                pendingResult = why ?? ("set at UT " + Planetarium.GetUniversalTime().ToString("R", CultureInfo.InvariantCulture) + " under " +
-                                        TimeWarp.CurrentRate.ToString("0", CultureInfo.InvariantCulture) + "×, " +
-                                        GuardedDistance(v).ToString("E4", CultureInfo.InvariantCulture) + " m from the star");
-            }
+            if (!pendingInUpdate) ApplyPending("");
             if (sampleLeft <= 0 || v == null || !HighLogic.LoadedSceneIsFlight) return;
             sampleLeft--;
             FlightRecord r = FlightRecords.For(v) ?? CourseWatch.Held(v);

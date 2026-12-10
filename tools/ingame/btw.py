@@ -701,7 +701,9 @@ def cap():
 
 
 def r32():
-    """A speed raise under warp (R32) at the top rate, inside a physics step, 2e14 m outside the approach radius."""
+    """A speed raise under warp (R32) at the top rate, 2e14 m outside the approach radius: inside a physics step (before
+    the guard's FixedUpdate, as Blueshift's), and between physics steps (Update, as a button's handler: k30u, measured,
+    no verdict: the guard sees it only after one step, R40)."""
     m = mark("r32" + TAG)
     ensure_flying()
     near = stars()["near"]
@@ -709,8 +711,8 @@ def r32():
     rates_ = live_rates()
     top = top_index(rates_)
     res = {}
-    for k in (10, 30):
-        key = "r32%s.k%d" % (TAG, k)
+    for k, where in ((10, ""), (30, ""), (30, "u")):
+        key = "r32%s.k%d%s" % (TAG, k, where)
         fresh()
         select(SET)
         stop_all()
@@ -723,14 +725,14 @@ def r32():
         call("/fly4/drive", {"on": "true", "star": near, "speedC": v0, "aimOffsetM": 2e11})
         time.sleep(1.5)
         call("/btw/sample", {"steps": 1500})
-        call("/btw/speed", {"speedC": v0 * k, "atDistanceM": APPROACH + 2.0e14})
+        call("/btw/speed", {"speedC": v0 * k, "atDistanceM": APPROACH + 2.0e14, "inUpdate": "true" if where else "false"})
         warp(top)
         st, took = wait(lambda s: (s.get("reload") or {}).get("busy") or (s.get("reload") or {}).get("count", 0) > r0
                         or (s.get("warp") or {}).get("index") == 0, 60, every=0.3)
         time.sleep(1.0)
         b = bt()
         ss = samples()
-        save_samples("r32-samples" + TAG + "-k%d" % k, ss)
+        save_samples("r32-samples" + TAG + "-k%d%s" % (k, where), ss)
         st = f4()
         gd = st.get("guard") or {}
         res_txt = b.get("pendingSpeedResult")
@@ -752,7 +754,10 @@ def r32():
         out = {"raised": res_txt, "raiseStep": raise_step, "steps": steps_, "minSampledDistanceM": dmin, "passedTheStar": passed,
                "events": (gd.get("events") or [])[-10:], "worstShare": gd.get("worstShare")}
         log(key, out)
-        res[k] = out
+        res["%d%s" % (k, where)] = out
+        if where:
+            stop_all()
+            continue
         verdict(key + ".notPassed", not passed and dmin is not None and dmin > SOI, {"passed": passed, "minSampled": dmin})
         verdict(key + ".raiseStepUnderATenth", raise_step is not None and 0 < (raise_step.get("share") or 0) <= 0.1 + 1e-9,
                 raise_step.get("share") if raise_step else None)
