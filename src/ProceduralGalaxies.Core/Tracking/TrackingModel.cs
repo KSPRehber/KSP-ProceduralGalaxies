@@ -3,12 +3,16 @@ using System.Collections.Generic;
 
 namespace ProceduralGalaxies.Core.Tracking
 {
-    /// <summary>Where a star's system is for KSP: Kerbol's (always loaded), loaded by the body pool, or parked in the save.</summary>
+    /// <summary>
+    /// Where a star's system is for KSP: Kerbol's (always loaded), loaded by the body pool, or parked in the save. <c>Space</c>:
+    /// a star not in KSP that live ships in deep space are near (drifters, flying plan step 4).
+    /// </summary>
     public enum StarPlace
     {
         Home = 0,
         Loaded = 1,
         Parked = 2,
+        Space = 3,
     }
 
     /// <summary>The Tracking Station list's scope buttons: every vessel, the ones KSP has live, or the parked ones.</summary>

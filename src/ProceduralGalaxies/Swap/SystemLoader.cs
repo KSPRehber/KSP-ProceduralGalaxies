@@ -272,6 +272,9 @@ namespace ProceduralGalaxies.Swap
             int n = VesselsToPark(group).Count;
             replacesCached = "Loading it replaces " + NameOf(replaced) +
                              (n == 0 ? "." : n == 1 ? "; its vessel will be parked." : "; its " + n + " vessels will be parked.");
+            // Flying plan FD8: a warning, never a refusal, when ships fly to the system that would leave.
+            string kept = Flight.FlightRecords.KeptWarning(replaced);
+            if (kept != null) replacesCached += " " + kept;
             return replacesCached;
         }
 
@@ -478,8 +481,11 @@ namespace ProceduralGalaxies.Swap
         /// </summary>
         internal static void Notify(LoadOutcome o)
         {
-            if (o.Replaced == null || o.Parked <= 0) return;
-            o.Notice = PoolGroups.LeftKspNotice(o.ReplacedName, o.Parked);
+            // Flying plan FD8: the ships flying to the system that left are named too (it loads again when one gets near).
+            string kept = o.Replaced != null ? Flight.FlightRecords.KeptWarning(o.Replaced) : null;
+            if (o.Replaced == null || (o.Parked <= 0 && kept == null)) return;
+            o.Notice = o.Parked > 0 ? PoolGroups.LeftKspNotice(o.ReplacedName, o.Parked) : null;
+            if (kept != null) o.Notice = o.Notice == null ? kept : o.Notice + " " + kept;
             LastNotice = o.Notice;
             LastNoticeAt = Time.unscaledTime;
             Log.Info("Load: notice: " + o.Notice);
