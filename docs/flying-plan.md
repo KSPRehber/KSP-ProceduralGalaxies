@@ -821,8 +821,8 @@ passed, in both runs. The numbers are run 5's; run 4's agree to a few per cent.
 - **Regressions with this build (`Root-1`):** `fly4.py` (all twelve cases) 65/1: the one is `formation.keptAcrossWarp`,
   1.6 cm across the rails cycle against a 1 cm limit, in deep space 40 ly from any star where the course watch held
   nothing (5a saw 1.1 cm fail and 1.1 mm pass; float-rounded positions). `fly2.py scenes trips` 81/0 (5a: 80/1, R24's
-  warning). `p4step2.py trips` stopped partway (the session's shell was stopped for low memory with three KSPs up): 56
-  checks passed, none failed, through home to L, L to home, home to G and into L to G; not run again.
+  warning). `p4step2.py trips` 75/0 (5a: 75/0; a first run stopped partway for low memory with three KSPs up, 56 checks
+  passed and none failed by then, `regress-p4step2b/` is the full run).
 - **Seen, not ours or not a problem:** Blueshift's "homeworld" anomaly (`UNK-XWR-127`, no lifetime) leaves Kerbin and
   Kerbol on a hyperbolic orbit over the tests' years of game time and flies on in the gap (finite orbit). Right after
   the SOI stop the course watch lets the star go for 0.1 s at the throttle-up (the drive's speed not yet in the
