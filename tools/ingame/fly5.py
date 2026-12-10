@@ -1150,7 +1150,7 @@ def notarget():
     st, fs = f5(), fx()
     out["start"] = {"record": fs.get("record"), "target": fs.get("target"), "loaded": (course(fs) or {}).get("loaded"), "ly": ly,
                     "aimErrorDeg": t.get("aimErrorDeg")}
-    verdict("notarget.noRecordNoTarget", not st.get("record") and not fs.get("record") and not fs.get("target") and (t.get("aimErrorDeg") or 9) < 1,
+    verdict("notarget.noRecordNoTarget", not st.get("record") and not fs.get("record") and not fs.get("target") and (t.get("aimErrorDeg") if t.get("aimErrorDeg") is not None else 9) < 1,
             out["start"])
     st = engage_no_target("notarget", star, out)
     verdict("notarget.engaged", drive(st).get("engaged") is True, drive(st))
