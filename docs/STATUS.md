@@ -38,11 +38,13 @@ Design lives in the plan docs; results live in the results docs; this file only 
 | Flying steps 5b and 5c: KSP Interstellar Extended and USI warp drive adapters, one drive watch, R30-R34 | `flying-step5bc` (706a52f), PR #26 | `docs/flying-plan.md` step 5 | `Warp-KSPIE` (KSPIE 1.29.6), `Warp-USI` (USI WarpDrive 112.0.1) | Done 2026-12-10 on main 4d072c0: fly5 Blueshift 99/0, KSPIE 91/1 (test bug, rerun 15/0), USI 77/0; regressions fly4 65/1 (formation flake), fly2 80/1 (stock TransferTypeSimple NRE), p4step2 75/0; Core 929. CI green. R36 (a)+(b) being added to the PR before merge. |
 | Finished experiments | `exp-root`, `exp-far-precision` (fa90ddf) | research 29 | — | Both done; `exp-root` became the moving root on main (PR #12). Kept for reference. |
 
-## Next (owner, 2026-12-09)
-1. Flying plan step 4 (unloaded destinations, approach loads, re-anchor in deep space, targets for empty positions,
-   drifters) on `flying-step4`.
-2. Then step 5 (warp drives, Blueshift first) and the central black hole's plugin part (deep-sky step 8); then step 6
-   (exit tests).
+## Next (2026-12-10)
+1. Flying step 5 is built (5a, its fixes, 5b and 5c); PR #26 (KSPIE, USI, one drive watch, R36 navball, course line and
+   closest-approach marker) is the last piece. Then step 6 (exit tests).
+2. Surface features wave 0 finishes (W5-W8), then the owner's wave 0 review (SQ1) and the in-game mapper-pin round trip.
+3. Move tests, tools and CI from .NET 8 (out of support since 2026-11-10) to .NET 10, after wave 0 (it touches the same
+   project files). Local .NET 10 is 10.0.14; Microsoft's December update is 10.0.16 (NuGet client fix), waiting for Arch.
+4. Open for the owner: R27 (centimetre drift of gap ships flown in physics).
 
 ## Open fixes
 | # | Area | Problem | Found | State |
