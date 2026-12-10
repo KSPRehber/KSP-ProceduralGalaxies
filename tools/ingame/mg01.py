@@ -262,8 +262,12 @@ def readings(tag):
                     "anchor": origin().get("anchorText")}
     out["landed"] = landed_reading(names["landed"])
     s2.shot(tag + "-landedL")
-    out["homeRover"] = landed_reading(HOME_ROVER)
-    s2.shot(tag + "-homeRover")
+    try:
+        out["homeRover"] = landed_reading(HOME_ROVER)
+        s2.shot(tag + "-homeRover")
+    except Exception as e:
+        # A launch from the SPH clears the runway: smallsoi's launches remove the rover.
+        out["homeRover"] = {"missing": str(e)}
     fly(GAP_A)
     gaps = []
     for _ in range(10):
@@ -348,8 +352,9 @@ def make_gap_ship(name, mna):
 
 # Home vessels around small spheres of influence (stock: Gilly 126 km, Ike 1.05e6 m, Mun 2.43e6 m; PGSlot20 is L's moon
 # in this save, 415 km): the world-position step at the root's distance against each SOI.
-SMALL_SOI = {"M01-S-Gilly": ("Gilly", 23000.0), "M01-S-Ike": ("Ike", 180000.0), "M01-S-Mun": ("Mun", 250000.0),
-             "M01-S-LI": ("PGSlot20", 170000.0)}
+SMALL_SOI = {"M01-S-Gilly": ("Gilly", 23000.0), "M01-S-GillyHi": ("Gilly", 100000.0), "M01-S-GillyEdge": ("Gilly", 120000.0),
+             "M01-S-Ike": ("Ike", 180000.0),
+             "M01-S-Mun": ("Mun", 250000.0), "M01-S-LI": ("PGSlot20", 170000.0)}
 
 
 def make_small_soi():
@@ -458,7 +463,7 @@ def distance_case(key):
     p2 = call("/origin/place-at-anchor", {"names": PAIR_A + "," + PAIR_B, "upM": UP_M, "sideM": PAIR_SIDE_M, "spacingM": SPACING_M})
     log(key + ".placed", {"far": p1.get("placed"), "pair": p2.get("placed")})
     save_now()
-    out["pairPlaced"] = pair_sep()
+    out["pairPlaced"] = pair_sep(); log(key + ".pairPlaced", out["pairPlaced"])
     out["farTs0"] = call("/origin/far")
     s2.shot(key + "-ts-placed")
 
@@ -469,7 +474,7 @@ def distance_case(key):
     o = origin()
     out["flight"] = {"ok": ok, "anchor": o.get("anchorText"), "anchorRaw": o.get("anchor"), "active": active_row(o), "last": o.get("last")}
     out["flight"]["far"] = call("/origin/far")
-    out["pairAfterFlightStart"] = pair_sep()
+    out["pairAfterFlightStart"] = pair_sep(); log(key + ".pairAfterFlightStart", out["pairAfterFlightStart"])
     log(key + ".flight", out["flight"])
     a = out["flight"]["active"]
     want_anchor = (HOME_TEXT in (o.get("anchor") or "")) if D < 1e16 else ((o.get("anchor") or "").startswith("point"))
@@ -515,7 +520,7 @@ def distance_case(key):
     verdict(key + ".f9", ok and f9.get("ok") and same_kind and a1.get("name") == FAR and a1.get("mainBody") == a0.get("mainBody"),
             "anchor %s -> %s; distance from Kerbol changed %s m; from root %s -> %s" % (o0.get("anchorText"), o1.get("anchorText"), dk, a0.get("fromRootM"), a1.get("fromRootM")))
     out["f9"]["fromKerbolChangeM"] = dk
-    out["pairAfterF9"] = pair_sep()
+    out["pairAfterF9"] = pair_sep(); log(key + ".pairAfterF9", out["pairAfterF9"])
 
     # Tracking Station, focused on the far ship.
     marks.append(mark(key + ".ts"))
@@ -530,7 +535,7 @@ def distance_case(key):
     log(key + ".ts", {k: v for k, v in out["ts"].items() if k != "far"})
     verdict(key + ".ts", fo.get("ok") and ((HOME_TEXT in (o.get("anchor") or "")) if D < 1e16 else (o.get("anchor") or "").startswith("point")) and not out["ts"]["far"].get("nonFinite"),
             "first %s, on %s: %s; non-finite %s" % (ts_first, FAR, o.get("anchorText"), (out["ts"]["far"].get("nonFinite") or [])[:3]))
-    out["pairAfterTs"] = pair_sep()
+    out["pairAfterTs"] = pair_sep(); log(key + ".pairAfterTs", out["pairAfterTs"])
 
     # Space Center and VAB (anchored home).
     marks.append(mark(key + ".sc"))
@@ -566,7 +571,7 @@ def distance_case(key):
     o = origin()
     out["menu"]["flightAnchor"] = o.get("anchorText")
     out["menu"]["active"] = active_row(o)
-    out["pairAfterMenu"] = pair_sep()
+    out["pairAfterMenu"] = pair_sep(); log(key + ".pairAfterMenu", out["pairAfterMenu"])
     log(key + ".menu", out["menu"])
     saved_kind = (saved or "").split(" ")[0]
     applied_ok = any("the save's layout applied" in x and (D < 1e16 or "point" in x) for x in applied)
@@ -600,7 +605,7 @@ def distance_case(key):
         same = all(v["before"] == v["after"] for v in small.values())
         verdict(key + ".back.smallSoi", same, {n: "%s %s -> %s %s" % (v["before"].get("REF"), v["before"].get("SMA"), v["after"].get("REF"),
                                                                       v["after"].get("SMA")) for n, v in small.items()})
-    out["pairHome"] = pair_sep()
+    out["pairHome"] = pair_sep(); log(key + ".pairHome", out["pairHome"])
     now = readings(key)
     out["readings"] = now
     compare(key, R["reference"], now)
@@ -617,6 +622,7 @@ def distance_case(key):
     # mm summed over moves: the home baseline).
     verdict(key + ".pairAtAnchor", all(isinstance(x, (int, float)) and abs(x - SPACING_M) < 0.01 for x in seps),
             "separations %s m" % [None if x is None else round(x, 4) for x in seps])
+    out["mem"] = mem(key)
     R.setdefault("runs", {})[key] = out
     s2.save_results()
 
@@ -664,6 +670,167 @@ def ftcheck():
     call("/origin/move", {"anchor": "home"})
     save_now()
     R["ftcheck"] = rows
+    mem("ftcheck")
+    s2.save_results()
+
+
+# ------------------------------------------------------------------ memory
+
+def ksp_pids():
+    """The Linux processes of this install's KSP (Wine: a few; the game is the largest)."""
+    out = []
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            cmd = open("/proc/%s/cmdline" % d, "rb").read().replace(b"\0", b" ").decode("utf-8", "replace")
+            if "KSP_x64.exe" in cmd and os.path.realpath("/proc/%s/cwd" % d) == os.path.realpath(ksp.root):
+                out.append(int(d))
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def mem(tag, gc=True):
+    """KSP's resident memory plus swap (/proc/<pid>/status, the largest of the install's processes), and, after a full
+    collection, the game's own Mono and Unity figures (POST /gc). Logged and kept under R["memRows"]."""
+    row = {"tag": tag, "t": round(time.time(), 1)}
+    best = None
+    for pid in ksp_pids():
+        try:
+            st = dict(ln.split(":", 1) for ln in open("/proc/%d/status" % pid).read().splitlines() if ":" in ln)
+            rss = int(st.get("VmRSS", "0 kB").split()[0]) / 1024.0
+            swap = int(st.get("VmSwap", "0 kB").split()[0]) / 1024.0
+            if best is None or rss + swap > best[1] + best[2]:
+                best = (pid, rss, swap)
+        except (OSError, ValueError):
+            pass
+    if best:
+        row.update({"pid": best[0], "rssMB": round(best[1]), "swapMB": round(best[2]), "totalMB": round(best[1] + best[2])})
+    if gc:
+        try:
+            m = pg("/gc", {}).get("memory") or {}
+            row.update({k: round(m[k] / 1048576.0) for k in ("monoUsed", "unityAllocated", "unityReserved", "privateBytes") if k in m})
+        except Exception as e:
+            row["gcError"] = str(e)
+    rows = R.get("memRows")
+    if not isinstance(rows, list):
+        rows = R["memRows"] = []
+    rows.append(row)
+    log("mem." + tag, row)
+    return row
+
+
+def census():
+    """The P4-1 leak census (GET /leaks): per tag, objects alive and how many come from earlier scenes."""
+    try:
+        c = pg("/leaks")
+    except Exception as e:
+        return {"error": str(e)}
+    tags = c.get("tags") if isinstance(c, dict) else None
+    if isinstance(tags, dict):
+        return {"scene": c.get("scene"), "monoUsedMb": c.get("monoUsedMb"),
+                "tags": {k: {kk: v.get(kk) for kk in ("alive", "fromEarlierScenes", "mb") if isinstance(v, dict) and kk in v} for k, v in tags.items()}}
+    return c
+
+
+def memloop(kind, n=6):
+    """n rounds of: the root moved (home kind: to L's star; far kind: 1.5e21, 2.4e22 and 1e24 m in turn), M01-Far placed
+    at the anchor and flown, the Tracking Station again, the root home; memory after each round. The same number of
+    root moves and scene loads either way, so the two slopes compare."""
+    fly2.ensure(SAVE)
+    far = (1.5e21, 2.4e22, 1e24)
+    rows = []
+    mem("memloop.%s.start" % kind)
+    for i in range(n):
+        s2.to_ts(save=True)
+        # plain kind: the same scene loads with no root move (a Mun orbiter at home, so flight start keeps the anchor).
+        ship = "M01-S-Mun" if kind == "plain" else FAR
+        if kind == "far":
+            call("/origin/move-far", {"distanceM": far[i % len(far)]})
+        elif kind == "home":
+            call("/origin/move", {"anchor": "0"})
+        if kind != "plain":
+            call("/origin/place-at-anchor", {"names": FAR, "upM": UP_M})
+        save_now()
+        fly(ship)
+        ok = wait_flight(ship, 90)
+        time.sleep(5)
+        s2.to_ts(save=True)
+        if kind != "plain":
+            call("/origin/move", {"anchor": "home"})
+        save_now()
+        row = mem("memloop.%s.%d" % (kind, i))
+        row["flown"] = ok
+        rows.append(row)
+    R.setdefault("memloops", []).append({"kind": kind, "rows": rows, "census": census()})
+    log("memloop." + kind + ".census", R["memloops"][-1]["census"])
+    s2.save_results()
+
+
+# ------------------------------------------------------------------ R22: small spheres of influence
+
+SOI_DISTANCES = {"soi1e20": 1e20, "soi3e20": 3e20, "soi7e20": 7e20, "soi1e21": 1e21, "soi1.5e21": 1.5e21, "soi2.4e22": 2.4e22}
+
+
+def soi_case(key, warp_s=30000.0):
+    """The root moved so Kerbol is D away (as a flight to a far star would), time passed there (stock warp in the
+    Tracking Station, then a short flight on M01-Far), the root home: the small-sphere orbiters' saved orbits against
+    before, and stock's on-rails SOI transitions in the log."""
+    D = SOI_DISTANCES[key]
+    fly2.ensure(SAVE)
+    s2.to_ts(save=True)
+    call("/origin/move", {"anchor": "home"})
+    save_now()
+    before = sfs_vessels()
+    m = mark(key + ".move")
+    r = call("/origin/move-far", {"distanceM": D})
+    out = {"D": D, "kerbolFromRootM": r.get("kerbolNowFromRootM"), "anchor": r.get("anchorText")}
+    call("/origin/place-at-anchor", {"names": FAR, "upM": UP_M})
+    save_now()
+    ut0 = ksp.state().get("ut")
+    try:
+        w = ksp.warp(seconds=warp_s)
+        out["warp"] = {k: w.get(k) for k in ("ok", "rate", "reason", "message") if k in w}
+    except Exception as e:
+        out["warp"] = {"error": str(e)}
+    t0 = time.time()
+    while time.time() - t0 < 150:
+        ut = ksp.state().get("ut")
+        if isinstance(ut, (int, float)) and isinstance(ut0, (int, float)) and ut >= ut0 + warp_s - 5:
+            break
+        time.sleep(3)
+    try:
+        ksp.warp(stop=True)
+    except Exception:
+        pass
+    out["utPassedS"] = (ksp.state().get("ut") or 0) - (ut0 or 0)
+    fly(FAR)
+    out["flown"] = wait_flight(FAR, 90)
+    time.sleep(15)
+    s2.to_ts(save=True)
+    call("/origin/move", {"anchor": "home"})
+    save_now()
+    after = sfs_vessels()
+    text = ksp.log_since(m)
+    out["soiTransitions"] = [ln.strip() for ln in text.splitlines() if "SOI Transition" in ln]
+    small = {}
+    for pid, a in before.items():
+        if a["name"] in SMALL_SOI:
+            b = after.get(pid) or {"orbit": {}}
+            small[a["name"]] = {"before": {k: a["orbit"].get(k) for k in ("REF", "SMA", "ECC", "INC", "MNA")},
+                                "after": {k: b["orbit"].get(k) for k in ("REF", "SMA", "ECC", "INC", "MNA")}}
+    out["smallSoi"] = small
+    out["drift"] = drift(before, after, R.get("rootIndex"))
+    damaged = sorted(n for n, v in small.items() if v["before"] != v["after"])
+    out["damaged"] = damaged
+    log(key, out)
+    verdict(key + ".smallSoiKept", not damaged and not out["soiTransitions"],
+            "%d transitions; damaged %s; %s" % (len(out["soiTransitions"]), damaged,
+                                                 {n: "%s %s/%s -> %s %s/%s" % (v["before"]["REF"], v["before"]["SMA"], v["before"]["ECC"], v["after"]["REF"],
+                                                                               v["after"]["SMA"], v["after"]["ECC"]) for n, v in small.items() if n in damaged}))
+    out["mem"] = mem(key)
+    R.setdefault("soi", {})[key] = out
     s2.save_results()
 
 
@@ -687,9 +854,13 @@ def recheck():
     s2.save_results()
 
 
-FUNCS = {"copy": copy, "setup": setup, "smallsoi": make_small_soi, "logs": logs, "recheck": recheck, "ftcheck": ftcheck}
+FUNCS = {"copy": copy, "setup": setup, "smallsoi": make_small_soi, "logs": logs, "recheck": recheck, "ftcheck": ftcheck,
+         "mem": lambda: mem("now"), "memhome": lambda: memloop("home"), "memfar": lambda: memloop("far"),
+         "memplain": lambda: memloop("plain")}
 for _k in DISTANCES:
     FUNCS[_k] = (lambda k: (lambda: distance_case(k)))(_k)
+for _k in SOI_DISTANCES:
+    FUNCS[_k] = (lambda k: (lambda: soi_case(k)))(_k)
 
 if __name__ == "__main__":
     for c in CASES or ["setup", "home", "d1.5e21", "d2.4e22", "d1e24", "home2"]:

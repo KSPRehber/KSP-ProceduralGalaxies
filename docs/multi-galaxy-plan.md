@@ -276,7 +276,8 @@ No product code; dev routes and throwaway tools only.
 - **Owner decisions after step 0:** MQ1–MQ13 if still open; the type sheets (taste).
 
 **Built:** M0.1's dev routes (`Dev/OriginProbe.cs`: `/origin/move-far`, `place-at-anchor`, `far`, `focus`, `f5`, `f9`)
-and `tools/ingame/mg01.py`, on branch `mg-probe-m01`; M0.2–M0.5 not yet. **In game:** M0.1 run 2026-12-09 (below).
+and `tools/ingame/mg01.py`, on branch `mg-probe-m01`; M0.2–M0.5 not yet. **In game:** M0.1 run 2026-12-09, and
+2026-12-10 on `main` with flying step 4 (below). R22 and R23 (STATUS) are the two problems it found; neither is fixed.
 
 #### M0.1 in game (2026-12-09)
 Fly-3, build of `main` at `dd24b74` (before flying step 4) plus the probe routes; save `pgm01` (a `pgfly` copy); output
@@ -302,10 +303,9 @@ Center, VAB, a main-menu reload, the root home, and the saves and re-flown readi
 - Drawing and scenes need nothing at these distances. Every scene passes, F9 keeps the point anchor exactly, the
   menu reload applies the saved point layout. At 1e24 m Kerbol's scaled position (1.67e20 units) has a float square
   past the float range, yet its renderers keep finite bounds and nothing is logged. Frame time is flat to 2.4e22 m; the
-  1e24 m flight (7.2 ms against 3.4–4.1) was not re-measured, and the host was shared with a 30-core build, so it is
-  unconfirmed (`mg01.py ftcheck` alternates home and 1e24 three times; not run). The home rover on the runway re-flies
-  up to 3.5 cm off at home too: it settles on unpack (its saved place is exact).
-- **Proposed R18: stock's SOI test in world coordinates.** With the root D away, a world position carries a step of
+  1e24 m flight (7.2 ms against 3.4–4.1) was host noise: re-measured 2026-12-10, it is as fast as home (below). The
+  home rover on the runway re-flies up to 3.5 cm off at home too: it settles on unpack (its saved place is exact).
+- **R22: stock's SOI test in world coordinates.** With the root D away, a world position carries a step of
   2^(⌊log2 D⌋−52) m per axis: 65–262 km at 1.5e21, 1–4.2e6 m at 2.4e22, 3.4e7–1.3e8 m at 1e24. Stock tests on-rails
   vessels against spheres of influence in world coordinates: `OrbitDriver.UpdateOrbit` (UPDATE) →
   `CheckDominantBody(referenceBody.position + pos)` → `FlightGlobals.getMainBody`, which our prefix
@@ -317,16 +317,15 @@ Center, VAB, a main-menu reload, the root home, and the saves and re-flown readi
   −1.9 % to +3.3 %, eccentricity 0.067–0.086. None at 1.5e21 or 2.4e22, but this save has no orbiter of a small sphere:
   Gilly (126 km) sits under the 1.5e21 step and Mun, Minmus, Ike, Pol and Bop (1.0–2.4e6 m) under the 2.4e22 one, so
   orbiters there are exposed in stages A and B. The same holds inside the home galaxy whenever FD17 puts the root
-  1e20–1e21 m from Kerbol (a flight to a far star). Not measured yet: `mg01.py smallsoi` adds orbiters of Gilly, Ike,
-  Mun and L's moon; not run.
-- **Proposed R19: a gap ship near a far point anchor is carried relative to a star D away.** On the build tested a
+  1e20–1e21 m from Kerbol (a flight to a far star): measured 2026-12-10, it damages Gilly's edge orbiters from 3e20 m
+  (below).
+- **R23: a gap ship near a far point anchor is carried relative to a star D away.** On the build tested a
   scene-change relayout captures gap ships relative to the nearest shown star (`GapCarry.Capture`, GapCarry.cs:77–84,
   from `OriginRoot.Relayout` :751/:765 through `MoveTo` :663), so their place is rounded to D's step. The 100 m pair fell
   onto one point at flight start (a collision if both were loaded) and came home 227 km, 6,632 km and 4.85e8 m apart;
   the 1e18 control kept 100 m at the anchor and lost it on the way home (128 m step). Flying step 4 (PR #22, merged
-  during the probe) now passes the anchor ship at flight start (`CaptureWithAnchorShip`), which should keep the pair
-  there; the Tracking Station focus (`OnTarget` → `MoveTo`, OriginRoot.cs:1126) and the move home (:1100, :1107) still
-  have no anchor ship. `GapCarry.SelfAnchor` (GapCarry.cs:112–117) also bases the point on the nearest star with an
+  during the probe) passes the anchor ship at flight start (`CaptureWithAnchorShip`); what it leaves is measured
+  2026-12-10 (below). `GapCarry.SelfAnchor` (GapCarry.cs:112–117) also bases the point on the nearest star with an
   offset of D metres, so each re-anchor moves a lone ship's galactic place by a few steps (2.5e7 m between flight and the
   Tracking Station at 2.4e22). Fix to propose: a point anchor as a capture reference (ships nearer the anchor place
   than to any star carried relative to it, their records keyed to the point), and `SelfAnchor` based on the current
@@ -341,6 +340,87 @@ Center, VAB, a main-menu reload, the root home, and the saves and re-flown readi
 - Test notes. The bridge's save keeps the Space Center as the start scene, so stock F9 after it loads the Space Center;
   the probe saves with stock's F5 (`/origin/f5`). The look rotation lines come at Tracking Station loads after a flight,
   at home as at 1e24 (two pairs 0.1 s apart).
+
+#### M0.1 on flying step 4 (2026-12-10)
+Fly-3, `mg-probe-m01` with `main` at `4d57a2c` (flying step 4, PR #22) merged; save `pgm01b` (a fresh `pgfly` copy);
+output `test-output/multi-galaxy-2026-12-09/m01/run3/` (R22, R23, ftcheck) and `run4/` (memory). Measured only.
+
+**R22 in the home galaxy.** `mg01.py smallsoi` put six orbiters on small spheres: Gilly (sphere 126 km) at 23, 100 and
+120 km from its centre, Ike (1,050 km) at 180 km, the Mun (2,430 km) at 250 km, L's moon `PGSlot20` (415 km) at 170 km.
+Each `soi<D>` case moves the root so Kerbol is D away, warps 30,000 s in the Tracking Station, flies `M01-Far` at the
+anchor for 15 s, brings the root home and compares the saved orbits. Steps are per axis along the probe direction.
+
+| D (m) | Step | On-rails SOI transitions | Result |
+|---|---|---|---|
+| 1e20 | 8–16 km | 0 (two runs) | all kept |
+| 3e20 | 16–33 km | 1 | **Gilly 120 km flipped to Eve** (SMA 30.4e6 m, e 0.557, kept after the move home); Gilly 100 km kept in the first run |
+| 7e20 | 33–131 km | 0 | the rest kept (Gilly 23 km, Ike, Mun, L's moon) |
+| 1e21 | 33–131 km | 1 | **Gilly 100 km flipped to Eve** (SMA 31.6e6 m, e 0.551) |
+| 1.5e21 | 65–262 km | 0 | the rest kept (both Gilly edge orbiters were already on Eve) |
+| 2.4e22 | 1.05–4.2e6 m | 4 | the flipped 100 km orbiter, now on Eve near Gilly, fell into Gilly's sphere and out twice: SMA +0.17 %, e +0.0023 |
+| 1e24 (ftcheck, 3 visits) | 3.4e7–1.3e8 m | 18 per visit, 18 back | 10 Kerbin→Mun, 6 L planet→L's moon, 2 Eve→Gilly each visit; L's sampled orbiter came back with SMA 0.28 % off |
+
+- **Today's game damages small-moon orbiters near the edge of the sphere once the root is about 3e20 m from their
+  star.** The galactic centre is 2.5e20 m from Kerbol and the disc's far side about 7e20 m, so a flight to a star
+  across the home galaxy (FD17 moves the root there) is enough, with the home system on rails behind it. At 1e20 m
+  nothing flipped. The flip is permanent: the orbit is rewritten about the parent and stays there when the root comes
+  home.
+- The rule the numbers follow: the risk is an orbiter's margin, not its sphere's size. One closer to its sphere's
+  edge than about one step can be seen outside (|rel′| can exceed |rel| by 0.87 steps), so a Mun orbiter 6 km inside
+  the Mun's sphere is as exposed at 3e20 m as Gilly's 120 km one; one within about a step of a moon's sphere can be seen inside
+  it (the entries at 2.4e22 and 1e24). Orbiters well inside (Gilly 23 km, Ike 180 km, Mun 250 km, L's moon 170 km)
+  round to the moon's centre or stay inside, and were kept to 2.4e22 m.
+- MG12's fallback threshold (skip the test while the star is more than 1e19 m from the root, a step of 1–2 km)
+  would cover these cases; an orbiter within 2 km of a sphere's edge could still flip, so the frame-local test is the
+  fix to prefer.
+
+**R23 after flying step 4** (`d1.5e21` again, the 100 m pair placed 5e12 m from the anchor):
+
+| Pair spacing | Placed | Flight start | F9 | Tracking Station focus | Menu reload | Home |
+|---|---|---|---|---|---|---|
+| 2026-12-09, `dd24b74` | 100.0 | **0.003 m** | – | – | – | **227 km** |
+| 2026-12-10, `4d57a2c` | 100.0 | 99.999 m | 100.006 m | **0.0022 m** | **1,465 km** | **1,680 km** |
+
+- Flight start is fixed: the anchor ship sits 1e13 + 0.08 m from the root (day 1: 41 km off) and the pair keeps
+  100 m; F9 keeps it. The Tracking Station focus (`OnTarget` → `MoveTo`, OriginRoot.cs:1210 on `4d57a2c`) still passes
+  no anchor ship and drops the pair onto one point; the menu reload and the move home (:1184, :1191) scatter it.
+- `SelfAnchor` still bases the point on the far star: F9's re-anchor moved it by up to one step per axis (65–131 km)
+  and the Tracking Station's by one to four steps per axis.
+- **New with flying step 4:** with an anchor ship, `Relayout` skips `Kept` for every gap ship (OriginRoot.cs:762 and
+  :777), so a gap ship far from the anchor ship is captured again from its state about the far root, which carries
+  D's step. The 100 m pair parked in the gap near home (1.5e13 m from the home root) read 99.98 m at the start of the
+  day and 0.39 m (1.65 m spread while flown) at the end, after the day's far flights; on `dd24b74` it kept
+  100.008 m at 1.5e21 and 100.011 m at 1e24. Read from the code; not isolated to one flight.
+- Saved orbits of the 28 vessels and the landed places came back exact at 1.5e21 (gap ships excepted), and the
+  case had no SOI transition.
+
+**Frame time at 1e24** (`ftcheck`, home and 1e24 alternated three times, flight p50): 1e24 3.2, 3.6, 3.9 ms; home
+3.9, 3.8, 3.8 ms. The far flight is not slower; day 1's 7.2 ms was the host's load (a 30-core build ran then).
+
+**Memory** (`run4/`, one fresh KSP; `mg01.py memhome memfar memhome memplain`). A round: the Tracking Station, the
+root moved (home: to L's star; far: 1.5e21, 2.4e22, 1e24 in turn), `M01-Far` placed at the anchor and flown, the
+Tracking Station, the root home, a save; `plain` flies a Mun orbiter with no root move. Mono is the used heap after a
+full GC; RSS + swap is from `/proc/<pid>/status`; the census is `GET /leaks` (objects from earlier scenes still
+alive).
+
+| Loop (6 rounds each) | Mono, MB | Mono per round | RSS + swap, MB | Census added: vessels and protos / PartSets / CommNet networks |
+|---|---|---|---|---|
+| home | 1,246 → 2,047 | 134 (179 first, then 118–127) | 5,039 → 5,652 | 516 / 366 / 12 |
+| far | 2,047 → 2,800 | 126 | 5,653 → 6,450 | 516 / 366 / 12 |
+| home | 2,800 → 3,539 | 123 | 6,414 → 7,195 | 516 / 366 / 12 |
+| plain (no root move) | 3,539 → 4,281 | 124 | 7,066 → 8,469 (swap to 966) | 516 / 366 / 12 |
+
+- **Far trips leak no more than home trips**, and root moves add nothing: the four loops keep the same 123–126 MB of
+  Mono and the same objects per round, and Unity's native memory stays flat (2,103 → 2,136 MB).
+- What every loop keeps is the open leak of `docs/looks-plan.md` ("Mono heap size": earlier scenes' vessels never
+  collected): here about 86 vessels, 61 PartSets and 2 CommNet networks per round of four scene loads in a 53-vessel
+  save, about ten times the 12 MB per reload trip measured in P4. Not part of M0.1; worth a look before long sessions.
+- The R22/R23 run (`run3/`, one KSP, ten cases with 30,000 s warps) went from Mono 2,471 to 6,834 MB and RSS + swap
+  from 6,446 to 11,100 MB (swap to 2,086 MB while another KSP shared the host), the same leak per scene load.
+
+Test notes: `smallsoi`'s rover launches from the SPH cleared the runway, so the home rover is gone from `pgm01b` and
+the case reports it missing. `orbitL` and `gapPairL` failed in the 1.5e21 rerun from damage done earlier the same day
+(ftcheck's 1e24 visits and the far flights), not by that case.
 
 ### Step 1: Core: the universe
 - `Core/Universe/`: `Universe` (the catalogue from the seed and `Universe.Version`), `GalaxyDescriptor` (index, seed,
@@ -552,8 +632,8 @@ the owner or by anyone else.
 
 **Not fixed: open until a step or a source settles them.**
 1. **Kerbol 1.5e21–5e22 m from the root.** Probe M0.1 (step 0) ran it: drawing and scenes need nothing; on-rails
-   orbits in far systems do (proposed R18, and the MG12 rule proposed there), and so do gap ships near a far point
-   anchor (proposed R19). Orbiters of small spheres (Gilly, Mun) at 1.5e21 and 2.4e22 are still unmeasured.
+   orbits in far systems do (R22, and the MG12 rule proposed there), and so do gap ships near a far point anchor
+   (R23). R22 already reaches today's game: Gilly's edge orbiters flip to Eve with the root 3e20 m from Kerbol.
 2. **Model coefficients from memory:** the Prugniel–Simien and Lima Neto coefficients, the ellipticals' Sérsic spread and
    [Fe/H], and M32's black-hole mass (about 2.5e6 M☉ in the literature against 1.3e6 from Kormendy & Ho) are
    UNVERIFIED; step 2 checks them before a model ships, since shipped models are frozen.
