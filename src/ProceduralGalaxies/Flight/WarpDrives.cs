@@ -27,6 +27,38 @@ namespace ProceduralGalaxies.Flight
         bool Disengage(Vessel v, string why);
     }
 
+    /// <summary>
+    /// What a drive adapter can tell beyond <see cref="IWarpDrive"/> (step 5: the drive card and the gate row). Optional: a
+    /// drive without it counts as fitted only while engaged, with no speed known.
+    /// </summary>
+    internal interface IWarpDriveInfo
+    {
+        /// <summary>True when <paramref name="v"/> carries this drive (engaged or not).</summary>
+        bool IsFitted(Vessel v);
+
+        /// <summary>The state for the card and the gate; null when the vessel does not carry the drive.</summary>
+        WarpDriveState Read(Vessel v);
+    }
+
+    /// <summary>One vessel's warp drive as the card and the gate show it.</summary>
+    internal sealed class WarpDriveState
+    {
+        internal string Name;
+        internal bool Engaged;
+
+        /// <summary>The drive cruises through time warp with its velocity in the orbit (Blueshift's "course locked").</summary>
+        internal bool CourseLocked;
+
+        /// <summary>Speed now, in c (0 when not moving the ship).</summary>
+        internal double SpeedC;
+
+        /// <summary>Top speed in interstellar space at full throttle, in c; NaN when unknown.</summary>
+        internal double TopSpeedC = double.NaN;
+
+        /// <summary>A short reason the drive cannot move the ship now ("needs altitude"), or null.</summary>
+        internal string Problem;
+    }
+
     /// <summary>The registered drive adapters, and the guard's way to ask them (FD13: drives off for the mod's own actions).</summary>
     internal static class WarpDrives
     {
@@ -81,6 +113,38 @@ namespace ProceduralGalaxies.Flight
             }
         }
 
+        /// <summary>
+        /// The drive fitted to <paramref name="v"/> (the engaged one first), or null for none. An adapter that throws is skipped
+        /// (and logged once).
+        /// </summary>
+        internal static WarpDriveState Describe(Vessel v)
+        {
+            if (v == null) return null;
+            WarpDriveState fitted = null;
+            foreach (IWarpDrive d in drives)
+            {
+                try
+                {
+                    WarpDriveState s;
+                    if (d is IWarpDriveInfo info)
+                    {
+                        if (!info.IsFitted(v)) continue;
+                        s = info.Read(v);
+                    }
+                    else
+                        s = d.IsEngaged(v) ? new WarpDriveState { Name = d.Name, Engaged = true, SpeedC = d.TranslationSpeedMps(v) / Core.Flight.FlightConstants.SpeedOfLight } : null;
+                    if (s == null) continue;
+                    if (s.Engaged) return s;
+                    if (fitted == null) fitted = s;
+                }
+                catch (Exception e)
+                {
+                    LogOnce(d, "Describe", e);
+                }
+            }
+            return fitted;
+        }
+
         /// <summary>FD12, FD13: stops every engaged drive on <paramref name="v"/>; the names of those stopped.</summary>
         internal static List<string> DisengageAll(Vessel v, string why)
         {
@@ -111,7 +175,7 @@ namespace ProceduralGalaxies.Flight
 
         private static readonly HashSet<string> logged = new HashSet<string>();
 
-        private static void LogOnce(IWarpDrive d, string what, Exception e)
+        internal static void LogOnce(IWarpDrive d, string what, Exception e)
         {
             if (logged.Add(d.Name + what)) Log.Error("Warp drives: " + d.Name + "." + what + " threw: " + e);
         }

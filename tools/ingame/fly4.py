@@ -13,7 +13,8 @@ Cases, in order (each starts where the one before left the ship):
              its load would replace G (FD8); back to the ship
   cruise1    the dev drive at 30 c toward G at 100,000x: the guard asleep while far; stopped at about 2 ly
   replace    another system loaded into G's group mid-flight: the warning before names the ship, the notice after too; the
-             target goes back to the empty point
+             target goes back to the empty point; since step 5 the load turns the drive off first (FD13), and the case
+             engages it again
   savereload a save mid-flight and its load (Tracking Station: the ship "Near ..."), then flying it again: the record, the
              drive still engaged at 30 c, the target set again, the map marker drawn
   cruise2    on at 100,000x: the guard throttles, G loads at the approach radius, the reload moves the root to G
@@ -286,6 +287,9 @@ def replace():
     verdict("replace.loaded", took is not None, {"took": took, "groups": groups(st)})
     verdict("replace.warnAfter", SHIP + " is flying to" in str(st.get("lastNotice")), st.get("lastNotice"))
     verdict("replace.recordKept", rec(st).get("star") == G and rec(st).get("loaded") is False, st.get("record"))
+    # Flying step 5 (FD13): an in-flight load turns the drives off first. Engaged again at the end of this case for the
+    # cases after it.
+    verdict("replace.driveOffForLoad", (st.get("drive") or {}).get("engaged") is False, st.get("drive"))
     st, t2 = wait(lambda s: (s.get("target") or {}).get("isStarTarget") is True, 10)
     verdict("replace.targetBackToPoint", t2 is not None, st.get("target"))
     ui(open="true"); time.sleep(2.5)
@@ -296,6 +300,7 @@ def replace():
     verdict("replace.cardLoadNow", "Load now" in caps and "not in KSP" in str(fly.get("loadLine")), fly.get("loadLine"))
     shot("replace-1-card")
     ui(open="false")
+    call("/fly4/drive", {"on": "true", "star": G, "speedC": 30, "aimOffsetM": 2e11})
     no_errors("replace", m)
 
 
