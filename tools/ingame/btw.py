@@ -396,7 +396,10 @@ def switch_leg(key, star, place_m, inbound, drive_c, min_sleep):
                 left = x["distanceM"] - APPROACH
                 if left > 0:
                     worst = max(worst or 0, (x["distanceM"] - y["distanceM"]) / left)
-    out = {"raiseStep": raise_i, "cutStep": cut_i,
+    # The guard's own wake ("woke: warp 105362.7× is above the 100000× the sleep was computed for"): the rate it woke at.
+    woke = next((e for e in gd.get("events") or [] if ": woke: warp " in e), None)
+    woke_rate = float(woke.split(": woke: warp ", 1)[1].split("×", 1)[0]) if woke else None
+    out = {"raiseStep": raise_i, "cutStep": cut_i, "wokeAtRate": woke_rate,
            "stepsAtRaisedRate": (cut_i - raise_i) if (raise_i is not None and cut_i is not None) else None,
            "realSecondsAtRaisedRate": round(ss[cut_i]["real"] - ss[raise_i]["real"], 3) if (raise_i is not None and cut_i is not None) else None,
            "peakRate": max(x["rate"] for x in ss[raise_i:cut_i + 1]) if (raise_i is not None and cut_i is not None) else None,
@@ -405,7 +408,9 @@ def switch_leg(key, star, place_m, inbound, drive_c, min_sleep):
            "minDistanceM": dmin, "passedTheStar": passed, "loaded": rec(st).get("loaded"),
            "events": (gd.get("events") or [])[-8:], "worstShare": gd.get("worstShare")}
     log(key + ".result", out)
-    verdict(key + ".guardSeesNewRateAtOnce", out["stepsAtRaisedRate"] is not None and out["stepsAtRaisedRate"] <= 2, out["stepsAtRaisedRate"])
+    # A glide from 100,000x to 10,000,000x adds about 200,000x a physics step: woken in its first steps.
+    verdict(key + ".guardWakesAtOnce", woke_rate is not None and woke_rate < 5e5, woke)
+    verdict(key + ".stepsUnderATenthWhileRaised", worst is not None and worst <= 0.1 + 1e-9, worst)
     verdict(key + ".noOvershoot", dmin is not None and dmin > SOI and not passed, {"min": dmin, "passed": passed})
     stop_all()
     select(STANDARD)
