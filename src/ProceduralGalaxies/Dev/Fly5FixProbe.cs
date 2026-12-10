@@ -76,6 +76,21 @@ namespace ProceduralGalaxies.Dev
                 c["rootOn"] = StarPlaces.RootOn(held.Star);
             }
             d["record"] = FlightRecords.For(v)?.Star?.ToString();
+            if (turned != null && StarPlaces.WorldPosition(turned, out Vector3d tw))
+            {
+                // The turned star against the ship's up and its velocity (layout frame): how far the course misses its centre.
+                double ut = Planetarium.GetUniversalTime();
+                Vector3d to = tw - v.GetWorldPos3D();
+                Vector3d vel = v.orbit != null ? OriginRoot.ReadVel(v.orbit, ut) : Vector3d.zero;
+                Vector3d toLayout = Planetarium.Zup.LocalToWorld(to.xzy);
+                double velDeg = vel.magnitude > 0 ? Vector3d.Angle(vel, toLayout) : double.NaN;
+                d["turned"] = new Dictionary<string, object>
+                {
+                    { "star", turned.ToString() }, { "distanceM", to.magnitude }, { "upDeg", Vector3d.Angle(v.ReferenceTransform.up, to.normalized) },
+                    { "velocityDeg", Num(velDeg) }, { "speedMps", vel.magnitude },
+                    { "missM", Num(to.magnitude * Math.Sin(velDeg * Math.PI / 180.0)) }, { "packed", v.packed },
+                };
+            }
             ITargetable t = FlightGlobals.fetch?.VesselTarget;
             d["target"] = t?.GetDisplayName();
             CelestialBody main = v.mainBody;
@@ -131,6 +146,7 @@ namespace ProceduralGalaxies.Dev
                 d["clearedRecord"] = was?.Star?.ToString();
             }
             if (!StarPlaces.WorldPosition(star, out Vector3d at)) return Refuse("The star's place is not known.");
+            turned = star;
             Vector3d dir = (at - v.GetWorldPos3D()).normalized;
             Quaternion turn = Quaternion.FromToRotation(v.ReferenceTransform.up, dir);
             v.SetRotation(turn * v.transform.rotation);
@@ -143,6 +159,8 @@ namespace ProceduralGalaxies.Dev
             d["record"] = FlightRecords.For(v)?.Star?.ToString();
             return d;
         }
+
+        private static Vbid turned;
 
         private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
@@ -183,12 +201,25 @@ namespace ProceduralGalaxies.Dev
                     { "hosts", hosts }, { "bodies", FlightGlobals.Bodies.Count },
                 };
             }
+            if (Str(body, "expire") == "true")
+            {
+                // Blueshift's own expiry (it runs it after each check): anomalies past their lifetime leave its list.
+                MethodInfo expire = scType.GetMethod("removeExpiredAnomalies", Any, null, Type.EmptyTypes, null);
+                if (expire == null) return Refuse("Blueshift's removeExpiredAnomalies not found.");
+                int before = (scType.GetField("spaceAnomalies", Any)?.GetValue(sc) as IList)?.Count ?? -1;
+                expire.Invoke(sc, null);
+                expire.Invoke(sc, null); // the first pass dates new ones, the second removes the expired
+                d["expired"] = before - ((scType.GetField("spaceAnomalies", Any)?.GetValue(sc) as IList)?.Count ?? -1);
+            }
             if (Str(body, "spawn") == "true")
             {
                 MethodInfo check = scType.GetMethod("checkForNewAnomalies", Any, null, Type.EmptyTypes, null);
                 if (check == null) return Refuse("Blueshift's checkForNewAnomalies not found.");
-                check.Invoke(sc, null);
-                d["spawned"] = true;
+                int before = (scType.GetField("spaceAnomalies", Any)?.GetValue(sc) as IList)?.Count ?? -1;
+                BlueshiftBodies.DevGeneratedHostsOnly = Str(body, "generatedOnly") == "true";
+                try { check.Invoke(sc, null); }
+                finally { BlueshiftBodies.DevGeneratedHostsOnly = false; }
+                d["spawned"] = ((scType.GetField("spaceAnomalies", Any)?.GetValue(sc) as IList)?.Count ?? -1) - before;
             }
             var list = new List<object>();
             if (scType.GetField("spaceAnomalies", Any)?.GetValue(sc) is IList anomalies)

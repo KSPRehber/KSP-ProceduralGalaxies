@@ -311,7 +311,7 @@ namespace ProceduralGalaxies.Compat
             CelestialBody b = StarPlaces.BodyOf(id);
             if (b == null || b.orbit == null || !Pool.OriginRoot.IsOrigin(b.referenceBody)) return false;
             vel = Pool.OriginRoot.ReadVel(b.orbit, ut);
-            name = b.bodyName;
+            name = StarPlaces.NameOf(id);
             return true;
         }
 

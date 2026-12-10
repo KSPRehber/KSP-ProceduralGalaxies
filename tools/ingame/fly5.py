@@ -23,6 +23,16 @@ Cases, in order (each starts where the one before left the ship):
   far        from orbit at home again (the reload of the orbit save) to the star about 100 ly away at 30 c
   jump       a Jump refused with the drive on ("Warp drive off" row), allowed after "Disengage" (last: at 1x the drive
              moves the ship by position, which near a planet can take it below the warp altitude)
+Step 5 fixes (2026-12-10):
+  notarget   R19: from the orbit save, the drive engaged pointing at an unloaded star with no target and no flight record:
+             the guard finds the star on the course, loads it at the approach radius, then stops the drive at its SOI edge
+             with a plain line saying why; the drive again: in
+  insystem   R26: right after that fly-in, throttle up: Blueshift's zone for the star is its SOI, so the drive stays at
+             in-system speed and the ship stays in the system; then the crossing times at that speed under top warp
+             (inward from the edge to a tenth of the SOI, outward back to the gap)
+  anomalies  R24: several scene loads with Blueshift's anomaly check run each time: no NaN-orbit warnings, no anomaly on a
+             parked pool slot (its orbit draw sampled), anomalies about live bodies kept across a scene change
+  (R25, the cruise given back in the Tracking Station, is savereload's tsRoundTrip: saved in the gap, about 1e-3 m/s.)
 Results in PG_TEST_OUT (fly5.json, shots/).
 """
 import json, os, shutil, sys, time
@@ -210,7 +220,8 @@ def setup():
     ns, fs = near.get("stars") or [], far.get("stars") or []
     R["setup.stars"] = {"near": ns[0]["id"] if ns else None, "nearLy": ns[0]["ly"] if ns else None,
                         "far": fs[0]["id"] if fs else None, "farLy": fs[0]["ly"] if fs else None,
-                        "hop": ns[1]["id"] if len(ns) > 1 else None}
+                        "hop": ns[1]["id"] if len(ns) > 1 else None, "nt": ns[2]["id"] if len(ns) > 2 else None,
+                        "ntLy": ns[2]["ly"] if len(ns) > 2 else None}
     s2.save_results()
     verdict("setup.ready", bool(ns) and bool(fs) and st.get("adapterWorking") is True, R["setup.stars"])
 
@@ -378,7 +389,9 @@ def savereload():
     call("/fly5/throttle", {"value": 1})
     time.sleep(2)
     warp(5)
-    st, took = wait(lambda s: drive(s).get("locked") is True, 60, every=0.5)
+    # Out of the star's SOI (R26: in-system speed up to its edge), then locked at interstellar speed in the gap (R25).
+    st, took = wait(lambda s: drive(s).get("locked") is True and (s.get("active") or {}).get("mainBody") == "PGOrigin" and
+                    (drive(s).get("speedC") or 0) > 20, 180, every=0.5)
     time.sleep(3)
     st = f5()
     before = {"drive": drive(st), "active": st.get("active"), "ut": st.get("ut")}
@@ -432,6 +445,12 @@ def savereload():
     # velocity saved in flight is given back in the Tracking Station's frame without it (2.1 m/s of 7.66 km/s, runs 4, 5).
     verdict("savereload.ownVelocityAfterTs", abs((a.get("orbitSpeed") or 9e99) - own_mps) < max(1.0, 1e-3 * own_mps),
             {"orbitSpeed": a.get("orbitSpeed"), "savedOwn": own_mps})
+    # R25: the own velocity is saved relative to the nearest star too, so the Tracking Station's give-back survives the carry:
+    # about 1e-3 m/s (5a: 2.1 m/s).
+    err = abs((a.get("orbitSpeed") or 9e99) - own_mps)
+    log("savereload.tsRoundTripErrorMps", err)
+    verdict("savereload.tsRoundTrip", err < 1e-2 and "relative to" in str(ts.get("lastRestore")),
+            {"errorMps": err, "orbitSpeed": a.get("orbitSpeed"), "savedOwn": own_mps, "tsRestore": ts.get("lastRestore"), "inGapAtSave": before["active"].get("mainBody")})
     R["savereload.numbers"] = {"before": before, "flight": flight, "ts": ts, "after": after}
     s2.save_results()
     no_errors("savereload", m)
@@ -518,7 +537,304 @@ def jump():
     no_errors("jump", m)
 
 
-ALL = ["setup", "detect", "orbit", "near", "savereload", "starhop", "far", "jump"]
+# ------------------------------------------------------------------ step 5 fixes (2026-12-10)
+
+def fx():
+    return call("/fly5fix")
+
+
+def course(st):
+    return st.get("course") or {}
+
+
+def place(st):
+    return st.get("place") or {}
+
+
+def turn(star, clear=True):
+    return call("/fly5fix/turn", {"star": star, "clear": "true" if clear else "false"})
+
+
+def engage_no_target(key, star, out, settle=3.0):
+    """engage() without "Point at target": the restart after a flame-out turns the ship again with no record."""
+    call("/fly5/throttle", {"value": 1})
+    time.sleep(settle)
+    st = f5()
+    for mna in (180, 90, 270):
+        if drive(st).get("engaged") or drive(st).get("problem") != "Needs higher altitude" or (st.get("active") or {}).get("mainBody") != "Kerbin":
+            break
+        call("/fly5/throttle", {"value": 0})
+        tp = call("/travel/probe/teleport", {"shape": "circular", "body": "Kerbin", "altitudeM": 700000, "meanAnomalyDeg": mna})
+        wait(lambda s: in_flight(s) and (s.get("active") or {}).get("situation") == "ORBITING", 60)
+        log(key + ".restartedAt", {"meanAnomalyDeg": mna, "teleport": tp.get("message")})
+        out["restartedAtMeanAnomalyDeg"] = mna
+        prepare_drive(30.0)
+        turn(star)
+        call("/fly5/throttle", {"value": 1})
+        time.sleep(settle)
+        st = f5()
+    return st
+
+
+def nt_star():
+    st = stars()
+    if st.get("nt"):
+        return st["nt"], st.get("ntLy")
+    # A star of its own (not near or hop, whose systems the earlier legs loaded): the closest other one within 8 ly.
+    near = call("/fly5/find", {"minLy": 2.5, "maxLy": 8, "max": 10})
+    ns = [x for x in near.get("stars") or [] if x.get("id") not in (st.get("near"), st.get("hop"))]
+    log("notarget.find", ns[:3])
+    pick = ns[0] if ns else None
+    if pick:
+        st["nt"], st["ntLy"] = pick["id"], pick["ly"]
+        R["setup.stars"] = st
+        s2.save_results()
+        return pick["id"], pick["ly"]
+    return None, None
+
+
+def notarget():
+    """R19: no target, no flight record, the drive pointed at an unloaded star: the guard finds it on the course."""
+    back_to_orbit("notarget-reload")
+    m = mark("notarget")
+    out = {}
+    star, ly = nt_star()
+    if not star:
+        verdict("notarget.haveStar", False, stars())
+        return
+    call("/fly4/reset", {})
+    prepare_drive(30.0)
+    t = turn(star)
+    log("notarget.turn", t)
+    st, fs = f5(), fx()
+    out["start"] = {"record": fs.get("record"), "target": fs.get("target"), "loaded": (course(fs) or {}).get("loaded"), "ly": ly,
+                    "aimErrorDeg": t.get("aimErrorDeg")}
+    verdict("notarget.noRecordNoTarget", not st.get("record") and not fs.get("record") and not fs.get("target") and (t.get("aimErrorDeg") or 9) < 1,
+            out["start"])
+    st = engage_no_target("notarget", star, out)
+    verdict("notarget.engaged", drive(st).get("engaged") is True, drive(st))
+    t0 = time.time()
+    warp(4)
+    st, took = wait(lambda s: (s.get("active") or {}).get("mainBody") == "PGOrigin", 600, every=1.0)
+    out["toGapS"] = took
+    # A player's own aim: turned once more on rails (no SAS drift while packed); the course must cross the 4e12 m SOI
+    # from a few light years away, about 0.006 degrees.
+    t = turn(star, clear=False)
+    out["returnInGap"] = {k: t.get(k) for k in ("aimErrorDeg", "distanceM")}
+    time.sleep(1.5)
+    out["turnedBefore"] = fx().get("turned")
+    log("notarget.inGap", out)
+    warp(7)
+    # The course watch finds the star (unloaded: by the star query), then the guard takes it as the target.
+    fs, took = wait(lambda s: course(s).get("held") == star, 120, every=0.5, fn=fx)
+    out["found"] = {"took": took, "course": course(fs), "turned": fs.get("turned"),
+                    "place": {k: place(fs).get(k) for k in ("mainBody", "warpRate", "orbitSpeed")}}
+    log("notarget.found", out["found"])
+    verdict("notarget.courseFound", took is not None and course(fs).get("loaded") is False, out["found"])
+    # The approach: lowered warp, loaded at the approach radius, the root moved there by reload.
+    st, took = wait(lambda s: s.get("scene") == "FLIGHT" and s.get("anchorStar") == star, 900, every=2.0, fn=f4)
+    out["legRealS"] = round(time.time() - t0, 1)
+    st, _ = wait(in_flight, 90)
+    time.sleep(3)
+    fs, st = fx(), f5()
+    g4 = f4()
+    out["approach"] = {"took": took, "anchorStar": g4.get("anchorStar"), "guardEvents": fs.get("guardEvents"), "messages": fs.get("guardMessages"),
+                       "course": course(fs), "ownSpeed": (st.get("active") or {}).get("orbitSpeed"), "drive": drive(st)}
+    log("notarget.approach", out["approach"])
+    verdict("notarget.loadedAndRootMoved", took is not None, out["approach"])
+    verdict("notarget.ownSpeedAfterLoad", ((st.get("active") or {}).get("orbitSpeed") or 9e99) < 1e6 and not drive(st).get("engaged"), out["approach"])
+    gap = drop_to_load_seconds(fs.get("guardEvents") or [])
+    out["dropToLoadS"] = gap
+    verdict("notarget.loadRightAfterDrop", gap is not None and gap < 10, gap)
+    msgs = " | ".join(fs.get("guardMessages") or [])
+    verdict("notarget.loadLine", "your course crosses" in msgs and "Loading" in msgs, msgs)
+    # The drive again, still no target: stopped at the SOI edge, with the line that says why.
+    prepare_drive(30.0)
+    turn(star)
+    call("/fly5/throttle", {"value": 1})
+    time.sleep(2)
+    warp(7)
+    fs, took = wait(lambda s: s.get("guardStage") == "StopAtSoi" or ((course(s).get("distanceM") or 9e99) < 1.2 * SOI and not drive(f5()).get("engaged")),
+                    600, every=0.5, fn=fx)
+    time.sleep(1.5)
+    fs, st = fx(), f5()
+    d = course(fs).get("distanceM") or float("nan")
+    msgs = fs.get("guardMessages") or []
+    out["stop"] = {"distanceM": d, "outsideM": d - SOI, "warp": st.get("warp"), "drive": drive(st), "held": course(fs).get("held"),
+                   "messages": msgs[-3:], "events": (fs.get("guardEvents") or [])[-6:]}
+    log("notarget.stop", out["stop"])
+    verdict("notarget.stopAtSoiEdge", took is not None and SOI < d < SOI + 5e10, out["stop"])
+    verdict("notarget.warpAt1", (st.get("warp") or {}).get("index") == 0, st.get("warp"))
+    verdict("notarget.driveOff", drive(st).get("engaged") is False, drive(st))
+    verdict("notarget.stopLine", any(("Warp drive stopped at the edge of" in x and "your course" in x) for x in msgs), msgs)
+    verdict("notarget.noRecordStill", not fs.get("record") and not fs.get("target"), {"record": fs.get("record"), "target": fs.get("target")})
+    shot("notarget-1-soi-edge")
+    # Engaged again: flies in at 1x, the star let go on arrival.
+    call("/fly5/throttle", {"value": 1})
+    fs, took = wait(lambda s: place(s).get("mainBody") not in (None, "PGOrigin"), 300, every=0.5, fn=fx)
+    call("/fly5/throttle", {"value": 0})
+    time.sleep(2)
+    fs = fx()
+    out["in"] = {"took": took, "place": {k: place(fs).get(k) for k in ("mainBody", "fromMainBodyM", "zoneM", "where")}, "held": course(fs).get("held"),
+                 "events": course(fs).get("events")[-3:] if course(fs).get("events") else None}
+    log("notarget.in", out["in"])
+    verdict("notarget.flewIn", took is not None and not course(fs).get("held"), out["in"])
+    R["notarget.numbers"] = out
+    s2.save_results()
+    no_errors("notarget", m)
+
+
+def insystem():
+    """R26: just inside a generated star's SOI, the drive runs at in-system speed and the ship stays in the system."""
+    m = mark("insystem")
+    out = {}
+    fs = fx()
+    pl = place(fs)
+    star_body = pl.get("mainBody")
+    shown = (pl.get("shownStars") or {}).get(star_body) or {}
+    out["zone"] = {"mainBody": star_body, "zoneM": pl.get("zoneM"), "soi": pl.get("mainBodySoi"), "fromStarM": pl.get("fromMainBodyM"), "shown": shown}
+    log("insystem.zone", out["zone"])
+    verdict("insystem.zoneIsSoi", star_body not in (None, "PGOrigin") and pl.get("zoneM") is not None and abs(pl["zoneM"] - (pl.get("mainBodySoi") or 0)) < 1,
+            out["zone"])
+    star = shown.get("id")
+    if not star:
+        verdict("insystem.inGeneratedSystem", False, "runs right after notarget's fly-in: " + str(star_body))
+        return
+    prepare_drive(30.0)
+    if star:
+        turn(star)
+    call("/fly5/throttle", {"value": 1})
+    time.sleep(3)
+    samples = []
+    t0 = time.time()
+    while time.time() - t0 < 10:
+        f = fx()
+        samples.append({k: place(f).get(k) for k in ("mainBody", "fromMainBodyM", "where", "warpSpeedC")})
+        time.sleep(1)
+    out["at1x"] = samples
+    log("insystem.at1x", samples)
+    speeds = [x.get("warpSpeedC") or 0 for x in samples]
+    verdict("insystem.inSystemSpeed", all(x.get("where") == "Interplanetary" for x in samples) and max(speeds) < 5 and max(speeds) > 0.5,
+            {"where": [x.get("where") for x in samples], "speedC": speeds})
+    verdict("insystem.staysInSystem", all(x.get("mainBody") == star_body for x in samples), [x.get("mainBody") for x in samples])
+    in_c = max(speeds) if speeds else float("nan")
+    out["inSystemSpeedC"] = in_c
+    # Inward and outward at 1000x (index 5): at top warp the drive's in-system steps are about 1e12 m a frame, too coarse
+    # to measure; the other rates are worked out from the measured speed. Game seconds from the UT, real from the clock.
+    soi = pl.get("mainBodySoi") or SOI
+
+    def leg(name, until, timeout=180):
+        f0 = place(fx())
+        warp(5)
+        t = time.time()
+        rates, done, f = set(), None, f0
+        while time.time() - t < timeout:
+            f = place(fx())
+            rates.add(f.get("warpRate"))
+            if until(f):
+                done = round(time.time() - t, 2)
+                break
+            time.sleep(0.25)
+        warp(0)
+        call("/fly5/throttle", {"value": 0})
+        time.sleep(3)
+        r = {"fromM": f0.get("fromMainBodyM"), "toM": f.get("fromMainBodyM"), "realS": done, "gameS": (f.get("ut") or 0) - (f0.get("ut") or 0),
+             "rates": sorted(x for x in rates if x), "where": f.get("where"), "speedC": f.get("warpSpeedC"), "mainBody": f.get("mainBody")}
+        if r["gameS"] > 0 and r["fromM"] and r["toM"] is not None and f.get("mainBody") == star_body:
+            r["meanSpeedC"] = abs(r["fromM"] - r["toM"]) / r["gameS"] / C
+        log("insystem." + name, r)
+        return r
+
+    out["inward"] = leg("inward", lambda f: (f.get("fromMainBodyM") or 9e99) < 0.25 * soi or f.get("mainBody") != star_body)
+    verdict("insystem.inwardCrossed", out["inward"]["realS"] is not None and out["inward"]["mainBody"] == star_body and
+            (out["inward"]["toM"] or 9e99) < 0.3 * soi, out["inward"])
+    # Outward: turned to the far star (out of the system), until the ship is in the gap.
+    far = stars().get("far")
+    if far:
+        turn(far)
+    prepare_drive(30.0)
+    call("/fly5/throttle", {"value": 1})
+    time.sleep(2)
+    out["outward"] = leg("outward", lambda f: f.get("inGap") is True)
+    verdict("insystem.outwardLeft", out["outward"]["realS"] is not None, out["outward"])
+    if in_c and in_c > 0:
+        out["edgeToStarGameS"] = soi / (in_c * C)
+        out["edgeToStarRealS"] = {str(r): soi / (in_c * C) / r for r in (1, 1000, 10000, 100000)}
+        out["acrossGameS"] = 2 * soi / (in_c * C)
+    R["insystem.numbers"] = out
+    s2.save_results()
+    no_errors("insystem", m)
+
+
+def anomalies():
+    """R24: Blueshift's anomalies never about a parked pool slot; no NaN-orbit warnings over several scene loads; an
+    anomaly spawned by Blueshift's own spawner about a live generated body works (finite orbit, kept across scene loads)."""
+    m = mark("anomalies")
+    out = {"loads": []}
+    # Blueshift's own expiry first (entries past their lifetime, e.g. 5a's spawns about parked slots, leave its list), then
+    # one spawn by its own check with hosts limited to live generated bodies (a dev switch on the mod's postfix).
+    e = call("/fly5fix/anomalies", {"expire": "true"})
+    out["expired"] = e.get("expired")
+    live = None
+    for attempt in range(6):
+        g = call("/fly5fix/anomalies", {"spawn": "true", "generatedOnly": "true"})
+        rows = g.get("anomalies") or []
+        live = next((r for r in rows if r.get("hostLiveGenerated") and r.get("vessel")), None)
+        if live:
+            break
+        time.sleep(1)
+    out["liveSpawn"] = {"attempts": attempt + 1, "anomaly": live, "counters": g.get("counters")}
+    log("anomalies.liveSpawn", out["liveSpawn"])
+    verdict("anomalies.liveSpawned", live is not None and live.get("finite") is True, out["liveSpawn"])
+    nan_total = 0
+    for i, where in enumerate(["SPACECENTER", "TRACKSTATION", "FLIGHT", "SPACECENTER", "TRACKSTATION", "FLIGHT"]):
+        mi = mark("anomalies-%d" % i)
+        if where == "FLIGHT":
+            fly_ship()
+            wait(in_flight, 90)
+        else:
+            s2.scene(where, save=True)
+        time.sleep(8)
+        guard()
+        a = call("/fly5fix/anomalies", {"sample": 300, "spawn": "true"})
+        time.sleep(3)
+        a2 = call("/fly5fix/anomalies", {})
+        errs = s2.errors_since(mi)
+        nan = [x for x in errs if "NaN" in x]
+        nan_total += len(nan)
+        smp = a.get("sample") or {}
+        rows = a2.get("anomalies") or []
+        # A parked slot as host: non-travel and not the root (an anomaly that escaped Kerbol, e.g. a "homeworld" one on a
+        # hyperbolic orbit after years of game time, flies on in the gap like any vessel; its orbit is finite).
+        parked = [r.get("vesselName") for r in rows if r.get("vessel") and r.get("hostNonTravel") and r.get("mainBody") != "PGOrigin"]
+        entry = {"scene": where, "sample": {k: smp.get(k) for k in ("draws", "nonTravelHosts", "noOrbit", "notFinite", "refusedFirstPicks", "skipped", "bodies")},
+                 "hosts": smp.get("hosts"), "spawned": a.get("spawned"), "anomalies": rows, "unk": a2.get("unkVessels"), "nan": nan, "parkedHosts": parked}
+        out["loads"].append(entry)
+        log("anomalies.load%d" % i, {"scene": where, "sample": entry["sample"], "spawned": a.get("spawned"), "n": len(rows), "nan": nan,
+                                      "hosts": [(r.get("vesselName"), r.get("fixedBody"), r.get("mainBody"), r.get("vessel"), r.get("finite")) for r in rows]})
+        verdict("anomalies.load%d.noParkedHost" % i, smp.get("nonTravelHosts") == 0 and smp.get("notFinite") == 0 and not parked,
+                {"sample": entry["sample"], "parkedHosts": parked})
+        if live:
+            kept = next((r for r in rows if r.get("vesselId") == live.get("vesselId")), None)
+            verdict("anomalies.load%d.liveKept" % i, kept is not None and kept.get("vessel") and kept.get("finite") and
+                    kept.get("mainBody") == live.get("mainBody") and abs((kept.get("sma") or 0) - (live.get("sma") or 0)) < 1e-6 * abs(live.get("sma") or 1),
+                    {"was": {k: live.get(k) for k in ("vesselName", "mainBody", "sma")}, "now": kept and {k: kept.get(k) for k in ("vesselName", "mainBody", "sma", "finite")}})
+    verdict("anomalies.noNanWarnings", nan_total == 0, nan_total)
+    verdict("anomalies.patchRefusedParkedPicks", any(((x["sample"] or {}).get("refusedFirstPicks") or 0) > 0 for x in out["loads"]),
+            [(x["sample"] or {}).get("refusedFirstPicks") for x in out["loads"]])
+    a = call("/fly5fix/anomalies", {})
+    rows = a.get("anomalies") or []
+    with_vessel = [r for r in rows if r.get("vessel")]
+    out["final"] = rows
+    verdict("anomalies.allFinite", all(r.get("finite") for r in with_vessel) and len(with_vessel) > 0,
+            [(r.get("vesselName"), r.get("mainBody"), r.get("finite")) for r in rows])
+    R["anomalies.numbers"] = {"nanTotal": nan_total, "expired": out["expired"], "liveSpawn": out["liveSpawn"],
+                              "loads": [{"scene": x["scene"], "sample": x["sample"], "hosts": x["hosts"], "spawned": x["spawned"], "n": len(x["anomalies"])} for x in out["loads"]],
+                              "final": [(r.get("vesselName"), r.get("spawnMode"), r.get("fixedBody"), r.get("mainBody"), r.get("finite")) for r in rows]}
+    s2.save_results()
+    no_errors("anomalies", m)
+
+ALL = ["setup", "detect", "orbit", "near", "savereload", "starhop", "far", "jump", "notarget", "insystem", "anomalies"]
 FUNCS = {n: globals()[n] for n in ALL}
 
 if __name__ == "__main__":

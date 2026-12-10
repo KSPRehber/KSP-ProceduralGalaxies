@@ -115,7 +115,14 @@ namespace ProceduralGalaxies.Compat
 
         /// <summary>A host and orbit Blueshift may spawn an anomaly with: a travel body and a finite orbit.</summary>
         internal static bool GoodAnomalyOrbit(Orbit o) =>
-            o != null && o.referenceBody != null && !NonTravelBodies.Is(o.referenceBody) && Finite(o.semiMajorAxis) && Finite(o.eccentricity) && Finite(o.inclination);
+            o != null && o.referenceBody != null && !NonTravelBodies.Is(o.referenceBody) && Finite(o.semiMajorAxis) && Finite(o.eccentricity) && Finite(o.inclination) &&
+            (!DevGeneratedHostsOnly || Pool.PoolRegistry.Find(o.referenceBody) != null);
+
+        /// <summary>
+        /// Dev routes only (<c>/fly5fix/anomalies</c>): also refuse hosts that are not live generated bodies, so Blueshift's own
+        /// spawner puts an anomaly about one (the test checks such anomalies work). Never set in play.
+        /// </summary>
+        internal static bool DevGeneratedHostsOnly;
 
         private static bool Finite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
 
