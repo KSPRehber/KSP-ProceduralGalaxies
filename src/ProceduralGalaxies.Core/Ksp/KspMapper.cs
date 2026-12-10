@@ -23,8 +23,22 @@ namespace ProceduralGalaxies.Core.Ksp
         /// 3 = P5: rings (edges in parent radii, clear of the atmosphere and the moons; none on hot Jupiters);
         /// 4 = looks phase B1: a giant's sky colour follows its temperature class and colour family;
         /// 5 = looks phase: dusty skies over coloured ground (rocky worlds and moons with version 2 surfaces).
+        /// <para>Since surface features wave 0 (W3) the version is pinned like the terrain version: a system with vessels parked on
+        /// it is mapped again with the version it was parked with (<see cref="SystemPin"/>; save node <c>PARKED/SYSTEM</c>), so
+        /// every change from version 6 on keeps the older rules behind a check of <see cref="MapperVersion"/>, and
+        /// <c>tests/pins/mapper-v5.txt</c> (and each later version's file) must still match. That includes pool changes that
+        /// alter the limits a parked system is mapped with: the pinned path must keep the old limits' result.</para>
         /// </summary>
         public const int Version = 5;
+
+        /// <summary>
+        /// The oldest mapping rules this build still runs. Versions before 5 were never saved with a system and their code is
+        /// gone; a record without a mapper version reads as <see cref="SystemPin.UnrecordedMapperVersion"/>.
+        /// </summary>
+        public const int MinSupportedVersion = 5;
+
+        /// <summary>True when this build can map with <paramref name="version"/>'s rules.</summary>
+        public static bool Supports(int version) => version >= MinSupportedVersion && version <= Version;
 
         /// <summary>A ring's inner edge stays this far above the top of the atmosphere (fraction of the radius).</summary>
         public const double RingAtmosphereClearance = 0.02;
@@ -55,6 +69,7 @@ namespace ProceduralGalaxies.Core.Ksp
 
         private readonly bool _appearance;
         private readonly int _surfaceVersion;
+        private readonly int _mapperVersion;
 
         /// <param name="scale">Real-to-KSP scaling.</param>
         /// <param name="pool">Free slots per archetype.</param>
@@ -66,15 +81,30 @@ namespace ProceduralGalaxies.Core.Ksp
         /// The terrain rules for surfaces (<see cref="SurfaceGenerator.Version"/> by default): a system with vessels parked on
         /// it is mapped again at the version it was parked with.
         /// </param>
-        public KspMapper(ScaleProfile scale, PoolLimits pool, bool appearance = true, int surfaceVersion = SurfaceGenerator.Version)
+        /// <param name="mapperVersion">
+        /// The mapping rules (<see cref="Version"/> by default), pinned the same way (<see cref="SystemPin"/>).
+        /// </param>
+        public KspMapper(ScaleProfile scale, PoolLimits pool, bool appearance = true, int surfaceVersion = SurfaceGenerator.Version,
+            int mapperVersion = Version)
         {
             if (surfaceVersion < SurfaceGenerator.MinSupportedVersion || surfaceVersion > SurfaceGenerator.Version)
                 throw new ArgumentOutOfRangeException(nameof(surfaceVersion));
+            if (!Supports(mapperVersion)) throw new ArgumentOutOfRangeException(nameof(mapperVersion));
             _appearance = appearance;
             _surfaceVersion = surfaceVersion;
+            _mapperVersion = mapperVersion;
             _scale = scale ?? throw new ArgumentNullException(nameof(scale));
             _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         }
+
+        /// <summary>The terrain rules this mapper generates surfaces with.</summary>
+        public int SurfaceVersion => _surfaceVersion;
+
+        /// <summary>
+        /// The mapping rules this mapper follows. Version 5 is the only one today; a later version's changes are written as
+        /// <c>if (_mapperVersion &gt;= 6)</c>, so a system pinned at 5 maps bit-identically (<c>tests/pins/mapper-v5.txt</c>).
+        /// </summary>
+        public int MapperVersion => _mapperVersion;
 
         public MaterializeSpec Map(StarSystemData sys)
         {
@@ -253,7 +283,7 @@ namespace ProceduralGalaxies.Core.Ksp
             foreach (string problem in KspValidator.Check(bodies, _pool, _appearance))
                 issues.Add(new MaterializeIssue(sys.Star.Id, IssueSeverity.Invalid, problem));
 
-            return new MaterializeSpec(sys, _scale, bodies, issues, contact);
+            return new MaterializeSpec(sys, _scale, bodies, issues, contact, _mapperVersion);
         }
 
         // ---------------------------------------------------------------------------------------------

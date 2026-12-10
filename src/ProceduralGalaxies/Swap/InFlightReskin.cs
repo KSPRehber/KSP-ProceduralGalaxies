@@ -160,7 +160,7 @@ namespace ProceduralGalaxies.Swap
         /// </summary>
         internal static MaterializedSystem Apply(GalaxyScenario sc, int group, Vbid star, MaterializeSpec spec, string why)
         {
-            MaterializedSystem sys = SkinApplier.Build(star, spec.Bodies, spec.Profile.Name, group);
+            MaterializedSystem sys = SkinApplier.Build(star, spec, group);
             if (sys == null) throw new InvalidOperationException("The system could not be assigned to the body pool.");
             return Apply(sc, group, sys, why);
         }

@@ -20,23 +20,28 @@ namespace ProceduralGalaxies.Persistence
 
     /// <summary>
     /// The system currently shown by the pool, with the exact values applied to each slot, so the skin can be re-applied
-    /// on load without regenerating (save node <c>MATERIALIZED</c>).
+    /// on load without regenerating (save node <c>MATERIALIZED</c>). <c>mapperVersion</c> is the KSP mapping rules its bodies
+    /// were mapped with, which vessels parked from it are pinned to (<see cref="SurfacePins"/>); records saved before it
+    /// (surface features wave 0, W3) read as <see cref="SystemPin.UnrecordedMapperVersion"/>.
     /// </summary>
     public sealed class MaterializedSystem
     {
         public const string NodeName = "MATERIALIZED";
 
-        public MaterializedSystem(Vbid systemId, string profile, int generatorVersion, IReadOnlyList<SlotAssignment> bodies)
+        public MaterializedSystem(Vbid systemId, string profile, int generatorVersion, int mapperVersion, IReadOnlyList<SlotAssignment> bodies)
         {
             SystemId = systemId;
             Profile = profile;
             GeneratorVersion = generatorVersion;
+            MapperVersion = mapperVersion;
             Bodies = bodies;
         }
 
         public Vbid SystemId { get; }
         public string Profile { get; }
         public int GeneratorVersion { get; }
+        /// <summary>The KSP mapping rules (<see cref="KspMapper.Version"/>) its bodies were mapped with, as recorded.</summary>
+        public int MapperVersion { get; }
         /// <summary>In apply order: parents before children.</summary>
         public IReadOnlyList<SlotAssignment> Bodies { get; }
 
@@ -46,6 +51,7 @@ namespace ProceduralGalaxies.Persistence
             n.AddValue("system", SystemId.ToString());
             n.AddValue("profile", Profile ?? "Stock");
             n.AddValue("generatorVersion", GeneratorVersion);
+            n.AddValue("mapperVersion", MapperVersion);
             foreach (SlotAssignment a in Bodies)
             {
                 ConfigNode b = BodySpecCodec.Save(a.Spec);
@@ -66,6 +72,7 @@ namespace ProceduralGalaxies.Persistence
             }
             int generatorVersion = 0;
             n.TryGetValue("generatorVersion", ref generatorVersion);
+            int mapperVersion = SystemPin.ReadMapperVersion(n.GetValue("mapperVersion"));
 
             var bodies = new List<SlotAssignment>();
             bool ok = true;
@@ -87,7 +94,7 @@ namespace ProceduralGalaxies.Persistence
                 }
                 bodies.Add(new SlotAssignment(slot, spec));
             }
-            return ok ? new MaterializedSystem(system, n.GetValue("profile"), generatorVersion, bodies) : null;
+            return ok ? new MaterializedSystem(system, n.GetValue("profile"), generatorVersion, mapperVersion, bodies) : null;
         }
     }
 }

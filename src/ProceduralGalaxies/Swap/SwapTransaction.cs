@@ -223,7 +223,7 @@ namespace ProceduralGalaxies.Swap
         {
             MaterializeSpec b = TestSystems.Find(sc.Seed, sc.DensityPerMille, a.SystemId, alsoExclude: sc.SystemIn(1));
             if (b == null) return false;
-            MaterializedSystem sysB = SkinApplier.Build(b.Source.Star.Id, b.Bodies, b.Profile.Name, SkinApplier.LoadGroup);
+            MaterializedSystem sysB = SkinApplier.Build(b.Source.Star.Id, b, SkinApplier.LoadGroup);
             return sysB != null && SkinApplier.Apply(sc, SkinApplier.LoadGroup, sysB, "B");
         }
 

@@ -32,10 +32,13 @@ namespace ProceduralGalaxies.Swap
         /// slots, other planets → solid planet slots, moons → any moon slot (re-parented to their planet's slot when applied).
         /// Bodies are taken in mapping order, so parents come before their moons; anything without a free slot or a placed
         /// parent is dropped (logged). The mapper already fits the system to <see cref="PoolLayout.Limits"/>, which counts
-        /// one group, so drops here mean a layout/limits mismatch. Null when the group does not exist or gets no star.
+        /// one group, so drops here mean a layout/limits mismatch. Null when the group does not exist or gets no star. The
+        /// result records <paramref name="spec"/>'s mapping rules (<see cref="MaterializeSpec.MapperVersion"/>), which vessels
+        /// parked from it later are pinned to.
         /// </summary>
-        public static MaterializedSystem Build(Vbid systemId, IReadOnlyList<KspBodySpec> bodies, string profile, int group)
+        public static MaterializedSystem Build(Vbid systemId, MaterializeSpec spec, int group)
         {
+            IReadOnlyList<KspBodySpec> bodies = spec.Bodies;
             if (PoolRegistry.SlotsOf(group).Count == 0)
             {
                 Log.Error("Skin " + systemId + ": this build has no slot group " + group + "; nothing to materialize");
@@ -44,12 +47,12 @@ namespace ProceduralGalaxies.Swap
             var used = new HashSet<int>();
             var placed = new HashSet<Vbid>();
             var result = new List<SlotAssignment>();
-            foreach (KspBodySpec spec in bodies)
+            foreach (KspBodySpec body in bodies)
             {
-                SlotRole role = RoleFor(spec);
-                if (spec.Role != KspBodyRole.Star && (spec.Parent == null || !placed.Contains(spec.Parent)))
+                SlotRole role = RoleFor(body);
+                if (body.Role != KspBodyRole.Star && (body.Parent == null || !placed.Contains(body.Parent)))
                 {
-                    Log.Warn("Skin " + systemId + ": " + spec.Id + " dropped, its parent has no slot");
+                    Log.Warn("Skin " + systemId + ": " + body.Id + " dropped, its parent has no slot");
                     continue;
                 }
                 SlotDefinition free = null;
@@ -61,19 +64,19 @@ namespace ProceduralGalaxies.Swap
                     }
                 if (free == null)
                 {
-                    Log.Warn("Skin " + systemId + ": no free " + role + " slot in group " + group + " for " + spec.Id + "; dropped");
+                    Log.Warn("Skin " + systemId + ": no free " + role + " slot in group " + group + " for " + body.Id + "; dropped");
                     continue;
                 }
                 used.Add(free.Slot);
-                placed.Add(spec.Id);
-                result.Add(new SlotAssignment(free.Slot, spec));
+                placed.Add(body.Id);
+                result.Add(new SlotAssignment(free.Slot, body));
             }
             if (result.Count == 0 || result[0].Spec.Role != KspBodyRole.Star)
             {
                 Log.Error("Skin " + systemId + ": no star assigned; nothing to materialize");
                 return null;
             }
-            return new MaterializedSystem(systemId, profile, GeneratorVersion.Current, result);
+            return new MaterializedSystem(systemId, spec.Profile.Name, GeneratorVersion.Current, spec.MapperVersion, result);
         }
 
         /// <summary>The slot archetype a mapped body needs.</summary>
