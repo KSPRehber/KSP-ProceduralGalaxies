@@ -25,7 +25,7 @@ namespace ProceduralGalaxies.Dev
     /// <item><c>POST /warp/cheats {electricity, propellant, heat}</c>: stock's infinite electricity and propellant and its
     /// ignore-max-temperature cheat (KSPIE honours all three).</item>
     /// <item><c>POST /warp/disengage</c>: the mod's own disengage (FD13), as the gate row's fix does.</item>
-    /// <item><c>POST /warp/fixes {stopGuard, brake}</c>: R30's and R31's fixes on or off (to show the failure they fix).</item>
+    /// <item><c>POST /warp/fixes {stopGuard, brake, frames}</c>: R30's, R31's and R33's fixes on or off (to show the failure they fix).</item>
     /// </list>
     /// </summary>
     internal static class WarpProbe
@@ -56,6 +56,8 @@ namespace ProceduralGalaxies.Dev
                     {
                         { "bound", KspieDrive.Instance != null }, { "working", KspieDrive.Working }, { "failure", KspieDrive.Failure },
                         { "stopGuardPatched", KspieDrive.StopGuardPatched }, { "stopGuardEnabled", KspieDrive.StopGuardEnabled }, { "stopsGuarded", KspieDrive.StopsGuarded },
+                        { "framesPatched", KspieDrive.FramesPatched }, { "frameFixEnabled", KspieDrive.FrameFixEnabled }, { "framesTurned", KspieDrive.FramesTurned },
+                        { "lastTurnDeg", KspieDrive.LastTurnDeg },
                     } },
                 { "usi", new Dictionary<string, object>
                     {
@@ -72,6 +74,14 @@ namespace ProceduralGalaxies.Dev
             Vessel v = FlightGlobals.ActiveVessel;
             if (v == null) return d;
             double ut = Planetarium.GetUniversalTime();
+            Vector3d vel = v.orbit != null ? v.orbit.getOrbitalVelocityAtUT(ut) : Vector3d.zero;
+            Quaternion zup = Planetarium.Rotation;
+            d["frame"] = new Dictionary<string, object>
+            {
+                { "orbitVel", new List<double> { vel.x, vel.y, vel.z } },
+                { "inverseRotAngle", Planetarium.InverseRotAngle }, { "inverseRotation", FlightGlobals.currentMainBody != null && FlightGlobals.currentMainBody.inverseRotation },
+                { "zup", new List<double> { zup.x, zup.y, zup.z, zup.w } },
+            };
             d["active"] = new Dictionary<string, object>
             {
                 { "name", v.vesselName }, { "mainBody", v.mainBody?.bodyName }, { "packed", v.packed }, { "altitude", v.altitude },
@@ -198,7 +208,11 @@ namespace ProceduralGalaxies.Dev
         {
             if (Str(body, "stopGuard") != null) KspieDrive.StopGuardEnabled = Str(body, "stopGuard") == "true";
             if (Str(body, "brake") != null) UsiDrive.BrakeFixEnabled = Str(body, "brake") == "true";
-            return new Dictionary<string, object> { { "ok", true }, { "stopGuard", KspieDrive.StopGuardEnabled }, { "brake", UsiDrive.BrakeFixEnabled } };
+            if (Str(body, "frames") != null) KspieDrive.FrameFixEnabled = Str(body, "frames") == "true";
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "stopGuard", KspieDrive.StopGuardEnabled }, { "brake", UsiDrive.BrakeFixEnabled }, { "frames", KspieDrive.FrameFixEnabled },
+            };
         }
 
         private static string Str(IDictionary<string, object> body, string key) =>

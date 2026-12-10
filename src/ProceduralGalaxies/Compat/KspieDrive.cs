@@ -50,8 +50,18 @@ namespace ProceduralGalaxies.Compat
         /// <summary>Dev switch: off leaves KSPIE's controlled stop as it is (R30's failure shows again).</summary>
         internal static bool StopGuardEnabled = true;
 
+        /// <summary>The save and load hooks that keep KSPIE's saved warp velocity in KSP's fixed frame are in place (R33).</summary>
+        internal static bool FramesPatched { get; private set; }
+
+        /// <summary>Dev switch: off leaves KSPIE's saved warp velocity as KSPIE reads it (R33's failure shows again).</summary>
+        internal static bool FrameFixEnabled = true;
+
+        /// <summary>Warp velocities turned into the current frame at a drive's start, and the last angle turned (degrees), for the dev routes.</summary>
+        internal static int FramesTurned { get; private set; }
+        internal static double LastTurnDeg { get; private set; } = double.NaN;
+
         private readonly Type moduleType;
-        private readonly FieldInfo enabled, slave, existingSpeed, selectedFactor, table, maxAllowed, massRatio, status, stablePower, heading, charging, exotic, exoticNeeded;
+        private readonly FieldInfo enabled, slave, existingSpeed, selectedFactor, table, maxAllowed, massRatio, status, stablePower, heading, charging, exotic, exoticNeeded, serialised;
         private readonly MethodInfo powerFor, deactivate;
 
         public string Name => "KSPIE Alcubierre drive";
@@ -73,6 +83,7 @@ namespace ProceduralGalaxies.Compat
             charging = Field(module, "IsCharging", typeof(bool));
             exotic = Field(module, "_currentExoticMatter", typeof(double));
             exoticNeeded = Field(module, "exotic_power_required", typeof(double));
+            serialised = Field(module, "serialisedwarpvector", typeof(string));
             powerFor = Method(module, "GetPowerRequirementForWarp", typeof(double), typeof(double));
             deactivate = Method(module, "DeactivateWarpDrive", typeof(void), typeof(bool));
         }
@@ -100,6 +111,7 @@ namespace ProceduralGalaxies.Compat
                 Instance = new KspieDrive(module);
                 Failure = null;
                 PatchStopGuard(Instance.deactivate);
+                PatchFrames(module);
                 return Instance;
             }
             catch (Exception e)
@@ -297,6 +309,7 @@ namespace ProceduralGalaxies.Compat
                     { "speedC", (double)existingSpeed.GetValue(m) }, { "selected", (int)selectedFactor.GetValue(m) },
                     { "maxAllowedC", (double)maxAllowed.GetValue(m) }, { "massRatio", (double)massRatio.GetValue(m) }, { "status", status.GetValue(m) as string },
                     { "stablePower", (double)stablePower.GetValue(m) }, { "headingC", h.magnitude / FlightConstants.SpeedOfLight },
+                    { "heading", new List<double> { h.x, h.y, h.z } },
                     { "charging", (bool)charging.GetValue(m) }, { "exotic", (double)exotic.GetValue(m) }, { "exoticNeeded", (double)exoticNeeded.GetValue(m) },
                 });
             }
@@ -367,6 +380,99 @@ namespace ProceduralGalaxies.Compat
             controlled = false;
             StopsGuarded++;
             Log.Info("KSPIE drive: its stop with the target '" + t.GetDisplayName() + "' (no orbit to match) made uncontrolled: the warp velocity taken off, the ship keeps its own (R30).");
+        }
+
+        // ------------------------------------------------------------------ R33: the saved warp velocity in KSP's fixed frame
+
+        private const string FixedKey = "pgWarpFixed";
+        private static readonly Dictionary<PartModule, Vector3d> pendingFixed = new Dictionary<PartModule, Vector3d>();
+
+        /// <summary>
+        /// KSPIE keeps the warp velocity it added to the orbit as a vector in the orbit's local frame, and saves it so. That
+        /// frame turns with the planetarium's inverse rotation (<c>Planetarium.Zup</c> is built from its angle): a load resets
+        /// the angle, and Kerbin turns it in the Space Center and the Tracking Station. A ship saved under warp and flown again
+        /// from the Tracking Station got its warp velocity back turned by that angle, so the stop took the wrong vector off and
+        /// left the ship with the warp speed times the angle (1.2e7 m/s, 0.04 c, at 32 c; found in game, R33). The mod saves
+        /// the vector in the fixed frame beside KSPIE's own value (<c>pgWarpFixed</c> in the drive's module node) and turns it
+        /// into the frame of the moment when the drive starts. A save without that value is read as KSPIE reads it.
+        /// <c>PartModule.Save</c> and <c>Load</c> are patched for every module (a type test each; KSPIE's drive overrides
+        /// neither), KSPIE's <c>OnStart</c> for its drive. A failure to patch is logged; the adapter still works.
+        /// </summary>
+        private static void PatchFrames(Type module)
+        {
+            try
+            {
+                const BindingFlags pub = BindingFlags.Instance | BindingFlags.Public;
+                MethodInfo save = typeof(PartModule).GetMethod("Save", pub, null, new[] { typeof(ConfigNode) }, null);
+                MethodInfo load = typeof(PartModule).GetMethod("Load", pub, null, new[] { typeof(ConfigNode) }, null);
+                MethodInfo start = module.GetMethod("OnStart", pub | BindingFlags.DeclaredOnly, null, new[] { typeof(PartModule.StartState) }, null);
+                if (save == null || load == null || start == null)
+                {
+                    Log.Warn("KSPIE drive: its saved warp velocity is left as KSPIE reads it (a method to patch was not found; R33).");
+                    return;
+                }
+                var h = new Harmony("ProceduralGalaxies.Compat.Kspie");
+                h.Patch(save, postfix: new HarmonyMethod(typeof(KspieDrive), nameof(SavePostfix)));
+                h.Patch(load, postfix: new HarmonyMethod(typeof(KspieDrive), nameof(LoadPostfix)));
+                h.Patch(start, postfix: new HarmonyMethod(typeof(KspieDrive), nameof(StartPostfix)));
+                FramesPatched = true;
+            }
+            catch (Exception e)
+            {
+                Log.Warn("KSPIE drive: its saved warp velocity is left as KSPIE reads it (patching failed; R33): " + e.Message);
+            }
+        }
+
+        private static void SavePostfix(PartModule __instance, ConfigNode __0)
+        {
+            KspieDrive d = Instance;
+            if (d == null || Failure != null || __0 == null || __instance == null || !d.moduleType.IsInstanceOfType(__instance)) return;
+            try
+            {
+                if (!(bool)d.enabled.GetValue(__instance)) return;
+                // M1-VERIFY: KSPIE adds _headingAct to orbit.vel, which is in Planetarium.Zup's local frame (as Blueshift's cruise).
+                Vector3d fixedV = Planetarium.Zup.LocalToWorld((Vector3d)d.heading.GetValue(__instance));
+                __0.SetValue(FixedKey, ConfigNode.WriteVector(fixedV), true);
+            }
+            catch (Exception e)
+            {
+                Fail("saving the warp velocity", e);
+            }
+        }
+
+        private static void LoadPostfix(PartModule __instance, ConfigNode __0)
+        {
+            KspieDrive d = Instance;
+            if (d == null || Failure != null || __0 == null || __instance == null || !d.moduleType.IsInstanceOfType(__instance)) return;
+            string s = __0.GetValue(FixedKey);
+            if (string.IsNullOrEmpty(s)) pendingFixed.Remove(__instance);
+            else pendingFixed[__instance] = ConfigNode.ParseVector3D(s);
+        }
+
+        private static void StartPostfix(PartModule __instance)
+        {
+            KspieDrive d = Instance;
+            if (d == null || __instance == null || !pendingFixed.TryGetValue(__instance, out Vector3d fixedV)) return;
+            pendingFixed.Remove(__instance);
+            if (Failure != null || !FrameFixEnabled) return;
+            try
+            {
+                if (!(bool)d.enabled.GetValue(__instance)) return;
+                Vector3d was = (Vector3d)d.heading.GetValue(__instance);
+                Vector3d now = Planetarium.Zup.WorldToLocal(fixedV);
+                double cos = was.magnitude > 0 && now.magnitude > 0 ? Vector3d.Dot(was, now) / (was.magnitude * now.magnitude) : 1;
+                double deg = Math.Acos(Math.Max(-1, Math.Min(1, cos))) * 180.0 / Math.PI;
+                d.heading.SetValue(__instance, now);
+                d.serialised.SetValue(__instance, ConfigNode.WriteVector(now));
+                FramesTurned++;
+                LastTurnDeg = deg;
+                Log.Info("KSPIE drive: the saved warp velocity of '" + __instance.vessel?.vesselName + "' turned " + deg.ToString("0.######", CultureInfo.InvariantCulture) +
+                         " degrees into the frame of now (R33).");
+            }
+            catch (Exception e)
+            {
+                Fail("restoring the warp velocity", e);
+            }
         }
     }
 }

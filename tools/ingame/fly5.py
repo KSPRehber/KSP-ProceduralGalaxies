@@ -232,7 +232,7 @@ class Kspie:
     speed_c = 32.0                # the speed table's step nearest 30 c
     in_real_time = False
     keeps_state_on_save = True    # IsEnabled, the speed and the warp velocity are saved with the part
-    known_errors = ("TweakScaleCompanion", "ModuleManagerWatchDog", "SanityLib")
+    known_errors = ("TweakScaleCompanion", "ModuleManagerWatchDog", "SanityLib", "Module TweakScale threw")
 
     def adapter(self, st5, stw):
         return (st5.get("found") or {}).get(self.type_name) == "adapter" and (stw.get("kspie") or {}).get("working") is True
@@ -259,9 +259,16 @@ class Kspie:
         r = self.raw()
         if not r.get("enabled"):
             call("/warp/event", {"event": "StartCharging"})
-            wait(lambda s: self.charged(self.raw(s)), 30, every=0.5, fn=fw)
-            call("/warp/event", {"event": "ActivateWarpDrive"})
-            wait(lambda s: self.raw(s).get("enabled") is True, 10, every=0.5, fn=fw)
+            # Its exotic matter reading can be stale for a moment after a stop: KSPIE then refuses ("not yet fully
+            # charged", once, no retry), so wait a little and press again while it refuses.
+            time.sleep(1.0)
+            for attempt in range(5):
+                wait(lambda s: self.charged(self.raw(s)), 30, every=0.5, fn=fw)
+                call("/warp/event", {"event": "ActivateWarpDrive"})
+                _, took = wait(lambda s: self.raw(s).get("enabled") is True, 4, every=0.5, fn=fw)
+                if took is not None:
+                    break
+                log("drive.activateRetry", {"attempt": attempt + 1, "raw": self.raw()})
         call("/warp/speed", {"speedC": self.speed_c})
         time.sleep(settle)
         return f5()
@@ -278,9 +285,14 @@ class Kspie:
         call("/warp/disengage", {"why": "fly5 arrival"})
 
     def tick(self, st):
-        # KSPIE caps the speed near bodies and does not raise it again by itself: ask again as the ship leaves.
+        """KSPIE caps the speed near bodies and, under time warp, near the target (a frame's step at most 2.5 % of the
+        distance to it; at 100,000x that is 2 c at 4e13 m) and does not raise it again by itself: the test, like a player,
+        asks again. Only at 1x or far from the guard's next stop: a raise under warp near a stop makes one step longer than
+        the guard's tenth before it throttles (R32; 0.57 of what was left in run 2)."""
         d = drive(st)
-        if d.get("engaged") and (d.get("speedC") or 0) < self.speed_c * 0.99:
+        g = st.get("guard") or {}
+        left = (g.get("distanceM") or 0) - (g.get("stopRadiusM") or 0)
+        if d.get("engaged") and (d.get("speedC") or 0) < self.speed_c * 0.99 and ((st.get("warp") or {}).get("index") == 0 or left > 2e14):
             call("/warp/speed", {"speedC": self.speed_c})
 
     def cruising(self, st):
@@ -518,6 +530,7 @@ def fly_to(key, star, ly, *, leg_timeout):
     st, took = wait(lambda s: (s.get("scene") == "FLIGHT" and rec(s).get("rootOn") is True) or rec(s).get("inSystem") is True,
                     leg_timeout, every=2.0, tick=D.tick)
     out["legRealS"] = round(time.time() - t0, 1)
+    out["worstShareApproach"] = (st.get("guard") or {}).get("worstShare")
     log(key + ".approach", {"took": took, "record": rec(st), "guard": st.get("guard"), "drive": drive(st)})
     verdict(key + ".starLoadedRootMoved", took is not None, {"record": rec(st), "guard": (st.get("guard") or {}).get("events")})
     # The guard's warp drop to 1x and its load follow each other (R18 for drives that drop out by themselves at 1x).
@@ -546,7 +559,8 @@ def fly_to(key, star, ly, *, leg_timeout):
     time.sleep(1.5)
     st = f5()
     d = rec(st).get("distanceM") or float("nan")
-    out["stop"] = {"distanceM": d, "outsideM": d - SOI, "warp": st.get("warp"), "drive": drive(st), "events": (st.get("guard") or {}).get("events")}
+    out["stop"] = {"distanceM": d, "outsideM": d - SOI, "warp": st.get("warp"), "drive": drive(st), "worstShare": (st.get("guard") or {}).get("worstShare"),
+                   "events": (st.get("guard") or {}).get("events")}
     log(key + ".stop", out["stop"])
     verdict(key + ".stopAtSoiEdge", took is not None and SOI < d < SOI + 5e10, out["stop"])
     verdict(key + ".warpAt1", (st.get("warp") or {}).get("index") == 0, st.get("warp"))
@@ -653,8 +667,22 @@ def savereload():
         verdict("savereload.flight.ownVelocity", abs((a.get("orbitSpeed") or 9e99) - own_mps) < max(1.0, 1e-4 * own_mps) and not drive(st).get("engaged"),
                 {"orbitSpeed": a.get("orbitSpeed"), "savedOwn": own_mps, "disengage": dis})
     shot("savereload-1-flight")
-    # 2. Into the Tracking Station: Blueshift's cruise is taken off there (R20); KSPIE's ship keeps warping (its design,
-    # R32); USI's has nothing to take off.
+    # 2. Into the Tracking Station: Blueshift's cruise is taken off there (R20); KSPIE's ship keeps warping there (its
+    # warp velocity is in the orbit; nothing runs KSPIE for an unloaded ship, R34) and is stopped in flight; USI's has
+    # nothing to take off. KSPIE first without the mod's saved frame (R33: recorded, not judged), then with it.
+    rounds = [("tsUnfixed", "false"), ("ts", "true")] if DRIVE == "kspie" else [("ts", None)]
+    out = {"before": before, "flight": flight}
+    for tag, frames in rounds:
+        if frames is not None:
+            call("/warp/fixes", {"frames": frames})
+        out[tag] = ts_round(tag, own_mps, judged=(tag == "ts"))
+    R["savereload.numbers"] = out
+    s2.save_results()
+    no_errors("savereload", m)
+
+
+def ts_round(tag, own_mps, judged):
+    """The cruise save loaded into the Tracking Station, the ship flown again, the drive stopped: its own velocity."""
     n1 = f5().get("cruisesRestored") or 0
     s2.scene("SPACECENTER", save=False); time.sleep(3)
     ksp.load_save(SAVE, scene="TRACKSTATION", file="fly5-locked"); time.sleep(8)
@@ -662,15 +690,17 @@ def savereload():
     st = f5()
     rows = [v for v in s2.state().get("vessels", []) if v.get("name") == SHIP]
     ts = {"restored": st.get("cruisesRestored"), "pending": st.get("cruisesPending"), "lastRestore": st.get("lastRestore"), "row": rows[:1]}
-    log("savereload.ts", ts)
+    log("savereload.%s.ts" % tag, ts)
     sma = (rows[0].get("sma") if rows else None) or 0
-    if DRIVE == "blueshift":
+    if judged and DRIVE == "blueshift":
         verdict("savereload.ts.cruiseTakenOff", (st.get("cruisesRestored") or 0) > n1 and st.get("cruisesPending") == 0 and abs(sma) > 1, ts)
-    else:
+    elif judged:
         verdict("savereload.ts.listed", bool(rows), ts)
     fly_ship()
     st, _ = wait(in_flight, 90)
     time.sleep(3)
+    stw = fw()
+    engaged = {"drive": drive(f5()), "frame": stw.get("frame"), "kspie": stw.get("kspie"), "raw": stw.get("kspieRaw") or stw.get("usiRaw")}
     if DRIVE == "blueshift":
         call("/fly5/throttle", {"value": 0})
     else:
@@ -678,15 +708,15 @@ def savereload():
     time.sleep(2)
     st = f5()
     a = st.get("active") or {}
-    after = {"drive": drive(st), "active": a, "restored": st.get("cruisesRestored"), "pending": st.get("cruisesPending")}
-    log("savereload.after", after)
-    verdict("savereload.shipKept", a.get("name") == SHIP, a)
-    # Not exact for Blueshift (R25): about 2 m/s for this ship in the gap through the Tracking Station.
-    verdict("savereload.ownVelocityAfterTs", abs((a.get("orbitSpeed") or 9e99) - own_mps) < max(1.0, 1e-3 * own_mps),
-            {"orbitSpeed": a.get("orbitSpeed"), "savedOwn": own_mps})
-    R["savereload.numbers"] = {"before": before, "flight": flight, "ts": ts, "after": after}
-    s2.save_results()
-    no_errors("savereload", m)
+    after = {"engaged": engaged, "drive": drive(st), "active": a, "restored": st.get("cruisesRestored"), "pending": st.get("cruisesPending"),
+             "offMps": (a.get("orbitSpeed") or float("nan")) - own_mps}
+    log("savereload.%s.after" % tag, after)
+    if judged:
+        verdict("savereload.shipKept", a.get("name") == SHIP, a)
+        # Not exact for Blueshift (R25): about 2 m/s for this ship in the gap through the Tracking Station.
+        verdict("savereload.ownVelocityAfterTs", abs((a.get("orbitSpeed") or 9e99) - own_mps) < max(1.0, 1e-3 * own_mps),
+                {"orbitSpeed": a.get("orbitSpeed"), "savedOwn": own_mps, "turn": (engaged.get("kspie") or {}).get("lastTurnDeg")})
+    return {"ts": ts, "after": after}
 
 
 def saved_own(raw):
