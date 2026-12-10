@@ -837,9 +837,10 @@ passed, in both runs. The numbers are run 5's; run 4's agree to a few per cent.
   lifetime leaves Blueshift's list (expiry drops an entry whose vessel is missing) and comes back with the system as a
   plain vessel that never expires. From Blueshift's behaviour; not seen in game.
 
-**Built (5b and 5c, 2026-12-10, branch `flying-step5bc` from `main` 4b88b17, the step 5 fixes above merged in (baac56d);
-not merged into main; Core 911 tests pass, 17 of them 5b/5c's and 12 the fixes').** Neither drive needed a change to
-the card, the gate row or the guard. All three read any drive
+**Built (5b and 5c, 2026-12-10, branch `flying-step5bc` from `main` 4b88b17, the step 5 fixes above merged in (baac56d),
+then `main` 4d072c0 (PR #24, the step 5 fixes; PR #25, the moving-root fixes R22, R23 and R28) merged in (7285323); not
+merged into main; Core 929 tests pass, 17 of them 5b/5c's, 12 the fixes' and 18 PR #25's).** Neither drive needed a
+change to the card, the gate row or the guard. All three read any drive
 through `WarpDrives` (`IWarpDrive`, `IWarpDriveInfo`). The guard adds the drive's `TranslationSpeedMps` to the orbit
 speed it reads, so it covers both kinds of drive: KSPIE puts its speed in the orbit (as Blueshift does under warp), and
 USI moves the ship by position. Both register in `WarpDriveCompat` by type name and reflection (no assembly reference).
@@ -916,7 +917,7 @@ Each is off after its first reflection failure, logged once.
     one `WarpDriveWatch`.
 
 **In game (5b, 2026-12-10, `Warp-KSPIE` (a copy of `Fly-2` with KSPIE 1.29.6), `fly5.py --drive=kspie`; results in
-`test-output/flying/step5bc-2026-12-10/kspie/run3/`; run 3 on the final build, 67/67).**
+`test-output/flying/step5bc-2026-12-10/kspie/run3/`; round 1, run 3 on that build, 67/67; round 2 below).**
 - **Setup:** infinite electricity and propellant on; KSPIE's speed set to 32 c through a dev route.
 - **Each leg:** the ship starts from the 700 km Kerbin orbit. It charges, then activates; KSPIE refuses an activation
   sent before it reports itself charged, so the test waits for the charge. KSPIE starts at 0.03 to 0.06 c there (its
@@ -939,7 +940,8 @@ Each is off after its first reflection failure, logged once.
   - The mod saves nothing of its own (no `WARP_CRUISES`).
   - Stock's F9: KSPIE still engaged at 32 c, the guard watching. Disengaged: 7,658.08661 m/s, 7.6e-6 m/s off the own
     velocity before the save.
-  - Through the Tracking Station and flown again, still engaged; disengaged:
+  - Through the Tracking Station and flown again, still engaged (before R34's fix, which now takes the drive off there);
+    disengaged:
     - without the mod's fixed frame: 1.16e7 m/s (0.04 c) left on the ship (R33);
     - with it: turned 0.22 degree, 2.6e-6 m/s off.
 - **Jump refused, then allowed:** the row "Warp drive off" failed ("The KSPIE Alcubierre drive is engaged. Disengage it
@@ -959,7 +961,8 @@ Each is off after its first reflection failure, logged once.
     KSPIE's own cap is lower near bodies and under time warp.
 
 **In game (5c, 2026-12-10, `Warp-USI` (a copy of `Fly-2` with USI WarpDrive 112.0.1, Community Resource Pack and
-USI's shared folder), `fly5.py --drive=usi`; results in `test-output/flying/step5bc-2026-12-10/usi/`, run 1).**
+USI's shared folder), `fly5.py --drive=usi`; results in `test-output/flying/step5bc-2026-12-10/usi/`, round 1, run 1;
+round 2 below).**
 - **Setup:** infinite electricity and propellant on; the engine ignited; `TurboFactor` 8 (48 c) set through a dev
   route.
 - **Real time only.** USI moves the ship only at 1× and in physics warp (at most 4×, 192 c). The near star (3.85 ly)
@@ -993,6 +996,47 @@ USI's shared folder), `fly5.py --drive=usi`; results in `test-output/flying/step
 - **Found and fixed in game:** in the test only. The place route refused a ship at rest about the root ("Orbit not
   finite"), so each leg is now placed with 1,000 m/s sideways.
 
+**In game, round 2 (2026-12-10, on the build with both merges above (7285323; dc4b71a changes only the test); each
+drive's whole `fly5.py` on its own install; results in `test-output/flying/step5bc-2026-12-10/round2/<drive>/final/`).**
+New since round 1: `switch` (R34) for KSPIE, and, from the step 5 fixes, `notarget` (R19) for every drive and
+`insystem` and `anomalies` for Blueshift.
+- **Blueshift (`Root-1`, its symlink pointed at this build for the run): 99/0.**
+  - Near star: leg 66.1 s real, worst step 0.0999, load 0.02 s after the drop, own 7,661 m/s after it; stopped 8.70e9 m
+    outside the SOI (0.097); in 1.6 s later.
+  - Star to unloaded star: leg 66.9 s; load 0.01 s after the drop; stopped 8.36e9 m outside the SOI (0.097).
+  - 100 ly: leg 1,090.8 s; load 0.03 s after the drop; own 10,906 m/s; stopped 8.60e9 m outside the SOI (0.095).
+  - `notarget`: the course watch found the star 50 s after the start (entry 4.3e15 m ahead, looking 5.2e15 m ahead);
+    load 0.02 s after the drop; stopped 8.74e9 m outside the SOI; in 1.5 s later.
+  - `savereload`: the cruise given back (R25), 7.6e-8 m/s off the own velocity after F9 and after the Tracking
+    Station.
+  - `insystem` (R26): the zone is the SOI (4e12 m); in the system the drive stays at 1.76 c, inward from the edge to
+    8.8e11 m in 5.9 s real at 1,000×; out to the gap in 8.0 s, then 30 c.
+  - `anomalies` (R24): six scene loads, no NaN-orbit warning, no anomaly on a parked slot, every anomaly orbit finite.
+- **KSPIE (`Warp-KSPIE`): 91/1.** The one failure was the test's own: `notarget` read an aim error of exactly 0 as
+  missing (fixed in dc4b71a). `notarget` alone again (`kspie/final-nt`): 15/0.
+  - Near star: leg 68.7 s real, worst step 0.098, load 0.03 s after the drop, own 7,662 m/s after it; stopped 1.91e9 m
+    outside the SOI (worst step 0.098); in at once.
+  - Star to unloaded star: leg 67.7 s; load 0.02 s after the drop; stopped 1.73e9 m outside the SOI (0.0997).
+  - 100 ly: leg 1,020 s; load 0.03 s after the drop; own 10,918 m/s; stopped 1.75e9 m outside the SOI (0.099).
+  - `notarget`: no record and no target, the drive pointed at a star 5.19 ly out. The course watch found the star 46 s
+    after the start (KSPIE starts slowly near Kerbin; at 32 c it looks 5.5e15 m ahead and the course entered the star's
+    zone 4.8e15 m ahead). Load 0.02 s after the drop; stopped 1.87e9 m outside the SOI with the plain line ("Warp drive
+    stopped: your course crosses PG 420.0.0-1546's sphere of influence. Loading PG 420.0.0-1546 into KSP."); in at once.
+  - `savereload`: stock's F9, 4.2e-9 m/s off the own velocity; through the Space Center and the Tracking Station
+    (R34 stops the drive in each), 8.6e-6 m/s off.
+  - `ownstop` with the fix: 1.4e-6 m/s off the own velocity. The half without the fix showed nothing this time: KSPIE
+    did not charge (as in round 1's 100 ly leg), so its drive never started. That half has no verdict.
+  - `switch`: in R34 below.
+- **USI (`Warp-USI`): 77/0.**
+  - Legs from 6e13 m: near star 350.9 s real, unloaded star 352.0 s, 100 ly 354.6 s; worst approach step 0.048 to
+    0.049; load 0.01 to 0.02 s after the drop; own 1,001.6, 991.6 and 1,002.4 m/s after the load; stopped 2.61e9 m
+    outside the SOI (0.099); in 0.5 s later.
+  - `notarget`: placed in the gap 6e13 m from the star on its course, the course watch found it at once (the course
+    entered the star's zone 5.6e13 m ahead, looking 8.0e15 m ahead). Load 0.03 s after the drop; stopped 2.61e9 m
+    outside the SOI; in 0.5 s later.
+  - `savereload`: F9, 7.2e-10 m/s off; through the Tracking Station, 7.0e-8 m/s off.
+  - `leave` (R31): into the gap in 158.5 s real, then 48 c.
+
 **New limits and fixes (5b, 5c):**
 - **R30 (fixed):** KSPIE's controlled stop (its own "Deactivate", its own drop-outs) matches the target's velocity. It
   zeroes the ship's orbital velocity, then reads the target's orbit. The mod's target for an unloaded star
@@ -1022,16 +1066,39 @@ USI's shared folder), `fly5.py --drive=usi`; results in `test-output/flying/step
   unloaded ship the mod writes the stop into its saved part state: every drive off, and the warp velocity taken off
   its orbit. The warp velocity comes from the fixed-frame value that R33 saves, or KSPIE's own if that is missing.
   The active vessel going on rails under time warp stays engaged, since that is how the drive is flown. USI moves only
-  the active vessel, and only at 1× and in physics warp, so it needs nothing. Results: ROUND2_R34.
+  the active vessel, and only at 1× and in physics warp, so it needs nothing.
+  - **In game (`switch`, round 2):** two ships 60 m apart in the gap, both started in one frame at 0.001 c. KSPIE
+    turns its warp velocity with the ship, so at 32 c the ships' slight attitude wobble parts them at once. Switched to
+    the other ship (loaded): the ship left behind was stopped at once, 9.9e-11 m/s off its own velocity, and the new
+    active ship flew on. Back to the first ship by stock's own switch, which saves and loads the scene: the other ship
+    was stopped at flight start in its saved state, 4.3e-11 m/s off its own. Before the merge with `main` (run 4):
+    4.1e-11 and 8.5e-11 m/s.
+  - **In game (`savereload`, round 2):** in the Space Center and then the Tracking Station, stopped in each; flown again
+    with the drive off, 8.6e-6 m/s off its own velocity.
+  - **Found in game:** the first run showed that KSPIE's own start takes a ship on and off rails within the call. The
+    watch took that for going on rails and stopped the other ship one step after it started. A ship is now stopped for
+    going on rails only if it is still on rails a physics step later.
+  - **Left as it is:** KSPIE's part actions work on any loaded ship, so a player can start the drive of a ship that is
+    not the active one from its part menu. That ship warps until it goes on rails or the next flight start. At warp
+    speed it leaves the physics range, and so goes on rails, within a frame, unless it flies alongside the active
+    vessel.
 
-**Regressions with this build (`Warp-USI`, results in `test-output/flying/step5bc-2026-12-10/usi/regress-*`).** The
-plugin is as of f1625a0; the later commits change only `fly5.py` and this plan.
-- `fly4.py`, all twelve cases: 66/0. Arrive stopped 4.00154e12 m out and glide 4.00148e12 m, with steps under a tenth
-  (0.092); the formation held 0.0085 m across the rails cycle.
-- `fly2.py scenes trips`: 81/0. `p4step2.py trips`: 75/0.
-- No exceptions and no NaN.
-- `fly5.py`'s Blueshift profile was not run again, because `Root-1` belongs to another agent. Only its form changed
-  (now a drive class).
+**Regressions with this build.**
+- **Round 2, on the build with both merges (`Warp-USI`, KSP relaunched before each script; results in
+  `test-output/flying/step5bc-2026-12-10/round2/usi/regress-final-*`):**
+  - `fly4.py`, all twelve cases: 65/1. The one is `formation.keptAcrossWarp` again: 1.27 cm across the rails cycle
+    against a 1 cm limit, in deep space far from any star (as in the step 5 fixes' regressions above: 1.6 cm,
+    float-rounded positions).
+  - `fly2.py scenes trips`: 80/1. The one is a stock `NullReferenceException` in
+    `TransferTypeSimple.bw_ProcessCompleted` in the jump from home to L: the Maneuver Tool's background transfer
+    calculation finished, most likely after the jump's flight reload had destroyed the tool. Step 4's regressions saw
+    the same once ("Seen, not ours").
+  - `p4step2.py trips`: 75/0.
+- **Round 2, before the merge with `main` (`Root-1`, results in `round2/blueshift/regress-*`):** `fly4.py` 66/0,
+  `fly2.py scenes trips` 81/0, `p4step2.py trips` 75/0.
+- **Round 1 (`Warp-USI`, plugin f1625a0, `usi/regress-*`):** `fly4.py` 66/0 (arrive stopped 4.00154e12 m out, glide
+  4.00148e12 m, steps under a tenth, the formation held 0.0085 m across the rails cycle); `fly2.py scenes trips` 81/0;
+  `p4step2.py trips` 75/0.
 
 ### Step 6: exit tests
 `tools/ingame/flyexit.py`, results in `docs/flying-results.md`.
