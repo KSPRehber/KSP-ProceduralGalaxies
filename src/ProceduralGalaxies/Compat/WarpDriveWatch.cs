@@ -23,8 +23,11 @@ namespace ProceduralGalaxies.Compat
     /// off, their own velocity kept). USI moves only the active vessel by itself.</item>
     /// </list>
     /// One per flight scene; a few field reads per physics step for the active vessel. Main thread.
+    /// <para>Runs late in each physics step, after the drives' own, and just before the guard (R32 at BetterTimeWarp's
+    /// rates): a speed a drive sets in its FixedUpdate is seen, and the warp cut, before the next step moves the ship.</para>
     /// </summary>
     [KSPAddon(KSPAddon.Startup.Flight, false)]
+    [DefaultExecutionOrder(ApproachGuard.ExecutionOrder - 1)]
     internal sealed class WarpDriveWatch : MonoBehaviour
     {
         private readonly List<IWarpDrive> watched = new List<IWarpDrive>();

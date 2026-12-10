@@ -241,10 +241,15 @@ def rate_steps(events):
     return out
 
 
-def gap_place(star, distance, inbound=0.0, lateral=0.0):
-    p = call("/fly4/place", {"star": star, "distanceM": distance, "inboundMps": inbound, "lateralMps": lateral})
+def gap_place(star, distance, inbound=0.0, lateral=1000.0):
+    """The ship `distance` from `star` in the gap. Some sideways speed always: a ship at rest about the root has a radial
+    orbit (eccentricity 1), whose elements KSP turns into a position far from the one asked (2026-12-10, physics case)."""
+    p = call("/fly4/place", {"star": star, "distanceM": distance, "inboundMps": inbound, "lateralMps": lateral or 1000.0})
     wait(in_flight, 60)
     time.sleep(1.5)
+    st = f4()
+    got = rec(st).get("distanceM") if star != "home" else None
+    log("place", {"star": star, "asked": distance, "fromStarM": p.get("fromStarM"), "recordDistanceM": got})
     return p
 
 
@@ -344,7 +349,7 @@ def switch_leg(key, star, place_m, inbound, drive_c, min_sleep):
     fresh()
     select(STANDARD)
     stop_all()
-    gap_place(star, place_m, inbound=inbound, lateral=1000 if inbound else 0)
+    gap_place(star, place_m, inbound=inbound)
     call("/fly4/record", {"star": star})
     if drive_c:
         d = call("/fly4/drive", {"on": "true", "star": star, "speedC": drive_c, "aimOffsetM": 2e11})
@@ -407,15 +412,53 @@ def switch_leg(key, star, place_m, inbound, drive_c, min_sleep):
     return out
 
 
+def switch_down(key, star):
+    """Hyper Warp at 10,000,000x, 2.5 ly out at 30 c (the top rate allowed down to 1.9 ly), then Standard Warp selected:
+    stock keeps 10,000,000x under index 7, which now lists 100,000x. The guard must judge by the rate in effect."""
+    fresh()
+    select("Hyper Warp")
+    stop_all()
+    gap_place(star, 2.5 * LY)
+    call("/fly4/record", {"star": star})
+    call("/fly4/drive", {"on": "true", "star": star, "speedC": 30, "aimOffsetM": 2e11})
+    time.sleep(1.0)
+    call("/fly4/reset", {})
+    warp(7)
+    time.sleep(0.15)
+    call("/btw/sample", {"steps": 1500})
+    select(STANDARD)
+    st, took = wait(lambda s: (s.get("reload") or {}).get("busy") or rec(s).get("loaded") or (s.get("warp") or {}).get("index") == 0, 40, every=0.3)
+    time.sleep(2)
+    ss = samples()
+    save_samples(key + "-samples", ss)
+    st = f4()
+    gd = st.get("guard") or {}
+    cut = next((i for i, x in enumerate(ss) if i > 0 and x.get("rate", 0) <= 1.001e5), None)
+    dists = [x.get("distanceM") for x in ss if x.get("distanceM") is not None]
+    dmin = min(dists) if dists else None
+    imin = dists.index(dmin) if dists else None
+    passed = dmin is not None and imin < len(dists) - 1 and dists[-1] > dmin * 1.5
+    out = {"stepsAt1e7AfterSelect": cut, "distanceAtCut": ss[cut]["distanceM"] if cut is not None else None, "minDistanceM": dmin,
+           "passedTheStar": passed, "loaded": rec(st).get("loaded"), "anchorStar": st.get("anchorStar"),
+           "events": (gd.get("events") or [])[-8:], "worstShare": gd.get("worstShare")}
+    log(key + ".result", out)
+    verdict(key + ".guardJudgesTheRateInEffect", cut is not None and cut <= 60, cut)
+    verdict(key + ".noOvershoot", dmin is not None and dmin > SOI and not passed, {"min": dmin, "passed": passed})
+    stop_all()
+    select(STANDARD)
+    return out
+
+
 def switch():
     """A set switch mid-flight while the guard sleeps between checks: with the dev drive at 30 c 1.2 ly out (a sleep of
-    up to 1 s), and on rails alone at 0.1 c 5e15 m out (up to 30 s)."""
+    up to 1 s), and on rails alone at 0.1 c 5e15 m out (up to 30 s). Then the other way: Standard selected at 1e7x."""
     m = mark("switch")
     ensure_flying()
     near = stars()["near"]
     R["switch.numbers"] = {
         "drive": switch_leg("switch.drive", near, 1.2 * LY, 0, 30, 0.6),
         "rails": switch_leg("switch.rails", near, 5e15, 0.1 * C, 0, 5.0),
+        "down": switch_down("switch.down", near),
     }
     s2.save_results()
     no_errors("switch", m)

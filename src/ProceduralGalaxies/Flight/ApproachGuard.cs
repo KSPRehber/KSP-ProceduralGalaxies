@@ -32,8 +32,18 @@ namespace ProceduralGalaxies.Flight
     /// Main thread; one per flight scene.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.Flight, false)]
+    [DefaultExecutionOrder(ExecutionOrder)]
     internal sealed class ApproachGuard : MonoBehaviour
     {
+        /// <summary>
+        /// The guard's FixedUpdate runs after the default-order scripts' (the drives' part modules, stock's orbit updates),
+        /// and <c>WarpDriveWatch</c> just before it. A drive that raises its speed in its own FixedUpdate (Blueshift leaving
+        /// a zone) is then caught in the same physics step, before the next UT advance; otherwise one step at the old warp
+        /// and the new speed can pass a star at 1e7× (R32 at BetterTimeWarp's rates: a raise above about 10×).
+        /// M1-VERIFY: Part (whose FixedUpdate calls PartModule.OnFixedUpdate) and Planetarium run at or below this order.
+        /// </summary>
+        internal const int ExecutionOrder = 1000;
+
         private double lastLeftDistance = double.NaN;
 
         internal static ApproachGuard Instance { get; private set; }
@@ -317,8 +327,9 @@ namespace ProceduralGalaxies.Flight
                 case GuardStage.Watching:
                 {
                     SetStage(GuardStage.Watching, "watching " + FlightText.Distance(g.LeftM) + " out");
-                    // The top of the list in use (BetterTimeWarp's sets need not ascend); a higher rate later wakes the guard.
-                    double top = Math.Min(ApproachRules.TopRate(rateList), courseCapRate);
+                    // The top of the list in use (BetterTimeWarp's sets need not ascend), or the rate in effect when that is
+                    // higher (a slower set selected while warping); a higher rate later wakes the guard.
+                    double top = Math.Min(Math.Max(ApproachRules.TopRate(rateList), TimeWarp.CurrentRate), courseCapRate);
                     double s = ApproachGuardRules.SleepSeconds(d, g.StopRadiusM, speed, top, frame);
                     if (drive) s = Math.Min(s, MaxSleepWithDriveSeconds);
                     if (s > 0.25 && Time.unscaledTime >= noSleepUntil) Sleep((float)Math.Min(s, 30.0), top);

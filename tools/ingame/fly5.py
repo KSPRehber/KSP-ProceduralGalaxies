@@ -1,6 +1,7 @@
 """Flying plan step 5 in game (docs/flying-plan.md): a mod's warp drive, guarded by the mod.
 
-    fly5.py [--drive=blueshift|kspie|usi] [cases...]        (default: $PG_DRIVE, else blueshift)
+    fly5.py [--drive=blueshift|kspie|usi] [--btw=SET] [cases...]   (default: $PG_DRIVE, else blueshift; --btw: a
+            BetterTimeWarp rate set, "Hyper Warp" say, with BTW installed: warp index 7 is the set's top rate)
 
 Runs on the drive's own install (KAB_KSP_DIR) with a dev build of the flying branch (the /fly5 and /warp routes):
   blueshift  step 5a: Blueshift 1.19.1 (`Root-1`), craft tools/ingame/craft/PG Blueshift Test.craft
@@ -168,7 +169,27 @@ def gstage(st):
     return (st.get("guard") or {}).get("stage")
 
 
+# --btw=NAME: a BetterTimeWarp rate set (the /btw dev routes, BTW installed): index 7 is the set's top rate, a lower index
+# the highest listed rate at or below stock's rate there (index 4: 100x in stock, 100x in Hyper Warp).
+BTW = next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--btw=")), None)
+STOCK_RATES = [1, 5, 10, 50, 100, 1000, 10000, 100000]
+
+
+def btw_index(index):
+    b = call("/btw")
+    if ((b.get("currentWarp") or {}).get("name")) != BTW:
+        call("/btw/select", {"name": BTW})
+        b = call("/btw")
+    rates = [float(x) for x in b.get("warpRates") or STOCK_RATES]
+    if index >= 7:
+        return max(range(len(rates)), key=lambda i: rates[i])
+    ok = [i for i in range(len(rates)) if rates[i] <= STOCK_RATES[index] * 1.0001]
+    return max(ok, key=lambda i: rates[i]) if ok else 0
+
+
 def warp(index):
+    if BTW and index > 0:
+        index = btw_index(index)
     return call("/fly4/warp", {"index": index, "instant": "true"})
 
 
