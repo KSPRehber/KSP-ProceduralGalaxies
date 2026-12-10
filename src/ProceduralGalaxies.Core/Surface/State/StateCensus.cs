@@ -1,0 +1,294 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Threading.Tasks;
+using ProceduralGalaxies.Core.Determinism;
+using ProceduralGalaxies.Core.Generation;
+using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Model;
+using ProceduralGalaxies.Core.Surface.Variety;
+using ProceduralGalaxies.Core.Systems;
+
+namespace ProceduralGalaxies.Core.Surface.State
+{
+    /// <summary>
+    /// The wave-0 state census (research 30 §3.3, §5.8, §8.4; plan W4): shares of regimes, Table A rows, liquids, locks,
+    /// archetypes, themes and life tiers over a sample of systems, against the research's targets. Two populations: every
+    /// generated solid body of the sampled systems ("all"), and the solid bodies the mapper keeps with
+    /// <c>PoolLimits.Default</c> ("mapped", as a player meets them; the variety audit's population). Systems are added in
+    /// sample order, so the output and the digest are the same on every run and runtime. Measurement only.
+    /// </summary>
+    public sealed class StateCensus
+    {
+        /// <summary>
+        /// Target share ranges among solid bodies (research 30 §3.3, SQ5), as (key, low, high). The ice-shell row is a share of
+        /// icy bodies; the episodic row counts episodic, squishy and sluggish lids (all "other active lids").
+        /// </summary>
+        public static readonly (string Key, double Low, double High)[] RegimeTargets =
+        {
+            ("DL", 0.40, 0.60), ("SL", 0.10, 0.20), ("ML", 0.02, 0.06), ("EP+SQ+SG", 0.05, 0.12), ("HP", 0.01, 0.05), ("IA/icy", 0.05, 0.10),
+        };
+
+        /// <summary>Life targets per system (research 30 §5.7, SQ2): L1 1 in 500 ... L5 1 in 25,000.</summary>
+        public static readonly double[] LifeTargetsPerSystem = { 0, 1.0 / 500, 1.0 / 3000, 1.0 / 1000, 1.0 / 7000, 1.0 / 25000 };
+
+        private readonly Population _all = new Population();
+        private readonly Population _mapped = new Population();
+        private readonly SortedDictionary<string, long> _systemCounts = new SortedDictionary<string, long>(StringComparer.Ordinal);
+        private readonly double[] _expectedLife = new double[6];
+        private readonly double[] _expectedLifeMapped = new double[6];
+        private long _systems;
+        private ulong _digest = 0x43454E5355530000UL;
+
+        public long Systems => _systems;
+        public ulong Digest => _digest;
+
+        /// <summary>The "all" (generated) and "mapped" populations.</summary>
+        public Population All => _all;
+        public Population Mapped => _mapped;
+
+        /// <summary>Share of systems counted under <paramref name="key"/> (for example "theme.CarbonRich").</summary>
+        public double SystemShare(string key) => _systems == 0 ? 0 : (_systemCounts.TryGetValue(key, out long n) ? n : 0) / (double)_systems;
+
+        /// <summary>Expected bodies per system of each life tier, from each body's gate and the tier chances.</summary>
+        public double ExpectedLifePerSystem(LifeTier tier, bool mapped = false) =>
+            _systems == 0 ? 0 : (mapped ? _expectedLifeMapped : _expectedLife)[(int)tier] / _systems;
+
+        /// <summary>
+        /// The census over <paramref name="systemsPerSeed"/> systems of each of the sampler's seeds (the variety audit's draw):
+        /// systems are generated and their states computed in parallel, in chunks, and counted in sample order, so the result
+        /// is the same for any thread count. <paramref name="onSystem"/> sees each system (sample index, system) on a worker.
+        /// </summary>
+        public static StateCensus Run(VarietySampler sampler, int systemsPerSeed, int surfaceVersion, int threads,
+            Action<int, StarSystemData>? onSystem = null)
+        {
+            if (sampler == null) throw new ArgumentNullException(nameof(sampler));
+            var generator = new SystemGenerator(sampler.Parameters);
+            var mapper = new KspMapper(ScaleProfile.Stock, PoolLimits.Default, appearance: false);
+            int seeds = VarietySampler.Seeds.Count, total = seeds * systemsPerSeed;
+            var regions = new RegionMap[seeds];
+            for (int k = 0; k < seeds; k++) regions[k] = new RegionMap(VarietySampler.Seeds[k], sampler.Parameters);
+            var census = new StateCensus();
+            const int Chunk = 4096;
+            var states = new SystemState[Chunk];
+            var mapped = new HashSet<Vbid>[Chunk];
+            var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, threads) };
+            for (int start = 0; start < total; start += Chunk)
+            {
+                int count = Math.Min(Chunk, total - start), first = start;
+                Parallel.For(0, count, options, k =>
+                {
+                    int i = first + k;
+                    int seed = i / systemsPerSeed;
+                    SampledStar star = sampler.DrawStar(seed, i % systemsPerSeed);
+                    // Through the resolver (deep-sky plan DS9), as VarietySampler.Build does.
+                    var id = new Vbid(star.Seed, star.Sector, star.Index);
+                    if (!GalaxyObjects.TrySystem(sampler.Sectors(seed), generator, regions[seed], id, out StarSystemData? found) || found == null)
+                        throw new InvalidOperationException("Drawn star " + id + " has no generated system.");
+                    StarSystemData sys = found;
+                    onSystem?.Invoke(i, sys);
+                    states[k] = SystemState.Compute(sys, surfaceVersion);
+                    var ids = new HashSet<Vbid>();
+                    foreach (KspBodySpec b in mapper.Map(sys).Bodies) ids.Add(b.Id);
+                    mapped[k] = ids;
+                });
+                for (int k = 0; k < count; k++)
+                {
+                    HashSet<Vbid> ids = mapped[k];
+                    census.Add(states[k], ids.Contains);
+                }
+            }
+            return census;
+        }
+
+        /// <summary>Adds one system; <paramref name="isMapped"/> says which bodies the mapper kept.</summary>
+        public void Add(SystemState state, Func<Vbid, bool> isMapped)
+        {
+            if (state == null) throw new ArgumentNullException(nameof(state));
+            _systems++;
+            Count(_systemCounts, "theme.CarbonRich", (state.Theme & SystemTheme.CarbonRich) != 0);
+            Count(_systemCounts, "theme.IronRich", (state.Theme & SystemTheme.IronRich) != 0);
+            Count(_systemCounts, "theme.Young", (state.Theme & SystemTheme.Young) != 0);
+            Count(_systemCounts, "theme.OldHalo", (state.Theme & SystemTheme.OldHalo) != 0);
+            double feh = state.System.MetallicityFeH;
+            Count(_systemCounts, "feh." + (feh < -0.5 ? "a<-0.5" : feh < 0 ? "b-0.5-0" : feh < 0.25 ? "c0-0.25" : feh < 0.4 ? "d0.25-0.4" : feh < 0.5 ? "e0.4-0.5" : "f>=0.5"));
+            bool any = false;
+            var tiers = new bool[6];
+            foreach (PlanetState s in state.Bodies)
+            {
+                _digest = AddressHash.Combine(_digest, s.Digest());
+                if (!s.HasSolidSurface) continue;
+                any = true;
+                bool mapped = isMapped(s.Id);
+                _all.Add(s);
+                if (mapped) _mapped.Add(s);
+                double[] p = LifeChances(s);
+                for (int t = 1; t < 6; t++)
+                {
+                    _expectedLife[t] += p[t];
+                    if (mapped) _expectedLifeMapped[t] += p[t];
+                }
+                tiers[(int)s.Life] = true;
+            }
+            Count(_systemCounts, "systems.withSolid", any);
+            for (int t = 1; t < 6; t++) Count(_systemCounts, "life.systemsWith.L" + t, tiers[t]);
+        }
+
+        /// <summary>The chance of each tier for this body given its gate (what the life roll decides).</summary>
+        public static double[] LifeChances(PlanetState s) => Life.TierChances(s);
+
+        private static void Count(IDictionary<string, long> d, string key, bool yes = true)
+        {
+            if (!yes) return;
+            d.TryGetValue(key, out long n);
+            d[key] = n + 1;
+        }
+
+        /// <summary>The census as "key value" lines, in a fixed order.</summary>
+        public List<string> Lines()
+        {
+            var lines = new List<string>();
+            CultureInfo ci = CultureInfo.InvariantCulture;
+            lines.Add("census.systems " + _systems.ToString(ci));
+            lines.Add("census.digest " + _digest.ToString("X16", ci));
+            foreach (var kv in _systemCounts)
+                lines.Add("system." + kv.Key + " " + kv.Value.ToString(ci) + " " + Share(kv.Value, _systems));
+            for (int t = 1; t < 6; t++)
+            {
+                double target = LifeTargetsPerSystem[t];
+                lines.Add(string.Format(ci, "life.expectedPerSystem.L{0} {1:0.000000} (1 in {2:0}) target 1 in {3:0}; mapped {4:0.000000}", t,
+                    ExpectedLifePerSystem((LifeTier)t), Inverse(ExpectedLifePerSystem((LifeTier)t)), 1 / target,
+                    ExpectedLifePerSystem((LifeTier)t, true)));
+            }
+            _all.Write("all", lines);
+            _mapped.Write("mapped", lines);
+            return lines;
+        }
+
+        private static string Inverse(double x) => x <= 0 ? "inf" : (1 / x).ToString("0", CultureInfo.InvariantCulture);
+
+        internal static string Share(long n, long of) => of == 0 ? "-" : (100.0 * n / of).ToString("0.000", CultureInfo.InvariantCulture) + "%";
+
+        /// <summary>Counts over one population of solid bodies.</summary>
+        public sealed class Population
+        {
+            private readonly SortedDictionary<string, long> _c = new SortedDictionary<string, long>(StringComparer.Ordinal);
+            private long _n, _icy;
+            private double _eFreeSum, _eEffSum;
+
+            public long Count => _n;
+            public long Icy => _icy;
+
+            /// <summary>Bodies counted under <paramref name="key"/> (for example "regime.DeadLid").</summary>
+            public long this[string key] => _c.TryGetValue(key, out long v) ? v : 0;
+
+            /// <summary>Share of the population under <paramref name="key"/>.</summary>
+            public double ShareOf(string key) => _n == 0 ? 0 : (double)this[key] / _n;
+
+            /// <summary>The share of a §3.3 target row.</summary>
+            public double TargetShare(string key)
+            {
+                switch (key)
+                {
+                    case "DL": return ShareOf("regime.DeadLid");
+                    case "SL": return ShareOf("regime.StagnantLid");
+                    case "ML": return ShareOf("regime.MobileLid");
+                    case "EP+SQ+SG": return (double)(this["regime.Episodic"] + this["regime.Squishy"] + this["regime.Sluggish"]) / Math.Max(1, _n);
+                    case "HP": return ShareOf("regime.HeatPipe");
+                    case "IA/icy": return _icy == 0 ? 0 : (double)(this["icy.regime.IceShellTidal"] + this["icy.regime.IceShellConvective"]) / _icy;
+                    default: throw new ArgumentException(key);
+                }
+            }
+
+            internal void Add(PlanetState s)
+            {
+                _n++;
+                if (s.IsIcy) _icy++;
+                Count(_c, "kind." + s.Kind);
+                Count(_c, "regime." + s.Regime);
+                Count(_c, "pastRegime." + s.PastRegime);
+                Count(_c, (s.IsIcy ? "icy" : "rock") + ".regime." + s.Regime);
+                Count(_c, "kind." + s.Kind + ".regime." + s.Regime);
+                if (!s.IsIcy) Count(_c, "rock.heatFlow." + s.Kind + "." + FlowBin(s.HeatFlowWm2));
+                Count(_c, "row." + s.AirRow);
+                Count(_c, "row.uncovered", s.AirRowsMatched.IsEmpty);
+                Count(_c, "liquid." + s.Liquid);
+                Count(_c, "water." + s.Water);
+                Count(_c, "lock." + s.Lock);
+                Count(_c, "lock.cassini2", s.CassiniState2);
+                Count(_c, "partner.locked", s.PartnerLocked);
+                Count(_c, "partner.heated", s.PartnerTidalFluxWm2 > 1e-4);
+                Count(_c, "resonance.any", s.ResonanceCount > 0);
+                Count(_c, "tidal.branch." + s.TidalBranch);
+                Count(_c, "tidal.qTide>=0.015", s.TidalFluxWm2 >= 0.015);
+                Count(_c, "tidal.qTide>=1", s.TidalFluxWm2 >= 1);
+                Count(_c, "subsurfaceOcean", s.SubsurfaceOcean);
+                Count(_c, "collapse.main", s.MainGasCollapsed);
+                Count(_c, "methane.saturated", s.MethaneSaturated);
+                Count(_c, "volatile.n2Retained", s.NitrogenRetained);
+                Count(_c, "volatile.ch4Retained", s.MethaneRetained);
+                Count(_c, "volatile.effectiveAir>=0.1Pa", s.EffectiveVolatilePressurePa >= Volatiles.EffectiveAirThresholdPa);
+                Count(_c, "coldTrapIce", s.ColdTrapIce);
+                Count(_c, "runaway", s.PastRunaway);
+                Count(_c, "tidalVenus", s.TidalVenus);
+                Count(_c, "sulfurSupply", s.SulfurSupply);
+                Count(_c, "ventPonds", s.VentPonds);
+                Count(_c, "cycle." + (s.HasCycle ? s.CycleSpecies.ToString() : "None"));
+                foreach (Aerosols a in new[] { State.Aerosols.Tholin, State.Aerosols.Sulfate, State.Aerosols.S8, State.Aerosols.Dust })
+                    Count(_c, "aerosol." + a, (s.Aerosols & a) != 0);
+                Count(_c, "winds." + s.Winds);
+                Count(_c, "dynamo", s.Dynamo);
+                Count(_c, "insideParentField", s.InsideParentField);
+                Count(_c, "polarStains", s.PolarStains);
+                Count(_c, "o2", s.HasOxygen);
+                Count(_c, "o2.abiotic", s.AbioticOxygen);
+                if (s.HasOxygen) Count(_c, "o2.hostMass." + (s.HostMassSolar < 0.3 ? "<0.3" : s.HostMassSolar < 0.6 ? "0.3-0.6" : s.HostMassSolar < 1.1 ? "0.6-1.1" : ">1.1"));
+                if (s.HasOxygen) Count(_c, "o2.ageGated", s.AgeGyr < Life.OxygenAgeGyr * s.LifeAgeFactor);
+                if (s.HasOxygen) Count(_c, "o2.biosphereAllowed", s.OxygenBiosphereAllowed);
+                if (s.OxygenBiosphereAllowed) Count(_c, "o2.biosphereAllowed.host." + s.HostClass);
+                if (s.LifeGate >= LifeTier.L3) Count(_c, "life.gate.L3+.host." + s.HostClass + ".gate.L" + (int)s.LifeGate);
+                if (s.Life >= LifeTier.L1) Count(_c, "life.tier.L" + (int)s.Life + ".host." + s.HostClass);
+                Count(_c, "life.gate.L" + (int)s.LifeGate);
+                Count(_c, "life.tier.L" + (int)s.Life);
+                Count(_c, "archetype.top." + s.TopArchetype);
+                foreach (Archetype a in Archetypes.All) Count(_c, "archetype.any>=0.5." + a, s.ArchetypeWeight(a) >= 0.5);
+                Count(_c, "archetype.none", s.Archetypes.Count == 0);
+                Count(_c, "zone." + s.Zone);
+                _eFreeSum += s.StoredEccentricity;
+                _eEffSum += s.EffectiveEccentricity;
+            }
+
+            /// <summary>Heat-flow bins (W/m²) around the regime thresholds.</summary>
+            private static string FlowBin(double q)
+            {
+                double[] edges = { 0.01, 0.02, 0.025, 0.03, 0.04, 0.06, 0.1, 0.3, 1 };
+                string[] names = { "a<0.01", "b0.01-0.02", "c0.02-0.025", "d0.025-0.03", "e0.03-0.04", "f0.04-0.06", "g0.06-0.1", "h0.1-0.3", "i0.3-1" };
+                for (int k = 0; k < edges.Length; k++) if (q < edges[k]) return names[k];
+                return "j>1";
+            }
+
+            internal void Write(string name, List<string> lines)
+            {
+                CultureInfo ci = CultureInfo.InvariantCulture;
+                lines.Add(name + ".bodies " + _n.ToString(ci));
+                lines.Add(name + ".icy " + _icy.ToString(ci));
+                foreach (var (key, low, high) in RegimeTargets)
+                {
+                    double v = TargetShare(key);
+                    lines.Add(string.Format(ci, "{0}.target.{1} {2:0.000}% in [{3:0}%, {4:0}%] {5}", name, key, 100 * v, 100 * low, 100 * high,
+                        v >= low && v <= high ? "PASS" : "FAIL"));
+                }
+                foreach (Archetype a in Archetypes.NamedAnalogues)
+                {
+                    double v = ShareOf("archetype.any>=0.5." + a);
+                    lines.Add(string.Format(ci, "{0}.cap.{1} {2:0.000}% <= 10% {3}", name, a, 100 * v, v <= 0.10 ? "PASS" : "FAIL"));
+                }
+                lines.Add(string.Format(ci, "{0}.coverage.tableA.uncovered {1} {2}", name, this["row.uncovered"], this["row.uncovered"] == 0 ? "PASS" : "FAIL"));
+                lines.Add(string.Format(ci, "{0}.eccentricity.meanStored {1:0.000000} meanEffective {2:0.000000}", name,
+                    _n == 0 ? 0 : _eFreeSum / _n, _n == 0 ? 0 : _eEffSum / _n));
+                foreach (var kv in _c)
+                    lines.Add(name + "." + kv.Key + " " + kv.Value.ToString(ci) + " " + Share(kv.Value, kv.Key.StartsWith("icy.", StringComparison.Ordinal) ? _icy : _n));
+            }
+        }
+    }
+}
