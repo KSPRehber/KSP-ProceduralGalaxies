@@ -56,15 +56,24 @@ internal static class Program
         public bool Realism;
         /// <summary>Ground texture scale check: a ground plane from several heights, old tiling against fixed sizes.</summary>
         public bool GroundZoom;
+        /// <summary>Surface features W5: before-and-after sheets for these SF numbers ("SF-901" or "901").</summary>
+        public List<string> Features = new List<string>();
+        /// <summary>With <see cref="Features"/>: the stub registry (SF 901+) instead of the Core one.</summary>
+        public bool Stubs;
+        /// <summary>With <see cref="Features"/>: the surface version selection runs at.</summary>
+        public int FeatureVersion = ProceduralGalaxies.Core.Surface.Features.FeatureSet.FirstVersion;
+        /// <summary>Surface features W5: two surface versions to compare per kind (empty: off).</summary>
+        public int[] CompareVersions = Array.Empty<int>();
     }
 
     internal sealed class Candidate
     {
-        public Candidate(BodyData body, KspBodySpec ksp, string systemName)
+        public Candidate(BodyData body, KspBodySpec ksp, string systemName, StarSystemData? system = null)
         {
             Body = body;
             Ksp = ksp;
             SystemName = systemName;
+            System = system;
         }
 
         /// <summary>What changes the look besides the dice: KSP atmosphere (erodes craters, caps relief) and oxygen (vegetation).</summary>
@@ -73,6 +82,8 @@ internal static class Program
         public BodyData Body { get; }
         public KspBodySpec Ksp { get; }
         public string SystemName { get; }
+        /// <summary>The generated system (for the planet state of surface version 5 and later), when the scan kept it.</summary>
+        public StarSystemData? System { get; }
     }
 
     /// <summary>Area-weighted facts measured over the map pixels.</summary>
@@ -96,6 +107,7 @@ internal static class Program
             Console.Error.WriteLine("usage: TerrainPreview <outDir> [--per-kind 8] [--exaggeration 8] [--map-width 1024] [--globe-size 384]");
             Console.Error.WriteLine("                      [--seed 0x92678FBC1719A9CB] [--sector 420,0,0] [--max-stars 20000] [--kinds Ocean,Lava] [--per-style 4]");
             Console.Error.WriteLine("                      [--ground] [--ground-size 1024] [--landforms] [--landform-only mesas,rifts] [--realism] [--ground-zoom]");
+            Console.Error.WriteLine("                      [--feature SF-901,SF-903 [--stubs] [--feature-version 5]] [--compare 3,4]");
             return 2;
         }
         Directory.CreateDirectory(o.OutDir);
@@ -104,6 +116,17 @@ internal static class Program
             var zoom = new StringBuilder();
             GroundZoom.Write(o.OutDir, o.GroundSize, zoom);
             File.WriteAllText(Path.Combine(o.OutDir, "index.txt"), zoom.ToString());
+            Console.WriteLine("wrote " + Path.GetFullPath(o.OutDir));
+            return 0;
+        }
+
+        if (o.Features.Count > 0)
+        {
+            var sheets = new StringBuilder();
+            sheets.AppendLine("TerrainPreview: feature before-and-after sheets");
+            sheets.AppendLine("command: TerrainPreview " + string.Join(" ", args));
+            FeatureSheets.WriteFeatures(o, sheets);
+            File.WriteAllText(Path.Combine(o.OutDir, "index.txt"), sheets.ToString());
             Console.WriteLine("wrote " + Path.GetFullPath(o.OutDir));
             return 0;
         }
@@ -124,6 +147,14 @@ internal static class Program
         index.AppendLine("is the body number below. \"At clamp\" is the share of the map at the spec's height bounds (flattened peaks/pits).");
         index.AppendLine("Biome map colours: " + string.Join(", ", BiomeColors.Select(kv => kv.Key + " " + Hex(kv.Value))));
         index.AppendLine();
+
+        if (o.CompareVersions.Length == 2)
+        {
+            FeatureSheets.WriteCompare(o, found, index);
+            File.WriteAllText(Path.Combine(o.OutDir, "index.txt"), index.ToString());
+            Console.WriteLine("wrote " + Path.GetFullPath(o.OutDir));
+            return 0;
+        }
 
         if (o.Landforms)
         {
@@ -309,7 +340,7 @@ internal static class Program
                     if (b.IsStar || !b.HasSolidSurface) continue;
                     if (!byId.TryGetValue(b.Id.ToString(), out BodyData? body)) continue;
                     if (found.TryGetValue(body.Kind, out List<Candidate>? list) && list.Count < want)
-                        list.Add(new Candidate(body, b, sys.DisplayName));
+                        list.Add(new Candidate(body, b, sys.DisplayName, sys));
                 }
             }
         }
@@ -317,7 +348,7 @@ internal static class Program
     }
 
     /// <summary>The start sector, then square rings around it in its galactic plane layer.</summary>
-    private static IEnumerable<SectorCoord> SectorsAround(SectorCoord s, int maxRing)
+    internal static IEnumerable<SectorCoord> SectorsAround(SectorCoord s, int maxRing)
     {
         yield return s;
         for (int r = 1; r <= maxRing; r++)
@@ -331,7 +362,7 @@ internal static class Program
     /// <paramref name="n"/> candidates: an equal share for each variant (airless, atmosphere, oxygen) that occurs, so a
     /// rare variant still shows up, and within a variant spread evenly over the KSP radii, smallest first.
     /// </summary>
-    private static List<Candidate> Pick(List<Candidate> candidates, int n)
+    internal static List<Candidate> Pick(List<Candidate> candidates, int n)
     {
         List<List<Candidate>> groups = candidates.GroupBy(c => c.Variant).OrderBy(g => g.Key, StringComparer.Ordinal)
             .Select(g => g.OrderBy(c => c.Ksp.RadiusM).ToList()).ToList();
@@ -665,6 +696,11 @@ internal static class Program
                 o.GroundZoom = true;
                 continue;
             }
+            if (a == "--stubs")
+            {
+                o.Stubs = true;
+                continue;
+            }
             if (i + 1 >= args.Length) throw new ArgumentException(a + " needs a value");
             string v = args[++i];
             switch (a)
@@ -685,6 +721,12 @@ internal static class Program
                     long[] p = v.Split(',').Select(t => long.Parse(t, Inv)).ToArray();
                     if (p.Length != 3) throw new ArgumentException("--sector wants x,y,z");
                     o.Sector = new SectorCoord(p[0], p[1], p[2]);
+                    break;
+                case "--feature": o.Features = v.Split(',').Select(t => t.Trim()).Where(t => t.Length > 0).ToList(); break;
+                case "--feature-version": o.FeatureVersion = int.Parse(v, Inv); break;
+                case "--compare":
+                    o.CompareVersions = v.Split(',').Select(t => int.Parse(t.Trim(), Inv)).ToArray();
+                    if (o.CompareVersions.Length != 2) throw new ArgumentException("--compare wants two versions, A,B");
                     break;
                 case "--landform-only": o.LandformOnly = v.Split(',').Select(t => t.Trim().ToLowerInvariant()).ToList(); break;
                 case "--kinds":

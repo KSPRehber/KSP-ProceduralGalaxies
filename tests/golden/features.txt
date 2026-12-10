@@ -1,0 +1,31 @@
+# Feature manifest (surface features plan SFD3, W5): selection constants and every registered feature in registry
+# order (stage, then SF number). Regenerate: GoldenCheck --features-manifest tests/golden/features.txt -write (.NET), then
+# check under Mono. A merged wave's feature lines are frozen.
+format 1
+featureSet.firstVersion 5
+featureSet.maxRecords 48 maxValues 256
+selection.budgets quiet 3 moderate 6 busy 12
+selection.tierChance common 0.35 uncommon 0.1 rare 0.02 veryRare 0.002 anomaly 0.00005
+selection.tierRank common 1 uncommon 2 rare 4 veryRare 8 anomaly 16
+selection.tierBand common 0.2-1 uncommon 0.05-0.2 rare 0.005-0.05 veryRare 0.0001-0.005 anomaly 0-0.0001
+selection.forceable common uncommon rare
+selection.boost theme 2 favoured 2
+selection.signatures quietNoneDead 0.45 quietNoneOther 0.25 redraws 4
+character.shares quiet 0.45 moderate 0.4 lowContrast 0.25 highContrast 0.25 offAxisPalette 0.2 noMaria 0.4 partialMaria 0.4
+character.themes.MagmaSurface Melt 1
+character.themes.HeatPipe Paterae 0.33333333 Plumes 0.33333333 Blocks 0.33333333
+character.themes.MobileLid Belts 0.25 Continents 0.25 Arcs 0.25 Hotspots 0.25
+character.themes.Episodic Tessera 0.33333333 Corona 0.33333333 Plains 0.33333333
+character.themes.Squishy Tessera 0.25 Corona 0.25 Plains 0.25 Rift 0.25
+character.themes.Sluggish Belts 0.25 Rift 0.25 Volcanic 0.25 Plains 0.25
+character.themes.StagnantLid Volcanic 0.25 Rift 0.25 Dichotomy 0.25 Impact 0.25
+character.themes.DeadLid Impact 0.3 Mare 0.2 Scarp 0.15 Ray 0.15 OldRelic 0.2 Eroded 0.15
+character.themes.IceShellTidal Lineae 0.2 Chaos 0.2 Ridges 0.2 Plumes 0.2 Eroded 0.2
+character.themes.IceShellConvective Grooves 0.25 Cryovolcanic 0.25 Palimpsest 0.25 Eroded 0.25
+character.themes.DeadIce Impact 0.3 Grooves 0.2 Palimpsest 0.2 OldRelic 0.15 Ray 0.15 Eroded 0.15
+character.gates rayMaxKPa 1 oldSurfaceGyr 3 youngUnitGyr 1 largeIcyBodyMinKm 600 airlessMaxPa 0.1 thickKPa 1000 seepMaxKPa 3 sulfur HeatPipe|StagnantLid maxK 700
+character.fallbacks MagmaSurface Melt HeatPipe Blocks MobileLid Hotspots Episodic Plains Squishy Plains Sluggish Plains StagnantLid Volcanic DeadLid Impact IceShellTidal Eroded IceShellConvective Eroded DeadIce Impact
+streams body 0x4645415453454C00 roll 0x0000000000005346 signature 0x0000005346534947 params 0x0000000000534650 seed 0x0000000053454544 character 1 redraw 2 signatureCount 3
+registry.count 0
+registry.digest 0x5245474953545259
+selection.v5.golden 0x5D70BDA8B61C723C bodies 1014 records 0 repeats 2 (not shipped)

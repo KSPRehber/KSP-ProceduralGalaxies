@@ -13,5 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../src/ProceduralGalaxies.Core/ProceduralGalaxies.Core.csproj" />
+    <!-- Surface features W5: the stub features (SF 901+) for feature sheets before real features exist. -->
+    <ProjectReference Include="../../ProceduralGalaxies.GoldenCheck/ProceduralGalaxies.GoldenCheck.csproj" />
   </ItemGroup>
 </Project>

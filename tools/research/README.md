@@ -75,6 +75,15 @@ depth from the sea-level pressure, scale height a tenth of the atmosphere depth,
 also written alone (`-orbit`, `-low`, `-far`, `-near`). It uses only Core's public surface API, so for a before/after
 comparison the same tool can be built against an older Core.
 
+`--feature SF-055,SF-189` (surface features W5) writes one before-and-after sheet per feature, `sf-<nnn>-pairs.png`:
+up to `--per-kind` mapped bodies whose selection holds the feature, one row each with the body without that feature's
+record (left), with it (middle) and the changed pixels in red (right). `index.txt` lists each body's character, the
+record and the changed-pixel share and height difference over 20,000 directions, so a sheet with nothing changed says so.
+`--stubs` uses the stub features (SF 901-935, `tools/ProceduralGalaxies.GoldenCheck/FeatureStubs.cs`) instead of the Core
+registry, and `--feature-version 5` sets the surface version selection runs at. `--compare 3,4` instead draws up to
+`--per-kind` bodies per kind at two surface versions side by side with the difference (`compare-3-4-<kind>.png`). Each
+unit writes its sheets to `test-output/surface-features/<wave>/<unit>/`.
+
 ## VarietyAudit (surface features W1)
 
 How much generated solid bodies repeat: the 2026-12-09 variety audit (research 30 §1 and §8.5) as a tool on Core's
