@@ -287,6 +287,34 @@ namespace ProceduralGalaxies.Compat
             }
         }
 
+        /// <summary>
+        /// R25: for a ship in the gap, the cruise also keeps the own velocity relative to the nearest shown star (fixed frame),
+        /// as the mod's carry keeps gap ships when the root moves (<c>GapCarry</c>). <paramref name="own"/> is the own
+        /// velocity about the root (fixed frame). Other ships: <paramref name="c"/> as it is.
+        /// </summary>
+        internal static DriveCruise WithNearestStar(DriveCruise c, Vessel v, Vector3d own, double ut)
+        {
+            if (v?.orbit == null || !Pool.OriginRoot.IsOrigin(v.orbit.referenceBody)) return c;
+            CelestialBody star = Pool.OriginRoot.NearestShownStar(v.GetWorldPos3D());
+            Vbid id = Pool.OriginRoot.IdOf(star);
+            if (id == null || star.orbit == null || !Pool.OriginRoot.IsOrigin(star.referenceBody)) return c;
+            Vector3d rel = own - Pool.OriginRoot.ReadVel(star.orbit, ut);
+            return c.WithReference(id.ToString(), rel.x, rel.y, rel.z);
+        }
+
+        /// <summary>A shown star's velocity about the root now (fixed frame), by its VBID text; false when it is not shown.</summary>
+        private static bool ShownStarVelocity(string star, double ut, out Vector3d vel, out string name)
+        {
+            vel = Vector3d.zero;
+            name = null;
+            if (!Vbid.TryParse(star, out Vbid id) || id == null) return false;
+            CelestialBody b = StarPlaces.BodyOf(id);
+            if (b == null || b.orbit == null || !Pool.OriginRoot.IsOrigin(b.referenceBody)) return false;
+            vel = Pool.OriginRoot.ReadVel(b.orbit, ut);
+            name = b.bodyName;
+            return true;
+        }
+
         private static string Give(Vessel v, DriveCruise c)
         {
             Orbit o = v.orbit;
@@ -296,11 +324,21 @@ namespace ProceduralGalaxies.Compat
             Vector3d cruise = Planetarium.Zup.WorldToLocal(new Vector3d(c.X, c.Y, c.Z));
             Vector3d target;
             string how;
-            if (c.HasOwn && o.referenceBody.bodyName == c.Body)
+            if (c.HasRelative && c.HasOwn && o.referenceBody.bodyName == c.Body && Pool.OriginRoot.IsOrigin(o.referenceBody) &&
+                ShownStarVelocity(c.ReferenceStar, ut, out Vector3d starVel, out string starName))
             {
-                // Exact when the root is where it was at the save (flight start, off rails). In the Tracking Station or
-                // the Space Center, with the root at home, a ship in the gap is about 2 m/s off (R25): the mod's carry
-                // keeps a gap ship's velocity relative to its nearest star, and that frame differs from the flight's.
+                // R25: a ship in the gap gets its own velocity relative to the star it was nearest at the save, in this scene's
+                // frame: the same frame the carry gave its orbit when the root moved (the Tracking Station, the Space Center).
+                Vector3d own = Planetarium.Zup.WorldToLocal(starVel + new Vector3d(c.RelativeX, c.RelativeY, c.RelativeZ));
+                target = own;
+                LastOffMps = (vel - (own + cruise)).magnitude;
+                how = "own velocity " + target.magnitude.ToString("0.#", CultureInfo.InvariantCulture) + " m/s back, relative to " + starName +
+                      " (the loaded orbit was " + LastOffMps.ToString("G4", CultureInfo.InvariantCulture) + " m/s off the saved one)";
+            }
+            else if (c.HasOwn && o.referenceBody.bodyName == c.Body)
+            {
+                // About the body it orbited at the save: exact while that frame is the same. For a gap ship saved without a
+                // star (before R25's fix) the root's frame may differ from the save's by a star's velocity about the root.
                 Vector3d own = Planetarium.Zup.WorldToLocal(new Vector3d(c.OwnX, c.OwnY, c.OwnZ));
                 target = own;
                 LastOffMps = (vel - (own + cruise)).magnitude;

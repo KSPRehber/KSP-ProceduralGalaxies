@@ -11,7 +11,11 @@ namespace ProceduralGalaxies.Core.Flight
     /// a save made mid-cruise loads as a ship with the cruise velocity in its orbit and nothing to take it off. The mod saves
     /// the cruise and the ship's own velocity here and, on load, gives the ship its own velocity back (or, about another
     /// body, takes the cruise off). Vectors are in KSP's fixed frame (the planetarium's world side), not the orbit's local
-    /// one, which turns with the planetarium's inverse rotation and is not the same after a load. Pure.
+    /// one, which turns with the planetarium's inverse rotation and is not the same after a load.
+    /// <para>R25: a ship in the gap orbits the root, whose frame changes when the root moves (the Tracking Station and the
+    /// Space Center put it elsewhere, and the mod carries gap ships by their velocity relative to their nearest star). Such
+    /// a cruise also keeps the own velocity relative to the nearest shown star (<see cref="ReferenceStar"/>,
+    /// <see cref="RelativeX"/>), which survives the carry.</para> Pure.
     /// </summary>
     public sealed class DriveCruise
     {
@@ -66,6 +70,26 @@ namespace ProceduralGalaxies.Core.Flight
         /// <summary>The own velocity and its body were saved and are finite.</summary>
         public bool HasOwn => Body != null && Finite(OwnX) && Finite(OwnY) && Finite(OwnZ);
 
+        /// <summary>The nearest shown star at the save (its VBID text), for a ship in the gap (R25); null when not saved.</summary>
+        public string? ReferenceStar { get; private set; }
+
+        /// <summary>The own velocity relative to <see cref="ReferenceStar"/> (fixed frame, m/s); NaN when not saved.</summary>
+        public double RelativeX { get; private set; } = double.NaN;
+
+        public double RelativeY { get; private set; } = double.NaN;
+
+        public double RelativeZ { get; private set; } = double.NaN;
+
+        /// <summary>The own velocity relative to a star was saved and is finite.</summary>
+        public bool HasRelative => ReferenceStar != null && Finite(RelativeX) && Finite(RelativeY) && Finite(RelativeZ);
+
+        /// <summary>A copy that also keeps the own velocity relative to <paramref name="star"/> (R25).</summary>
+        public DriveCruise WithReference(string star, double x, double y, double z) =>
+            new DriveCruise(VesselId, PartFlightId, X, Y, Z, SpeedC, OwnX, OwnY, OwnZ, Body)
+            {
+                ReferenceStar = string.IsNullOrEmpty(star) ? null : star, RelativeX = x, RelativeY = y, RelativeZ = z,
+            };
+
         public List<KeyValuePair<string, string>> ToValues() => new List<KeyValuePair<string, string>>
         {
             new KeyValuePair<string, string>("vessel", VesselId),
@@ -78,13 +102,19 @@ namespace ProceduralGalaxies.Core.Flight
                 new KeyValuePair<string, string>("own", Exact(OwnX) + "," + Exact(OwnY) + "," + Exact(OwnZ)),
                 new KeyValuePair<string, string>("body", Body!),
             }
+            : new KeyValuePair<string, string>[0]).Concat(HasRelative
+            ? new[]
+            {
+                new KeyValuePair<string, string>("star", ReferenceStar!),
+                new KeyValuePair<string, string>("rel", Exact(RelativeX) + "," + Exact(RelativeY) + "," + Exact(RelativeZ)),
+            }
             : new KeyValuePair<string, string>[0]).ToList();
 
         /// <summary>Reads <see cref="ToValues"/> back; false when a value is missing or not finite.</summary>
         public static bool TryRead(IEnumerable<KeyValuePair<string, string>> values, out DriveCruise? cruise)
         {
             cruise = null;
-            string? vessel = null, part = null, vel = null, speed = null, own = null, body = null;
+            string? vessel = null, part = null, vel = null, speed = null, own = null, body = null, star = null, rel = null;
             foreach (KeyValuePair<string, string> kv in values)
             {
                 switch (kv.Key)
@@ -95,6 +125,8 @@ namespace ProceduralGalaxies.Core.Flight
                     case "speedC": speed = kv.Value; break;
                     case "own": own = kv.Value; break;
                     case "body": body = kv.Value; break;
+                    case "star": star = kv.Value; break;
+                    case "rel": rel = kv.Value; break;
                 }
             }
             if (string.IsNullOrEmpty(vessel) || part == null || vel == null) return false;
@@ -105,6 +137,9 @@ namespace ProceduralGalaxies.Core.Flight
             double ox = double.NaN, oy = double.NaN, oz = double.NaN;
             if (own == null || !Vector(own, out ox, out oy, out oz)) body = null;
             cruise = new DriveCruise(vessel!, flightId, x, y, z, s, ox, oy, oz, body);
+            // The velocity relative to a star is optional too (R25; saves from before it have none).
+            if (!string.IsNullOrEmpty(star) && rel != null && Vector(rel, out double rx, out double ry, out double rz))
+                cruise = cruise.WithReference(star!, rx, ry, rz);
             return true;
         }
 
