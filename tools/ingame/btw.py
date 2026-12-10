@@ -585,11 +585,11 @@ def rails():
     warp(top)
     time.sleep(1.5)
     capped = bt()
-    st0 = f4()
-    a0, r0t = rec(st0).get("distanceM"), time.time()
+    # The record is cleared on arrival: the guard's own distance to the star it watches.
+    a0, r0t = (bt().get("guard") or {}).get("distanceM"), time.time()
     st, took = wait(lambda s: (s.get("active") or {}).get("mainBody") not in (None, "PGOrigin") or rec(s).get("inSystem") is True, 60, every=1.0)
     st1 = f4()
-    a1, r1t = rec(st1).get("distanceM"), time.time()
+    a1, r1t = (bt().get("guard") or {}).get("distanceM"), time.time()
     rate_m_per_real_s = (a0 - a1) / (r1t - r0t) if (a0 and a1 and r1t > r0t) else None
     projected = (a1 - SOI) / rate_m_per_real_s if (rate_m_per_real_s and a1) else None
     warp(0)
