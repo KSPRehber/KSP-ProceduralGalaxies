@@ -69,7 +69,13 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 foreach (Theme t in Themes.Of(r)) themes.Append(themes.Length > 0 ? " " : "").Append(t).Append(' ').Append(N(Themes.Weight(r, t)));
                 Line(sb, "character.themes." + r, themes.ToString());
             }
-            Line(sb, "character.gates", "rayMaxKPa " + N(Themes.RayMaxKPa) + " scarpMinAgeGyr " + N(Themes.ScarpMinAgeGyr) + " sulfur HeatPipe|StagnantLid");
+            var fallbacks = new StringBuilder();
+            for (TectonicRegime r = TectonicRegime.MagmaSurface; r <= TectonicRegime.DeadIce; r++)
+                fallbacks.Append(fallbacks.Length > 0 ? " " : "").Append(r).Append(' ').Append(Themes.Fallback(r));
+            Line(sb, "character.gates", "rayMaxKPa " + N(Themes.RayMaxKPa) + " oldSurfaceGyr " + N(Themes.OldSurfaceGyr) + " youngUnitGyr " +
+                                        N(Themes.YoungUnitGyr) + " largeIcyBodyMinKm " + N(Themes.LargeIcyBodyMinKm) + " airlessMaxPa " + N(Themes.AirlessMaxPa) +
+                                        " thickKPa " + N(AirTable.ThickKPa) + " sulfur HeatPipe|StagnantLid maxK " + N(Palettes.SulfurMaxK));
+            Line(sb, "character.fallbacks", fallbacks.ToString());
             Line(sb, "streams", "body " + Hex(FeatureStreams.BodyTag) + " roll " + Hex(FeatureStreams.RollTag) + " signature " +
                                 Hex(FeatureStreams.SignatureTag) + " params " + Hex(FeatureStreams.ParamTag) + " seed " + Hex(FeatureStreams.SeedTag) +
                                 " character " + FeatureStreams.Character.ToString(Inv) + " redraw " + FeatureStreams.Redraw.ToString(Inv) +

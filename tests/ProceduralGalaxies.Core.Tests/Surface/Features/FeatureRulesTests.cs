@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ProceduralGalaxies.Core.Generation;
+using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Surface.Features;
 using ProceduralGalaxies.Core.Surface.State;
 using ProceduralGalaxies.Core.Surface.Variety;
@@ -12,16 +14,38 @@ using Xunit;
 namespace ProceduralGalaxies.Core.Tests.Surface.Features
 {
     /// <summary>
-    /// The W5 sweep: every rule of <see cref="FeatureRules"/> (the F rules, Table A rows, §5.2 rules and research "Needs" lines a
-    /// character dial can express) holds on every path a character can take (the natural draw, every theme the state allows,
-    /// the off-axis palette draw, the redraws, every allowed palette of the exhaustive step, and the settled selections with
-    /// the Core registry and the stubs), on the feature sample (about 10,600 solid bodies) and in the census on the reduced
-    /// sample. The review's failing bodies are pinned.
+    /// The W5 sweep: every rule of <see cref="FeatureRules"/> (the F rules, Table A rows, §5.2 rules, research "Needs" lines and
+    /// the cells of the §6.1 rows a character dial can express) holds on every path a character can take (the natural draw,
+    /// every theme the state allows, the off-axis palette draw, the redraws, every allowed palette of the exhaustive step, and
+    /// the settled selections with the Core registry and the stubs), on the feature sample (about 10,600 solid bodies) and in
+    /// the census on the reduced sample; the stubs keep their families' rules (<see cref="FeatureStubs.Rules"/>) wherever they
+    /// are eligible. The reviews' failing bodies are pinned.
     /// </summary>
     public class FeatureRulesTests
     {
         private static PlanetState Body(string id) =>
             FeatureSample.SolidBodies.FirstOrDefault(s => s.Id.ToString() == id) ?? throw new InvalidOperationException("no body " + id + " in the sample");
+
+        /// <summary>A body of one of the variety sample's galaxies, by id, whether or not the feature sample drew its system.</summary>
+        private static PlanetState AnyBody(string id)
+        {
+            PlanetState? found = FeatureSample.SolidBodies.FirstOrDefault(s => s.Id.ToString() == id);
+            if (found != null) return found;
+            Assert.True(Vbid.TryParse(id, out Vbid? body) && body != null, id);
+            int k = VarietySampler.Seeds.ToList().IndexOf(body!.Seed);
+            Assert.True(k >= 0, id);
+            VarietySampler sampler = VarietyRegressionTests.Sampler;
+            var star = new Vbid(body.Seed, body.Sector, body.StarIndex);
+            Assert.True(GalaxyObjects.TrySystem(sampler.Sectors(k), new SystemGenerator(sampler.Parameters), new RegionMap(body.Seed, sampler.Parameters), star,
+                out StarSystemData? sys) && sys != null, id);
+            return SystemState.Compute(sys!, FeatureSample.Version).Bodies.First(s => s.Id.ToString() == id);
+        }
+
+        private static bool RawBreaksATheme(PlanetState s, Theme t)
+        {
+            var c = new BodyCharacter(Busyness.Quiet, t, Contrast.Normal, ReliefCharacter.Rounded, PaletteFamily.Basaltic, MareClass.None, 0);
+            return FeatureRules.All.Any(r => r.Dial == FeatureRules.Dial.Theme && r.RawBreaks(s, c));
+        }
 
         private static void Holds(PlanetState s, BodyCharacter c, string path, FeatureRules.Dial? only = null)
         {
@@ -79,22 +103,38 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
         {
             foreach (FeatureRegistry registry in new[] { FeatureRegistry.Default, FeatureStubs.Registry })
             {
+                IReadOnlyList<FeatureRules.RecordRule>? recordRules = registry == FeatureStubs.Registry ? FeatureStubs.Rules : null;
                 FeatureCensus c = FeatureCensus.Run(VarietyRegressionTests.Sampler, VarietySampler.ReducedSystemsPerSeed, FeatureSample.Version, registry,
-                    Environment.ProcessorCount);
+                    Environment.ProcessorCount, null, recordRules);
                 Assert.Equal(0, c.RuleBreaks);
-                foreach (string check in new[] { "check.ruleBreaks", "check.alternativeBreaks", "check.mareWithoutVolcanism", "check.groovesWithoutPastHeat",
-                             "check.sulfurPaletteRegime", "check.paletteNotAllowed", "check.carbonSystemPalette" })
+                foreach (string check in new[] { "check.ruleBreaks", "check.alternativeBreaks", "check.recordRuleBreaks", "check.fallbackMismatch",
+                             "check.mareWithoutVolcanism", "check.groovesWithoutPastHeat", "check.icyThemeOnYoungGround", "check.sulfurPaletteRegime",
+                             "check.paletteNotAllowed", "check.carbonSystemPalette" })
                     Assert.Equal(0, c[check]);
                 foreach (FeatureRules.Rule r in FeatureRules.All)
                 {
                     Assert.Equal(0, c.RuleCount(r.Id, 1));
                     Assert.Equal(0, c.RuleCount(r.Id, 2));
+                    if (!r.Waivable) Assert.Equal(0, c.RuleCount(r.Id, 3));
+                }
+                for (int k = 0; k < (recordRules?.Count ?? 0); k++)
+                {
+                    Assert.True(c.RecordRuleCount(k, 0) > 0, "SF-" + recordRules![k].Number + " is eligible on no sampled body");
+                    Assert.Equal(0, c.RecordRuleCount(k, 1));
                 }
                 List<string> lines = c.Lines(registry);
-                Assert.Contains(lines, l => l.StartsWith("rule.SF-44.maria dial Mare applies ", StringComparison.Ordinal) && l.EndsWith(" breaks 0 alternativeBreaks 0"));
+                Assert.Contains(lines, l => l.StartsWith("rule.SF-44.maria dial Mare applies ", StringComparison.Ordinal) && l.EndsWith(" breaks 0 alternativeBreaks 0 waived 0"));
+                Assert.Contains(lines, l => l.StartsWith("rule.SF-58 dial Theme applies ", StringComparison.Ordinal) && l.EndsWith(" breaks 0 alternativeBreaks 0 waived 0"));
                 Assert.Contains("check.mareWithoutVolcanism.total 0", lines);
                 Assert.Contains("check.sulfurPaletteRegime.total 0", lines);
-                Assert.True(c["owner.matrix.impactLiquid"] > 0); // the owner's lines are measured
+                Assert.Contains("check.icyThemeOnYoungGround.total 0", lines);
+                // The owner's lines are measured: every waiver is a documented fallback, and the fallbacks are counted.
+                Assert.True(c["owner.reading.erodedTheme"] > 0 && c["owner.reading.meltNotLiq"] > 0);
+                long waivedBodies = 0;
+                foreach (var (id, _) in FeatureRules.NotEnforced)
+                    if (id.StartsWith("fallback.", StringComparison.Ordinal)) waivedBodies += c["owner." + id];
+                Assert.True(waivedBodies > 0);
+                Assert.Equal(c["fallback.DL.Impact"] + c["fallback.ID.Impact"] + c["fallback.HP.Blocks"] + c["fallback.ML.Hotspots"], waivedBodies);
             }
         }
 
@@ -148,12 +188,14 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
 
         /// <summary>
         /// The mare split is 40/40/20 for each mare-capable dead lid whatever themes its state allows: the dial's per-body
-        /// marginal, from the theme shares and the conditional splits, is exact.
+        /// marginal, from the theme shares and the conditional splits, is exact wherever the theme correlation allows it (the
+        /// mare theme under 0.6 of the body's theme weight), including the bodies whose state removes impact and other themes;
+        /// above that the body keeps the 0.2 mare world and no theme other than maria is left to go without them.
         /// </summary>
         [Fact]
         public void Maria_PerBodyMarginalIsTheResearchSplit()
         {
-            int checkedBodies = 0;
+            int checkedBodies = 0, mareHeavy = 0, mareOnly = 0;
             foreach (PlanetState s in FeatureSample.SolidBodies)
             {
                 if (s.Regime != TectonicRegime.DeadLid || !Themes.MareCapable(s)) continue;
@@ -164,17 +206,26 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
                     for (int k = 0; k < 1000; k++)
                         p[(int)BodyCharacter.MareOf(s, t, (k + 0.5) / 1000)] += share / 1000;
                 }
+                double wm = Themes.Share(s, Theme.Mare);
+                Assert.Equal(0.2, p[(int)MareClass.MareWorld], 2);
+                if (wm > 0.6)
+                {
+                    mareOnly++;
+                    Assert.Equal(1 - wm, p[(int)MareClass.NoMaria], 2);
+                    continue;
+                }
                 Assert.Equal(0.4, p[(int)MareClass.NoMaria], 2);
                 Assert.Equal(0.4, p[(int)MareClass.Partial], 2);
-                Assert.Equal(0.2, p[(int)MareClass.MareWorld], 2);
-                if (++checkedBodies >= 300) break;
+                if (wm > 0.4) mareHeavy++;
+                checkedBodies++;
             }
-            Assert.Equal(300, checkedBodies);
+            Assert.True(checkedBodies > 600 && mareHeavy >= 1, checkedBodies + " checked, " + mareHeavy + " with the mare theme over 0.4, " + mareOnly + " over 0.6");
         }
 
         /// <summary>
         /// SF-104, SF-58 and PS-10: grooves and palimpsests need IA-convective or a dead ice shell that convected before; old
-        /// relic terrain needs a past regime. F22: no impact or tidal-flexing theme on an IA-convective shell.
+        /// relic terrain needs a past regime. F22: no impact or tidal-flexing theme on an IA-convective shell. Dead ice that
+        /// never convected leads with craters, rays or (under thick or wet air, §5.3) erosion.
         /// </summary>
         [Fact]
         public void IceThemes_FollowPastHeatAndF22()
@@ -187,7 +238,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
                 if (s.Regime == TectonicRegime.DeadIce && s.PastRegime == TectonicRegime.DeadIce)
                 {
                     deadNoPast++;
-                    Assert.True(c.Theme == Theme.Impact || c.Theme == Theme.Ray, c + " on " + s.Id);
+                    Assert.True(c.Theme == Theme.Impact || c.Theme == Theme.Ray || c.Theme == Theme.Eroded, c + " on " + s.Id);
                 }
                 else if (s.Regime == TectonicRegime.DeadIce)
                 {
@@ -197,11 +248,86 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
                 if (s.Regime == TectonicRegime.IceShellConvective)
                 {
                     convective++;
-                    Assert.True(c.Theme == Theme.Grooves || c.Theme == Theme.Cryovolcanic || c.Theme == Theme.Palimpsest, c + " on " + s.Id);
+                    Assert.True(c.Theme == Theme.Grooves || c.Theme == Theme.Cryovolcanic || c.Theme == Theme.Palimpsest || c.Theme == Theme.Eroded,
+                        c + " on " + s.Id);
                 }
             }
             Assert.True(deadNoPast > 2000 && deadPast > 500 && convective > 100, deadNoPast + "/" + deadPast + "/" + convective);
             Assert.Superset(new HashSet<Theme> { Theme.Grooves, Theme.Palimpsest, Theme.OldRelic, Theme.Impact }, pastThemes);
+        }
+
+        /// <summary>
+        /// SF-58 and SF-104 with their §6.1 row (the W5 review's palimpsest case): palimpsests need an old surface (a unit over
+        /// 3 Gyr), grooved terrain a unit of 1 Gyr or more, and neither leads under thick air or with a sea. The review's bodies:
+        /// an IA-convective moon of a 0.28 Gyr system that took a palimpsest, and one of a 1.0 Gyr system under 1.2 MPa that took
+        /// grooves.
+        /// </summary>
+        [Fact]
+        public void IcyRelicThemes_NeedOldGroundAndNoThickAirOrSea()
+        {
+            PlanetState young = AnyBody("G510E527FADE682D1/S-133.-329.16/713/4");
+            Assert.Equal(TectonicRegime.IceShellConvective, young.Regime);
+            Assert.True(FeatureRules.OldestUnitGyr(young) < 1, young.Describe());
+            Assert.DoesNotContain(Theme.Palimpsest, Themes.Of(young));
+            Assert.DoesNotContain(Theme.Grooves, Themes.Of(young));
+            Assert.NotEqual(Theme.Palimpsest, BodyCharacter.Draw(young, FeatureStreams.BodyBase(young.Id)).Theme);
+
+            PlanetState thick = AnyBody("G92678FBC1719A9CB/S-29.382.7/1022/2");
+            Assert.Equal(TectonicRegime.IceShellConvective, thick.Regime);
+            Assert.DoesNotContain(Theme.Grooves, Themes.Of(thick));
+            Assert.DoesNotContain(Theme.Palimpsest, Themes.Of(thick));
+            Assert.NotEqual(Theme.Grooves, BodyCharacter.Draw(thick, FeatureStreams.BodyBase(thick.Id)).Theme);
+
+            int palimpsest = 0, grooves = 0;
+            foreach (PlanetState s in FeatureSample.SolidBodies)
+            {
+                Theme t = BodyCharacter.Draw(s, FeatureStreams.BodyBase(s.Id)).Theme;
+                bool thickOrSea = s.HasAir && s.PressureKPa >= 1000 ||
+                                  s.Liquid == LiquidKind.Water || s.Liquid == LiquidKind.Hydrocarbon || s.Liquid == LiquidKind.CO2 || s.Liquid == LiquidKind.N2;
+                double oldest = s.UnitAgesGyr.Count == 0 ? s.ResurfacingAgeGyr : s.UnitAgesGyr.Max();
+                if (Themes.Of(s).Contains(Theme.Palimpsest))
+                {
+                    Assert.True(oldest > 3 && !thickOrSea, s.Describe());
+                    if (t == Theme.Palimpsest) palimpsest++;
+                }
+                if (Themes.Of(s).Contains(Theme.Grooves))
+                {
+                    Assert.True(oldest >= 1 && !thickOrSea && s.RadiusKm >= 600, s.Describe());
+                    if (t == Theme.Grooves) grooves++;
+                }
+            }
+            Assert.True(palimpsest > 20 && grooves > 50, palimpsest + " palimpsest, " + grooves + " grooves");
+        }
+
+        /// <summary>
+        /// The theme gates are the rules: on every sampled body a theme of its regime is allowed exactly when no theme rule
+        /// forbids it, so no gate lets a forbidden theme through and none gives up a theme the research allows; a body whose
+        /// state excludes every theme takes its regime's documented fallback, and only then are the fallback's §6.1 cells waived.
+        /// </summary>
+        [Fact]
+        public void ThemeGates_AreTheRules()
+        {
+            int fallbacks = 0, gated = 0;
+            foreach (PlanetState s in FeatureSample.SolidBodies)
+            {
+                foreach (Theme t in Themes.Of(s.Regime))
+                {
+                    bool allowed = Themes.Allows(s, t);
+                    Assert.True(allowed != RawBreaksATheme(s, t), t + " allowed " + allowed + " on " + s.Describe());
+                    if (!allowed) gated++;
+                }
+                Assert.Equal(Themes.UsesFallback(s), FeatureRules.FallbackNeeded(s));
+                Assert.Equal(FeatureRules.FallbackOf(s.Regime), Themes.Fallback(s.Regime));
+                if (!Themes.UsesFallback(s)) continue;
+                fallbacks++;
+                Theme f = Themes.Fallback(s.Regime);
+                Assert.Equal(new[] { f }, Themes.Of(s));
+                var c = new BodyCharacter(Busyness.Quiet, f, Contrast.Normal, ReliefCharacter.Rounded, PaletteFamily.Basaltic, MareClass.None, 0);
+                Assert.True(FeatureRules.Waived(s, c));
+                foreach (FeatureRules.Rule r in FeatureRules.All)
+                    if (r.Dial == FeatureRules.Dial.Theme && r.RawBreaks(s, c)) Assert.True(r.Waivable, r.Id + " broken by the fallback on " + s.Describe());
+            }
+            Assert.True(gated > 5000 && fallbacks > 20, gated + " gated, " + fallbacks + " fallbacks");
         }
 
         /// <summary>
@@ -216,7 +342,10 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             Assert.DoesNotContain(PaletteFamily.Sulfurous, Palettes.Allowed(ml));
 
             bool Ok(PlanetState s) =>
-                (s.Regime == TectonicRegime.HeatPipe || s.Regime == TectonicRegime.StagnantLid) && s.SulfurSupply && !s.HasOxygen;
+                (s.Regime == TectonicRegime.HeatPipe || s.Regime == TectonicRegime.StagnantLid) && s.SulfurSupply && !s.HasOxygen &&
+                (s.PhaseOf(Volatile.S) == Phase.Ice || s.PhaseOf(Volatile.S) == Phase.Liquid || s.Liquid == LiquidKind.Sulfur) && s.SurfaceTemperatureK <= 700 &&
+                !(s.HasAir && s.PressureKPa >= 1000) && s.Liquid != LiquidKind.Water && s.Liquid != LiquidKind.Hydrocarbon && s.Liquid != LiquidKind.CO2 && s.Liquid != LiquidKind.N2 &&
+                (s.UnitAgesGyr.Count == 0 ? s.ResurfacingAgeGyr : s.UnitAgesGyr.Min()) < 1;
             int sulfurous = 0;
             foreach (PlanetState s in FeatureSample.SolidBodies)
             {
@@ -230,7 +359,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
                 Assert.True(Ok(s), "sulfur palette possible on " + s.Id + " " + s.Regime + " sulfur " + s.SulfurSupply + " O2 " + s.HasOxygen);
                 if (c.Palette == PaletteFamily.Sulfurous) sulfurous++;
             }
-            Assert.True(sulfurous > 100, sulfurous + " sulfurous bodies"); // every HP world's palette (SF-115) still shows
+            Assert.True(sulfurous > 50, sulfurous + " sulfurous bodies"); // the HP worlds where sulfur lies (SF-115) still show it
             foreach (FeatureRegistry registry in new[] { FeatureRegistry.Default, FeatureStubs.Registry })
                 foreach (SystemSelection sel in FeatureSample.Selections(registry))
                     foreach (BodySelection b in sel.Bodies)
@@ -253,49 +382,38 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
         }
 
         /// <summary>
-        /// The stubs keep the rules of the families they imitate (the census and the preview sheets show them), restated from
-        /// the research through <see cref="FeatureRules"/>'s state predicates.
+        /// The stubs keep the rules of the families they imitate (<see cref="FeatureStubs.Rules"/>: the entry's "Needs" line, the
+        /// F rules and the cells of its §6.1 row) on every body where they are eligible and on every held record.
         /// </summary>
         [Fact]
         public void Stubs_KeepTheirFamiliesRules()
         {
-            bool Icy(PlanetState s) => s.Kind == BodyKind.Ice || s.Kind == BodyKind.IcyMoon;
-            var rules = new Dictionary<int, (string Rule, Func<PlanetState, bool> Holds)>
-            {
-                [901] = ("F22", FeatureRules.CratersCanLead),
-                [926] = ("F22, F29", s => FeatureRules.CratersCanLead(s) && (!s.HasAir || s.PressureKPa <= 10)),
-                [934] = ("F22, F29", s => FeatureRules.CratersCanLead(s) && (!s.HasAir || s.PressureKPa <= 10)),
-                [902] = ("SF-56", FeatureRules.ThinEnoughForRays),
-                [903] = ("SF-44", FeatureRules.VolcanismNowOrBefore),
-                [906] = ("SF-20", FeatureRules.VolcanismNowOrBefore),
-                [904] = ("SF-21", s => !Icy(s) && s.ResurfacingAgeGyr > FeatureRules.OldSurfaceGyr),
-                [909] = ("SF-35", s => s.Regime != TectonicRegime.MagmaSurface && FeatureRules.ActiveRock(s.Regime)),
-                [913] = ("F22", s => s.Regime == TectonicRegime.IceShellTidal),
-                [914] = ("F22", s => s.Regime == TectonicRegime.IceShellTidal),
-                [915] = ("SF-104", s => s.Regime == TectonicRegime.IceShellConvective || FeatureRules.PastIceHeat(s)),
-                [916] = ("SF-58", s => s.Regime == TectonicRegime.IceShellConvective || FeatureRules.PastIceHeat(s)),
-                [917] = ("SF-10", s => (s.Regime == TectonicRegime.MobileLid && FeatureRules.WaterAtWork(s)) || s.Regime == TectonicRegime.Sluggish),
-                [918] = ("F23", s => s.Regime == TectonicRegime.MobileLid && FeatureRules.WaterAtWork(s)),
-                [919] = ("SF-12", s => s.Regime == TectonicRegime.MobileLid && FeatureRules.WaterAtWork(s)),
-                [920] = ("SF-22", s => s.Regime == TectonicRegime.Episodic || s.Regime == TectonicRegime.Squishy ||
-                                       s.PastRegime == TectonicRegime.Episodic || s.PastRegime == TectonicRegime.Squishy),
-                [921] = ("SF-45", s => s.Regime == TectonicRegime.Episodic || s.Regime == TectonicRegime.Squishy),
-                [922] = ("F4, F9", s => s.HasAir && s.Kind != BodyKind.Ocean && s.Water != WaterInventory.Wet && s.Liquid == LiquidKind.None),
-                [924] = ("SF-29", s => !Icy(s) && (s.Regime == TectonicRegime.StagnantLid || s.PastRegime == TectonicRegime.StagnantLid)),
-                [911] = ("F20", s => s.Regime == TectonicRegime.HeatPipe && FeatureRules.MoonVolcanismHeated(s)),
-                [928] = ("F20", s => s.Regime == TectonicRegime.MagmaSurface || (s.Regime == TectonicRegime.HeatPipe && FeatureRules.MoonVolcanismHeated(s))),
-                [929] = ("F18", s => s.PhaseOf(Volatile.H2O) == Phase.Ice),
-            };
             var held = new Dictionary<int, int>();
+            var eligible = new Dictionary<int, int>();
             foreach (SystemSelection sel in FeatureSample.Selections(FeatureStubs.Registry))
                 foreach (BodySelection b in sel.Bodies)
-                    foreach (FeatureRecord r in b.Features.Records)
+                {
+                    if (!b.State.HasSolidSurface) continue;
+                    foreach (FeatureRules.RecordRule rule in FeatureStubs.Rules)
                     {
-                        if (!rules.TryGetValue(r.Number, out var rule)) continue;
-                        held[r.Number] = held.TryGetValue(r.Number, out int h) ? h + 1 : 1;
-                        Assert.True(rule.Holds(b.State), "SF-" + r.Number + " breaks " + rule.Rule + " on " + b.Id + " " + b.State);
+                        FeatureDef d = FeatureStubs.Registry.Features.First(f => f.Number == rule.Number);
+                        if (d.Needs(b.State) == Eligibility.No) continue;
+                        eligible[rule.Number] = eligible.TryGetValue(rule.Number, out int e) ? e + 1 : 1;
+                        Assert.True(rule.Holds(b.State), "SF-" + rule.Number + " eligible against " + rule.Id + " (" + rule.Text + ") on " + b.State.Describe());
                     }
-            foreach (int number in rules.Keys) Assert.True(held.ContainsKey(number), "SF-" + number + " is held on no sampled body");
+                    foreach (FeatureRecord r in b.Features.Records)
+                        foreach (FeatureRules.RecordRule rule in FeatureStubs.Rules)
+                        {
+                            if (rule.Number != r.Number) continue;
+                            held[r.Number] = held.TryGetValue(r.Number, out int h) ? h + 1 : 1;
+                            Assert.True(rule.Holds(b.State), "SF-" + r.Number + " breaks " + rule.Id + " on " + b.Id + " " + b.State);
+                        }
+                }
+            foreach (FeatureRules.RecordRule rule in FeatureStubs.Rules)
+            {
+                Assert.True(eligible.ContainsKey(rule.Number), "SF-" + rule.Number + " is eligible on no sampled body");
+                Assert.True(held.ContainsKey(rule.Number), "SF-" + rule.Number + " is held on no sampled body");
+            }
         }
     }
 }

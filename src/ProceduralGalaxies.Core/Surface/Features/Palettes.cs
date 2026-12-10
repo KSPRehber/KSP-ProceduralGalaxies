@@ -10,9 +10,12 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// against the state:
     /// <list type="bullet">
     /// <item>sulfur yellows only on a heat-pipe body or a volcanic stagnant lid with a sulfur supply (SF-115 "HP, or volcanic SL
-    /// with sulfur"; the supply already needs tidal heat on a moon, F20), and never with oxygen (F7: S8 does not form with O2);</item>
+    /// with sulfur"; the supply already needs tidal heat on a moon, F20), never with oxygen (F7: S8 does not form with O2),
+    /// only where sulfur lies at the surface (solid, the A13 pools or the A1 vent-fed ponds, at 700 K or less: §5.2's sulfur
+    /// row) and on the heat-pipe set's ground (§6.1: no thick air or sea, a young unit, not all units old);</item>
     /// <item>rust only with past water or oxygen (SF-117); salts only where a liquid dried out, never on the Ocean kind's
-    /// permanent sea (SF-112, §5.3);</item>
+    /// permanent sea (SF-112, §5.3), and not on airless, heat-pipe or active-ice bodies (§6.1 evaporites row: Air0 X, HP X,
+    /// IA X);</item>
     /// <item>tholin only with methane and without oxygen (F7);</item>
     /// <item>clean water ice only where water ice is stable, dirty ice where the ice or its lag lies (F18 and the §5.2
     /// volatile-stability table: on airless bodies 110-160 K is a sublimation lag, Callisto's dark ground);</item>
@@ -92,7 +95,9 @@ namespace ProceduralGalaxies.Core.Surface.Features
             list.Add(PaletteFamily.Carbonaceous);
             if (water) list.Add(PaletteFamily.Oxidised);
             if (SulfurAllowed(s)) list.Add(PaletteFamily.Sulfurous);
-            if (water && s.Kind != BodyKind.Lava && s.Kind != BodyKind.Ocean && (s.PastWet || s.Liquid == LiquidKind.Water)) list.Add(PaletteFamily.Evaporite);
+            if (water && s.Kind != BodyKind.Lava && s.Kind != BodyKind.Ocean && (s.PastWet || s.Liquid == LiquidKind.Water) && !Themes.Airless(s) &&
+                s.Regime != TectonicRegime.HeatPipe && s.Regime != TectonicRegime.IceShellTidal && s.Regime != TectonicRegime.IceShellConvective)
+                list.Add(PaletteFamily.Evaporite);
             return list;
         }
 
@@ -117,10 +122,18 @@ namespace ProceduralGalaxies.Core.Surface.Features
         /// <summary>
         /// SF-115: the sulfur palette on a heat-pipe body or a volcanic stagnant lid with a sulfur supply (the supply needs tidal
         /// heat on a moon, F20), never with oxygen (F7). The sulfur-free regimes include the other active lids (plates, episodic,
-        /// squishy, sluggish) and the magma surface, which SF-115 does not list.
+        /// squishy, sluggish) and the magma surface, which SF-115 does not list. The sulfur must lie at the surface (§5.2's
+        /// sulfur row and Table A): solid sulfur, the A13 pools or the A1 vent-fed ponds, at <see cref="SulfurMaxK"/> or less
+        /// (the pools' top; it boils at 718 K at 1 bar), and the ground is the heat-pipe set's (§6.1: no thick air or sea, a
+        /// unit under 1 Gyr and not every unit over 3 Gyr).
         /// </summary>
         public static bool SulfurAllowed(PlanetState s) =>
-            s.SulfurSupply && (s.Regime == TectonicRegime.HeatPipe || s.Regime == TectonicRegime.StagnantLid) && !s.HasOxygen && s.MixOf(Gas.O2) <= 0;
+            s.SulfurSupply && (s.Regime == TectonicRegime.HeatPipe || s.Regime == TectonicRegime.StagnantLid) && !s.HasOxygen && s.MixOf(Gas.O2) <= 0 &&
+            (s.PhaseOf(Volatile.S) == Phase.Ice || s.PhaseOf(Volatile.S) == Phase.Liquid || s.Liquid == LiquidKind.Sulfur) && s.SurfaceTemperatureK <= SulfurMaxK &&
+            !Themes.ThickAir(s) && !Themes.Sea(s) && Themes.HasYoungUnit(s); // a unit under 1 Gyr: Young R, and so not every unit old (Old X)
+
+        /// <summary>The top of the sulfur pools (SF-115, Table A A13: 390-700 K), K.</summary>
+        public const double SulfurMaxK = 700;
 
         /// <summary>F18, §5.2: clean water ice where water ice is stable at the surface.</summary>
         private static bool CleanIceAllowed(PlanetState s) => s.PhaseOf(Volatile.H2O) == Phase.Ice;

@@ -228,6 +228,12 @@ namespace ProceduralGalaxies.Core.Surface.Features
         Cryovolcanic = 1u << 23,
         /// <summary>Palimpsests and relaxed basins.</summary>
         Palimpsest = 1u << 24,
+        /// <summary>
+        /// Smoothed, crater-poor relief: erosion and burial under air (research 30 §5.3 "smoothed, crater-poor relief (SF-02
+        /// damping, SF-61): erosion by thick or wet air", forbidden on airless bodies, which keep their craters; §6.2: air
+        /// above about 1 kPa erases rays). A theme of dead bodies and ice shells whose thick or wet air works the surface.
+        /// </summary>
+        Eroded = 1u << 25,
     }
 
     /// <summary>How busy a body is (research 30 §8.2): quiet about 45 %, moderate 40 %, busy 15 %.</summary>

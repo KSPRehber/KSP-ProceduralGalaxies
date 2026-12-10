@@ -73,7 +73,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
                     : "character without busyness";
             if (Busyness > Busyness.Busy) return "busyness";
             uint t = (uint)Theme;
-            if (t == 0 || (t & (t - 1)) != 0 || t > (uint)Theme.Palimpsest) return "theme";
+            if (t == 0 || (t & (t - 1)) != 0 || t > (uint)Theme.Eroded) return "theme";
             if (Contrast == Contrast.None || Contrast > Contrast.High) return "contrast";
             if (Relief == ReliefCharacter.None || Relief > ReliefCharacter.Volcanic) return "relief";
             if (Palette == PaletteFamily.None || Palette > PaletteFamily.VolatileIce) return "palette";
@@ -155,6 +155,10 @@ namespace ProceduralGalaxies.Core.Surface.Features
         /// correlates with the dial (§6.2: strong maria with few scarps): a mare theme never has none, a scarp theme never a
         /// mare world, and the other themes take the rest, solved per body from its own theme shares
         /// (<see cref="Themes.Share"/>) so that every mare-capable dead lid has the 40/40/20 split whichever themes its state allows.
+        /// Where the mare theme holds more than 0.4 of the body's theme weight (its state removes impact and most other themes),
+        /// the mare theme's own split moves to keep the mare-world share at 0.2 and the other themes take no mare world; where
+        /// it holds more than 0.6 (no other theme can give the 0.4 without maria) the split is the nearest the theme
+        /// correlation allows: every other theme without maria (census line <c>mare.capable.*</c>).
         /// </summary>
         internal static MareClass MareOf(PlanetState s, Theme theme, double roll)
         {
@@ -162,15 +166,27 @@ namespace ProceduralGalaxies.Core.Surface.Features
             if (s.Regime == TectonicRegime.DeadLid)
             {
                 if (!Themes.MareCapable(s)) return MareClass.NoMaria;
-                if (theme == Theme.Mare) { none = 0; partial = 0.5; }
-                else if (theme == Theme.Scarp) { none = 0.6; partial = 0.4; }
+                double wm = Themes.Share(s, Theme.Mare), ws = Themes.Share(s, Theme.Scarp), wo = 1 - wm - ws;
+                if (wm <= 0.4)
+                {
+                    if (theme == Theme.Mare) { none = 0; partial = 0.5; }
+                    else if (theme == Theme.Scarp) { none = 0.6; partial = 0.4; }
+                    else
+                    {
+                        // Solve the remaining themes' split so the body's class shares are 40/40/20.
+                        none = DetMath.Clamp((NoMariaShare - ws * 0.6) / wo, 0, 1);
+                        partial = DetMath.Clamp((PartialMariaShare - wm * 0.5 - ws * 0.4) / wo, 0, 1 - none);
+                    }
+                }
+                else if (theme == Theme.Mare)
+                {
+                    none = 0;
+                    partial = 1 - (1 - NoMariaShare - PartialMariaShare) / wm; // mare world 0.2 / wm: the body's whole 0.2
+                }
                 else
                 {
-                    // Solve the remaining themes' split so the body's class shares are 40/40/20 (its Impact and OldRelic shares
-                    // keep wm under 0.4, so both stay in [0, 1] and sum to at most 1).
-                    double wm = Themes.Share(s, Theme.Mare), ws = Themes.Share(s, Theme.Scarp), wo = 1 - wm - ws;
-                    none = DetMath.Clamp((NoMariaShare - ws * 0.6) / wo, 0, 1);
-                    partial = DetMath.Clamp((PartialMariaShare - wm * 0.5 - ws * 0.4) / wo, 0, 1 - none);
+                    none = DetMath.Clamp(NoMariaShare / (1 - wm), 0, 1); // the 0.4 without maria from every other theme alike
+                    partial = 1 - none;
                 }
             }
             else if (s.Regime == TectonicRegime.StagnantLid)
@@ -184,14 +200,15 @@ namespace ProceduralGalaxies.Core.Surface.Features
 
         /// <summary>
         /// Relief character (SF-188): a base split per regime, then age and erosion: young surfaces (resurfacing under 1 Gyr)
-        /// favour sharp relief, old ones (over 3 Gyr) and eroding air or liquids favour rounded relief.
+        /// favour sharp relief, old ones (over 3 Gyr) and eroding air or liquids favour rounded relief. A magma surface is
+        /// rounded (melt seas and crusts; SF-35 excludes shields on MO), dead bodies have no volcanic relief left.
         /// </summary>
         internal static ReliefCharacter ReliefOf(PlanetState s, double roll)
         {
             double sharp, rounded, blocky, volcanic;
             switch (s.Regime)
             {
-                case TectonicRegime.MagmaSurface: sharp = 0; rounded = 0.3; blocky = 0; volcanic = 0.7; break;
+                case TectonicRegime.MagmaSurface: sharp = 0; rounded = 1; blocky = 0; volcanic = 0; break; // melt seas and crusts: no shields (SF-35 excludes MO)
                 case TectonicRegime.HeatPipe: sharp = 0; rounded = 0; blocky = 0.5; volcanic = 0.5; break;
                 case TectonicRegime.MobileLid: sharp = 0.4; rounded = 0.4; blocky = 0.1; volcanic = 0.1; break;
                 case TectonicRegime.Episodic:

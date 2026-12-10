@@ -185,7 +185,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
             if (!Enum.IsDefined(typeof(Tier), a.Tier)) return "tier";
             if (!Enum.IsDefined(typeof(CostClass), a.Cost)) return "cost";
             if (((uint)a.Channels & ~0x1FFu) != 0) return "channels";
-            if (((uint)a.Themes & ~((uint)Theme.Palimpsest * 2 - 1)) != 0) return "themes";
+            if (((uint)a.Themes & ~((uint)Theme.Eroded * 2 - 1)) != 0) return "themes";
             if (((uint)a.Replaces & ~((uint)Legacy.PolarCaps * 2 - 1)) != 0) return "replaces";
             if (a.Role == Role.Default && a.Signature) return "a regime default cannot be a signature";
             return null;

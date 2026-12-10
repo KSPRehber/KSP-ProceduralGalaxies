@@ -231,6 +231,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             Assert.NotNull(FeatureRegistry.Problem(new FeatureAttribute(1, "x") { Themes = (Theme)(1u << 30) }, false));
             Assert.NotNull(FeatureRegistry.Problem(new FeatureAttribute(1, "x") { Replaces = (Legacy)(1u << 30) }, false));
             Assert.Null(FeatureRegistry.Problem(new FeatureAttribute(1, "x") { Since = 9, Themes = Theme.Palimpsest | Theme.Impact }, false));
+            Assert.Null(FeatureRegistry.Problem(new FeatureAttribute(1, "x") { Since = 9, Themes = Theme.Eroded }, false));
+            Assert.NotNull(FeatureRegistry.Problem(new FeatureAttribute(1, "x") { Themes = (Theme)((uint)Theme.Eroded << 1) }, false));
         }
 
         /// <summary>The committed manifest (tests/golden/features.txt) is what this build renders: registry, constants and selection on the golden systems.</summary>

@@ -260,7 +260,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
                             Assert.True(used.Add(key), "signature SF-" + r.Number + " twice among " + key);
                         }
                 }
-                Assert.True(signatures > 5000, signatures + " signatures");
+                Assert.True(signatures > 4000, signatures + " signatures");
             }
         }
 
@@ -361,12 +361,14 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             Assert.Equal(0, census["check.paletteNotAllowed"]);
             Assert.Equal(rocky, census["carbon.rocky.Carbonaceous"]);
             Assert.Equal(0, census["carbon.icy.CleanIce"] + census["carbon.icy.DirtyIce"]);
-            // One rocky family leaves busyness and signatures to tell siblings apart. With the stubs 8 bodies of the 10,000
+            // One rocky family leaves busyness and signatures to tell siblings apart. With the stubs 33 bodies of the 10,000
             // repeat a look: systems with a dozen or more dead-ice moons that never convected, where the carbon look leaves one
-            // or two palettes and SF-104 and SF-58 leave only the impact and ray stubs as heroes (before the W5 sweep gave
-            // grooves and palimpsests to every dead-ice moon, 2). Carbon systems are 1 in 1,000 of the galaxy, and the audit
-            // sample's real ones repeat none.
-            Assert.True(repeats * 1000 <= rocky + icy, repeats + " repeated looks");
+            // or two palettes and the stubs' rules leave few heroes: SF-104 and SF-58 no grooves or palimpsests, and the §6.1
+            // dense-crater row no impact or relic basins on young (under 3 Gyr) or wet ground, so a young carbon system's
+            // airless dead-ice moons have the ray stub alone (8 before the §6.1 sweep, 2 before the W5 sweep). Carbon systems
+            // are 1 in 1,000 of the galaxy, the audit sample's real ones repeat none, and real features (giant craters, knobby
+            // terrain, equatorial ridges) add heroes these stubs lack.
+            Assert.True(repeats * 200 <= rocky + icy, repeats + " repeated looks");
         }
 
         /// <summary>With no redraws allowed, repeated looks are broken by a forced signature, flagged as such.</summary>

@@ -20,8 +20,10 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// of the pass: no signature twice among same-regime siblings, no look twice in a system; the carbon look of a
     /// carbon-rich system (SF-152, F26) independently of <see cref="Palettes.Allowed"/>; and every rule of
     /// <see cref="FeatureRules"/> (the F rules, Table A rows, §5.2 rules and research "Needs" lines a character dial can
-    /// express) on each stored character and on every theme and palette the body could take instead, with the §6.1 cells
-    /// left to the owner counted as <c>owner.matrix.*</c>. Systems are added in sample
+    /// express, and every cell of the §6.1 rows its themes and palettes stand for) on each stored character and on every
+    /// theme and palette the body could take instead, with the documented fallbacks and readings counted as
+    /// <c>owner.*</c>; and, given record rules (<see cref="FeatureRules.RecordRule"/>: the stubs' families' rules in tests
+    /// and tools), each rule on every body where its feature is eligible. Systems are added in sample
     /// order, so the output and the digest are the same on every run, thread count and runtime. Measurement only.
     /// </summary>
     public sealed class FeatureCensus
@@ -37,8 +39,17 @@ namespace ProceduralGalaxies.Core.Surface.Features
         private readonly SortedDictionary<int, long[]> _perTier = new SortedDictionary<int, long[]>(); // number × 8 + tier: eligible, held, signature, forced
         private readonly SortedDictionary<int, bool> _signatureCapable = new SortedDictionary<int, bool>();
         private readonly List<int> _bytes = new List<int>();
-        private readonly long[,] _rules = new long[FeatureRules.All.Count, 3]; // applies, breaks, breaks among the alternatives
+        private readonly long[,] _rules = new long[FeatureRules.All.Count, 4]; // applies, breaks, breaks among the alternatives, waived
+        private readonly IReadOnlyList<FeatureRules.RecordRule> _recordRules;
+        private readonly long[,] _recordCounts; // applies (eligible bodies), breaks
         private ulong _digest = 0x4645_4154_4345_4E53UL; // "FEATCENS"
+
+        /// <summary>A census; <paramref name="recordRules"/> are checked on every body where their feature is eligible.</summary>
+        public FeatureCensus(IReadOnlyList<FeatureRules.RecordRule>? recordRules = null)
+        {
+            _recordRules = recordRules ?? Array.Empty<FeatureRules.RecordRule>();
+            _recordCounts = new long[_recordRules.Count, 2];
+        }
 
         public long Systems { get; private set; }
         public long Bodies { get; private set; }
@@ -129,7 +140,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
         /// system's selection (sample index) on a worker.
         /// </summary>
         public static FeatureCensus Run(VarietySampler sampler, int systemsPerSeed, int surfaceVersion, FeatureRegistry registry, int threads,
-            Action<int, SystemSelection>? onSelection = null)
+            Action<int, SystemSelection>? onSelection = null, IReadOnlyList<FeatureRules.RecordRule>? recordRules = null)
         {
             if (sampler == null) throw new ArgumentNullException(nameof(sampler));
             if (registry == null) throw new ArgumentNullException(nameof(registry));
@@ -137,7 +148,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
             int seeds = VarietySampler.Seeds.Count, total = seeds * systemsPerSeed;
             var regions = new RegionMap[seeds];
             for (int k = 0; k < seeds; k++) regions[k] = new RegionMap(VarietySampler.Seeds[k], sampler.Parameters);
-            var census = new FeatureCensus();
+            var census = new FeatureCensus(recordRules);
             const int Chunk = 4096;
             var results = new SystemSelection[Chunk];
             var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, threads) };
@@ -236,6 +247,14 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 {
                     FeatureDef d = sel.Registry.Features[i];
                     if (d.Info.Since > sel.Version || d.Needs(s) == Eligibility.No) continue;
+                    for (int k = 0; k < _recordRules.Count; k++)
+                    {
+                        if (_recordRules[k].Number != d.Number) continue;
+                        _recordCounts[k, 0]++;
+                        if (_recordRules[k].Holds(s)) continue;
+                        _recordCounts[k, 1]++;
+                        Count("check.recordRuleBreaks");
+                    }
                     Feature(d.Number)[0]++;
                     _signatureCapable[d.Number] = d.Info.Signature;
                     long[] t = TierRow(d.Number, d.Rarity(s));
@@ -284,7 +303,10 @@ namespace ProceduralGalaxies.Core.Surface.Features
         /// <summary>
         /// Every rule of <see cref="FeatureRules"/> on the stored character, and the theme and palette rules on every theme
         /// (<see cref="Themes.Of(PlanetState)"/>) and palette (<see cref="Palettes.Allowed"/>) the body could take instead
-        /// (redraws, the exhaustive step); plus the §6.1 cells the character leaves to the owner (<c>owner.matrix.*</c>).
+        /// (redraws, the exhaustive step). A break of a §6.1 cell that the regime's documented fallback waives counts as
+        /// <c>owner.waived.*</c>, not as a break; the owner decisions and readings of <see cref="FeatureRules.NotEnforced"/>
+        /// count as <c>owner.*</c>. Also counted: bodies on their regime's fallback (<c>fallback.*</c>) and themes the gates
+        /// remove though no rule forbids them (<c>gate.stricter.*</c>, variety the gates give up).
         /// </summary>
         private void CheckRules(PlanetState s, BodyCharacter c)
         {
@@ -294,7 +316,13 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 FeatureRules.Rule rule = rules[i];
                 if (!rule.Applies(s, c)) continue;
                 _rules[i, 0]++;
-                if (rule.Holds(s, c)) continue;
+                if (!rule.RawBreaks(s, c)) continue;
+                if (!rule.Breaks(s, c))
+                {
+                    _rules[i, 3]++;
+                    Count("owner.waived." + rule.Id);
+                    continue;
+                }
                 _rules[i, 1]++;
                 Count("check.ruleBreaks");
                 Named(rule.Id);
@@ -322,7 +350,18 @@ namespace ProceduralGalaxies.Core.Surface.Features
                     }
             }
             foreach (var (id, _) in FeatureRules.NotEnforced)
-                if (FeatureRules.MatrixCell(id, s, c)) Count("owner." + id);
+                if (FeatureRules.OwnerCase(id, s, c)) Count("owner." + id);
+            if (Themes.UsesFallback(s)) Count("fallback." + RegimeKey(s.Regime) + "." + Themes.Fallback(s.Regime));
+            if (Themes.UsesFallback(s) != FeatureRules.FallbackNeeded(s)) Count("check.fallbackMismatch");
+            foreach (Theme t in Themes.Of(s.Regime))
+            {
+                if (Themes.Allows(s, t)) continue;
+                var alt = new BodyCharacter(c.Busyness, t, c.Contrast, c.Relief, c.Palette, c.Mare, c.MareFraction);
+                bool forbidden = false;
+                for (int i = 0; i < rules.Count && !forbidden; i++)
+                    forbidden = rules[i].Dial == FeatureRules.Dial.Theme && rules[i].RawBreaks(s, alt);
+                if (!forbidden) Count("gate.stricter." + RegimeKey(s.Regime) + "." + t);
+            }
         }
 
         /// <summary>
@@ -337,6 +376,8 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 case "SF-44.theme":
                 case "SF-44.maria": Count("check.mareWithoutVolcanism"); break;
                 case "SF-104": Count("check.groovesWithoutPastHeat"); break;
+                case "SF-58":
+                case "6.1.grooves.young": Count("check.icyThemeOnYoungGround"); break;
                 case "SF-115":
                 case "F20.sulfur":
                 case "F7.sulfur": Count("check.sulfurPaletteRegime"); break;
@@ -351,8 +392,11 @@ namespace ProceduralGalaxies.Core.Surface.Features
             throw new ArgumentException("No rule " + id, nameof(id));
         }
 
-        /// <summary>Breaks of every rule, on stored characters and on the alternatives (must be 0).</summary>
-        public long RuleBreaks => this["check.ruleBreaks"] + this["check.alternativeBreaks"];
+        /// <summary>Breaks of every rule, on stored characters, on the alternatives and of the record rules, and fallback mismatches (must be 0).</summary>
+        public long RuleBreaks => this["check.ruleBreaks"] + this["check.alternativeBreaks"] + this["check.recordRuleBreaks"] + this["check.fallbackMismatch"];
+
+        /// <summary>Per record rule (by index in the census's list): bodies where its feature is eligible, and bodies that break it.</summary>
+        public long RecordRuleCount(int index, int column) => _recordCounts[index, column];
 
         /// <summary>
         /// SF-152 and F26, written out here rather than read from <see cref="Palettes.Allowed"/> so the census checks the rule
@@ -486,12 +530,15 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 lines.Add(sb.ToString());
             }
             lines.Add(string.Format(ci, "check.signatureTierOutOfBand {0}", SignatureSharesOutOfBand().Count));
-            foreach (string named in new[] { "check.ruleBreaks", "check.alternativeBreaks", "check.mareWithoutVolcanism", "check.groovesWithoutPastHeat",
-                         "check.sulfurPaletteRegime" })
+            foreach (string named in new[] { "check.ruleBreaks", "check.alternativeBreaks", "check.recordRuleBreaks", "check.fallbackMismatch",
+                         "check.mareWithoutVolcanism", "check.groovesWithoutPastHeat", "check.icyThemeOnYoungGround", "check.sulfurPaletteRegime" })
                 lines.Add(string.Format(ci, "{0}.total {1}", named, this[named]));
             for (int i = 0; i < FeatureRules.All.Count; i++)
-                lines.Add(string.Format(ci, "rule.{0} dial {1} applies {2} breaks {3} alternativeBreaks {4}", FeatureRules.All[i].Id, FeatureRules.All[i].Dial,
-                    _rules[i, 0], _rules[i, 1], _rules[i, 2]));
+                lines.Add(string.Format(ci, "rule.{0} dial {1} applies {2} breaks {3} alternativeBreaks {4} waived {5}", FeatureRules.All[i].Id, FeatureRules.All[i].Dial,
+                    _rules[i, 0], _rules[i, 1], _rules[i, 2], _rules[i, 3]));
+            for (int k = 0; k < _recordRules.Count; k++)
+                lines.Add(string.Format(ci, "recordRule.SF-{0:000}.{1} eligible {2} breaks {3}", _recordRules[k].Number, _recordRules[k].Id, _recordCounts[k, 0],
+                    _recordCounts[k, 1]));
             return lines;
         }
     }

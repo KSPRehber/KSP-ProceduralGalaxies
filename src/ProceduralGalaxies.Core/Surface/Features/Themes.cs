@@ -14,54 +14,97 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// combination rule 5: state, then regime, then intensities), and the theme is drawn from the rest with the weights
     /// renormalised (<see cref="Of(PlanetState)"/>, <see cref="Pick"/>).</item>
     /// </list>
-    /// Each gate is the "Needs" line of the research entry the theme stands for, or the F rule that forbids it:
+    /// Each gate is every clause of the "Needs" line of the research entry the theme stands for, the F rules that forbid it,
+    /// and the required, one-of and excluded cells of its §6.1 row (with the columns read as <see cref="FeatureRules"/>
+    /// does):
     /// <list type="bullet">
+    /// <item>Impact (dense craters, multi-ring basins; SF-53, SF-55 "an old surface"): an old unit, no thick air, no sea
+    /// (§6.1 Old R, Young X, Thick X, Liq X);</item>
     /// <item>Mare: SF-44, volcanism now or in the past (a dead lid that was a stagnant lid, PS-10, with volcanic units, PS-11);</item>
-    /// <item>Grooves and Palimpsest: SF-104 and SF-58, IA-convective, or dead ice with past heating (PS-10);</item>
+    /// <item>Grooves: SF-104 "a large icy body: IA-convective today, or ID with past heating", not on young ground, thick air
+    /// or a sea (§6.1 Young X, Thick X, Liq X);</item>
+    /// <item>Palimpsest: SF-58 "an icy crust, an old surface and once-high heat flow", no thick air or sea;</item>
     /// <item>OldRelic: a past regime other than today's (PS-10; §5.6 "past regimes leave relics");</item>
-    /// <item>Ray: SF-56, under about 1 kPa of air (§6.2, F29);</item>
-    /// <item>Scarp: SF-21, an old surface (over 3 Gyr, §6.1 "Old"; "excludes young units");</item>
-    /// <item>Continents, Arcs and the mobile lid's Belts: F23, SF-10 to SF-12, water at work at the surface;</item>
-    /// <item>Paterae and the heat-pipe Plumes: F20 and SF-40/SF-48, vents fed by the body's sulfur supply (tidal heat on a moon).</item>
+    /// <item>Ray: SF-56, under about 1 kPa of air (§6.2, F29), no sea (Liq X);</item>
+    /// <item>Scarp: SF-21, an old surface, no sea (Old R, Young X, Liq X);</item>
+    /// <item>Dichotomy: SF-29 "dry or once wet", no sea now;</item>
+    /// <item>Eroded: §5.3 "smoothed, crater-poor relief: erosion by thick or wet air" (air that is thick, or holds a sea or
+    /// a rain or snow cycle);</item>
+    /// <item>Continents, Arcs, Hotspots and the mobile lid's Belts: F23, SF-10 to SF-12, water at work at the surface, and
+    /// air (§6.1 plates row: Liq R, Air0 X);</item>
+    /// <item>Tessera, Corona: no sea (Liq X);</item>
+    /// <item>Paterae and the heat-pipe Plumes: F20 and SF-40/SF-48, vents fed by the body's sulfur supply (tidal heat on a
+    /// moon); with Blocks, no thick air or sea (the heat-pipe set's Thick X, Liq X);</item>
+    /// <item>the ice-shell families (Lineae, Chaos, Ridges, icy Plumes, Cryovolcanic): a young unit, no thick air or sea
+    /// (Young R, Old X, Thick X, Liq X).</item>
     /// </list>
-    /// F22 shapes the tables themselves: impact never leads on an active ice shell (no dense craters on IA units) and the
-    /// tidal-flexing families (lineae, double ridges, chaos) lead only on IA-tidal shells, so the convective shell leads with
-    /// grooves, cryovolcanism or palimpsests (the §3.3 row: grooved terrain, cryolava, cryovolcanic domes, relaxed craters).
-    /// Rays are a dead-ice theme too (SF-189: "a signature on DL and ID bodies"). Every regime keeps one theme no state can
-    /// remove (impact on DL and ID, volcanic on SL, hotspots on ML, the rest ungated), so a body always has one.
-    /// <para><see cref="FeatureRules"/> restates every gate from the research's text and the census counts breaks; the §6.1
-    /// cells no "Needs" line backs (impact under thick air, with liquids or in young systems) are left to the owner
-    /// (<see cref="FeatureRules.NotEnforced"/>). Weights and gates are taste until surface version 5 ships.</para>
+    /// The tables themselves follow F22 and the §3.3 regime table: impact never leads on an active ice shell (no dense craters
+    /// on IA units), the tidal-flexing families lead only on IA-tidal shells, SF-35 ("excludes MO") and the MO row (SF-149,
+    /// SF-150) leave the magma surface its melt alone, and rifts lead on SQ (§3.3) but not EP (the chasma row's EP X; §3.3
+    /// gives EP plains, coronae and tesserae). Eroded joins the dead bodies and the ice shells (§8.2 lists the DL themes as
+    /// impact, mare, scarp, ray or old-relic; an owner decision, census line <c>owner.reading.erodedTheme</c>): where thick
+    /// or wet air works a surface, the crater themes are excluded and erosion is what leads.
+    /// <para>When the state excludes every theme of a regime the body takes the regime's documented fallback
+    /// (<see cref="Fallback"/>, <see cref="FeatureRules.FallbackOf"/>): impact on DL and ID (SF-53, crater populations on
+    /// every body), blocks on HP (SF-23, every HP world), hotspots on ML (SF-37, "Needs ML"). The census counts each as an
+    /// owner decision (<c>owner.fallback.*</c>). <see cref="FeatureRules"/> restates every gate from the research's text, the
+    /// census counts breaks, and a test holds the gates equal to the rules. Weights and gates are taste until surface
+    /// version 5 ships.</para>
     /// </summary>
     public static class Themes
     {
         /// <summary>Rays fade under air above about this pressure (SF-56), kPa.</summary>
         public const double RayMaxKPa = 1;
-        /// <summary>Lobate scarps need a surface resurfaced more than this long ago (SF-21; §6.1 "Old: over 3 Gyr"), Gyr.</summary>
-        public const double ScarpMinAgeGyr = 3;
+        /// <summary>An old surface: a unit resurfaced more than this long ago (SF-21, SF-55, SF-58; §6.1 "Old: over 3 Gyr"), Gyr.</summary>
+        public const double OldSurfaceGyr = 3;
+        /// <summary>A young unit: resurfaced less than this long ago (§6.1 "Young: unit age under 1 Gyr"), Gyr.</summary>
+        public const double YoungUnitGyr = 1;
+        /// <summary>"A large icy body" (SF-104): not a small body (SF-191: real radius under about 600 km), km.</summary>
+        public const double LargeIcyBodyMinKm = 600;
+        /// <summary>The §6.1 "Air0" limit on the effective volatile atmosphere (§5.2), Pa.</summary>
+        public const double AirlessMaxPa = 0.1;
 
-        private static readonly Theme[] DeadLid = { Theme.Impact, Theme.Mare, Theme.Scarp, Theme.Ray, Theme.OldRelic };
-        private static readonly double[] DeadLidWeights = { 0.30, 0.20, 0.15, 0.15, 0.20 };
-        private static readonly Theme[] DeadIce = { Theme.Impact, Theme.Grooves, Theme.Palimpsest, Theme.OldRelic, Theme.Ray };
-        private static readonly double[] DeadIceWeights = { 0.30, 0.20, 0.20, 0.15, 0.15 };
+        private static readonly Theme[] DeadLid = { Theme.Impact, Theme.Mare, Theme.Scarp, Theme.Ray, Theme.OldRelic, Theme.Eroded };
+        private static readonly double[] DeadLidWeights = { 0.30, 0.20, 0.15, 0.15, 0.20, 0.15 };
+        private static readonly Theme[] DeadIce = { Theme.Impact, Theme.Grooves, Theme.Palimpsest, Theme.OldRelic, Theme.Ray, Theme.Eroded };
+        private static readonly double[] DeadIceWeights = { 0.30, 0.20, 0.20, 0.15, 0.15, 0.15 };
 
         /// <summary>The themes a body of <paramref name="regime"/> can lead with, in a fixed order, before its state is read.</summary>
         public static Theme[] Of(TectonicRegime regime)
         {
             switch (regime)
             {
-                case TectonicRegime.MagmaSurface: return new[] { Theme.Melt, Theme.Volcanic };
+                case TectonicRegime.MagmaSurface: return new[] { Theme.Melt };
                 case TectonicRegime.HeatPipe: return new[] { Theme.Paterae, Theme.Plumes, Theme.Blocks };
                 case TectonicRegime.MobileLid: return new[] { Theme.Belts, Theme.Continents, Theme.Arcs, Theme.Hotspots };
-                case TectonicRegime.Episodic:
+                case TectonicRegime.Episodic: return new[] { Theme.Tessera, Theme.Corona, Theme.Plains };
                 case TectonicRegime.Squishy: return new[] { Theme.Tessera, Theme.Corona, Theme.Plains, Theme.Rift };
                 case TectonicRegime.Sluggish: return new[] { Theme.Belts, Theme.Rift, Theme.Volcanic, Theme.Plains };
                 case TectonicRegime.StagnantLid: return new[] { Theme.Volcanic, Theme.Rift, Theme.Dichotomy, Theme.Impact };
                 case TectonicRegime.DeadLid: return (Theme[])DeadLid.Clone();
-                case TectonicRegime.IceShellTidal: return new[] { Theme.Lineae, Theme.Chaos, Theme.Ridges, Theme.Plumes };
-                case TectonicRegime.IceShellConvective: return new[] { Theme.Grooves, Theme.Cryovolcanic, Theme.Palimpsest };
+                case TectonicRegime.IceShellTidal: return new[] { Theme.Lineae, Theme.Chaos, Theme.Ridges, Theme.Plumes, Theme.Eroded };
+                case TectonicRegime.IceShellConvective: return new[] { Theme.Grooves, Theme.Cryovolcanic, Theme.Palimpsest, Theme.Eroded };
                 case TectonicRegime.DeadIce: return (Theme[])DeadIce.Clone();
                 default: return new[] { Theme.Impact };
+            }
+        }
+
+        /// <summary>
+        /// The theme a body of <paramref name="regime"/> leads with when its state excludes all of the regime's: impact on dead
+        /// bodies (SF-53), blocks on HP (SF-23), hotspots on ML (SF-37), erosion on ice shells (§5.3), else the regime's first.
+        /// </summary>
+        public static Theme Fallback(TectonicRegime regime)
+        {
+            switch (regime)
+            {
+                case TectonicRegime.HeatPipe: return Theme.Blocks;
+                case TectonicRegime.MobileLid: return Theme.Hotspots;
+                case TectonicRegime.Episodic:
+                case TectonicRegime.Squishy:
+                case TectonicRegime.Sluggish: return Theme.Plains;
+                case TectonicRegime.IceShellTidal:
+                case TectonicRegime.IceShellConvective: return Theme.Eroded;
+                default: return Of(regime)[0];
             }
         }
 
@@ -91,22 +134,74 @@ namespace ProceduralGalaxies.Core.Surface.Features
         {
             if (s == null) throw new ArgumentNullException(nameof(s));
             if (Array.IndexOf(Of(s.Regime), theme) < 0) return false;
+            bool thick = ThickAir(s), sea = Sea(s);
             switch (theme)
             {
+                case Theme.Impact: return OldSurface(s) && !thick && !sea;
                 case Theme.Mare: return MareCapable(s);
                 case Theme.Grooves:
-                case Theme.Palimpsest: return s.Regime == TectonicRegime.IceShellConvective || PastIceHeat(s);
+                    return (s.Regime == TectonicRegime.IceShellConvective || PastIceHeat(s)) && s.RadiusKm >= LargeIcyBodyMinKm && OldestUnitGyr(s) >= YoungUnitGyr &&
+                           !thick && !sea;
+                case Theme.Palimpsest: return (s.Regime == TectonicRegime.IceShellConvective || PastIceHeat(s)) && OldSurface(s) && !thick && !sea;
                 case Theme.OldRelic: return s.PastRegime != TectonicRegime.None && s.PastRegime != s.Regime;
-                case Theme.Ray: return !s.HasAir || s.PressureKPa <= RayMaxKPa;
-                case Theme.Scarp: return s.ResurfacingAgeGyr > ScarpMinAgeGyr;
+                case Theme.Ray: return (!s.HasAir || s.PressureKPa <= RayMaxKPa) && !sea;
+                case Theme.Scarp: return OldSurface(s) && !sea;
+                case Theme.Dichotomy: return !sea;
+                case Theme.Eroded: return s.HasAir && (thick || sea || s.HasCycle);
                 case Theme.Continents:
-                case Theme.Arcs: return WaterAtWork(s);
-                case Theme.Belts: return s.Regime != TectonicRegime.MobileLid || WaterAtWork(s);
-                case Theme.Paterae: return s.VentPonds;
-                case Theme.Plumes: return s.Regime != TectonicRegime.HeatPipe || s.VentPonds;
+                case Theme.Arcs:
+                case Theme.Hotspots: return WaterAtWork(s) && !Airless(s);
+                case Theme.Belts: return s.Regime == TectonicRegime.Sluggish || (WaterAtWork(s) && !Airless(s));
+                case Theme.Tessera:
+                case Theme.Corona: return !sea;
+                case Theme.Paterae: return s.VentPonds && !thick && !sea;
+                case Theme.Plumes:
+                    return s.Regime == TectonicRegime.HeatPipe ? s.VentPonds && !thick && !sea : ActiveShellGround(s) && !thick && !sea;
+                case Theme.Blocks: return !thick && !sea;
+                case Theme.Lineae:
+                case Theme.Chaos:
+                case Theme.Ridges:
+                case Theme.Cryovolcanic: return ActiveShellGround(s) && !thick && !sea;
                 default: return true;
             }
         }
+
+        /// <summary>The ice-shell families' ground (§6.1 Young R, Old X): a unit under 1 Gyr.</summary>
+        private static bool ActiveShellGround(PlanetState s) => YoungestUnitGyr(s) < YoungUnitGyr;
+
+        /// <summary>The oldest age unit (PS-11), or the resurfacing age without units, Gyr.</summary>
+        internal static double OldestUnitGyr(PlanetState s)
+        {
+            if (s.UnitAgesGyr.Count == 0) return s.ResurfacingAgeGyr;
+            double a = s.UnitAgesGyr[0];
+            for (int i = 1; i < s.UnitAgesGyr.Count; i++) a = Math.Max(a, s.UnitAgesGyr[i]);
+            return a;
+        }
+
+        /// <summary>The youngest age unit (PS-11), or the resurfacing age without units, Gyr.</summary>
+        internal static double YoungestUnitGyr(PlanetState s)
+        {
+            if (s.UnitAgesGyr.Count == 0) return s.ResurfacingAgeGyr;
+            double a = s.UnitAgesGyr[0];
+            for (int i = 1; i < s.UnitAgesGyr.Count; i++) a = Math.Min(a, s.UnitAgesGyr[i]);
+            return a;
+        }
+
+        /// <summary>An old surface (SF-21, SF-55, SF-58; §6.1 "Old"): a unit over 3 Gyr.</summary>
+        internal static bool OldSurface(PlanetState s) => OldestUnitGyr(s) > OldSurfaceGyr;
+
+        /// <summary>A young unit (§6.1 "Young"): one under 1 Gyr.</summary>
+        internal static bool HasYoungUnit(PlanetState s) => YoungestUnitGyr(s) < YoungUnitGyr;
+
+        /// <summary>§6.1 "Thick": 1 MPa of air or more.</summary>
+        internal static bool ThickAir(PlanetState s) => s.HasAir && s.PressureKPa >= AirTable.ThickKPa;
+
+        /// <summary>§6.1 "Liq": a sea or lake of water, hydrocarbons, CO2 or N2 (the melts of §5.2 rule 6 are local ponds).</summary>
+        internal static bool Sea(PlanetState s) =>
+            s.Liquid == LiquidKind.Water || s.Liquid == LiquidKind.Hydrocarbon || s.Liquid == LiquidKind.CO2 || s.Liquid == LiquidKind.N2;
+
+        /// <summary>§6.1 "Air0": no stored air and an effective volatile atmosphere under about 0.1 Pa.</summary>
+        internal static bool Airless(PlanetState s) => !s.HasAir && s.EffectiveVolatilePressurePa < AirlessMaxPa;
 
         /// <summary>
         /// SF-44 "volcanism now or in the past": rock that is volcanically active now (the stagnant lid is the mare dial's
@@ -133,7 +228,10 @@ namespace ProceduralGalaxies.Core.Surface.Features
         /// <summary>F23, SF-10 to SF-12 "plus water": the regime tree's wet branch (PS-09) or open water now.</summary>
         public static bool WaterAtWork(PlanetState s) => s.PlateWater || s.Liquid == LiquidKind.Water;
 
-        /// <summary>The themes body <paramref name="s"/> can lead with (<see cref="Allows"/>), in the regime's order; never empty.</summary>
+        /// <summary>
+        /// The themes body <paramref name="s"/> can lead with (<see cref="Allows"/>), in the regime's order; the regime's
+        /// <see cref="Fallback"/> alone when the state allows none (never empty).
+        /// </summary>
         public static Theme[] Of(PlanetState s)
         {
             if (s == null) throw new ArgumentNullException(nameof(s));
@@ -141,8 +239,16 @@ namespace ProceduralGalaxies.Core.Surface.Features
             var list = new List<Theme>(all.Length);
             foreach (Theme t in all)
                 if (Allows(s, t)) list.Add(t);
-            if (list.Count == 0) list.Add(all[0]); // never met on the samples (each regime keeps an ungated theme); FeatureRules would flag it
+            if (list.Count == 0) list.Add(Fallback(s.Regime));
             return list.ToArray();
+        }
+
+        /// <summary>True when the state allows none of the regime's themes, so the body leads with <see cref="Fallback"/>.</summary>
+        public static bool UsesFallback(PlanetState s)
+        {
+            foreach (Theme t in Of(s.Regime))
+                if (Allows(s, t)) return false;
+            return true;
         }
 
         /// <summary>The share of <paramref name="theme"/> among the themes body <paramref name="s"/> can lead with (0 when it cannot).</summary>

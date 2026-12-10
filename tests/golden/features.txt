@@ -12,19 +12,20 @@ selection.forceable common uncommon rare
 selection.boost theme 2 favoured 2
 selection.signatures quietNoneDead 0.45 quietNoneOther 0.25 redraws 4
 character.shares quiet 0.45 moderate 0.4 lowContrast 0.25 highContrast 0.25 offAxisPalette 0.2 noMaria 0.4 partialMaria 0.4
-character.themes.MagmaSurface Melt 0.5 Volcanic 0.5
+character.themes.MagmaSurface Melt 1
 character.themes.HeatPipe Paterae 0.33333333 Plumes 0.33333333 Blocks 0.33333333
 character.themes.MobileLid Belts 0.25 Continents 0.25 Arcs 0.25 Hotspots 0.25
-character.themes.Episodic Tessera 0.25 Corona 0.25 Plains 0.25 Rift 0.25
+character.themes.Episodic Tessera 0.33333333 Corona 0.33333333 Plains 0.33333333
 character.themes.Squishy Tessera 0.25 Corona 0.25 Plains 0.25 Rift 0.25
 character.themes.Sluggish Belts 0.25 Rift 0.25 Volcanic 0.25 Plains 0.25
 character.themes.StagnantLid Volcanic 0.25 Rift 0.25 Dichotomy 0.25 Impact 0.25
-character.themes.DeadLid Impact 0.3 Mare 0.2 Scarp 0.15 Ray 0.15 OldRelic 0.2
-character.themes.IceShellTidal Lineae 0.25 Chaos 0.25 Ridges 0.25 Plumes 0.25
-character.themes.IceShellConvective Grooves 0.33333333 Cryovolcanic 0.33333333 Palimpsest 0.33333333
-character.themes.DeadIce Impact 0.3 Grooves 0.2 Palimpsest 0.2 OldRelic 0.15 Ray 0.15
-character.gates rayMaxKPa 1 scarpMinAgeGyr 3 sulfur HeatPipe|StagnantLid
+character.themes.DeadLid Impact 0.3 Mare 0.2 Scarp 0.15 Ray 0.15 OldRelic 0.2 Eroded 0.15
+character.themes.IceShellTidal Lineae 0.2 Chaos 0.2 Ridges 0.2 Plumes 0.2 Eroded 0.2
+character.themes.IceShellConvective Grooves 0.25 Cryovolcanic 0.25 Palimpsest 0.25 Eroded 0.25
+character.themes.DeadIce Impact 0.3 Grooves 0.2 Palimpsest 0.2 OldRelic 0.15 Ray 0.15 Eroded 0.15
+character.gates rayMaxKPa 1 oldSurfaceGyr 3 youngUnitGyr 1 largeIcyBodyMinKm 600 airlessMaxPa 0.1 thickKPa 1000 sulfur HeatPipe|StagnantLid maxK 700
+character.fallbacks MagmaSurface Melt HeatPipe Blocks MobileLid Hotspots Episodic Plains Squishy Plains Sluggish Plains StagnantLid Volcanic DeadLid Impact IceShellTidal Eroded IceShellConvective Eroded DeadIce Impact
 streams body 0x4645415453454C00 roll 0x0000000000005346 signature 0x0000005346534947 params 0x0000000000534650 seed 0x0000000053454544 character 1 redraw 2 signatureCount 3
 registry.count 0
 registry.digest 0x5245474953545259
-selection.v5.golden 0x939F56E79549F612 bodies 1014 records 0 repeats 2 (not shipped)
+selection.v5.golden 0x4130C5D791A95D17 bodies 1014 records 0 repeats 2 (not shipped)

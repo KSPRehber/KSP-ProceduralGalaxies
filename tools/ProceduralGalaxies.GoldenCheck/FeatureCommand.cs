@@ -122,7 +122,7 @@ namespace ProceduralGalaxies.GoldenCheck
             FeatureCensus census = FeatureCensus.Run(sampler, per, version, registry, threads, (i, sel) =>
             {
                 if (i < n) states[i] = sel.State;
-            });
+            }, stubs ? FeatureStubs.Rules : null);
             double wall = clock.Elapsed.TotalSeconds;
 
             // Selection alone (the state is computed once, as the mapper's context will), on one thread.
