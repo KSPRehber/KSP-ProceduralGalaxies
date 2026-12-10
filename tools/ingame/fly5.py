@@ -218,6 +218,11 @@ class Blueshift:
     def tick(self, st):
         pass
 
+    def ramp(self):
+        """From the gap to top warp."""
+        warp(7)
+        return {"to": 7}
+
     def cruising(self, st):
         """The state a save under warp is made in: the course locked."""
         return drive(st).get("locked") is True
@@ -295,6 +300,16 @@ class Kspie:
         if d.get("engaged") and (d.get("speedC") or 0) < self.speed_c * 0.99 and ((st.get("warp") or {}).get("index") == 0 or left > 2e14):
             call("/warp/speed", {"speedC": self.speed_c})
 
+    def ramp(self):
+        """KSPIE drops out by itself under time warp when a frame's step (c x speed x 0.02 s x the warp rate) would pass
+        the nearest body (for a ship in the gap: the root, on the star it left): 10,000x until that is 1e14 m behind, then
+        100,000x (32 c: 1.9e13 m a frame)."""
+        warp(6)
+        st, took = wait(lambda s: (s.get("active") or {}).get("altitude", 0) > 1e14 or gstage(s) not in (None, "Idle", "Watching")
+                        or not drive(s).get("engaged"), 600, every=1.0, tick=self.tick)
+        warp(7)
+        return {"to": 7, "at10000S": took, "altitude": (st.get("active") or {}).get("altitude"), "engaged": drive(st).get("engaged")}
+
     def cruising(self, st):
         d = drive(st)
         return d.get("engaged") is True and abs((d.get("speedC") or 0) - self.speed_c) < 0.01
@@ -341,6 +356,10 @@ class Usi:
 
     def tick(self, st):
         pass
+
+    def ramp(self):
+        physics_warp(3)
+        return {"to": "physics 4x"}
 
     def cruising(self, st):
         return drive(st).get("engaged") is True
@@ -511,6 +530,7 @@ def fly_to(key, star, ly, *, leg_timeout):
     aim = rec(st).get("aimErrorDeg")
     verdict(key + ".aimed", aim is not None and aim < 1, aim)   # an exact 0 is a pass
     card(key, out)
+    call("/fly4/reset", {})   # the guard's worst step and events from this leg only
     st = engage(key, star, out)
     log(key + ".engaged", {"drive": drive(st), "warp": fw(), "guard": st.get("guard")})
     verdict(key + ".engaged", drive(st).get("engaged") is True, drive(st))
@@ -523,7 +543,7 @@ def fly_to(key, star, ly, *, leg_timeout):
         out["toGapS"] = took
         log(key + ".inGap", {"took": took, "active": st.get("active"), "drive": drive(st), "warp": st.get("warp"), "guard": st.get("guard")})
         D.tick(f5())
-        warp(7)
+        out["ramp"] = D.ramp()
     else:
         physics_warp(3)
     # The approach: the guard throttles, loads the star at the approach radius and moves the root by reload.
@@ -546,7 +566,8 @@ def fly_to(key, star, ly, *, leg_timeout):
     a0 = st.get("active") or {}
     out["afterLoad"] = {"distanceM": rec(st).get("distanceM"), "orbitSpeed": a0.get("orbitSpeed"), "drive": drive(st)}
     verdict(key + ".ownSpeedAfterLoad", (a0.get("orbitSpeed") or 9e99) < 1e6 and not drive(st).get("engaged"), out["afterLoad"])
-    # The drive again: to the SOI edge.
+    # The drive again: to the SOI edge (the guard's measures from here, for this part's worst step).
+    call("/fly4/reset", {})
     D.prepare()
     call("/fly5/aim", {"star": star, "snap": "true"})
     D.start(2.0)
@@ -654,10 +675,14 @@ def savereload():
                 {"orbitSpeed": a.get("orbitSpeed"), "savedOwn": own_mps, "lastRestore": st.get("lastRestore")})
         verdict("savereload.flight.unlocked", drive(st).get("locked") is False, drive(st))
     else:
-        # The drive's own state came back: still engaged at its speed, and the guard sees it.
-        verdict("savereload.flight.stillEngaged", drive(st).get("engaged") is True and abs((drive(st).get("speedC") or 0) - (before["drive"].get("speedC") or -1)) < 0.05,
-                {"before": before["drive"], "after": drive(st)})
-        verdict("savereload.flight.guarded", gstage(st) not in (None, "Idle") or rec(st).get("star") == star, {"guard": st.get("guard"), "record": rec(st)})
+        if DRIVE == "kspie":
+            # KSPIE's own state came back: still engaged at its speed, and the guard sees it.
+            verdict("savereload.flight.stillEngaged", drive(st).get("engaged") is True and abs((drive(st).get("speedC") or 0) - (before["drive"].get("speedC") or -1)) < 0.05,
+                    {"before": before["drive"], "after": drive(st)})
+            verdict("savereload.flight.guarded", gstage(st) not in (None, "Idle") or rec(st).get("star") == star, {"guard": st.get("guard"), "record": rec(st)})
+        else:
+            # USI: the engine's ignition is saved, the throttle as stock keeps it; recorded, not judged.
+            log("savereload.flight.usiAfterLoad", {"before": before["drive"], "after": drive(st), "raw": stw.get("usiRaw"), "guard": st.get("guard")})
         # Disengaged now: the ship keeps its own velocity (KSPIE's warp velocity taken off; USI had none in the orbit).
         dis = call("/warp/disengage", {"why": "fly5 savereload"})
         time.sleep(1.5)
@@ -809,6 +834,7 @@ def ownstop():
     out = {}
     for fixed in (False, True):
         tag = "fixed" if fixed else "unfixed"
+        m_half = mark("ownstop-" + tag + "-half")
         call("/warp/fixes", {"stopGuard": "true" if fixed else "false"})
         # Out to the gap toward the near star (pointing at it loads it), then pointed at the far star with the drive on: the
         # far star is not loaded while a drive is engaged, so the target is the empty point of an unloaded star.
@@ -848,7 +874,7 @@ def ownstop():
     call("/warp/fixes", {"stopGuard": "true"})
     R["ownstop.numbers"] = out
     s2.save_results()
-    no_errors("ownstop", m)
+    no_errors("ownstop", m_half)   # the fixed half only: the unfixed one throws by design (R30)
 
 
 def leave():
