@@ -18,8 +18,9 @@ namespace ProceduralGalaxies.Compat
     /// <item>Blueshift: rebuilds its zones at flight start and after each in-flight load, and gives saved cruises back at
     /// flight start and when a vessel goes off rails (<see cref="DriveCruises"/>, R20);</item>
     /// <item>KSPIE: a drive works only for the active vessel (R34). A ship that stops being the active vessel, a ship that
-    /// is not the active one at flight start, and one that goes on rails while not active have their drive stopped (the
-    /// warp velocity off, their own velocity kept). USI moves only the active vessel by itself.</item>
+    /// is not the active one at flight start, and one that goes on rails while not active (still on rails a physics step
+    /// later: KSPIE's own start and stop take a ship on and off rails at once) have their drive stopped (the warp velocity
+    /// off, their own velocity kept). USI moves only the active vessel by itself.</item>
     /// </list>
     /// One per flight scene; a few field reads per physics step for the active vessel. Main thread.
     /// </summary>
@@ -133,11 +134,12 @@ namespace ProceduralGalaxies.Compat
                 switched = false;
                 k.StopAllBut(active, "no longer the active vessel");
             }
-            // A copy: KSPIE's stop takes a loaded ship on and off rails, which comes back here through OnOnRails.
+            // A copy: KSPIE's stop takes a loaded ship on and off rails, which comes back here through OnOnRails. Only a ship
+            // still on rails a step later: KSPIE's own start, stop and speed change take it on and off rails at once.
             var ships = new List<Vessel>(notActive);
             notActive.Clear();
             foreach (Vessel n in ships)
-                if (n != null && n != active) k.StopNotActive(n, "on rails, not the active vessel");
+                if (n != null && n != active && n.packed) k.StopNotActive(n, "on rails, not the active vessel");
         }
 
         /// <summary>
