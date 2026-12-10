@@ -35,6 +35,14 @@ namespace ProceduralGalaxies.Dev
     /// <item>POST /origin/focus {vessel, distance?}: the map camera on a vessel (the Tracking Station then moves the root to it).</item>
     /// <item>POST /origin/f5, POST /origin/f9 {name?}: stock's quicksave and quickload in flight (F5, F9).</item>
     /// </list>
+    /// The R22/R23 fixes (<c>tools/ingame/mg01.py</c> cases <c>r22*</c>, <c>r23*</c>):
+    /// <list type="bullet">
+    /// <item>POST /origin/soi {enabled?, bench?}: the frame-local SOI test's counters, its dev switch, and a comparison and
+    /// timing against stock's world test for every vessel on rails.</item>
+    /// <item>POST /origin/record-sep {a, b}: two gap ships' spacing from their exact records and from their orbits.</item>
+    /// <item>POST /origin/place-soi {vessel, body, radiusM, speedFactor?, dir?}: a vessel on an orbit about a body, fast
+    /// enough to leave its sphere on its own if asked.</item>
+    /// </list>
     /// </summary>
     internal static class OriginProbe
     {
@@ -52,8 +60,136 @@ namespace ProceduralGalaxies.Dev
                 case "POST /origin/focus": return Focus(body);
                 case "POST /origin/f5": return QuickSave();
                 case "POST /origin/f9": return QuickLoad(body);
+                case "POST /origin/soi": return Soi(body);
+                case "POST /origin/record-sep": return RecordSep(body);
+                case "POST /origin/place-soi": return PlaceSoi(body);
                 default: return null;
             }
+        }
+
+        /// <summary>
+        /// R22: <c>POST /origin/soi {enabled?, bench?}</c>. The frame-local SOI test's counters (<see cref="OriginSoi"/>);
+        /// <c>enabled</c> switches it (false: stock's world test, for comparisons); <c>bench</c> n: for every vessel on rails,
+        /// the frame-local answer against stock's world answer (agreement, and each vessel's margin to its sphere's edge),
+        /// then both timed over n rounds of every such vessel (microseconds per vessel per call).
+        /// </summary>
+        private static Dictionary<string, object> Soi(IDictionary<string, object> body)
+        {
+            if (body != null && body.ContainsKey("enabled")) OriginSoi.Enabled = Bool(body, "enabled");
+            var d = new Dictionary<string, object>
+            {
+                { "ok", true }, { "patched", OriginSoi.Patched }, { "enabled", OriginSoi.Enabled }, { "checks", OriginSoi.Checks },
+                { "transitions", OriginSoi.Transitions }, { "fallbacks", OriginSoi.Fallbacks }, { "scene", HighLogic.LoadedScene.ToString() },
+                { "anchor", OriginRoot.Anchor?.ToString() },
+            };
+            int n = (int)Num(body, "bench", 0);
+            if (n <= 0) return d;
+            var drivers = new List<OrbitDriver>();
+            foreach (Vessel v in FlightGlobals.Vessels)
+                if (v != null && v.orbitDriver != null && v.orbitDriver.updateMode == OrbitDriver.UpdateMode.UPDATE && v.orbit != null && v.orbit.referenceBody != null)
+                    drivers.Add(v.orbitDriver);
+            var differ = new List<object>();
+            var margins = new List<object>();
+            int agree = 0, fallback = 0;
+            foreach (OrbitDriver od in drivers)
+            {
+                CelestialBody r = od.orbit.referenceBody;
+                Vector3d refPos = r.position + od.pos;
+                CelestialBody ours = OriginSoi.MainBodyOnRails(od, refPos);
+                CelestialBody world = FlightGlobals.getMainBody(refPos);
+                double edge = r.sphereOfInfluence - od.pos.magnitude;
+                double worldEdge = r.sphereOfInfluence - (refPos - r.position).magnitude;
+                margins.Add(new Dictionary<string, object>
+                {
+                    { "vessel", od.vessel.vesselName }, { "body", r.bodyName }, { "insideEdgeM", edge }, { "worldInsideEdgeM", worldEdge },
+                    { "ours", ours != null ? ours.bodyName : null }, { "world", world != null ? world.bodyName : null },
+                });
+                if (ours == null) fallback++;
+                else if (ours == world) agree++;
+                else differ.Add(od.vessel.vesselName + " on " + r.bodyName + ": frame-local " + ours.bodyName + ", world " + (world != null ? world.bodyName : "null") +
+                                " (" + edge.ToString("G6", CultureInfo.InvariantCulture) + " m inside its sphere)");
+            }
+            d["onRails"] = drivers.Count;
+            d["agree"] = agree;
+            d["fallback"] = fallback;
+            d["differ"] = differ;
+            d["margins"] = margins;
+            if (drivers.Count == 0) return d;
+            // Timing: each answer for every vessel, n rounds (the sums keep the JIT from dropping the calls).
+            int hits = 0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < n; i++)
+                foreach (OrbitDriver od in drivers)
+                    if (OriginSoi.MainBodyOnRails(od, od.orbit.referenceBody.position + od.pos) != null) hits++;
+            sw.Stop();
+            double ours_us = sw.Elapsed.TotalMilliseconds * 1000.0 / ((double)n * drivers.Count);
+            sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < n; i++)
+                foreach (OrbitDriver od in drivers)
+                    if (FlightGlobals.getMainBody(od.orbit.referenceBody.position + od.pos) != null) hits++;
+            sw.Stop();
+            double world_us = sw.Elapsed.TotalMilliseconds * 1000.0 / ((double)n * drivers.Count);
+            d["benchRounds"] = n;
+            d["usPerVesselFrameLocal"] = ours_us;
+            d["usPerVesselWorld"] = world_us;
+            d["usPerFrameAllOnRails"] = ours_us * drivers.Count;
+            d["hits"] = hits;
+            return d;
+        }
+
+        /// <summary>
+        /// R23: <c>POST /origin/record-sep {a, b}</c>: two gap ships' spacing from their exact records (each ship's place as a
+        /// point, the second read in a layout anchored on the first), which holds wherever the root is; and from their orbits
+        /// about the root now, which carry the root's step.
+        /// </summary>
+        private static Dictionary<string, object> RecordSep(IDictionary<string, object> body)
+        {
+            Vessel va = FlightGlobals.Vessels.Find(x => x != null && x.vesselName == Str(body, "a"));
+            Vessel vb = FlightGlobals.Vessels.Find(x => x != null && x.vesselName == Str(body, "b"));
+            if (va == null || vb == null) return Refuse("Vessels not found.");
+            LayoutAnchor pa = OriginRoot.ExactPointOf(va.id), pb = OriginRoot.ExactPointOf(vb.id);
+            var d = new Dictionary<string, object>
+            {
+                { "ok", true }, { "aRecord", OriginRoot.RecordText(va.id, OriginRoot.OrbitKey(va.orbit)) },
+                { "bRecord", OriginRoot.RecordText(vb.id, OriginRoot.OrbitKey(vb.orbit)) },
+            };
+            if (pa != null && pb != null)
+                d["recordSepM"] = (OriginRoot.Layout(pa).PointM(pb) - GalaxyLayout.AnchorPositionM).Length;
+            double ut = Planetarium.GetUniversalTime();
+            if (va.orbit != null && vb.orbit != null && va.orbit.referenceBody == OriginRoot.Body && vb.orbit.referenceBody == OriginRoot.Body)
+                d["orbitSepM"] = (OriginRoot.ReadPos(va.orbit, ut) - OriginRoot.ReadPos(vb.orbit, ut)).magnitude;
+            return d;
+        }
+
+        /// <summary>
+        /// R22: <c>POST /origin/place-soi {vessel, body, radiusM, speedFactor?, dir?}</c>: the vessel on an orbit about a body
+        /// <c>radiusM</c> from it, at <c>speedFactor</c> times the circular speed (above 1.42 it leaves the sphere on its
+        /// own; 0.95 near the edge stays), prograde in the body's orbital plane, so a real SOI change can be watched on
+        /// rails. Tracking Station or a vessel not loaded.
+        /// </summary>
+        private static Dictionary<string, object> PlaceSoi(IDictionary<string, object> body)
+        {
+            Vessel v = FlightGlobals.Vessels.Find(x => x != null && x.vesselName == Str(body, "vessel"));
+            if (v == null || v.orbit == null) return Refuse("Vessel not found.");
+            if (v.loaded) return Refuse("Only a vessel that is not loaded.");
+            CelestialBody b = FlightGlobals.Bodies.Find(x => x != null && x.bodyName == Str(body, "body"));
+            if (b == null) return Refuse("Body not found.");
+            double r = Num(body, "radiusM", b.sphereOfInfluence * 0.9), f = Num(body, "speedFactor", 1.0);
+            double ut = Planetarium.GetUniversalTime();
+            // In the body's own orbital plane (its orbit's normal), the start point toward or away from the parent.
+            Vector3d n = b.orbit != null ? b.orbit.GetOrbitNormal().normalized : new Vector3d(0, 0, 1);
+            Vector3d away = b.orbit != null ? b.orbit.getRelativePositionAtUT(ut).normalized : new Vector3d(1, 0, 0);
+            if (Str(body, "dir") == "toward") away = -away;
+            Vector3d pos = away * r;
+            Vector3d vel = Vector3d.Cross(n, away).normalized * (Math.Sqrt(b.gravParameter / r) * f);
+            v.orbit.UpdateFromStateVectors(pos, vel, b, ut);
+            if (v.orbitDriver != null) v.orbitDriver.updateFromParameters();
+            if (v.protoVessel != null) v.protoVessel.orbitSnapShot = new OrbitSnapshot(v.orbit);
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "vessel", v.vesselName }, { "body", v.orbit.referenceBody.bodyName }, { "sma", v.orbit.semiMajorAxis },
+                { "ecc", v.orbit.eccentricity }, { "apoapsisR", v.orbit.ApR }, { "soi", b.sphereOfInfluence },
+            };
         }
 
         private static Dictionary<string, object> State()
@@ -136,6 +272,9 @@ namespace ProceduralGalaxies.Dev
                             { "nearestStar", near?.bodyName },
                             { "nearestStarM", NearestM(v.GetWorldPos3D()) },
                         };
+                        // R23: the ship's exact record (its star or point and offset), and its exact place as a point.
+                        row["record"] = OriginRoot.RecordText(v.id, OriginRoot.OrbitKey(v.orbit));
+                        row["exactPoint"] = OriginRoot.ExactPointOf(v.id)?.ToText();
                         // The gap carry keeps a ship's place and velocity relative to its star (FD17/FD18): the tests compare
                         // these across root moves (both orbits are about the root, so their differences are star-relative).
                         if (near != null && near.orbit != null && near.referenceBody == origin)
@@ -511,6 +650,12 @@ namespace ProceduralGalaxies.Dev
 
         private static double Num(IDictionary<string, object> body, string key, double fallback) =>
             double.TryParse(Str(body, key), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : fallback;
+
+        private static bool Bool(IDictionary<string, object> body, string key)
+        {
+            string s = Str(body, key);
+            return s != null && (s == "1" || s.Equals("true", StringComparison.OrdinalIgnoreCase));
+        }
 
         private static Dictionary<string, object> Refuse(string reason) => new Dictionary<string, object> { { "ok", false }, { "reason", reason } };
     }
