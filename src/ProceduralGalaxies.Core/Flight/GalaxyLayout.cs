@@ -211,6 +211,21 @@ namespace ProceduralGalaxies.Core.Flight
             return offset == Double3.Zero ? AnchorPositionM : AnchorPositionM + offset;
         }
 
+        /// <summary>
+        /// Where a place given as a point (base plus offset, as a point anchor) plus <paramref name="plusM"/> sits about the
+        /// root. The offsets are taken against each other first, so a point on this layout's own base (a point made from this
+        /// layout's anchor, as FD18 re-anchors are) lands to the double step of its distance from the anchor place, however
+        /// far the base is (STATUS R23); a point on another base is good to that base's distance's step.
+        /// </summary>
+        public Double3 PointM(LayoutAnchor point, Double3 plusM = default)
+        {
+            if (point == null) throw new ArgumentNullException(nameof(point));
+            var (x, y, z) = Anchor.Position.DeltaTo(point.Position, _p);
+            Double3 near = (point.OffsetM - Anchor.OffsetM) + plusM;
+            if (x == 0 && y == 0 && z == 0) return AnchorPositionM + near;
+            return AnchorPositionM + (Frame.Apply(new Double3(x, y, z)) * FlightConstants.MetresPerLy + near);
+        }
+
         /// <summary>The inverse: a position about the root (layout frame, metres) back to a galactic position (to about 134 m: see <see cref="LayoutAnchor"/>).</summary>
         public GalaxyPosition GalacticOf(Double3 positionM)
         {
