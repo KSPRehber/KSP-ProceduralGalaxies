@@ -40,6 +40,16 @@ namespace ProceduralGalaxies.Flight
         WarpDriveState Read(Vessel v);
     }
 
+    /// <summary>
+    /// For a drive that moves the ship by position: the direction it moves it, when that is not the control part's up (USI
+    /// moves the active vessel along its own part's up). Optional; the course watch (R19) takes the control part's up without it.
+    /// </summary>
+    internal interface IWarpDriveCourse
+    {
+        /// <summary>The unit direction in world space the drive moves <paramref name="v"/> now, or null when unknown.</summary>
+        Vector3d? TranslationDirection(Vessel v);
+    }
+
     /// <summary>One vessel's warp drive as the card and the gate show it.</summary>
     internal sealed class WarpDriveState
     {
@@ -110,6 +120,22 @@ namespace ProceduralGalaxies.Flight
             {
                 LogOnce(d, "TranslationSpeedMps", e);
                 return 0;
+            }
+        }
+
+        /// <summary>The engaged drive's direction of travel by position (<see cref="IWarpDriveCourse"/>), or null when it gives none.</summary>
+        internal static Vector3d? TranslationDirection(Vessel v)
+        {
+            if (!(EngagedOn(v) is IWarpDriveCourse d)) return null;
+            try
+            {
+                Vector3d? dir = d.TranslationDirection(v);
+                return dir.HasValue && dir.Value.sqrMagnitude > 0.5 ? dir : null;
+            }
+            catch (Exception e)
+            {
+                LogOnce((IWarpDrive)d, "TranslationDirection", e);
+                return null;
             }
         }
 

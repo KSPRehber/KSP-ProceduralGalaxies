@@ -76,7 +76,7 @@ namespace ProceduralGalaxies.Dev
                 { "adapterWorking", BlueshiftDrive.Working }, { "adapterFailure", BlueshiftDrive.Failure }, { "zoneRefreshes", BlueshiftDrive.RefreshCount },
                 { "cruisesPending", DriveCruises.Pending.Count }, { "cruisesRestored", DriveCruises.Restored }, { "lastRestore", DriveCruises.LastRestore },
                 { "lastRestoreOffMps", double.IsNaN(DriveCruises.LastOffMps) ? (double?)null : DriveCruises.LastOffMps },
-                { "wakes", BlueshiftFlight.Wakes }, { "autoRecord", BlueshiftFlight.LastAutoRecord },
+                { "wakes", WarpDriveWatch.Wakes }, { "autoRecord", WarpDriveWatch.LastAutoRecord },
                 { "drives", WarpDrives.All.Count },
             };
             BlueshiftDrive bs = BlueshiftDrive.Instance;

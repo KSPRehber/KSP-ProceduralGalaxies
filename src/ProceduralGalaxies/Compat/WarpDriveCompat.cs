@@ -13,8 +13,8 @@ namespace ProceduralGalaxies.Compat
     /// <summary>
     /// Finds warp drive mods at the main menu by type name (flying plan step 5): Blueshift's <c>Blueshift.WBIWarpEngine</c>
     /// (adapter <see cref="BlueshiftDrive"/>, step 5a), KSP Interstellar Extended's <c>FNPlugin.Propulsion.AlcubierreDrive</c>
-    /// (5b) and USI's <c>WarpEngine.USI_ModuleWarpEngine</c> (5c), which are only logged until their adapters exist. Soft:
-    /// no assembly reference, nothing copied.
+    /// (<see cref="KspieDrive"/>, 5b) and USI's <c>WarpEngine.USI_ModuleWarpEngine</c> (<see cref="UsiDrive"/>, 5c). Soft: no
+    /// assembly reference, nothing copied.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.MainMenu, true)]
     internal sealed class WarpDriveCompat : MonoBehaviour
@@ -40,14 +40,24 @@ namespace ProceduralGalaxies.Compat
                 else
                     Found[BlueshiftDrive.EngineTypeName] = "off: " + BlueshiftDrive.Failure;
             }
-            foreach (string name in new[] { KspieTypeName, UsiTypeName })
+            Type kspie = Find(KspieTypeName);
+            if (kspie != null) Register(KspieTypeName, kspie, KspieDrive.Bind(kspie), () => KspieDrive.Failure);
+            Type usi = Find(UsiTypeName);
+            if (usi != null) Register(UsiTypeName, usi, UsiDrive.Bind(usi), () => UsiDrive.Failure);
+        }
+
+        /// <summary>Steps 5b and 5c: an adapter bound by reflection is registered; one that failed is logged (by its Bind) and left off.</summary>
+        private static void Register(string typeName, Type t, IWarpDrive drive, Func<string> failure)
+        {
+            string version = t.Assembly.GetName().Name + " " + t.Assembly.GetName().Version;
+            if (drive == null)
             {
-                Type t = Find(name);
-                if (t == null) continue;
-                Found[name] = "logged only";
-                Log.Warn("Warp drives: " + name + " found (" + t.Assembly.GetName().Name + " " + t.Assembly.GetName().Version + "). The mod does not stop this drive " +
-                         "yet (flying plan step " + (name == KspieTypeName ? "5b" : "5c") + "): disengage it yourself before Jump, Cruise or a system load.");
+                Found[typeName] = "off: " + failure();
+                return;
             }
+            WarpDrives.Register(drive);
+            Found[typeName] = "adapter";
+            Log.Info("Warp drives: " + drive.Name + " found (" + version + "); it stops at a destination's SOI edge and before the mod's own actions.");
         }
 
         private static Type Find(string fullName)
@@ -70,97 +80,10 @@ namespace ProceduralGalaxies.Compat
     }
 
     /// <summary>
-    /// Blueshift in flight (step 5a): wakes the approach guard when the drive starts, stops or changes speed; records the
-    /// flight when the drive starts toward a targeted star; gives saved cruises back on load (<see cref="DriveCruises"/>);
-    /// refreshes Blueshift's zones after a system loads in flight. One per flight scene; costs a few field reads per physics
-    /// step for the active vessel. Main thread.
-    /// </summary>
-    [KSPAddon(KSPAddon.Startup.Flight, false)]
-    internal sealed class BlueshiftFlight : MonoBehaviour
-    {
-        private Vessel last;
-        private bool lastEngaged, lastLocked;
-        private double lastSpeedC;
-
-        internal static int Wakes { get; private set; }
-        internal static string LastAutoRecord { get; private set; }
-
-        private void Start()
-        {
-            if (BlueshiftDrive.Instance == null)
-            {
-                enabled = false;
-                return;
-            }
-            GameEvents.onFlightReady.Add(OnFlightReady);
-            GameEvents.onVesselGoOffRails.Add(OnOffRails);
-            SystemLoader.Loaded += OnSystemLoaded;
-        }
-
-        private void OnDestroy()
-        {
-            GameEvents.onFlightReady.Remove(OnFlightReady);
-            GameEvents.onVesselGoOffRails.Remove(OnOffRails);
-            SystemLoader.Loaded -= OnSystemLoaded;
-        }
-
-        private void OnFlightReady()
-        {
-            // The root and this scene's systems are in place: Blueshift built its zones at scene start, before the mod placed
-            // them; build them again (cheap), then give saved cruises back.
-            BlueshiftDrive.Instance?.RefreshZones("flight start");
-            DriveCruises.ApplyAll("flight start");
-        }
-
-        private void OnOffRails(Vessel v) => DriveCruises.Apply(v, "loaded");
-
-        private void OnSystemLoaded(SystemLoader.LoadOutcome o) => BlueshiftDrive.Instance?.RefreshZones("loaded " + o?.Name);
-
-        private void FixedUpdate()
-        {
-            BlueshiftDrive d = BlueshiftDrive.Instance;
-            Vessel v = FlightGlobals.ActiveVessel;
-            if (d == null || !BlueshiftDrive.Working || v == null || !FlightGlobals.ready) return;
-            bool engaged = d.IsEngaged(v);
-            if (!engaged && !lastEngaged && v == last) return;
-            WarpDriveState s = engaged ? d.Read(v) : null;
-            bool locked = s != null && s.CourseLocked;
-            double speed = s != null ? s.SpeedC : 0;
-            bool changed = v != last || engaged != lastEngaged || locked != lastLocked ||
-                           Math.Abs(speed - lastSpeedC) > 0.01 * Math.Max(Math.Abs(lastSpeedC), 1e-3);
-            if (engaged && !lastEngaged && v == last) AutoRecord(v);
-            last = v;
-            lastEngaged = engaged;
-            lastLocked = locked;
-            lastSpeedC = speed;
-            if (!changed) return;
-            Wakes++;
-            WarpDrives.RaiseChanged(v);
-        }
-
-        /// <summary>
-        /// The drive started without a flight record: when the vessel's target is a star (its body, or the empty point of an
-        /// unloaded one), the flight is recorded, so the guard stops the drive there (FD12). Without a target star nothing
-        /// guards the flight (R19).
-        /// </summary>
-        private static void AutoRecord(Vessel v)
-        {
-            if (FlightRecords.For(v) != null || FlightGlobals.fetch == null) return;
-            ITargetable t = FlightGlobals.fetch.VesselTarget;
-            Vbid star = null;
-            if (t is StarTarget st) star = st.Star;
-            else if (t is CelestialBody b && b.isStar) star = Pool.OriginRoot.IdOf(b);
-            if (star == null || StarPlaces.InSystemOf(v, star)) return;
-            FlightRecords.Point(v, star, FlightRecord.SourceDrive);
-            LastAutoRecord = star + " for '" + v.vesselName + "'";
-            Log.Info("Blueshift drive: engaged toward the target " + StarPlaces.NameOf(star) + "; flight recorded so the drive stops at its SOI edge.");
-        }
-    }
-
-    /// <summary>
-    /// The Space Center and the Tracking Station: saved cruises given back to vessels there too (R20), so a ship saved under
-    /// Blueshift's warp does not fly on at 30 c through the scenes where nothing guards it. Once per scene, after the scene's
-    /// vessels and the root are in place. Main thread.
+    /// The Space Center and the Tracking Station: a drive works only for the active vessel, and there is none here. Saved
+    /// Blueshift cruises are given back to vessels here too (R20), and KSPIE's drives are stopped in the ships' saved state
+    /// (R34), so a ship saved under warp does not fly on at 30 c through the scenes where nothing guards it. Once per scene,
+    /// after the scene's vessels and the root are in place. (In flight: <see cref="WarpDriveWatch"/>.) Main thread.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.AllGameScenes, false)]
     internal sealed class CruiseKeeper : MonoBehaviour
@@ -173,7 +96,7 @@ namespace ProceduralGalaxies.Compat
                 Destroy(this);
                 return;
             }
-            if (DriveCruises.Pending.Count > 0) StartCoroutine(GiveBack(scene));
+            if (DriveCruises.Pending.Count > 0 || KspieDrive.Working) StartCoroutine(GiveBack(scene));
         }
 
         private IEnumerator GiveBack(GameScenes scene)
@@ -182,7 +105,9 @@ namespace ProceduralGalaxies.Compat
             float until = Time.realtimeSinceStartup + 5f;
             while ((FlightGlobals.Vessels == null || FlightGlobals.Vessels.Count == 0) && Time.realtimeSinceStartup < until) yield return null;
             for (int i = 0; i < 10; i++) yield return null;
-            DriveCruises.ApplyAll(scene == GameScenes.TRACKSTATION ? "Tracking Station" : "Space Center");
+            string why = scene == GameScenes.TRACKSTATION ? "Tracking Station" : "Space Center";
+            DriveCruises.ApplyAll(why);
+            KspieDrive.Instance?.StopAllBut(null, "the " + why + ": no active vessel");
         }
     }
 

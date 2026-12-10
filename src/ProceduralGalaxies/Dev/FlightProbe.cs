@@ -316,7 +316,9 @@ namespace ProceduralGalaxies.Dev
                 part.SetValue("uid", ShipConstruction.GetUniqueFlightID(HighLogic.CurrentGame.flightState).ToString(CultureInfo.InvariantCulture));
                 part.SetValue("persistentId", FlightGlobals.GetUniquepersistentId().ToString(CultureInfo.InvariantCulture));
             }
+            // An empty group list, not none: stock saves a vessel loaded without one with a NullReferenceException.
             node.RemoveNodes("ACTIONGROUPS");
+            node.AddNode("ACTIONGROUPS");
             Vector3d pos = OriginRoot.ReadPos(a.orbit, ut) + new Vector3d(Num(body, "dx", 60), Num(body, "dy", 0), Num(body, "dz", 0));
             Vector3d vel = OriginRoot.ReadVel(a.orbit, ut);
             var o = new Orbit();
