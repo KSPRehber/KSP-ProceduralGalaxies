@@ -63,7 +63,7 @@ namespace ProceduralGalaxies.Dev
             }
             catch (Exception e)
             {
-                samples.Add(new Dictionary<string, object> { { "error", e.Message } });
+                samples.Add(new Dictionary<string, object> { { "error", e.GetType().Name + ": " + e.Message + " @ " + e.StackTrace } });
             }
         }
 
@@ -74,6 +74,30 @@ namespace ProceduralGalaxies.Dev
 
         private static Dictionary<string, object> Sample(Vessel v)
         {
+            var d = new Dictionary<string, object> { { "frame", Time.frameCount } };
+            Part("orbit", d, () => OrbitPart(v, d));
+            Part("frame", d, () => FramePart(v, d));
+            Part("navball", d, () => NavPart(v, d));
+            Part("camera", d, () => CameraPart(d));
+            Part("origin", d, () => OriginPart(d));
+            return d;
+        }
+
+        /// <summary>One group of readings; an exception is kept under the group's name with its stack, and the rest go on.</summary>
+        private static void Part(string name, Dictionary<string, object> d, Action read)
+        {
+            try
+            {
+                read();
+            }
+            catch (Exception e)
+            {
+                d["error." + name] = e.GetType().Name + ": " + e.Message + " @ " + e.StackTrace;
+            }
+        }
+
+        private static void OrbitPart(Vessel v, Dictionary<string, object> d)
+        {
             Orbit o = v.orbit;
             CelestialBody b = o.referenceBody;
             double ut = Planetarium.GetUniversalTime();
@@ -82,29 +106,64 @@ namespace ProceduralGalaxies.Dev
             lastEpoch = o.epoch;
             lastMna = o.meanAnomalyAtEpoch;
             Vector3d rel = o.getRelativePositionAtUT(ut), vel = o.getOrbitalVelocityAtUT(ut);
-            Vector3d relFixed = Planetarium.Zup.LocalToWorld(rel), velFixed = Planetarium.Zup.LocalToWorld(vel);
-            Vector3d upWorld = b != null ? (v.CoMD - b.position).normalized : Vector3d.zero;
             double sin = rel.magnitude > 0 && vel.magnitude > 0 ? Vector3d.Cross(rel, vel).magnitude / (rel.magnitude * vel.magnitude) : double.NaN;
-            Quaternion rot = v.transform.rotation;
-            Quaternion rotFixed = Quaternion.Inverse(Planetarium.Rotation) * rot;
-            return new Dictionary<string, object>
-            {
-                { "frame", Time.frameCount }, { "ut", ut }, { "rate", TimeWarp.CurrentRate }, { "packed", v.packed }, { "mainBody", b?.bodyName },
-                { "rewritten", rewritten }, { "sma", o.semiMajorAxis }, { "ecc", o.eccentricity }, { "inc", o.inclination }, { "lan", o.LAN },
-                { "argPe", o.argumentOfPeriapsis }, { "epoch", o.epoch }, { "mna", o.meanAnomalyAtEpoch }, { "trueAnomaly", o.trueAnomaly },
-                { "r", rel.magnitude }, { "v", vel.magnitude }, { "sinCourse", sin },
-                { "posFixed", U(relFixed) }, { "velFixed", U(velFixed) }, { "posLocal", U(rel) },
-                { "upWorld", U(upWorld) }, { "comdMag", v.CoMD.magnitude }, { "bodyPosMag", b != null ? b.position.magnitude : double.NaN },
-                { "rotFixed", Q(rotFixed) },
-                { "inverseRotation", b != null && b.inverseRotation }, { "planetariumRot", Planetarium.Rotation.eulerAngles.ToString() },
-                { "anchor", OriginRoot.Anchor?.ToString() },
-                { "refRotFixed", Q(Quaternion.Inverse(Planetarium.Rotation) * v.ReferenceTransform.rotation) },
-                { "navNorthFixed", NavNorth(v, b) }, { "navNorthTurnDeg", lastNavNorth.HasValue && navNorth.HasValue ? Vector3.Angle(lastNavNorth.Value, navNorth.Value) : -1f },
-                { "navUpFixed", NavUp(v, b) },
-                { "camRotFixed", FlightCamera.fetch != null ? Q(Quaternion.Inverse(Planetarium.Rotation) * FlightCamera.fetch.transform.rotation) : null },
-                { "camMode", FlightCamera.fetch != null ? FlightCamera.fetch.mode.ToString() : null }, { "camFoR", FlightCamera.fetch != null ? FlightCamera.fetch.FoRMode.ToString() : null },
-                { "krakensbane", Krakensbane.GetFrameVelocity().magnitude }, { "originOffset", FloatingOrigin.Offset.magnitude },
-            };
+            d["ut"] = ut;
+            d["rate"] = TimeWarp.CurrentRate;
+            d["packed"] = v.packed;
+            d["mainBody"] = b != null ? b.bodyName : null;
+            d["rewritten"] = rewritten;
+            d["sma"] = o.semiMajorAxis;
+            d["ecc"] = o.eccentricity;
+            d["inc"] = o.inclination;
+            d["lan"] = o.LAN;
+            d["argPe"] = o.argumentOfPeriapsis;
+            d["epoch"] = o.epoch;
+            d["mna"] = o.meanAnomalyAtEpoch;
+            d["trueAnomaly"] = o.trueAnomaly;
+            d["r"] = rel.magnitude;
+            d["v"] = vel.magnitude;
+            d["sinCourse"] = sin;
+            d["posLocal"] = U(rel);
+            d["velLocal"] = U(vel);
+            d["comdMag"] = v.CoMD.magnitude;
+            d["bodyPosMag"] = b != null ? b.position.magnitude : double.NaN;
+            d["inverseRotation"] = b != null && b.inverseRotation;
+            d["anchor"] = OriginRoot.Anchor != null ? OriginRoot.Anchor.ToString() : null;
+        }
+
+        private static void FramePart(Vessel v, Dictionary<string, object> d)
+        {
+            double ut = Planetarium.GetUniversalTime();
+            Vector3d rel = v.orbit.getRelativePositionAtUT(ut), vel = v.orbit.getOrbitalVelocityAtUT(ut);
+            d["posFixed"] = U(Planetarium.Zup.LocalToWorld(rel));
+            d["velFixed"] = U(Planetarium.Zup.LocalToWorld(vel));
+            Quaternion inv = Quaternion.Inverse(Planetarium.Rotation);
+            d["rotFixed"] = Q(inv * v.transform.rotation);
+            d["refRotFixed"] = Q(inv * v.ReferenceTransform.rotation);
+            d["planetariumRot"] = Q(Planetarium.Rotation);
+        }
+
+        private static void NavPart(Vessel v, Dictionary<string, object> d)
+        {
+            CelestialBody b = v.orbit.referenceBody;
+            d["navNorthFixed"] = NavNorth(v, b);
+            d["navNorthTurnDeg"] = lastNavNorth.HasValue && navNorth.HasValue ? Vector3.Angle(lastNavNorth.Value, navNorth.Value) : -1f;
+            d["navUpFixed"] = NavUp(v, b);
+        }
+
+        private static void CameraPart(Dictionary<string, object> d)
+        {
+            FlightCamera c = FlightCamera.fetch;
+            if (c == null) return;
+            d["camRotFixed"] = Q(Quaternion.Inverse(Planetarium.Rotation) * c.transform.rotation);
+            d["camMode"] = c.mode.ToString();
+            d["camFoR"] = c.FoRMode.ToString();
+        }
+
+        private static void OriginPart(Dictionary<string, object> d)
+        {
+            d["krakensbane"] = Krakensbane.GetFrameVelocity().magnitude;
+            d["originOffset"] = FloatingOrigin.Offset.magnitude;
         }
 
         private static Vector3? navNorth, lastNavNorth;

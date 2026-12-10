@@ -858,7 +858,8 @@ Each is off after its first reflection failure, logged once.
   - `Flight/WarpDrives.cs`: `IWarpDriveCourse`, optional, the direction a by-position drive moves the ship. USI moves it
     along its own drive part's up, not the control part's, and the course watch now uses that direction.
   - Dev builds: `Dev/WarpProbe.cs` (`/warp` routes: readings, the frame, part actions by name, KSPIE's speed, fields,
-    USI's ignition, cheats, each fix on or off, every ship with a KSPIE drive loaded or not, a vessel switch).
+    USI's ignition, cheats, each fix on or off, every ship with a KSPIE drive loaded or not, a vessel switch) and
+    `Dev/FrameTrace.cs` (`/trace`: the active vessel's orbit and frames, one sample per frame, for R36).
 - **Test craft:** `tools/ingame/craft/PG KSPIE Test.craft` (RC-001S on KSPIE's Alcubierre Drive (Light)) and
   `PG USI Test.craft` (RC-001S on USI's Alcubierre Drive Z-model 1.25m). `fly5.py` takes `--drive=blueshift|kspie|usi`
   (or `PG_DRIVE`). Each drive is a small class (craft, adapter check, prepare, start, restart, stop, cruise test).
@@ -1082,6 +1083,27 @@ New since round 1: `switch` (R34) for KSPIE, and, from the step 5 fixes, `notarg
     not the active one from its part menu. That ship warps until it goes on rails or the next flight start. At warp
     speed it leaves the physics range, and so goes on rails, within a frame, unless it flies alongside the active
     vessel.
+- **R36 (limit, display only; looked into, not fixed):** at drive speed under time warp in the gap, the navball flips
+  and the flight view's orbit lines and AN/DN markers jump at every physics step. The owner recorded it in Blueshift's
+  100 ly leg at 100,000×, 30 c, about 60 ly out.
+  - **Traced** (`/trace`, one sample per frame; `test-output/flying/step5bc-2026-12-10/round2/r36/`): the dev drive,
+    Blueshift and KSPIE at 30 to 32 c, at 1,000× and 100,000×, 5e17 m from the root; the dev drive also 1e14 m out
+    and at 1×. In every case the orbit is not rewritten on rails, the main body stays the root, and the velocity's
+    direction and the ship's attitude hold. Neither the camera nor the planetarium frame turns, so the sky holds too.
+    The course, the guard's readings and the numbers are not affected; the 100 ly legs passed as before.
+  - **The navball:** stock's `NavBall.Update` takes north from `body.position + body.up × Radius − ship.position` as a
+    float vector. The root's radius is 1,000 m. At 1e14 to 5e17 m out, float rounding is 1e7 to 3e10 m, so north is
+    rounding noise. The noise holds while the ship moves less than the rounding step. At warp each physics step moves
+    the ship 1.8e11 m (1,000×) or 1.8e13 m (100,000×), and north turned by more than 10 degrees on most steps: the dev
+    drive 39 to 52 of 52, Blueshift 48 of 52, KSPIE 36 of 52 and 47 of 53. At 1× it held 5e17 m out (0 of 57) and
+    flipped 1e14 m out (34 of 51).
+  - **The lines:** stock draws the orbit about the root, a hyperbola with an eccentricity near 4e22, from points 1e17
+    to 1e18 m apart, in float scaled space. The piece that passes the ship comes from the rounding of those far points,
+    and that rounding changes as the ship moves. This is read from stock's code and the recording, not traced.
+  - **Options:** (a) a postfix to `NavBall.Update` for a ship orbiting the root: north from the root's axis alone, in
+    doubles (about 20 lines; the heading would then read against the root's pole); (b) hide the active vessel's and
+    the target's orbit lines while the ship orbits the root at drive speed; (c) keep both as display limits. Not built,
+    since the code at fault is stock's.
 
 **Regressions with this build.**
 - **Round 2, on the build with both merges (`Warp-USI`, KSP relaunched before each script; results in
