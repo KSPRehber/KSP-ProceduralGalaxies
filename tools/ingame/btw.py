@@ -948,14 +948,22 @@ def display():
     tr = call("/trace")
     a = f4()
     sm = tr.get("samples") or []
-    turns = [x.get("navNorthTurnDeg") for x in sm if isinstance(x.get("navNorthTurnDeg"), (int, float)) and x.get("navNorthTurnDeg") >= 0]
+    def turns_of(field):
+        return [x.get(field) for x in sm if isinstance(x.get(field), (int, float)) and x.get(field) >= 0]
+    turns = turns_of("ballNorthTurnDeg")        # the ball shown (R36's postfix applied)
+    stock = turns_of("navNorthTurnDeg")         # stock's own north, without the postfix: for comparison
     out = {"warp": {k: w.get(k) for k in ("index", "rate")}, "fromRootLy": ((a.get("active") or {}).get("fromRootM") or 0) / LY,
-           "traceSamples": len(sm), "navNorthTurnMaxDeg": max(turns) if turns else None, "navNorthTurnsOver1deg": sum(1 for t in turns if t > 1),
+           "traceSamples": len(sm), "ballNorthTurnMaxDeg": max(turns) if turns else None, "ballNorthTurnsOver1deg": sum(1 for t in turns if t > 1),
+           "patchAppliedFrames": sum(1 for x in sm if x.get("ballPatchFrame") == x.get("frame")),
+           "stockNorthTurnMaxDeg": max(stock) if stock else None, "stockNorthTurnsOver1deg": sum(1 for t in stock if t > 1),
            "cruiseFlight": {k: cv1.get(k) for k in ("cruising", "label", "linesSkipped", "patchesSkipped", "drawFrames")},
            "cruiseMap": {k: cv2.get(k) for k in ("cruising", "label", "linesSkipped", "patchesSkipped", "drawFrames")}}
     log("display" + TAG, out)
     verdict("display%s.cruiseView" % TAG, bool(cv1.get("cruising")) and bool(cv2.get("cruising")), out["cruiseFlight"])
-    verdict("display%s.navballSteady" % TAG, out["navNorthTurnMaxDeg"] is not None and out["navNorthTurnMaxDeg"] < 1, out["navNorthTurnMaxDeg"])
+    with open(os.path.join(OUT, "display%s-trace.json" % TAG), "w") as f:
+        json.dump(tr, f, default=str)
+    verdict("display%s.navballSteady" % TAG, out["ballNorthTurnMaxDeg"] is not None and out["ballNorthTurnMaxDeg"] < 1,
+            {"ball": out["ballNorthTurnMaxDeg"], "stockWithoutR36": out["stockNorthTurnMaxDeg"], "patched": out["patchAppliedFrames"]})
     stop_all()
     select(STANDARD)
     no_errors("display" + TAG, m)
