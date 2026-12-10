@@ -3304,7 +3304,7 @@ of each wave; the reduced regression sample (§8.7) checks the floors on every m
 | Same-look pairs among 1,000 random bodies | 1,710 (L3-v4) | ≤ 50 (L3-v5) |
 | Collision-effective looks | 292 (L3-v4) | ≥ 10,000 (L3-v5); L3-v4 no lower than 292 |
 | Systems with two bodies sharing a look | 7.0 % of systems (8.8 % of systems with two or more bodies; L3-v4) | 0 (L3-v5), by the system pass, tested |
-| Collision-effective looks inside each class holding ≥ 2 % of bodies | Moon/Classic 16.5, IcyMoon/TigerStripes 13.0, Moon/DarkRubble 17.8, IcyMoon/Classic 26.6, Rocky/Classic 68.2 | ≥ 100 each (classes as kind × regime from v5; kind × style reported too) |
+| Collision-effective looks inside each class holding ≥ 2 % of bodies | Moon/Classic 16.5, IcyMoon/TigerStripes 13.0, Moon/Sulfur 12.4 (the smallest), Moon/DarkRubble 17.8, IcyMoon/Classic 26.6, Rocky/Classic 68.2 | ≥ 100 each (classes as kind × regime from v5; kind × style reported too) |
 | Weighted mean H(L3 given class) | 6.06 bits | ≥ 10 bits (Miller-Madow, 1 M bodies) |
 | Collision-effective looks inside each (kind, regime, 50 K band) cell holding ≥ 0.5 % of bodies | to measure in wave 0 | ≥ 30, met by history draws (PS-10, PS-11), not by more dice |
 | Sibling nearest-neighbour distance on the descriptor | to measure in wave 0 | above the owner's just-noticeable difference for ≥ 99 % of sibling pairs |

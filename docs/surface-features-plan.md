@@ -469,7 +469,7 @@ SF-165 to SF-167 are out of this plan.
 
 | After wave | Same-look pairs per 1,000 (L3-v5) | Collision-effective looks | Smallest class ≥ 2 % of bodies | Flagged bodies | Other floors |
 |---|---|---|---|---|---|
-| 0 (baseline) | 1,710 | 292 | 13.0 | 15.5 % (measured) | census shares within §3.3 tolerances |
+| 0 (baseline) | 1,710 | 292 | 12.4 (Moon/Sulfur) | 15.5 % (measured) | census shares within §3.3 tolerances |
 | 1 | ≤ 600 | ≥ 830 | ≥ 40 | ≤ 8 % | 0 repeated looks inside a system; airless bodies with no feature visible from orbit < 20 % |
 | 2 | ≤ 200 | ≥ 2,500 | ≥ 70 | ≤ 2 % | DL collision-effective ≥ 70 |
 | 3 | ≤ 150 | ≥ 3,300 | ≥ 70 | ≤ 1 % | hidden surfaces < 12 %; no cloud or haze look above 3 %; covered bodies ≥ 50 |

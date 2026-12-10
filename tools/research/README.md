@@ -75,6 +75,22 @@ depth from the sea-level pressure, scale height a tenth of the atmosphere depth,
 also written alone (`-orbit`, `-low`, `-far`, `-near`). It uses only Core's public surface API, so for a before/after
 comparison the same tool can be built against an older Core.
 
+## VarietyAudit (surface features W1)
+
+How much generated solid bodies repeat: the 2026-12-09 variety audit (research 30 §1 and §8.5) as a tool on Core's
+`Surface/Variety` code, with the collision view, surface descriptors, clusters and the NMI table. It samples systems
+about uniformly per star over four galaxy seeds, maps them as the plugin does and writes the variety scorecard
+(`tests/variety/scorecard-v<N>.txt`) that the reduced regression test checks. See
+`tools/research/VarietyAudit/README.md` for the samples, options, outputs and scorecard lines.
+
+```bash
+DOTNET_ROLL_FORWARD=Major dotnet run -c Release --project tools/research/VarietyAudit -- <outDir> --sample audit
+```
+
+`--sample reduced` (1,000 systems) takes seconds, `audit` (20,000 systems, the 2026-12-09 audit itself) about 30
+seconds and `1m` (about 1 M bodies) about 7 minutes on 32 threads. To regenerate a scorecard, run
+`--sample 1m --surface-version 4 --scorecard tests/variety/scorecard-v4.txt`; never edit one by hand.
+
 ## LodPreview (texture plan)
 
 How a surface looks when PQS meshes it at a coarse subdivision level, for `docs/texture-plan.md`. It samples a patch
