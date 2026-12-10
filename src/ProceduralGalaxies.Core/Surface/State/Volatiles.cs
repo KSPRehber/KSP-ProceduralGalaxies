@@ -254,12 +254,14 @@ namespace ProceduralGalaxies.Core.Surface.State
             double mu = s.MolarMass;
             Volatile? main = mu >= CarbonDioxideMolarMin ? Volatile.CO2 : mu <= NitrogenMolarMax ? Volatile.N2 : (Volatile?)null;
 
-            // The main gas uses the total pressure.
+            // The main gas uses the total pressure. A stored Ocean-kind sea is never read as a collapse world: its thick CO2 is
+            // the outer-habitable-zone greenhouse (research 30 §5.7, "not a collapse state") and the KSP ocean stays water
+            // (§5.2 rule 3). The census counts the Ocean kinds this exempts (collapse.oceanExempt).
             ph[(int)Volatile.N2] = Phase.Gas;
             if (main.HasValue)
             {
                 Volatile m = main.Value;
-                bool collapsed = t < Saturation.SaturationK(m, p);
+                bool collapsed = s.Kind != BodyKind.Ocean && t < Saturation.SaturationK(m, p);
                 s.MainGasCollapsed = collapsed;
                 ph[(int)m] = collapsed ? (t >= Saturation.TripleK(m) ? Phase.Liquid : Phase.Ice)
                     : t >= Saturation.CriticalK(m) && p >= Saturation.CriticalPressureKPa(m) ? Phase.Supercritical : Phase.Gas;
@@ -306,6 +308,10 @@ namespace ProceduralGalaxies.Core.Surface.State
                     return t < Saturation.TripleK(Volatile.H2O) ? Phase.Ice : Phase.Gas;
             }
             if (t < Saturation.TripleK(Volatile.H2O)) return Phase.Ice;
+            // Under a condensing main gas that gas is the one surface liquid (§5.2 rules 1 and 2, Table A A4 and A6): water is
+            // frozen or held as CO2 clathrate hydrate, never a second liquid, blue lakes or water rain (F15, F27). Collapse
+            // needs T below CO2's critical 304 K, so this only reaches water at 273-304 K under 3.5-7.4 MPa of CO2.
+            if (s.MainGasCollapsed) return Phase.Ice;
             if (t >= Saturation.CriticalK(Volatile.H2O) && p >= Saturation.CriticalPressureKPa(Volatile.H2O)) return Phase.Supercritical;
             // A stored Ocean-kind sea stays liquid for KSP, outside the open-water window too: past the runaway limit or the
             // boiling point it is the hot-wet compromise (§5.2 rule 3, A10: "the stored KSP ocean").
@@ -352,17 +358,20 @@ namespace ProceduralGalaxies.Core.Surface.State
         }
 
         /// <summary>
-        /// The one dominant surface liquid (§5.2 rule 2): magma first, then water (brines and ammonia-water count as water),
-        /// CO2 and N2 seas of a collapsed main gas, hydrocarbons, and vent-fed sulfur (the low-volatility-melt exemption).
-        /// Brines obey the open-water window too (§5.2 rule 3, F2): below the boiling point at the surface pressure, below
-        /// the runaway limit, not a tidal Venus, so a body that Table A puts in A11 (steam) or A12 (Venus-like) never holds
-        /// liquid water; and never in a carbon-rich system (F26). A stored Ocean-kind sea under an ice lid stays (the KSP
-        /// ocean, like the hot-wet compromise).
+        /// The one dominant surface liquid (§5.2 rule 2): magma first, then the CO2 or N2 seas of a collapsed main gas (rule 1:
+        /// the condensing gas decides, Table A A4 and A6), then water (brines and ammonia-water count as water), hydrocarbons,
+        /// and vent-fed sulfur (the low-volatility-melt exemption). A collapse world never holds liquid water (its water is
+        /// frozen, <see cref="WaterPhase"/>; no brines either), so F15 and F27 hold. Brines obey the open-water window too
+        /// (§5.2 rule 3, F2): below the boiling point at the surface pressure, below the runaway limit, not a tidal Venus, so
+        /// a body that Table A puts in A11 (steam) or A12 (Venus-like) never holds liquid water; and never in a carbon-rich
+        /// system (F26). A stored Ocean-kind sea under an ice lid stays (the KSP ocean, like the hot-wet compromise).
         /// </summary>
         private static void Dominant(BodyInputs i, PlanetState s, Phase[] ph, double t)
         {
             s.VentPonds = s.SulfurSupply && (s.Regime == TectonicRegime.HeatPipe || s.Regime == TectonicRegime.MagmaSurface);
             if (s.MeltDayShare > 0) s.Liquid = LiquidKind.Magma;
+            else if (ph[(int)Volatile.CO2] == Phase.Liquid && s.MainGasCollapsed) s.Liquid = LiquidKind.CO2;
+            else if (ph[(int)Volatile.N2] == Phase.Liquid && s.MainGasCollapsed) s.Liquid = LiquidKind.N2;
             else if (ph[(int)Volatile.H2O] == Phase.Liquid) s.Liquid = LiquidKind.Water;
             else if (s.HasAir && s.Water != WaterInventory.Dry && s.Water != WaterInventory.Trace && !s.MainGasCollapsed &&
                      ph[(int)Volatile.H2O] == Phase.Ice &&
@@ -374,8 +383,6 @@ namespace ProceduralGalaxies.Core.Surface.State
                 s.Liquid = LiquidKind.Water;
                 s.LiquidIsBrine = true;
             }
-            else if (ph[(int)Volatile.CO2] == Phase.Liquid && s.MainGasCollapsed) s.Liquid = LiquidKind.CO2;
-            else if (ph[(int)Volatile.N2] == Phase.Liquid && s.MainGasCollapsed) s.Liquid = LiquidKind.N2;
             else if (ph[(int)Volatile.CH4] == Phase.Liquid || ph[(int)Volatile.C2H6] == Phase.Liquid) s.Liquid = LiquidKind.Hydrocarbon;
             else if (s.VentPonds || (ph[(int)Volatile.S] == Phase.Liquid && s.PressureKPa < ThickAirKPa)) s.Liquid = LiquidKind.Sulfur;
             else s.Liquid = LiquidKind.None;

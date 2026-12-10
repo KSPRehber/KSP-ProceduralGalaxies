@@ -256,5 +256,119 @@ namespace ProceduralGalaxies.Core.Tests.Surface.State
             Is(surfaceK >= 273 ? Phase.Liquid : Phase.Ice, s.PhaseOf(Volatile.H2O), s);
             Is(LifeTier.L0, s.LifeGate, s);
         }
+
+        private static readonly StarPhysics OrangeDwarf = new StarPhysics(StarKind.MainSequence, 0.6, 0.6, 0.12, 3900);
+
+        /// <summary>A wet 2 Earth-mass rocky planet of a K star under thick CO2 (the review's hand-built repro).</summary>
+        private static PlanetState WetCarbonDioxideWorld(double pressureKPa, double surfaceK)
+        {
+            StarRecord star = Star(7, SpectralClass.K, 600_000);
+            double radiusEarth = Math.Pow(2.0, 0.279);
+            BodyData p = Planet(star.Id.Child(0), BodyKind.Rocky, 2, radiusEarth, 0.3, 0.75, 0.01,
+                new AtmosphereData(pressureKPa, surfaceK, 0.044, 1.3, 8000, false), rotationDays: 20.0 / 24);
+            StateRolls Wet(BodyData _)
+            {
+                StateRolls r = StateRolls.Median();
+                r.Wet = 0.1;
+                return r;
+            }
+            return StateOf(System(star, OrangeDwarf, 5, p), p, Wet);
+        }
+
+        [Theory]
+        [InlineData(4216, 273.3, true)]
+        [InlineData(3000, 250, true)]
+        [InlineData(1301, 188, false)]
+        public void CarbonDioxideCollapse_TheCondensingGasDecidesLiquidAndCycle(double pressureKPa, double surfaceK, bool seas)
+        {
+            // §5.2 rule 1, Table A A6, F15, F27: colder than CO2's saturation at its pressure (280 K at 4.2 MPa, 267 K at
+            // 3 MPa, 238 K at 1.3 MPa) a wet body's dominant liquid is CO2 above its triple point (216.6 K) and none below;
+            // its water is frozen, and the cycle is CO2 (rain over the CO2 seas, snow below the triple point), never H2O.
+            PlanetState s = WetCarbonDioxideWorld(pressureKPa, surfaceK);
+            Is(WaterInventory.Wet, s.Water, s);
+            Assert.True(s.MainGasCollapsed, s.Describe());
+            Is(AirRow.A6, s.AirRow, s);
+            Is(Phase.Ice, s.PhaseOf(Volatile.H2O), s);
+            Is(seas ? Phase.Liquid : Phase.Ice, s.PhaseOf(Volatile.CO2), s);
+            Is(seas ? LiquidKind.CO2 : LiquidKind.None, s.Liquid, s);
+            Assert.False(s.LiquidIsBrine, s.Describe());
+            Assert.True(s.HasCycle, s.Describe());
+            Is(Volatile.CO2, s.CycleSpecies, s);
+            Is(seas ? Precipitation.Rain : Precipitation.Snow, s.Precipitation, s);
+            Is(LifeTier.L0, s.LifeGate, s);
+        }
+
+        [Fact]
+        public void CarbonDioxideAboveSaturation_KeepsItsWaterSeas()
+        {
+            // The same wet world at 290 K, above CO2's 280 K saturation at 4.2 MPa: not a collapse world, water seas and rain.
+            PlanetState s = WetCarbonDioxideWorld(4216, 290);
+            Assert.False(s.MainGasCollapsed, s.Describe());
+            Is(AirRow.A8, s.AirRow, s);
+            Is(LiquidKind.Water, s.Liquid, s);
+            Is(Volatile.H2O, s.CycleSpecies, s);
+            Is(Precipitation.Rain, s.Precipitation, s);
+        }
+
+        [Fact]
+        public void NitrogenCollapse_TheCondensingGasDecidesTheCycleOverMethane()
+        {
+            // An Ice kind under 200 kPa of N2 with 10 % methane at 80 K: N2 saturates at about 84 K there, so N2 seas (A4).
+            // Methane is saturated too, but it dissolves in the N2 sea: the cycle is N2 rain, and there is one liquid (F27).
+            StarRecord star = Star(8, SpectralClass.G);
+            BodyData ice = Planet(star.Id.Child(0), BodyKind.Ice, 0.5, 0.9, 0.6, 30, 0.01, new AtmosphereData(200, 80, 0.028, 1.4, 20000, false));
+            StateRolls Methane(BodyData _)
+            {
+                StateRolls r = StateRolls.Median();
+                r.MethanePresent = 0;
+                r.MethaneAmount = 1;
+                return r;
+            }
+            PlanetState s = StateOf(System(star, Sun, 5, ice), ice, Methane);
+            Assert.True(s.MethaneSaturated, s.Describe());
+            Assert.True(s.MainGasCollapsed, s.Describe());
+            Is(AirRow.A4, s.AirRow, s);
+            Is(LiquidKind.N2, s.Liquid, s);
+            Is(Volatile.N2, s.CycleSpecies, s);
+            Is(Precipitation.Rain, s.Precipitation, s);
+        }
+
+        [Fact]
+        public void CycleSpecies_RainsOnlyIntoItsOwnLiquid()
+        {
+            // Rain needs the cycle species' own liquid (a dry CO2 world with vent-fed sulfur ponds has CO2 frost, not CO2 rain).
+            foreach (Volatile v in new[] { Volatile.H2O, Volatile.CO2, Volatile.N2, Volatile.CH4 })
+                Assert.NotEqual(LiquidKind.None, AirTable.LiquidOf(v));
+            Assert.Equal(LiquidKind.None, AirTable.LiquidOf(Volatile.S));
+            Assert.Equal(LiquidKind.Hydrocarbon, AirTable.LiquidOf(Volatile.C2H6));
+        }
+
+        [Fact]
+        public void DeadLidThreshold_SizeFreeExceptTheDisclosedGravityScaling()
+        {
+            // Research 30 §3.3: dead below about 0.02-0.03 W/m², at any size. The state keeps that for wet bodies and at or
+            // under Mars gravity; dry bodies on stronger gravity use the gravity-scaled threshold, an owner decision that
+            // the census discloses (owner.* lines). This pins both readings so neither changes unseen.
+            Assert.InRange(Regimes.DeadLidFlowWm2, 0.02, 0.03);
+            PlanetState Body(double g, WaterInventory water)
+            {
+                var s = new PlanetState(new Vbid(1, new SectorCoord(0, 0, 0), 0), BodyKind.Rocky, null, PlanetState.FirstReadingVersion);
+                s.GravityMs2 = g;
+                s.Water = water;
+                return s;
+            }
+            foreach (double g in new[] { 0.5, 1.6, 3.0, Regimes.DeadLidReferenceGravityMs2 })
+            {
+                Assert.Equal(Regimes.DeadLidFlowWm2, Regimes.DeadLidFlow(Body(g, WaterInventory.Trace)));
+                Assert.Equal(Regimes.DeadLidFlowWm2, Regimes.DeadLidFlow(Body(g, WaterInventory.Dry)));
+            }
+            foreach (double g in new[] { 9.81, 13, 20 })
+                Assert.Equal(Regimes.DeadLidFlowWm2, Regimes.DeadLidFlow(Body(g, WaterInventory.Wet)));
+            // The deviation, with the numbers the comment and the report quote: about 0.078 at Earth gravity, 0.107 at
+            // 13 m/s², 0.17 at 20 m/s².
+            Assert.InRange(Regimes.DeadLidFlow(Body(9.81, WaterInventory.Trace)), 0.076, 0.080);
+            Assert.InRange(Regimes.DeadLidFlow(Body(13, WaterInventory.Dry)), 0.105, 0.109);
+            Assert.InRange(Regimes.DeadLidFlow(Body(20, WaterInventory.Trace)), 0.16, 0.18);
+        }
     }
 }

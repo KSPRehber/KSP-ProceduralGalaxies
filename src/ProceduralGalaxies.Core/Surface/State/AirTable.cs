@@ -103,7 +103,9 @@ namespace ProceduralGalaxies.Core.Surface.State
 
         /// <summary>
         /// PS-16: the species whose saturation curve the air crosses, rain or snow, and a strength
-        /// ~ √S × (0.3 + 0.7 × liquid share) × warmth above the triple point (taste). Airless bodies with an effective volatile
+        /// ~ √S × (0.3 + 0.7 × share of that species' liquid) × warmth above the triple point (taste). A collapsed main gas
+        /// decides first (§5.2 rule 1, A4 and A6: CO2 or N2 snow, rain over its own seas), so a collapse world never has a
+        /// water cycle (F15). Rain needs the species' own liquid at the surface. Airless bodies with an effective volatile
         /// atmosphere move N2 or CH4 frost between cold regions (snow).
         /// </summary>
         private static void Cycle(PlanetState s)
@@ -112,10 +114,10 @@ namespace ProceduralGalaxies.Core.Surface.State
             double triple = 0;
             if (s.HasAir)
             {
-                if (s.Liquid == LiquidKind.Water || (s.HasWater && s.PhaseOf(Volatile.H2O) == Phase.Ice && s.SurfaceTemperatureK >= ColdK))
+                if (s.MainGasCollapsed) species = s.MolarMass >= Volatiles.CarbonDioxideMolarMin ? Volatile.CO2 : Volatile.N2;
+                else if (s.Liquid == LiquidKind.Water || (s.HasWater && s.PhaseOf(Volatile.H2O) == Phase.Ice && s.SurfaceTemperatureK >= ColdK))
                     species = Volatile.H2O;
                 else if (s.MethaneSaturated) species = Volatile.CH4;
-                else if (s.MainGasCollapsed) species = s.MolarMass >= Volatiles.CarbonDioxideMolarMin ? Volatile.CO2 : Volatile.N2;
                 else if (s.MolarMass >= Volatiles.CarbonDioxideMolarMin &&
                          s.SurfaceTemperatureK < Saturation.SaturationK(Volatile.CO2, s.PressureKPa) + 70)
                     species = Volatile.CO2;  // seasonal CO2 frost at the cold pole (Mars)
@@ -133,11 +135,22 @@ namespace ProceduralGalaxies.Core.Surface.State
             Volatile v = species.Value;
             triple = Saturation.TripleK(v);
             s.CycleSpecies = v;
-            s.Precipitation = s.HasAir && s.SurfaceTemperatureK >= triple && (s.Liquid != LiquidKind.None || v == Volatile.H2O) ? Precipitation.Rain : Precipitation.Snow;
+            bool ownLiquid = LiquidOf(v) != LiquidKind.None && s.Liquid == LiquidOf(v);
+            s.Precipitation = s.HasAir && s.SurfaceTemperatureK >= triple && ownLiquid ? Precipitation.Rain : Precipitation.Snow;
             double warmth = DetMath.Clamp((s.SurfaceTemperatureK - triple) / 50 + 0.5, 0, 1);
-            double share = s.Liquid != LiquidKind.None ? Math.Min(1, s.LiquidCoverage) : 0;
+            double share = ownLiquid ? Math.Min(1, s.LiquidCoverage) : 0;
             s.CycleStrength = DetMath.Clamp(DetMath.Sqrt(Math.Max(s.InsolationEarth, 0)) * (0.3 + 0.7 * share) * warmth, 0, 1);
         }
+
+        /// <summary>The surface liquid a cycle species rains into (ethane pools with methane; sulfur and magma have no cycle).</summary>
+        public static LiquidKind LiquidOf(Volatile v) => v switch
+        {
+            Volatile.H2O => LiquidKind.Water,
+            Volatile.CO2 => LiquidKind.CO2,
+            Volatile.N2 => LiquidKind.N2,
+            Volatile.CH4 or Volatile.C2H6 => LiquidKind.Hydrocarbon,
+            _ => LiquidKind.None,
+        };
 
         /// <summary>
         /// PS-17: tholin (CH4 with UV, CH4/CO2 above about 0.1, no O2) [A16]; sulfate (SO2 and water); S8 (reducing air or

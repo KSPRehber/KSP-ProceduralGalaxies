@@ -7,8 +7,10 @@ namespace ProceduralGalaxies.Core.Surface.State
 {
     /// <summary>
     /// PS-09 to PS-11 and PS-24 (research 30 §3.3): the tectonic regime, a past regime one step hotter, resurfacing ages and
-    /// age units, and the ocean under an ice shell. "Dead" is decided by heat flow, never by size. Thresholds are taste
-    /// inside the research's ranges, tuned on the wave-0 census (<c>GoldenCheck --state-census</c>).
+    /// age units, and the ocean under an ice shell. "Dead" is decided by heat flow, and thresholds are taste inside the
+    /// research's ranges, tuned on the wave-0 census (<c>GoldenCheck --state-census</c>), with one exception left to the
+    /// owner: the dead-lid threshold of dry bodies above Mars gravity rises with gravity (<see cref="DeadLidFlow"/>), against
+    /// the research's "at any size".
     /// </summary>
     internal static class Regimes
     {
@@ -22,18 +24,36 @@ namespace ProceduralGalaxies.Core.Surface.State
         public const double IceConvectiveFlowWm2 = 0.05;
         /// <summary>Early flow (at 0.5 Gyr) that made an ice shell convect in the past (PS-10; Ganymede yes, Callisto no).</summary>
         public const double PastConvectiveFlowWm2 = 0.028;
-        /// <summary>Below this total flow a rocky body is a dead lid, W/m² (research: 0.02-0.03, at or below present Mars and the Moon).</summary>
+        /// <summary>
+        /// Below this total flow a rocky body is a dead lid, W/m² (research: 0.02-0.03, at or below present Mars and the Moon, at
+        /// any size). Wet bodies and bodies at or under Mars gravity use it as it stands; dry bodies on stronger gravity use the
+        /// gravity-scaled <see cref="DeadLidFlow"/> (an owner decision).
+        /// </summary>
         public const double DeadLidFlowWm2 = 0.027;
         /// <summary>
-        /// Surface gravity up to which <see cref="DeadLidFlowWm2"/> applies, m/s² (Mars). On stronger gravity the threshold rises
-        /// as (g / g_ref)^<see cref="DeadLidGravityExponent"/>: pressure grows faster with depth, so melt needs a thinner lid (a
-        /// higher flow) to reach the surface, and stagnant-lid volcanism ends sooner on bigger planets (Kite, Manga and Gaidos
-        /// 2009; Noack et al. 2017; Dorn et al. 2018). Bodies at or under Mars gravity keep the base value. Wet bodies keep it at
-        /// any gravity: water weakens the lid and lowers the solidus, and melt production under plates is insensitive to mass
-        /// (Kite, Manga and Gaidos 2009). Taste inside the research's range, tuned on the wave-0 census; Mars stays active.
+        /// Surface gravity up to which <see cref="DeadLidFlowWm2"/> applies, m/s² (Mars). On stronger gravity the threshold of a
+        /// dry body rises as (g / g_ref)^<see cref="DeadLidGravityExponent"/>: pressure grows faster with depth, so melt needs a
+        /// thinner lid (a higher flow) to reach the surface, and stagnant-lid volcanism ends sooner on bigger planets (Kite,
+        /// Manga and Gaidos 2009; Noack et al. 2017; Dorn et al. 2018). Bodies at or under Mars gravity keep the base value. Wet
+        /// bodies keep it at any gravity: water weakens the lid and lowers the solidus, and melt production under plates is
+        /// insensitive to mass (Kite, Manga and Gaidos 2009).
+        /// <para>
+        /// This is a deviation from research 30 §3.3, not taste inside its range: the research puts the dead lid at
+        /// q &lt; ~0.02-0.03 W/m² "at any size", while this threshold is about 0.078 W/m² at Earth gravity, 0.107 at 13 m/s² and
+        /// 0.17 at 20 m/s², so some dead lids carry more heat than Earth (0.087). It is kept for the owner's review of the
+        /// census (SQ1): with the research's size-free 0.027 W/m² the dead-lid share is about 35 % of solid bodies (33.5 %
+        /// mapped), below the 40-60 % target of §3.3 and SQ5, and no documented taste knob closes the gap (the secular-cooling
+        /// law's age exponent at 1-2 moves it by under 1 point and breaks the ice-shell cap, its radius exponent at 3 by about
+        /// 2 points; the threshold's own 0.02-0.03 band spans 31-36 %; the draws act only above the threshold). The census
+        /// reports both readings (<c>owner.target.DL.sizeFree</c>, <c>owner.deadLid.byGravity</c>,
+        /// <c>owner.deadLid.q&gt;=0.03</c>). An exponent of 0 gives the research's rule. Mars stays active either way.
+        /// </para>
         /// </summary>
         public const double DeadLidReferenceGravityMs2 = 3.73;
-        /// <summary>Power of the gravity ratio in the dead-lid threshold (taste; at most about 1.15 keeps Venus active).</summary>
+        /// <summary>
+        /// Power of the gravity ratio in the dead-lid threshold (owner decision, see <see cref="DeadLidReferenceGravityMs2"/>;
+        /// 0 is the research's size-free rule; at most about 1.15 keeps Venus active).
+        /// </summary>
         public const double DeadLidGravityExponent = 1.1;
         /// <summary>
         /// Young planets in their heat-pipe phase: below this age, Gyr, a rocky body with at least
@@ -117,7 +137,11 @@ namespace ProceduralGalaxies.Core.Surface.State
             return Pick(DryDraw, roll);
         }
 
-        /// <summary>The flow below which this body's volcanism has ended (a dead lid), W/m².</summary>
+        /// <summary>
+        /// The flow below which this body's volcanism has ended (a dead lid), W/m²: <see cref="DeadLidFlowWm2"/> for wet bodies
+        /// and at or under Mars gravity, higher for dry bodies on stronger gravity (the owner decision described at
+        /// <see cref="DeadLidReferenceGravityMs2"/>).
+        /// </summary>
         public static double DeadLidFlow(PlanetState s) =>
             s.Water == WaterInventory.Wet || s.GravityMs2 <= DeadLidReferenceGravityMs2 ? DeadLidFlowWm2
                 : DeadLidFlowWm2 * DetMath.Pow(s.GravityMs2 / DeadLidReferenceGravityMs2, DeadLidGravityExponent);

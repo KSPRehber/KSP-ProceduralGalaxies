@@ -43,12 +43,22 @@ namespace ProceduralGalaxies.Core.Surface.State
         /// <item><c>check.storedOceanNotLiquid</c>: §5.2 rule 3, an Ocean kind at or above the brine limit (198 K; the
         /// generator stores them at 260-350 K) whose dominant liquid is not water: the stored KSP sea stays, ice-lidded or in
         /// A10.</item>
+        /// <item><c>check.waterOnCollapseTitanOrVenus</c>: F15, water rain, rivers or lakes on a Titan-like (A5), collapse (A4,
+        /// A6, or any collapsed main gas) or Venus-like (A12) world: liquid water, a liquid H2O phase or an H2O cycle.</item>
+        /// <item><c>check.collapseSeaNotMainGas</c>: §5.2 rule 1 and F27, a collapsed main gas above its triple point (a liquid
+        /// phase) whose dominant liquid is not that gas's sea.</item>
         /// </list>
         /// </summary>
         public static readonly string[] ConsistencyChecks =
         {
             "check.carbonWater", "check.steamOrVenusWithWater", "check.tidalVenusWithoutTide", "check.temperateOceanLost",
-            "check.storedOceanNotLiquid",
+            "check.storedOceanNotLiquid", "check.waterOnCollapseTitanOrVenus", "check.collapseSeaNotMainGas",
+        };
+
+        /// <summary>Heat flows the dead-lid disclosure counts against, W/m²: the top of the research's band, 0.06, and Earth's.</summary>
+        private static readonly (string Key, double Flow)[] DeadLidFlowMarks =
+        {
+            ("deadLid.q>=0.03", 0.03), ("deadLid.q>=0.06", 0.06), ("deadLid.q>=Earth", PlanetState.EarthHeatFlowWm2),
         };
 
         /// <summary>Life targets per system (research 30 §5.7, SQ2): L1 1 in 500 ... L5 1 in 25,000.</summary>
@@ -222,6 +232,12 @@ namespace ProceduralGalaxies.Core.Surface.State
                 }
             }
 
+            /// <summary>
+            /// The dead-lid share with the research's size-free threshold (<see cref="Regimes.DeadLidFlowWm2"/> at any size):
+            /// the gravity scaling only raises the threshold, so these are the dead lids under it.
+            /// </summary>
+            public double SizeFreeDeadLidShare => _n == 0 ? 0 : (double)(this["regime.DeadLid"] - this["deadLid.byGravity"]) / _n;
+
             internal void Add(PlanetState s)
             {
                 _n++;
@@ -272,6 +288,24 @@ namespace ProceduralGalaxies.Core.Surface.State
                 if (temperateOcean && s.TidalVenus) Count(_c, "ocean.temperate.tidalVenus");
                 Count(_c, "check.temperateOceanLost", temperateOcean && !s.TidalVenus && (s.AirRow != AirRow.A8 || s.Liquid != LiquidKind.Water));
                 Count(_c, "check.storedOceanNotLiquid", s.Kind == BodyKind.Ocean && t >= Volatiles.BrineMinK && s.Liquid != LiquidKind.Water);
+                AirRow row = s.AirRow;
+                bool noWaterWorld = s.MainGasCollapsed || row == AirRow.A4 || row == AirRow.A5 || row == AirRow.A6 || row == AirRow.A12;
+                Count(_c, "check.waterOnCollapseTitanOrVenus", noWaterWorld && (s.Liquid == LiquidKind.Water ||
+                                                                               s.PhaseOf(Volatile.H2O) == Phase.Liquid || (s.HasCycle && s.CycleSpecies == Volatile.H2O)));
+                Volatile? main = !s.HasAir ? (Volatile?)null : s.MolarMass >= Volatiles.CarbonDioxideMolarMin ? Volatile.CO2
+                    : s.MolarMass <= Volatiles.NitrogenMolarMax ? Volatile.N2 : (Volatile?)null;
+                Count(_c, "check.collapseSeaNotMainGas", s.MainGasCollapsed && main.HasValue && s.PhaseOf(main.Value) == Phase.Liquid &&
+                                                         s.Liquid != AirTable.LiquidOf(main.Value));
+                if (s.MainGasCollapsed) Count(_c, "collapse.cycle." + (s.HasCycle ? s.CycleSpecies + "." + s.Precipitation : "None"));
+                // Stored Ocean kinds colder than their main gas's saturation, read as not collapsed (research 30 §5.7).
+                Count(_c, "collapse.oceanExempt", s.Kind == BodyKind.Ocean && main.HasValue && t < Saturation.SaturationK(main.Value, s.PressureKPa));
+                if (s.Regime == TectonicRegime.DeadLid)
+                {
+                    // The owner decision on the dead-lid threshold (Regimes.DeadLidReferenceGravityMs2): dead lids that the
+                    // research's size-free 0.027 W/m² would call active, and dead lids by heat flow.
+                    Count(_c, "deadLid.byGravity", s.HeatFlowWm2 >= Regimes.DeadLidFlowWm2);
+                    foreach (var (key, flow) in DeadLidFlowMarks) Count(_c, key, s.HeatFlowWm2 >= flow);
+                }
                 Count(_c, "sulfurSupply", s.SulfurSupply);
                 Count(_c, "ventPonds", s.VentPonds);
                 Count(_c, "cycle." + (s.HasCycle ? s.CycleSpecies.ToString() : "None"));
@@ -319,6 +353,19 @@ namespace ProceduralGalaxies.Core.Surface.State
                     lines.Add(string.Format(ci, "{0}.target.{1} {2:0.000}% in [{3:0}%, {4:0}%] {5}", name, key, 100 * v, 100 * low, 100 * high,
                         v >= low && v <= high ? "PASS" : "FAIL"));
                 }
+                // The owner decision (SQ1) on the dead-lid threshold, with the research's reading beside it.
+                (string Key, double Low, double High) dl = RegimeTargets[0];
+                double sizeFree = SizeFreeDeadLidShare;
+                long dead = this["regime.DeadLid"];
+                lines.Add(string.Format(ci, "{0}.owner.deadLidThreshold dry bodies above {1:0.00} m/s2 use {2:0.000} W/m2 x (g/{1:0.00})^{3:0.00} " +
+                    "(research 30 section 3.3: 0.02-0.03 W/m2 at any size); exponent 0 restores the research's rule", name,
+                    Regimes.DeadLidReferenceGravityMs2, Regimes.DeadLidFlowWm2, Regimes.DeadLidGravityExponent));
+                lines.Add(string.Format(ci, "{0}.owner.target.DL.sizeFree {1:0.000}% in [{2:0}%, {3:0}%] {4} (dead lids under {5:0.000} W/m2 at any size)",
+                    name, 100 * sizeFree, 100 * dl.Low, 100 * dl.High, sizeFree >= dl.Low && sizeFree <= dl.High ? "PASS" : "FAIL", Regimes.DeadLidFlowWm2));
+                lines.Add(string.Format(ci, "{0}.owner.deadLid.byGravity {1} {2} of DL (dead only through the gravity scaling)", name,
+                    this["deadLid.byGravity"], Share(this["deadLid.byGravity"], dead)));
+                foreach (var (key, _) in DeadLidFlowMarks)
+                    lines.Add(string.Format(ci, "{0}.owner.{1} {2} {3} of DL", name, key, this[key], Share(this[key], dead)));
                 foreach (Archetype a in Archetypes.NamedAnalogues)
                 {
                     double v = ShareOf("archetype.any>=0.5." + a);

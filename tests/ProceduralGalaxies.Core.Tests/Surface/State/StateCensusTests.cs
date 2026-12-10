@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using ProceduralGalaxies.Core.Surface.State;
 using ProceduralGalaxies.Core.Surface.Variety;
@@ -58,10 +59,39 @@ namespace ProceduralGalaxies.Core.Tests.Surface.State
                 _out.WriteLine(check + " " + c.All[check]);
                 Assert.Equal(0, c.All[check]);
             }
-            // The checks see the bodies they guard: carbon systems with rocky bodies, steam rows, temperate oceans.
+            // The checks see the bodies they guard: carbon systems with rocky bodies, steam rows, temperate oceans, collapse
+            // worlds with CO2 and N2 seas, Titan-like and Venus-like rows.
             Assert.True(c.SystemShare("theme.CarbonRich") > 0);
             Assert.True(c.All["row." + AirRow.A11] > 0);
             Assert.True(c.All["ocean.temperate"] > 0);
+            foreach (AirRow row in new[] { AirRow.A4, AirRow.A5, AirRow.A6, AirRow.A12 }) Assert.True(c.All["row." + row] > 0, row.ToString());
+            Assert.True(c.All["liquid." + LiquidKind.CO2] > 0);
+            Assert.True(c.All["liquid." + LiquidKind.N2] > 0);
+            // F15 on collapse worlds: every one cycles its own main gas.
+            Assert.Equal(c.All["collapse.main"],
+                c.All["collapse.cycle.CO2.Rain"] + c.All["collapse.cycle.CO2.Snow"] + c.All["collapse.cycle.N2.Rain"] + c.All["collapse.cycle.N2.Snow"]);
+        }
+
+        [Fact]
+        public void DeadLidOwnerDecision_IsDisclosed()
+        {
+            // The gravity-scaled dead-lid threshold is an owner decision (Regimes.DeadLidReferenceGravityMs2): the census
+            // reports the research's size-free reading beside it, and the dead lids it adds.
+            StateCensus c = Audit.Value;
+            List<string> lines = c.Lines();
+            foreach (string pop in new[] { "all", "mapped" })
+                foreach (string key in new[] { "owner.deadLidThreshold", "owner.target.DL.sizeFree", "owner.deadLid.byGravity", "owner.deadLid.q>=0.03",
+                             "owner.deadLid.q>=0.06", "owner.deadLid.q>=Earth" })
+                    Assert.Contains(lines, l => l.StartsWith(pop + "." + key + " ", StringComparison.Ordinal));
+            foreach (StateCensus.Population pop in new[] { c.All, c.Mapped })
+            {
+                long dead = pop["regime." + TectonicRegime.DeadLid];
+                Assert.Equal((double)(dead - pop["deadLid.byGravity"]) / pop.Count, pop.SizeFreeDeadLidShare, 12);
+                Assert.True(pop.SizeFreeDeadLidShare < pop.TargetShare("DL"));
+                Assert.True(pop["deadLid.q>=0.03"] <= pop["deadLid.byGravity"]);
+                Assert.True(pop["deadLid.q>=Earth"] <= pop["deadLid.q>=0.06"] && pop["deadLid.q>=0.06"] <= pop["deadLid.q>=0.03"]);
+                _out.WriteLine("DL " + pop.TargetShare("DL").ToString("0.0000") + " size-free " + pop.SizeFreeDeadLidShare.ToString("0.0000"));
+            }
         }
 
         [Fact]
