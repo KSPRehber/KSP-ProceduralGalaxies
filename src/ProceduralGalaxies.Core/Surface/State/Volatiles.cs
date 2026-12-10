@@ -72,17 +72,25 @@ namespace ProceduralGalaxies.Core.Surface.State
         /// <summary>Methane at or above this mixing ratio makes the air reducing (no acid decks, F7).</summary>
         public const double ReducingMethane = 0.01;
 
-        /// <summary>PS-12: the water inventory and the past-wet flag.</summary>
+        /// <summary>
+        /// PS-12: the water inventory and the past-wet flag. A carbon-rich system (PS-28) holds no drawn water (F26, SF-152:
+        /// its oxygen is locked in CO, carbides and graphite): its rocky bodies are Trace or Dry and never wet in the past.
+        /// Its stored Ice and IcyMoon kinds keep their ice, but never a surface liquid (<see cref="Dominant"/>), water clouds
+        /// or a water cycle (<see cref="PlanetState.HasWater"/>); the system pass never makes a system holding an Ocean kind
+        /// or oxygen air carbon-rich.
+        /// </summary>
         public static void Water(BodyInputs i, PlanetState s)
         {
             BodyData b = i.Body;
             if (!b.HasSolidSurface) return;
             StateRolls r = i.Rolls;
             double t = s.SurfaceTemperatureK;
+            bool carbon = (s.Theme & SystemTheme.CarbonRich) != 0;
             WaterInventory w;
             if (b.Kind == BodyKind.Ocean) w = WaterInventory.Wet;
             else if (b.Kind == BodyKind.Lava || t > DryAboveK) w = WaterInventory.Dry;
             else if (s.IsIcy) w = WaterInventory.IceRich;
+            else if (carbon) w = WaterInventory.Trace;
             else if (s.HasAir && t >= 273 && t <= 400) w = r.Wet < TemperateWetChance ? WaterInventory.Wet : WaterInventory.Trace;
             else if (s.HasAir && t >= AmmoniaWaterMinK && t < 273)
                 w = r.Wet < (s.Zone == FormationZone.Inner ? ColdWetChance : TemperateWetChance) ? WaterInventory.Wet : WaterInventory.Trace;
@@ -93,7 +101,7 @@ namespace ProceduralGalaxies.Core.Surface.State
             s.WaterToBasinRatio = b.Kind == BodyKind.Ocean ? DetMath.Pow10(-0.3 + 1.3 * r.WaterVolume)
                 : w == WaterInventory.Wet ? DetMath.Pow10(-1.5 + 2 * r.WaterVolume) : 0;
             // Past-wet: bodies old and massive enough to have held thicker air.
-            bool couldHave = !s.IsIcy && w != WaterInventory.Dry && s.MassEarth >= 0.05 && i.System.AgeGyr >= 1;
+            bool couldHave = !s.IsIcy && !carbon && w != WaterInventory.Dry && s.MassEarth >= 0.05 && i.System.AgeGyr >= 1;
             s.PastWet = w == WaterInventory.Wet || (couldHave && r.PastWet < PastWetChance);
         }
 
@@ -191,8 +199,10 @@ namespace ProceduralGalaxies.Core.Surface.State
         /// <summary>
         /// The runaway limit (research 30 §5.1): S_eff against the Kopparapu et al. inner edge S_run(T_eff) (runaway greenhouse,
         /// 1 Earth mass, coefficients of the 2014 update), with the star-locked bonus (× 2 for rotation periods of 20 days
-        /// or more, × 1.2 at 3 days or less, log-linear between), and the tidal Venus (absorbed plus tidal flux at or above
-        /// about 300 W/m²).
+        /// or more, × 1.2 at 3 days or less, log-linear between), and the tidal Venus (<see cref="IsTidalVenus"/>). Both are
+        /// tested in insolation, never with the stored albedo or T_eq: the stored albedo is a random 0.1-0.4 not tied to
+        /// clouds or oceans, and with it an Ocean world at S = 1 and albedo under about 0.18 would read past the runaway
+        /// inside the generator's own habitable zone (§5.1).
         /// </summary>
         private static void Runaway(BodyInputs i, PlanetState s)
         {
@@ -200,11 +210,28 @@ namespace ProceduralGalaxies.Core.Surface.State
             if (i.Parent == null && i.Body.TidallyLocked) limit *= LockedBonus(s.RotationPeriodS);
             s.RunawayLimitEarth = limit;
             s.PastRunaway = s.InsolationEarth > limit;
-            s.TidalVenus = !s.PastRunaway && s.AbsorbedFluxWm2 + s.TidalFluxWm2 >= TidalVenusFluxWm2;
+            s.TidalVenus = IsTidalVenus(s.InsolationEarth, limit, s.TidalFluxWm2);
         }
 
         /// <summary>Absorbed plus tidal flux that starts a runaway greenhouse, W/m² (Barnes et al. 2013; research: about 300).</summary>
         public const double TidalVenusFluxWm2 = 300;
+
+        /// <summary>
+        /// A tide this strong or stronger can make a tidal Venus, W/m² (about four Io's; taste). Weaker tides add less than
+        /// about 3 % of the runaway flux, inside the uncertainty of the runaway edge itself, so they never decide it. With
+        /// tides capped at <see cref="HeatAndTides.MaxTidalFlowWm2"/> (20 W/m²), a tidal Venus sits at 93-100 % of S_run.
+        /// </summary>
+        public const double TidalVenusMinTideWm2 = 10;
+
+        /// <summary>
+        /// The tidal Venus (research 30 §3.3, Barnes et al. 2013): a body below the runaway limit in insolation that a material
+        /// tide (at least <see cref="TidalVenusMinTideWm2"/>) carries over it. The star's share is the insolation over the
+        /// limit (so a star-locked planet's cloud bonus dims the star, not the tide); the tide's share is q_tide over the
+        /// runaway flux: S_eff / S_run + q_tide / <see cref="TidalVenusFluxWm2"/> ≥ 1.
+        /// </summary>
+        public static bool IsTidalVenus(double insolationEarth, double runawayLimitEarth, double tidalFluxWm2) =>
+            insolationEarth <= runawayLimitEarth && tidalFluxWm2 >= TidalVenusMinTideWm2 &&
+            insolationEarth / runawayLimitEarth + tidalFluxWm2 / TidalVenusFluxWm2 >= 1;
 
         /// <summary>Kopparapu et al. runaway-greenhouse inner edge, relative to Earth's insolation (T_eff clamped to 2,600-7,200 K).</summary>
         public static double RunawayLimitEarth(double hostTemperatureK)
@@ -280,10 +307,13 @@ namespace ProceduralGalaxies.Core.Surface.State
             }
             if (t < Saturation.TripleK(Volatile.H2O)) return Phase.Ice;
             if (t >= Saturation.CriticalK(Volatile.H2O) && p >= Saturation.CriticalPressureKPa(Volatile.H2O)) return Phase.Supercritical;
-            bool open = p > Saturation.TriplePressureKPa(Volatile.H2O) && t < Saturation.WaterBoilingK(p) && !s.PastRunaway && !s.TidalVenus;
-            if (!open) return Phase.Gas;
-            // A stored sea stays liquid for KSP; painted water is never shown above about 340-350 K (A11).
-            return s.Kind == BodyKind.Ocean || t <= PaintedWaterMaxK ? Phase.Liquid : Phase.Gas;
+            // A stored Ocean-kind sea stays liquid for KSP, outside the open-water window too: past the runaway limit or the
+            // boiling point it is the hot-wet compromise (§5.2 rule 3, A10: "the stored KSP ocean").
+            if (s.Kind == BodyKind.Ocean) return Phase.Liquid;
+            bool open = p > Saturation.TriplePressureKPa(Volatile.H2O) && t < Saturation.WaterBoilingK(p) && !s.PastRunaway && !s.TidalVenus &&
+                        (s.Theme & SystemTheme.CarbonRich) == 0;
+            // Painted water is never shown above about 340-350 K (A11).
+            return open && t <= PaintedWaterMaxK ? Phase.Liquid : Phase.Gas;
         }
 
         private static Phase SulfurPhase(double t, double p)
@@ -324,6 +354,10 @@ namespace ProceduralGalaxies.Core.Surface.State
         /// <summary>
         /// The one dominant surface liquid (§5.2 rule 2): magma first, then water (brines and ammonia-water count as water),
         /// CO2 and N2 seas of a collapsed main gas, hydrocarbons, and vent-fed sulfur (the low-volatility-melt exemption).
+        /// Brines obey the open-water window too (§5.2 rule 3, F2): below the boiling point at the surface pressure, below
+        /// the runaway limit, not a tidal Venus, so a body that Table A puts in A11 (steam) or A12 (Venus-like) never holds
+        /// liquid water; and never in a carbon-rich system (F26). A stored Ocean-kind sea under an ice lid stays (the KSP
+        /// ocean, like the hot-wet compromise).
         /// </summary>
         private static void Dominant(BodyInputs i, PlanetState s, Phase[] ph, double t)
         {
@@ -332,7 +366,9 @@ namespace ProceduralGalaxies.Core.Surface.State
             else if (ph[(int)Volatile.H2O] == Phase.Liquid) s.Liquid = LiquidKind.Water;
             else if (s.HasAir && s.Water != WaterInventory.Dry && s.Water != WaterInventory.Trace && !s.MainGasCollapsed &&
                      ph[(int)Volatile.H2O] == Phase.Ice &&
-                     t >= (s.Water == WaterInventory.IceRich ? AmmoniaWaterMinK : BrineMinK))
+                     t >= (s.Water == WaterInventory.IceRich ? AmmoniaWaterMinK : BrineMinK) &&
+                     (s.Kind == BodyKind.Ocean || (t < Saturation.WaterBoilingK(s.PressureKPa) && !s.PastRunaway && !s.TidalVenus)) &&
+                     (s.Theme & SystemTheme.CarbonRich) == 0)
             {
                 // Brines, ammonia-water and ice-lidded seas on cold wet worlds (A7, and A3's brine seeps).
                 s.Liquid = LiquidKind.Water;

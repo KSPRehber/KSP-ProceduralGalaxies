@@ -57,8 +57,10 @@ namespace ProceduralGalaxies.Core.Surface.State
             s.SeasonAmplitude = s.Lock == LockKind.Star && !s.CassiniState2 ? DetMath.Clamp(2 * e * damping, 0, 1)
                 : DetMath.Clamp((sinObl + 2 * e) * damping, 0, 1);
 
-            // Cold-trap ice (SF-98): an airless body that loses surface water ice, with almost no obliquity to the star.
-            s.ColdTrapIce = !s.HasAir && s.Water != WaterInventory.Dry && s.PhaseOf(Volatile.H2O) != Phase.Ice &&
+            // Cold-trap ice (SF-98): an airless body that loses surface water ice, with almost no obliquity to the star; never
+            // in a carbon-rich system (F26: no water deposits).
+            s.ColdTrapIce = !s.HasAir && s.Water != WaterInventory.Dry && (s.Theme & SystemTheme.CarbonRich) == 0 &&
+                            s.PhaseOf(Volatile.H2O) != Phase.Ice &&
                             sinObl < DetMath.Sin(ColdTrapMaxObliquityRad) && s.EquilibriumTempK < 400 && b.HasSolidSurface;
 
             // PS-20: annual-mean insolation at the equator and the pole over the global mean (Ward 1974), for the effective

@@ -60,8 +60,12 @@ namespace ProceduralGalaxies.Core.Surface.State
         /// <summary>The surface version the state was computed for.</summary>
         public int SurfaceVersion { get; }
         public bool HasSolidSurface => Kind != BodyKind.GasGiant && Kind != BodyKind.HotJupiter && Kind != BodyKind.IceGiant && Kind != BodyKind.MiniNeptune;
-        /// <summary>A PS-12 water inventory of <see cref="WaterInventory.Wet"/> or <see cref="WaterInventory.IceRich"/> ("water" in Table A).</summary>
-        public bool HasWater => Water == WaterInventory.Wet || Water == WaterInventory.IceRich;
+        /// <summary>
+        /// Water at work on the surface ("water" in Table A, clouds and cycles): a PS-12 inventory of
+        /// <see cref="WaterInventory.Wet"/> or <see cref="WaterInventory.IceRich"/>, outside carbon-rich systems. There the icy
+        /// bodies keep their ices (<see cref="Water"/> stays IceRich), but no water clouds, cycle or liquid (F26, SF-152).
+        /// </summary>
+        public bool HasWater => (Water == WaterInventory.Wet || Water == WaterInventory.IceRich) && (Theme & SystemTheme.CarbonRich) == 0;
         /// <summary>Ice and IcyMoon: bodies whose crust is water ice.</summary>
         public bool IsIcy => Kind == BodyKind.Ice || Kind == BodyKind.IcyMoon;
         /// <summary>The body has a stored atmosphere (KSP air).</summary>
@@ -94,7 +98,10 @@ namespace ProceduralGalaxies.Core.Surface.State
         public double HostTemperatureK { get; internal set; }
         /// <summary>PS-01: the orbiting companion's effective temperature, K, when its light counts (0 otherwise).</summary>
         public double CompanionTemperatureK { get; internal set; }
-        /// <summary>PS-01: absorbed stellar flux, W/m², S × 1361 × (1 − albedo) / 4.</summary>
+        /// <summary>
+        /// PS-01: absorbed stellar flux, W/m², S × 1361 × (1 − albedo) / 4 with the stored albedo. Descriptive only: the
+        /// runaway and tidal-Venus tests use insolation (§5.1), since the stored albedo is random and not tied to clouds.
+        /// </summary>
         public double AbsorbedFluxWm2 { get; internal set; }
         /// <summary>Distance of the orbit around the star (the parent's for moons), AU.</summary>
         public double StarDistanceAu { get; internal set; }
@@ -219,7 +226,10 @@ namespace ProceduralGalaxies.Core.Surface.State
         public bool PastRunaway { get; internal set; }
         /// <summary>The runaway edge used, relative to Earth's insolation.</summary>
         public double RunawayLimitEarth { get; internal set; }
-        /// <summary>Tidal Venus: tidal plus absorbed flux at or above the runaway flux while the absorbed flux alone is below it.</summary>
+        /// <summary>
+        /// Tidal Venus: below the runaway limit in insolation, carried over it by a tide of at least
+        /// <see cref="Volatiles.TidalVenusMinTideWm2"/> (S_eff / S_run + q_tide / 300 W/m² ≥ 1; never the stored albedo).
+        /// </summary>
         public bool TidalVenus { get; internal set; }
         /// <summary>A volcanic sulfur supply (an active regime).</summary>
         public bool SulfurSupply { get; internal set; }

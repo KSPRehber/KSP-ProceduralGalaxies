@@ -29,6 +29,28 @@ namespace ProceduralGalaxies.Core.Surface.State
             ("DL", 0.40, 0.60), ("SL", 0.10, 0.20), ("ML", 0.02, 0.06), ("EP+SQ+SG", 0.05, 0.12), ("HP", 0.01, 0.05), ("IA/icy", 0.05, 0.10),
         };
 
+        /// <summary>
+        /// Consistency checks (research 30 §5): bodies counted under each key break a rule, so every count must be 0.
+        /// <list type="bullet">
+        /// <item><c>check.carbonWater</c>: F26 and SF-152, a carbon-rich system with drawn or past water, liquid water,
+        /// oxygen, an Ocean kind, a water cycle, cold-trap water ice or a wet Table A row (A7, A8, A10, A11).</item>
+        /// <item><c>check.steamOrVenusWithWater</c>: F2 and §5.2 rule 3, liquid water (brines included) on a body that
+        /// meets A11 (steam) or A12 (Venus-like), whose surface liquid is "none".</item>
+        /// <item><c>check.tidalVenusWithoutTide</c>: a tidal Venus with a tide under
+        /// <see cref="Volatiles.TidalVenusMinTideWm2"/>.</item>
+        /// <item><c>check.temperateOceanLost</c>: §5.1, §5.7, F21, an Ocean kind at 273-330 K, below its boiling point, below
+        /// the runaway limit and not a tidal Venus, that is not A8 with liquid water.</item>
+        /// <item><c>check.storedOceanNotLiquid</c>: §5.2 rule 3, an Ocean kind at or above the brine limit (198 K; the
+        /// generator stores them at 260-350 K) whose dominant liquid is not water: the stored KSP sea stays, ice-lidded or in
+        /// A10.</item>
+        /// </list>
+        /// </summary>
+        public static readonly string[] ConsistencyChecks =
+        {
+            "check.carbonWater", "check.steamOrVenusWithWater", "check.tidalVenusWithoutTide", "check.temperateOceanLost",
+            "check.storedOceanNotLiquid",
+        };
+
         /// <summary>Life targets per system (research 30 §5.7, SQ2): L1 1 in 500 ... L5 1 in 25,000.</summary>
         public static readonly double[] LifeTargetsPerSystem = { 0, 1.0 / 500, 1.0 / 3000, 1.0 / 1000, 1.0 / 7000, 1.0 / 25000 };
 
@@ -231,6 +253,25 @@ namespace ProceduralGalaxies.Core.Surface.State
                 Count(_c, "coldTrapIce", s.ColdTrapIce);
                 Count(_c, "runaway", s.PastRunaway);
                 Count(_c, "tidalVenus", s.TidalVenus);
+                if (s.TidalVenus) Count(_c, "tidalVenus.kind." + s.Kind);
+                if (s.TidalVenus) Count(_c, "tidalVenus.host." + s.HostClass);
+                bool carbon = (s.Theme & SystemTheme.CarbonRich) != 0;
+                if (carbon) Count(_c, "carbon.row." + s.AirRow);
+                if (carbon) Count(_c, "carbon.water." + s.Water);
+                AirRowSet m = s.AirRowsMatched;
+                Count(_c, "check.carbonWater", carbon && (s.Water == WaterInventory.Wet || s.PastWet || s.Liquid == LiquidKind.Water ||
+                                                          s.HasOxygen || s.Kind == BodyKind.Ocean || (s.HasCycle && s.CycleSpecies == Volatile.H2O) || s.ColdTrapIce ||
+                                                          m.Contains(AirRow.A7) || m.Contains(AirRow.A8) || m.Contains(AirRow.A10) || m.Contains(AirRow.A11)));
+                Count(_c, "check.steamOrVenusWithWater", s.Liquid == LiquidKind.Water &&
+                                                          (s.AirRowsMatched.Contains(AirRow.A11) || s.AirRowsMatched.Contains(AirRow.A12)));
+                Count(_c, "check.tidalVenusWithoutTide", s.TidalVenus && s.TidalFluxWm2 < Volatiles.TidalVenusMinTideWm2);
+                double t = s.SurfaceTemperatureK;
+                bool temperateOcean = s.Kind == BodyKind.Ocean && s.HasAir && t >= 273 && t < AirTable.HotWetMinK &&
+                                      t < Saturation.WaterBoilingK(s.PressureKPa) && !s.PastRunaway;
+                if (temperateOcean) Count(_c, "ocean.temperate");
+                if (temperateOcean && s.TidalVenus) Count(_c, "ocean.temperate.tidalVenus");
+                Count(_c, "check.temperateOceanLost", temperateOcean && !s.TidalVenus && (s.AirRow != AirRow.A8 || s.Liquid != LiquidKind.Water));
+                Count(_c, "check.storedOceanNotLiquid", s.Kind == BodyKind.Ocean && t >= Volatiles.BrineMinK && s.Liquid != LiquidKind.Water);
                 Count(_c, "sulfurSupply", s.SulfurSupply);
                 Count(_c, "ventPonds", s.VentPonds);
                 Count(_c, "cycle." + (s.HasCycle ? s.CycleSpecies.ToString() : "None"));
@@ -284,6 +325,8 @@ namespace ProceduralGalaxies.Core.Surface.State
                     lines.Add(string.Format(ci, "{0}.cap.{1} {2:0.000}% <= 10% {3}", name, a, 100 * v, v <= 0.10 ? "PASS" : "FAIL"));
                 }
                 lines.Add(string.Format(ci, "{0}.coverage.tableA.uncovered {1} {2}", name, this["row.uncovered"], this["row.uncovered"] == 0 ? "PASS" : "FAIL"));
+                foreach (string check in ConsistencyChecks)
+                    lines.Add(string.Format(ci, "{0}.consistency.{1} {2} {3}", name, check, this[check], this[check] == 0 ? "PASS" : "FAIL"));
                 lines.Add(string.Format(ci, "{0}.eccentricity.meanStored {1:0.000000} meanEffective {2:0.000000}", name,
                     _n == 0 ? 0 : _eFreeSum / _n, _n == 0 ? 0 : _eEffSum / _n));
                 foreach (var kv in _c)

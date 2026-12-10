@@ -48,6 +48,23 @@ namespace ProceduralGalaxies.Core.Tests.Surface.State
         }
 
         [Fact]
+        public void ConsistencyChecks_HoldOnEveryBody()
+        {
+            // F26 (no water or oxygen in carbon systems), F2 (no liquid water on steam or Venus-like bodies), tidal Venuses
+            // with their tide, temperate Ocean kinds in A8 with liquid water (research 30 §5).
+            StateCensus c = Audit.Value;
+            foreach (string check in StateCensus.ConsistencyChecks)
+            {
+                _out.WriteLine(check + " " + c.All[check]);
+                Assert.Equal(0, c.All[check]);
+            }
+            // The checks see the bodies they guard: carbon systems with rocky bodies, steam rows, temperate oceans.
+            Assert.True(c.SystemShare("theme.CarbonRich") > 0);
+            Assert.True(c.All["row." + AirRow.A11] > 0);
+            Assert.True(c.All["ocean.temperate"] > 0);
+        }
+
+        [Fact]
         public void NamedAnalogues_AtMostTenPercent()
         {
             StateCensus c = Audit.Value;

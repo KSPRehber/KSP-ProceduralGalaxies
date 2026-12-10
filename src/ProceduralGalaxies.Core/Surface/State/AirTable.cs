@@ -15,8 +15,9 @@ namespace ProceduralGalaxies.Core.Surface.State
     /// pressure window (then shown as methane frost).</item>
     /// <item>A2's window (0.1 Pa-1 kPa, below 80 K) is the effective volatile air by construction: an ice is retained on an
     /// airless body only while its vapour pressure stays at or under 1 kPa.</item>
-    /// <item>"Water" is a PS-12 inventory of <see cref="WaterInventory.Wet"/> or <see cref="WaterInventory.IceRich"/>; the
-    /// stored ocean is the Ocean kind, whatever slot it is mapped into (the state never reads the pool).</item>
+    /// <item>"Water" is a PS-12 inventory of <see cref="WaterInventory.Wet"/> or <see cref="WaterInventory.IceRich"/> outside
+    /// carbon-rich systems (<see cref="PlanetState.HasWater"/>, F26); the stored ocean is the Ocean kind, whatever slot it
+    /// is mapped into (the state never reads the pool).</item>
     /// </list>
     /// </summary>
     public static class AirTable

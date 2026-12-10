@@ -146,8 +146,10 @@ namespace ProceduralGalaxies.Core.Surface.State
             Fields.HostActivity(sys, f);
 
             // PS-28: carbon-rich by design at about 1 in 1,000 systems (C/O 0.8-1.2); otherwise C/O near solar (0.55, σ about
-            // 0.05 dex), kept under 0.8.
-            bool carbon = rolls.CarbonTheme < CarbonRichChance;
+            // 0.05 dex), kept under 0.8. A carbon-rich system holds no water ocean and no oxygen (F26, SF-152), and the stored
+            // Ocean kinds and oxygen air are never contradicted (§3.1 rule 5), so the roll is drawn and then vetoed in a
+            // system that holds either.
+            bool carbon = rolls.CarbonTheme < CarbonRichChance && !HoldsOceanOrOxygen(sys);
             f.CarbonToOxygen = carbon ? 0.8 + 0.4 * rolls.CarbonRichRatio : Math.Min(0.79, 0.55 * DetMath.Pow10(0.05 * rolls.CarbonToOxygen));
             SystemTheme theme = SystemTheme.None;
             if (carbon) theme |= SystemTheme.CarbonRich;
@@ -157,6 +159,20 @@ namespace ProceduralGalaxies.Core.Surface.State
             f.Theme = theme;
             return f;
         }
+
+        /// <summary>True when any generated planet or moon is an Ocean kind or stores oxygen air (the carbon-theme veto).</summary>
+        private static bool HoldsOceanOrOxygen(StarSystemData sys)
+        {
+            foreach (BodyData p in sys.Planets)
+            {
+                if (OceanOrOxygen(p)) return true;
+                foreach (BodyData m in p.Moons)
+                    if (OceanOrOxygen(m)) return true;
+            }
+            return false;
+        }
+
+        private static bool OceanOrOxygen(BodyData b) => b.Kind == BodyKind.Ocean || b.Atmosphere?.HasOxygen == true;
 
         /// <summary>PS-07 for one sibling set: adjacent period ratios near 2:1 or 3:2 (Laplace chains are two 2:1 pairs).</summary>
         private static ResonanceSet Resonances(IReadOnlyList<BodyData> siblings)
