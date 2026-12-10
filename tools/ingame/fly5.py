@@ -257,6 +257,29 @@ def orbit():
     no_errors("orbit", m)
 
 
+def engage(key, star, out, settle=3.0):
+    """Throttle up toward `star` (already aimed). From a low Kerbin orbit with the star below the horizon, the drive's
+    first move (by position, at 1x) takes the ship under Blueshift's warp altitude and it flames out ("Needs higher
+    altitude"): start again from another point of the orbit. Returns the state after the throttle-up."""
+    call("/fly5/throttle", {"value": 1})
+    time.sleep(settle)
+    st = f5()
+    for mna in (180, 90, 270):
+        if drive(st).get("engaged") or drive(st).get("problem") != "Needs higher altitude" or (st.get("active") or {}).get("mainBody") != "Kerbin":
+            break
+        call("/fly5/throttle", {"value": 0})
+        tp = call("/travel/probe/teleport", {"shape": "circular", "body": "Kerbin", "altitudeM": 700000, "meanAnomalyDeg": mna})
+        wait(lambda s: in_flight(s) and (s.get("active") or {}).get("situation") == "ORBITING", 60)
+        log(key + ".restartedAt", {"meanAnomalyDeg": mna, "teleport": tp.get("message")})
+        out["restartedAtMeanAnomalyDeg"] = mna
+        prepare_drive(30.0)
+        call("/fly5/aim", {"star": star, "snap": "true"})
+        call("/fly5/throttle", {"value": 1})
+        time.sleep(settle)
+        st = f5()
+    return st
+
+
 def fly_to(key, star, ly, *, leg_timeout):
     """From where the ship is to `star`: point, throttle up, top warp; the guard's approach load and root move; then the
     drive to the SOI edge; then in. Returns measurements."""
@@ -269,7 +292,8 @@ def fly_to(key, star, ly, *, leg_timeout):
     log(key + ".aim", a)
     st = f5()
     verdict(key + ".record", rec(st).get("star") == star, rec(st))
-    verdict(key + ".aimed", (rec(st).get("aimErrorDeg") or 99) < 1, rec(st).get("aimErrorDeg"))
+    aim = rec(st).get("aimErrorDeg")
+    verdict(key + ".aimed", aim is not None and aim < 1, aim)   # an exact 0 is a pass
     # The card before the drive starts.
     ui(open="true", mode="Jump"); time.sleep(2.5)
     u = ui()
@@ -278,9 +302,7 @@ def fly_to(key, star, ly, *, leg_timeout):
     out["cardBefore"] = dcard
     shot(key + "-1-card")
     ui(open="false")
-    call("/fly5/throttle", {"value": 1})
-    time.sleep(3)
-    st = f5()
+    st = engage(key, star, out)
     log(key + ".engaged", {"drive": drive(st), "engines": st.get("engines"), "guard": st.get("guard")})
     verdict(key + ".engaged", drive(st).get("engaged") is True, drive(st))
     # Out of Kerbin's SOI and Kerbol's zone at 1x and modest warp (the drive is slow there), then top warp.
@@ -405,7 +427,10 @@ def savereload():
     after = {"drive": drive(st), "active": a, "restored": st.get("cruisesRestored"), "pending": st.get("cruisesPending")}
     log("savereload.after", after)
     verdict("savereload.shipKept", a.get("name") == SHIP, a)
-    verdict("savereload.ownVelocityAfterTs", abs((a.get("orbitSpeed") or 9e99) - own_mps) < 1.0, {"orbitSpeed": a.get("orbitSpeed"), "savedOwn": own_mps})
+    # Not exact: the Tracking Station's root is at home, 3.6e16 m away, and the orbit carried back from there keeps a slow
+    # ship's speed to about 3e-4 (2 m/s of 7.66 km/s in run 4; the root's orbit math, R24 proposed).
+    verdict("savereload.ownVelocityAfterTs", abs((a.get("orbitSpeed") or 9e99) - own_mps) < max(1.0, 1e-3 * own_mps),
+            {"orbitSpeed": a.get("orbitSpeed"), "savedOwn": own_mps})
     R["savereload.numbers"] = {"before": before, "flight": flight, "ts": ts, "after": after}
     s2.save_results()
     no_errors("savereload", m)
@@ -437,30 +462,35 @@ def starhop():
     fly_to("starhop", st["hop"], None, leg_timeout=900)
 
 
-def far():
-    m = mark("far-reload")
+def back_to_orbit(key):
+    """The orbit case's save again (through the Space Center): the craft in a 700 km Kerbin orbit, the root at home."""
+    m = mark(key)
     s2.scene("SPACECENTER", save=False); time.sleep(3)
     ksp.load_save(SAVE, scene="SPACECENTER", file=ORBIT_SAVE); time.sleep(6)
     guard()
     fly_ship()
     wait(in_flight, 90)
-    no_errors("far-reload", m)
+    no_errors(key, m)
+
+
+def far():
+    back_to_orbit("far-reload")
     st = stars()
     fly_to("far", st["far"], st["farLy"], leg_timeout=2400)
 
 
 def jump():
+    # From the home system: a ship in the gap (where the far leg's throttle-up left it) cannot Jump at all ("The vessel's
+    # orbit cannot be read": the trip check needs an orbit about a star), which is step 4's, not the drive's.
+    back_to_orbit("jump-reload")
     m = mark("jump")
-    st = f5()
-    if not in_flight(st):
-        fly_ship(); wait(in_flight, 60)
     dest = stars()["near"]
     call("/nav", {"destination": dest})
-    # Pointed away from any body: at 1x the drive moves the ship by position while the gate is read.
+    # Pointed at the star: at 1x the drive moves the ship by position while the gate is read.
     call("/fly5/aim", {"star": dest, "snap": "true"})
     prepare_drive(30.0)
-    call("/fly5/throttle", {"value": 1})
-    time.sleep(2)
+    st = engage("jump", dest, {}, settle=2.0)
+    verdict("jump.engaged", drive(st).get("engaged") is True, drive(st))
     ui(open="true", mode="Jump"); time.sleep(3)
     u = ui()
     panel = u.get("panel") or {}

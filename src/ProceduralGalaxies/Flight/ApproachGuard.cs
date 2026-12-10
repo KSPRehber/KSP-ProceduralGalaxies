@@ -78,6 +78,11 @@ namespace ProceduralGalaxies.Flight
         private Guid dropVessel;
         private Vbid dropStar;
         private double dropSpeedMps;
+        // R18 at the SOI edge: an engaged drive the guard brought to 1x for the edge. Blueshift then drops out by itself,
+        // about a second short, so StopAtSoi never runs: once the drive is seen off, that counts as the SOI stop and the
+        // player's next throttle-up flies in. A drive that stays on is stopped at the edge (fly4 arrive and glide).
+        private Guid soiDropVessel;
+        private Vbid soiDropStar;
 
         /// <summary>The last drop-out margin used (dev builds read it), metres.</summary>
         internal static double LastDropOutMarginM { get; private set; }
@@ -222,6 +227,15 @@ namespace ProceduralGalaxies.Flight
 
             if (soiStopStar != null && (soiStopVessel != v.id || !soiStopStar.Equals(r.Star) || inSystem || !(d < soi * SoiStopForgetMultiple)))
                 soiStopStar = null;
+            if (soiDropStar != null && (soiDropVessel != v.id || !soiDropStar.Equals(r.Star) || inSystem || !(d < soi * SoiStopForgetMultiple)))
+                soiDropStar = null;
+            if (soiDropStar != null && !drive)
+            {
+                soiStopVessel = v.id;
+                soiStopStar = r.Star;
+                soiDropStar = null;
+                AddEvent("the drive dropped out at 1× " + (d - soi).ToString("E3", CultureInfo.InvariantCulture) + " m outside the SOI: counted as the SOI stop (R18)");
+            }
             bool soiStopDone = soiStopStar != null;
             if (dropStar != null && (dropVessel != v.id || !dropStar.Equals(r.Star) || inSystem || (loaded && rootOn)))
                 dropStar = null;
@@ -285,12 +299,12 @@ namespace ProceduralGalaxies.Flight
                              " m/s, frame " + frame.ToString("F4", CultureInfo.InvariantCulture) + " s");
                     SetRate(target);
                     // Blueshift drops out by itself at 1x (the course unlocks, the cruise comes off, the throttle reads 0:
-                    // fly5 near, 2026-12-09), so StopAtSoi may never run. Throttling to 1x for the SOI edge counts as
-                    // the stop: the player's next throttle-up flies in (FlyingIn) instead of being stopped again.
-                    if (target == 0 && loaded && rootOn)
+                    // fly5 near, 2026-12-09), so StopAtSoi may never run. If the drive is off at a later check, that
+                    // counts as the stop (above): the player's next throttle-up flies in instead of being stopped again.
+                    if (target == 0 && loaded && rootOn && drive)
                     {
-                        soiStopVessel = v.id;
-                        soiStopStar = r.Star;
+                        soiDropVessel = v.id;
+                        soiDropStar = r.Star;
                     }
                     // The same drop short of the approach radius (R18): remember the drive's speed for the margin.
                     if (target == 0 && !(loaded && rootOn) && drive)
