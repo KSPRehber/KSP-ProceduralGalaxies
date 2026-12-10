@@ -46,6 +46,7 @@ namespace ProceduralGalaxies.Swap
         private sealed class RegenCache
         {
             public Vbid For;
+            public SystemPin Pin;
             public MaterializeSpec Spec;
         }
 
@@ -63,7 +64,7 @@ namespace ProceduralGalaxies.Swap
                 var job = new Job { Slot = slot, Spec = a.Spec };
                 if (a.Spec.HasSolidSurface && !a.Spec.IsStar)
                 {
-                    SurfaceSpec surface = scenario != null ? SurfaceFor(scenario.DensityPerMille, system.SystemId, a.Spec, MainCache) : StoredSurface(a.Spec);
+                    SurfaceSpec surface = scenario != null ? SurfaceFor(scenario.DensityPerMille, system.SystemId, system.MapperVersion, a.Spec, MainCache) : StoredSurface(a.Spec);
                     if (surface != null)
                     {
                         try { job.Field = new TerrainField(surface); Diagnostics.LeakWatch.Track(job.Field, "terrain.field"); }
@@ -111,10 +112,11 @@ namespace ProceduralGalaxies.Swap
         }
 
         /// <summary>
-        /// The body's stored surface, or one generated again from its VBID when the stored one is missing or unusable. Pure Core
-        /// work: safe on a worker that passes its own <paramref name="cache"/>.
+        /// The body's stored surface, or one generated again from its VBID when the stored one is missing or unusable: with
+        /// today's terrain rules and the mapping rules the system was stored with (<paramref name="mapperVersion"/>, surface
+        /// features W3). Pure Core work: safe on a worker that passes its own <paramref name="cache"/>.
         /// </summary>
-        private static SurfaceSpec SurfaceFor(int densityPerMille, Vbid systemId, KspBodySpec spec, RegenCache cache)
+        private static SurfaceSpec SurfaceFor(int densityPerMille, Vbid systemId, int mapperVersion, KspBodySpec spec, RegenCache cache)
         {
             SurfaceSpec stored = spec.Appearance?.Surface;
             string reason;
@@ -122,10 +124,12 @@ namespace ProceduralGalaxies.Swap
             else if (stored.IsValid(out string why)) return stored;
             else reason = "stored surface unusable: " + why;
 
-            if (!systemId.Equals(cache.For))
+            SystemPin pin = new SystemPin(SurfaceGenerator.Version, mapperVersion).OrCurrent();
+            if (!systemId.Equals(cache.For) || cache.Pin.MapperVersion != pin.MapperVersion || cache.Pin.SurfaceVersion != pin.SurfaceVersion)
             {
-                cache.Spec = TestSystems.Regenerate(systemId, densityPerMille);
+                cache.Spec = TestSystems.Regenerate(systemId, densityPerMille, pin);
                 cache.For = systemId;
+                cache.Pin = pin;
             }
             SurfaceSpec fresh = null;
             if (cache.Spec != null)
@@ -156,6 +160,7 @@ namespace ProceduralGalaxies.Swap
             private readonly Task task;
             private readonly Stopwatch wall = Stopwatch.StartNew();
             private readonly Vbid systemId;
+            private readonly int mapperVersion;
             private double fieldsMs;
             private int surfaces;
             private bool logged;
@@ -164,6 +169,7 @@ namespace ProceduralGalaxies.Swap
             {
                 this.reskinner = reskinner;
                 systemId = system.SystemId;
+                mapperVersion = system.MapperVersion;
                 Vector3[] dirs = reskinner.ReferenceDirections();
                 int density = scenario != null ? scenario.DensityPerMille : 1000;
                 bool repair = scenario != null;
@@ -195,7 +201,7 @@ namespace ProceduralGalaxies.Swap
                 foreach (Job job in jobs)
                 {
                     if (!job.Spec.HasSolidSurface || job.Spec.IsStar) continue;
-                    SurfaceSpec surface = repair ? SurfaceFor(density, systemId, job.Spec, cache) : StoredSurface(job.Spec);
+                    SurfaceSpec surface = repair ? SurfaceFor(density, systemId, mapperVersion, job.Spec, cache) : StoredSurface(job.Spec);
                     if (surface == null) continue;
                     try { job.Field = new TerrainField(surface); }
                     catch (Exception e) { Log.Error("Terrain " + job.Spec.Id + ": field could not be built (" + e.Message + "); smooth sphere."); }

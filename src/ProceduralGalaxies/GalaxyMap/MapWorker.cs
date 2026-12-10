@@ -194,8 +194,8 @@ namespace ProceduralGalaxies.GalaxyMap
         private readonly ConcurrentQueue<Action> jobs = new ConcurrentQueue<Action>();
 
         /// <summary>Builds a generated star's system (generator, KSP mapping, map geometry) between map requests.</summary>
-        /// <remarks><c>surfaceVersion</c>: the terrain rules the system would load with (<see cref="Persistence.SurfacePins"/>).</remarks>
-        public void RequestSystem(Vbid star, int surfaceVersion = Core.Surface.SurfaceGenerator.Version)
+        /// <remarks><c>pin</c>: the terrain and mapping rules the system would load with (<see cref="Persistence.SurfacePins"/>).</remarks>
+        public void RequestSystem(Vbid star, SystemPin pin)
         {
             jobs.Enqueue(() =>
             {
@@ -205,7 +205,7 @@ namespace ProceduralGalaxies.GalaxyMap
                     // Generated stars and the galactic centre through the shared resolver, each with its pool limits (DS9, DS11).
                     if (!GalaxyObjects.TrySystem(generator, new SystemGenerator(parameters), new RegionMap(generator.Seed, parameters), star, out StarSystemData sys) || sys == null)
                         sys = new SystemGenerator(parameters).Generate(generator.GenerateStar(star.Sector, star.StarIndex));
-                    MaterializeSpec spec = new KspMapper(ScaleProfile.Stock, GalaxyObjects.PoolFor(star, PoolLimits.Default), surfaceVersion: surfaceVersion).Map(sys);
+                    MaterializeSpec spec = pin.Mapper(ScaleProfile.Stock, GalaxyObjects.PoolFor(star, PoolLimits.Default)).Map(sys);
                     m.Spec = spec;
                     m.Geometry = GeometryFor(spec, star);
                     KspBodySpec primary = spec.Bodies.Count > 0 ? spec.Bodies[0] : null;

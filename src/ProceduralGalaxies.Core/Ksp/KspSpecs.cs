@@ -248,13 +248,15 @@ namespace ProceduralGalaxies.Core.Ksp
     /// <summary>A system ready to apply to the pool: star first, then planets, then moons (pool slot order).</summary>
     public sealed class MaterializeSpec
     {
-        public MaterializeSpec(StarSystemData source, ScaleProfile profile, IReadOnlyList<KspBodySpec> bodies, IReadOnlyList<MaterializeIssue> issues, bool companionIsVisualOnly)
+        public MaterializeSpec(StarSystemData source, ScaleProfile profile, IReadOnlyList<KspBodySpec> bodies, IReadOnlyList<MaterializeIssue> issues,
+            bool companionIsVisualOnly, int mapperVersion = KspMapper.Version)
         {
             Source = source;
             Profile = profile;
             Bodies = bodies;
             Issues = issues;
             CompanionIsVisualOnly = companionIsVisualOnly;
+            MapperVersion = mapperVersion;
         }
 
         public StarSystemData Source { get; }
@@ -263,5 +265,10 @@ namespace ProceduralGalaxies.Core.Ksp
         public IReadOnlyList<MaterializeIssue> Issues { get; }
         /// <summary>True for a contact binary: one physical star, the companion is drawn but not a body.</summary>
         public bool CompanionIsVisualOnly { get; }
+        /// <summary>
+        /// The mapping rules (<see cref="KspMapper.Version"/>) it was mapped with. A materialized system keeps it, so vessels
+        /// parked there later are pinned to it (<see cref="SystemPin"/>).
+        /// </summary>
+        public int MapperVersion { get; }
     }
 }

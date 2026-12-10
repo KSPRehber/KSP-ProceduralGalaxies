@@ -283,8 +283,8 @@ namespace ProceduralGalaxies.Swap
         internal static Task<MaterializeSpec> Prepare(Vbid star)
         {
             int density = GalaxyScenario.Instance != null ? GalaxyScenario.Instance.DensityPerMille : 1000;
-            int surfaceVersion = SurfacePins.For(GalaxyScenario.Instance, star); // vessels parked there keep their ground
-            return Task.Run(() => TestSystems.Regenerate(star, density, surfaceVersion));
+            SystemPin pin = SurfacePins.For(GalaxyScenario.Instance, star); // vessels parked there keep their ground
+            return Task.Run(() => TestSystems.Regenerate(star, density, pin));
         }
 
         /// <summary>
@@ -388,7 +388,7 @@ namespace ProceduralGalaxies.Swap
         {
             var sw = Stopwatch.StartNew();
             // Assigned first: a system that gets no slots leaves everything as it was, its vessels included.
-            MaterializedSystem sys = SkinApplier.Build(o.Star, spec.Bodies, spec.Profile.Name, o.Group);
+            MaterializedSystem sys = SkinApplier.Build(o.Star, spec, o.Group);
             if (sys == null) { o.Error = "The system could not be assigned to the body pool."; return; }
             o.ExpectedToPark = VesselsToPark(o.Group).Count;
             o.Parked = VesselParking.ParkPoolVessels(sc, o.Group);
@@ -420,7 +420,7 @@ namespace ProceduralGalaxies.Swap
             var sw = Stopwatch.StartNew();
             Vessel active = FlightGlobals.ActiveVessel;
             int group = o.Group;
-            MaterializedSystem sys = SkinApplier.Build(o.Star, spec.Bodies, spec.Profile.Name, group);
+            MaterializedSystem sys = SkinApplier.Build(o.Star, spec, group);
             if (sys == null) { o.Error = "The system could not be assigned to the body pool."; return; }
             // The apply is one long frame and must land on rails. Rails warp: every vessel is on rails already and the load
             // touches only the other group, so warp goes on (owner, 2026-12-06: "Why do we have to get TW to 1x on load").

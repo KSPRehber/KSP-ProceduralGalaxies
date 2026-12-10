@@ -93,11 +93,14 @@ namespace ProceduralGalaxies.Swap
                    (!want.HasFlag(Want.Companion) || companion) && (!want.HasFlag(Want.MoonWithAir) || airMoon);
         }
 
+        /// <summary>Regenerates the spec of a system from its star VBID with today's rules.</summary>
+        public static MaterializeSpec Regenerate(Vbid star, int densityPerMille) => Regenerate(star, densityPerMille, SystemPin.Current);
+
         /// <summary>
-        /// Regenerates the spec of a system from its star VBID, with surfaces at <paramref name="surfaceVersion"/> (see
-        /// <see cref="Persistence.SurfacePins"/>; the current rules by default).
+        /// Regenerates the spec of a system from its star VBID with the terrain and mapping rules of <paramref name="pin"/> (see
+        /// <see cref="Persistence.SurfacePins"/>: the rules its parked vessels were parked on).
         /// </summary>
-        public static MaterializeSpec Regenerate(Vbid star, int densityPerMille, int surfaceVersion = Core.Surface.SurfaceGenerator.Version)
+        public static MaterializeSpec Regenerate(Vbid star, int densityPerMille, SystemPin pin)
         {
             var parameters = new GalaxyParameters(densityPerMille: densityPerMille);
             var sectors = new SectorGenerator(star.Seed, parameters);
@@ -107,7 +110,7 @@ namespace ProceduralGalaxies.Swap
             StarSystemData system;
             if (!GalaxyObjects.TrySystem(sectors, new SystemGenerator(parameters), new RegionMap(star.Seed, parameters), star, out system) || system == null)
                 system = new SystemGenerator(parameters).Generate(sectors.GenerateStar(star.Sector, star.StarIndex));
-            return new KspMapper(ScaleProfile.Stock, GalaxyObjects.PoolFor(star, Pool.PoolLayout.Limits), surfaceVersion: surfaceVersion).Map(system);
+            return pin.Mapper(ScaleProfile.Stock, GalaxyObjects.PoolFor(star, Pool.PoolLayout.Limits)).Map(system);
         }
     }
 }
