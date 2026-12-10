@@ -696,14 +696,19 @@ PAIR_STAGES = ("Placed", "AfterFlightStart", "AfterF9", "AfterTs", "AfterMenu", 
 def pair_verdict(key, out):
     """R23: the 100 m pair at the anchor through every stage. About the root (posRoot) where the root is at the pair (every
     stage but Home far away: there the orbits hold the root's step at the pair, 262 km at 1.5e21 m, so they say nothing);
-    from the exact records wherever they exist, and at Home they must. 1 cm: a pair 5e12 m from its reference comes back
-    to that distance's double step (about 1 mm, a few mm summed over moves: the home baseline)."""
+    from the exact records wherever they exist, and at Home they must. Records within 1 cm (their offsets carry the step of
+    5e12 m, 1 mm). About the root within 5 cm: an orbit 1e13 m from the root holds a place to its angles' precision, one
+    ulp near 2 pi being 8.9 mm there (the probe's home baselines read 99.995 to 100.007 m)."""
     D = out.get("distanceM") or 0.0
     seps = {s: (out.get("pair" + s) or {}).get("sep") for s in PAIR_STAGES}
-    recs = {s: (out.get("rec" + s) or {}).get("recordSepM") for s in PAIR_STAGES}
+
+    def live(r):
+        # A record counts only while both ships' orbits are the ones it wrote (placed afresh, the old ones are stale).
+        return r and all((r.get(k) or "").endswith("orbit as written") for k in ("aRecord", "bRecord"))
+    recs = {s: (out.get("rec" + s) or {}).get("recordSepM") if live(out.get("rec" + s)) else None for s in PAIR_STAGES}
     about_root = {s: x for s, x in seps.items() if not (s == "Home" and D >= 1e19)}
     log(key + ".pairAtAnchor", {"aboutRoot": seps, "fromRecords": recs})
-    ok_root = all(isinstance(x, (int, float)) and abs(x - SPACING_M) < 0.01 for x in about_root.values())
+    ok_root = all(isinstance(x, (int, float)) and abs(x - SPACING_M) < 0.05 for x in about_root.values())
     ok_rec = all(x is None or abs(x - SPACING_M) < 0.01 for x in recs.values()) and isinstance(recs.get("Home"), (int, float))
     worst = max([abs(x - SPACING_M) for x in list(about_root.values()) + list(recs.values()) if isinstance(x, (int, float))] or [None])
     verdict(key + ".pairAtAnchor", ok_root and ok_rec,
@@ -901,16 +906,25 @@ def gaptrack(dists=(1.5e21, 2.4e22, 1e24, 3e20)):
     log("gaptrack.end", out["end"])
     text = ksp.log_since(m)
     out["exceptions"] = [ln for ln in text.splitlines() if "Exception" in ln][:10]
+    R["gaptrack"] = out
+    gaptrack_verdict(out)
+    s2.save_results()
+
+
+def gaptrack_verdict(out):
+    """The records must not move over the far flights (1 mm: their offsets carry the step of 5e12 m): that is PR #22's
+    regression (0.39 m left of 100 after one far flight). In physics within 10 cm of the start: each reading flies the pair
+    itself, from orbits 1.5e13 m from the root that hold a place to their angles' precision (one ulp near 2 pi is 13 mm
+    there), and back on rails the two are captured again from such orbits (new epochs), so each reading moves the spacing
+    by a few cm on its own (proposed R27)."""
     recs = [x for r in out["rounds"] for x in (r["flight"].get("recordSepM"), r["f9"].get("recordSepM"), r["ts"].get("recordSepM"), r["home"].get("recordSepM"))]
     first, last = out["start"].get("first"), out["end"].get("first")
     r0 = (out["start"].get("rec") or {}).get("recordSepM")
     verdict("gaptrack.records", r0 is not None and all(isinstance(x, (int, float)) and abs(x - r0) < 0.001 for x in recs),
             "from the records: start %s m, after each stage %s" % (r0, [None if x is None else round(x, 5) for x in recs]))
-    verdict("gaptrack.physics", isinstance(first, (int, float)) and isinstance(last, (int, float)) and abs(last - first) < 0.01 and abs(last - SPACING_M) < 1.0,
-            "in physics: %s m before %d far flights, %s m after (spread %s)" % (first, len(dists), last, out["end"].get("spread")))
+    verdict("gaptrack.physics", isinstance(first, (int, float)) and isinstance(last, (int, float)) and abs(last - first) < 0.1 and abs(last - SPACING_M) < 1.0,
+            "in physics: %s m before %d far flights, %s m after (spread %s)" % (first, len(out["rounds"]), last, out["end"].get("spread")))
     verdict("gaptrack.noExceptions", not out["exceptions"], out["exceptions"][:3])
-    R["gaptrack"] = out
-    s2.save_results()
 
 
 def logs():
@@ -1129,6 +1143,8 @@ def recheck():
                     "ship %s m from Kerbol (asked %s, layout %s)" % (fk, D, kw))
         if any((out.get("pair" + s) or {}).get("sep") is not None for s in PAIR_STAGES):
             pair_verdict(key, out)
+    if R.get("gaptrack", {}).get("end"):
+        gaptrack_verdict(R["gaptrack"])
     s2.save_results()
 
 
