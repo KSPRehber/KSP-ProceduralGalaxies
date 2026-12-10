@@ -4,6 +4,7 @@ using ProceduralGalaxies.Core.Astro;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Surface;
+using ProceduralGalaxies.Core.Surface.State;
 using ProceduralGalaxies.Core.Systems;
 
 namespace ProceduralGalaxies.Core.Ksp
@@ -110,6 +111,9 @@ namespace ProceduralGalaxies.Core.Ksp
         {
             var issues = new List<MaterializeIssue>();
             var bodies = new List<KspBodySpec>();
+            // The generated system for SurfaceGenerator.Generate (surface features W4): the planet state is computed from it on
+            // first use, never from the lists below or the pool. Versions 1-4 never use it.
+            SurfaceContext? context = _appearance ? ContextFor(sys) : null;
 
             // --- Primary star (the ProxyStar slot) ---------------------------------------------------
             bool contact = sys.Companion?.Layout == CompanionLayout.Contact;
@@ -164,7 +168,7 @@ namespace ProceduralGalaxies.Core.Ksp
                 double a = p.Orbit.SemiMajorAxisM * _scale.OrbitScale;
                 double e = p.Orbit.Eccentricity;
                 var firstIssues = new List<MaterializeIssue>();
-                var spec = MapBody(p, sys.Star.Id, KspBodyRole.Planet, a, starGm, e, allowOcean, firstIssues);
+                var spec = MapBody(p, sys.Star.Id, KspBodyRole.Planet, a, starGm, e, allowOcean, firstIssues, context);
                 if (spec == null)
                 {
                     issues.AddRange(firstIssues);
@@ -186,7 +190,7 @@ namespace ProceduralGalaxies.Core.Ksp
                     double pushed = prevOuterEdge / denominator * 1.001;
                     issues.Add(new MaterializeIssue(p.Id, IssueSeverity.Adjusted, string.Format(System.Globalization.CultureInfo.InvariantCulture,
                         "Moved outward from {0:0} to {1:0} km to keep sphere of influence clear of its neighbour.", a / 1000, pushed / 1000)));
-                    var pushedSpec = MapBody(p, sys.Star.Id, KspBodyRole.Planet, pushed, starGm, e, allowOcean, issues);
+                    var pushedSpec = MapBody(p, sys.Star.Id, KspBodyRole.Planet, pushed, starGm, e, allowOcean, issues, context);
                     if (pushedSpec == null) continue;
                     spec = pushedSpec;
                 }
@@ -233,7 +237,7 @@ namespace ProceduralGalaxies.Core.Ksp
                 {
                     // Keep the moon at the same distance in parent radii, so clamped planet radii stay consistent.
                     double a = m.Orbit.SemiMajorAxisM / pData.RadiusM * pSpec.RadiusM;
-                    var spec = MapBody(m, pData.Id, KspBodyRole.Moon, a, pSpec.GravParameter, pData.Orbit.Eccentricity, false, issues);
+                    var spec = MapBody(m, pData.Id, KspBodyRole.Moon, a, pSpec.GravParameter, pData.Orbit.Eccentricity, false, issues, context);
                     if (spec == null) continue;
 
                     if (spec.Orbit!.PeriapsisM - spec.SphereOfInfluenceM < prevEdge)
@@ -285,6 +289,12 @@ namespace ProceduralGalaxies.Core.Ksp
 
             return new MaterializeSpec(sys, _scale, bodies, issues, contact, _mapperVersion);
         }
+
+        /// <summary>
+        /// The context every surface of <paramref name="sys"/> is generated with: built from the generated system alone, so it
+        /// is the same whatever pool limits or mapping rules this mapper has (tests check it under varied limits).
+        /// </summary>
+        internal static SurfaceContext ContextFor(StarSystemData sys) => new SurfaceContext(sys);
 
         // ---------------------------------------------------------------------------------------------
 
@@ -341,7 +351,7 @@ namespace ProceduralGalaxies.Core.Ksp
         /// <c>allowOcean</c> is false when an ocean world is shown in a solid slot, without its ocean.
         /// </summary>
         private KspBodySpec? MapBody(BodyData b, Vbid parent, KspBodyRole role, double semiMajorAxisM, double parentGm,
-            double sunOrbitEccentricity, bool allowOcean, List<MaterializeIssue> issues)
+            double sunOrbitEccentricity, bool allowOcean, List<MaterializeIssue> issues, SurfaceContext? context)
         {
             bool solid = b.HasSolidSurface;
             double realG = Units.G * b.MassKg / (b.RadiusM * b.RadiusM);
@@ -397,7 +407,7 @@ namespace ProceduralGalaxies.Core.Ksp
             // Peaks need clearance below the space threshold, which must stay within half the SOI's room.
             double maxSpan = Math.Max(1000, (0.5 * (soi - radius) - 3 * TerrainClearanceM) / 1.1);
             if (!_appearance) return spec;
-            SurfaceSpec? surface = SurfaceGenerator.Generate(b, spec, allowOcean, maxSpan, _surfaceVersion);
+            SurfaceSpec? surface = SurfaceGenerator.Generate(b, spec, allowOcean, maxSpan, _surfaceVersion, context: context);
             AtmosphereLook? sky = AtmosphereLook.For(b, spec, surface);
             if (surface != null)
             {

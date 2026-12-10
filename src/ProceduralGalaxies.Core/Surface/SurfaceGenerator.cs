@@ -89,9 +89,12 @@ namespace ProceduralGalaxies.Core.Surface
         /// (<see cref="LandformsAt"/>); a set picks only those (previews of one kind), never a kind the version does not hold;
         /// <paramref name="forceLandforms"/> skips the draw (previews). Versions 1 and 2 never get landforms, version 3 only
         /// <see cref="Version3Landforms"/>.</para>
+        /// <para><paramref name="context"/> (surface features W4): the generated system the body belongs to, through which a
+        /// version that reads the planet state gets it (<see cref="State.SurfaceContext.StateOf"/>). <c>KspMapper.Map</c> passes
+        /// one per system. Versions 1-4 never read it, so their surfaces are the same with or without it.</para>
         /// </remarks>
         public static SurfaceSpec? Generate(BodyData body, KspBodySpec ksp, bool allowOcean = true, double maxSpanM = double.MaxValue,
-            int version = Version, LandformKinds landforms = LandformKinds.None, bool forceLandforms = false)
+            int version = Version, LandformKinds landforms = LandformKinds.None, bool forceLandforms = false, State.SurfaceContext? context = null)
         {
             if (body == null) throw new ArgumentNullException(nameof(body));
             if (ksp == null) throw new ArgumentNullException(nameof(ksp));
