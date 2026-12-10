@@ -23,9 +23,14 @@ namespace ProceduralGalaxies.GoldenCheck
             if (args.Length >= 1 && args[0] == "--bench-groundmap") return GroundMapBench.Run(args);
             if (args.Length >= 1 && args[0] == "--bench-scaled") return ScaledBench.Run(args);
             if (args.Length >= 1 && args[0] == "--landform-digest") return SurfaceDigest.Landforms();
+            // Surface features W2: the cost harness (CostAB, CostServe, CostSet, CostBench, CostWalk; usage in tests/variety/cost-v4.txt).
+            if (args.Length >= 1 && args[0] == "--cost-ab") return CostAB.Run(args);
+            if (args.Length >= 1 && args[0] == "--cost-cmd") return CostAB.Command(args);
+            if (args.Length >= 1 && args[0] == "--cost-serve") return CostServe.Run(args);
+            if (args.Length >= 1 && args[0] == "--cost-set") return CostSet.Run(args);
             if (args.Length < 1)
             {
-                Console.Error.WriteLine("usage: GoldenCheck <golden file> [-write] | --system <seed hex> <x.y.z> <index> [count] | --regions <seed text> | --bench-terrain [directions] | --landform-digest | --bench-sky [half-width ly ...] | --bench-groundmap [size] [texel m] [levels] [supersample from level] | --bench-scaled [samples per axis ...] | --bench-farsky [face resolution] [threads] [png dir|-] [point limit] [gain] | --validate [systems] | --census [seed hex|-] [sample systems] [threads] [density per mille] | --constellations <seed hex> <x.y.z> [radius] | --deepsky <seed hex> <x.y.z> [radius] | --layout [seed hex|-] [neighbour radius ly]");
+                Console.Error.WriteLine("usage: GoldenCheck <golden file> [-write] | --system <seed hex> <x.y.z> <index> [count] | --regions <seed text> | --bench-terrain [directions] | --landform-digest | --bench-sky [half-width ly ...] | --bench-groundmap [size] [texel m] [levels] [supersample from level] | --bench-scaled [samples per axis ...] | --bench-farsky [face resolution] [threads] [png dir|-] [point limit] [gain] | --validate [systems] | --census [seed hex|-] [sample systems] [threads] [density per mille] | --constellations <seed hex> <x.y.z> [radius] | --deepsky <seed hex> <x.y.z> [radius] | --layout [seed hex|-] [neighbour radius ly] | --cost-ab [b build|none] [--a build] [--rounds N] [--cpu c|none] [--version N] [--version-a N] [--version-b N] [--set golden|<file>[:block]] [--measure sample,height,ctor,gen,map,globe,walk|all] [--directions N] [--reps N] [--every K] [--tag name] [--out file] | --cost-cmd [b build|none] [--a build] [--rounds N] [--cpu c|none] [--tag name] [--out file] -- <command> | --cost-set [out file|-] [--version N] [--count N] [--systems-per-seed N] [--walk N] | --cost-serve (child of --cost-ab)");
                 return 2;
             }
 
