@@ -20,6 +20,10 @@ namespace ProceduralGalaxies.GoldenCheck
     /// <item><c>--cost-cmd</c>: the wall time of a whole GoldenCheck command (<c>--validate</c>, <c>--bench-scaled</c> ...) in
     /// two builds, alternating A B B A, least and median of N runs. Works with any build, also those from before W2.</item>
     /// </list>
+    /// <para>Surface versions: each child runs at its own build's <see cref="SurfaceGenerator.Version"/> unless <c>--version N</c>
+    /// (both), <c>--version-a N</c> or <c>--version-b N</c> asks for one. The driver's own version says nothing about the other
+    /// build: a build under test that bumps the version must be timed at its new version. The report says which version each
+    /// child ran; a build asked for a version it does not have refuses to start.</para>
     /// </summary>
     public static class CostAB
     {
@@ -29,16 +33,21 @@ namespace ProceduralGalaxies.GoldenCheck
         private sealed class Child : IDisposable
         {
             public readonly string Name, Build;
+            /// <summary>The surface version asked for on the command line, or null: the build's own.</summary>
+            public readonly int? Asked;
             public readonly Process Process;
             public readonly List<(int Index, string Set, string Id, int System, string Digest, string Label)> Bodies =
                 new List<(int, string, string, int, string, string)>();
             public string Ready = "";
+            /// <summary>From the ready line: the surface version the child runs and its build's <see cref="SurfaceGenerator.Version"/>.</summary>
+            public int Version, BuildVersion;
 
             /// <summary>Starts the build's cost server unpinned (loading runs side by side); <see cref="Pin"/> pins it after.</summary>
-            public Child(string name, string build, IEnumerable<string> args)
+            public Child(string name, string build, int? asked, IEnumerable<string> args)
             {
                 Name = name;
                 Build = build;
+                Asked = asked;
                 Process = Process.Start(Launch(build, args, null, redirectInput: true)) ?? throw new InvalidOperationException("Could not start " + build);
                 Process.StandardInput.AutoFlush = true;
             }
@@ -47,8 +56,18 @@ namespace ProceduralGalaxies.GoldenCheck
             {
                 string? line = Process.StandardOutput.ReadLine();
                 if (line == null || !line.StartsWith("ready ", StringComparison.Ordinal))
-                    throw new InvalidOperationException("Build " + Name + " (" + Build + ") did not start the cost server" +
-                                                        (line == null ? " (no --cost-serve: built before surface features W2?)" : ": " + line));
+                {
+                    int? exit = null;
+                    if (line == null && Process.WaitForExit(5_000)) exit = Process.ExitCode;
+                    throw new InvalidOperationException(StartFailure(Name, Describe(Build), line, exit));
+                }
+                int? version = ReadyField(line, "version"), build = ReadyField(line, "build");
+                if (version == null || build == null)
+                    throw new InvalidOperationException("Build " + Name + " (" + Describe(Build) + ") names no surface version: " + line);
+                if (Asked != null && version != Asked)
+                    throw new InvalidOperationException("Build " + Name + " (" + Describe(Build) + ") was asked for surface version " + Asked + " and runs " + version + ".");
+                Version = version.Value;
+                BuildVersion = build.Value;
                 Ready = line;
                 while ((line = Process.StandardOutput.ReadLine()) != null && line != "end")
                 {
@@ -130,11 +149,10 @@ namespace ProceduralGalaxies.GoldenCheck
             }
             sets = sets.Select(s => s == "golden" ? s : Path.GetFullPath(CostBench.SplitSpec(s).Path) + ":" + CostBench.SplitSpec(s).Block).ToList();
 
-            var builds = new List<(string Name, string Build, int Version)>
-            {
-                ("a", a, versionA ?? version ?? SurfaceGenerator.Version),
-            };
-            if (b != null) builds.Add(("b", b, versionB ?? version ?? SurfaceGenerator.Version));
+            // A version only when one is asked for: otherwise each child runs its own build's version (this build's constant
+            // says nothing about the other's).
+            var builds = new List<(string Name, string Build, int? Version)> { ("a", a, versionA ?? version) };
+            if (b != null) builds.Add(("b", b, versionB ?? version));
 
             // Each restart starts fresh children (a process's code and heap layout shifts its speed by a few tenths of a
             // per cent, the same for every body); rounds of all restarts pool into one list per body.
@@ -150,17 +168,18 @@ namespace ProceduralGalaxies.GoldenCheck
                 {
                     foreach (var (name, build, v) in builds)
                     {
-                        var childArgs = new List<string> { "--cost-serve", "--version", v.ToString(Inv), "--directions", directions.ToString(Inv) };
-                        foreach (string s in sets)
-                        {
-                            childArgs.Add("--set");
-                            childArgs.Add(s);
-                        }
-                        Console.Error.WriteLine("starting " + name + ": " + Describe(build) + " at surface version " + v + (cpu != null ? " on CPU " + cpu : "") +
-                                                (restarts > 1 ? ", start " + (restart + 1) + " of " + restarts : ""));
-                        children.Add(new Child(name, build, childArgs));
+                        Console.Error.WriteLine("starting " + name + ": " + Describe(build) + " at " + (v != null ? "surface version " + v + " (asked)" : "its own surface version") +
+                                                (cpu != null ? " on CPU " + cpu : "") + (restarts > 1 ? ", start " + (restart + 1) + " of " + restarts : ""));
+                        children.Add(new Child(name, build, v, ServeArgs(v, directions, sets)));
                     }
                     foreach (Child c in children) c.ReadHeader();
+                    if (first == null)
+                    {
+                        foreach (Child c in children)
+                            Console.Error.WriteLine(c.Name + ": " + c.Bodies.Count + " bodies at surface version " + c.Version + " (" + VersionOrigin(c.Asked, c.BuildVersion) + ")");
+                        string? note = VersionNote(children.Select(c => (c.Name, c.Asked, c.Version)).ToList());
+                        if (note != null) Console.Error.WriteLine("note: " + note);
+                    }
                     // Measuring starts when all are ready, every child pinned to the one core (all its threads; threads it
                     // starts later inherit the pin).
                     if (cpu != null)
@@ -169,7 +188,9 @@ namespace ProceduralGalaxies.GoldenCheck
                     int n = reference[0].Bodies.Count;
                     foreach (Child c in children)
                         if (c.Bodies.Count != n || Enumerable.Range(0, n).Any(i => c.Bodies[i].Id != reference[0].Bodies[i].Id))
-                            throw new InvalidOperationException("The builds loaded different bodies (" + string.Join(", ", children.Select(x => x.Name + " " + x.Bodies.Count)) + ").");
+                            throw new InvalidOperationException("The builds loaded different bodies (" +
+                                                                string.Join(", ", children.Select(x => x.Name + " " + x.Bodies.Count + " at surface version " + x.Version)) +
+                                                                "; a set body without a surface at a version is skipped, see the children's messages above).");
                     if (first == null)
                     {
                         first = children;
@@ -232,7 +253,7 @@ namespace ProceduralGalaxies.GoldenCheck
             return 0;
         }
 
-        private static string Report(string? title, string tag, List<(string Name, string Build, int Version)> builds, List<Child> children, List<string> sets,
+        private static string Report(string? title, string tag, List<(string Name, string Build, int? Version)> builds, List<Child> children, List<string> sets,
             List<string> measures, Dictionary<string, List<int>> picked, List<Dictionary<string, Dictionary<int, string[][]>>> results, int rounds,
             int restarts, int reps, int directions, string? cpu, int every)
         {
@@ -244,6 +265,10 @@ namespace ProceduralGalaxies.GoldenCheck
               .Append(reps.ToString(Inv)).Append(every > 1 ? "; every " + every.ToString(Inv) + "th body of each set" : "").Append('\n');
             for (int c = 0; c < children.Count; c++)
                 sb.Append("# ").Append(builds[c].Name).Append(": ").Append(Describe(builds[c].Build)).Append(" | ").Append(children[c].Ready).Append('\n');
+            sb.Append("# surface versions: ").Append(string.Join(", ", children.Select(c => c.Name + " " + c.Version.ToString(Inv) + " (" + VersionOrigin(c.Asked, c.BuildVersion) + ")")))
+              .Append('\n');
+            string? note = VersionNote(children.Select(c => (c.Name, c.Asked, c.Version)).ToList());
+            if (note != null) sb.Append("# note: ").Append(note).Append('\n');
             if (children.Count == 2)
             {
                 int same = Enumerable.Range(0, children[0].Bodies.Count).Count(i => children[0].Bodies[i].Digest == children[1].Bodies[i].Digest);
@@ -466,6 +491,64 @@ namespace ProceduralGalaxies.GoldenCheck
         }
 
         private static double Parse(string s) => s == "nan" ? double.NaN : double.Parse(s, Inv);
+
+        // ---- Children and their surface versions ----
+
+        /// <summary>
+        /// A child's <c>--cost-serve</c> arguments: <c>--version</c> only when <paramref name="version"/> was asked for, so that
+        /// otherwise the child runs at its own build's version.
+        /// </summary>
+        public static List<string> ServeArgs(int? version, int directions, IEnumerable<string> sets)
+        {
+            var args = new List<string> { "--cost-serve" };
+            if (version != null) args.AddRange(new[] { "--version", version.Value.ToString(Inv) });
+            args.AddRange(new[] { "--directions", directions.ToString(Inv) });
+            foreach (string s in sets) args.AddRange(new[] { "--set", s });
+            return args;
+        }
+
+        /// <summary>The number after <paramref name="key"/> in a child's ready line (<c>build</c>, <c>version</c> ...), or null.</summary>
+        public static int? ReadyField(string ready, string key)
+        {
+            string[] p = ready.Split(' ');
+            for (int i = 0; i + 1 < p.Length; i++)
+                if (p[i] == key && int.TryParse(p[i + 1], NumberStyles.Integer, Inv, out int v)) return v;
+            return null;
+        }
+
+        /// <summary>Where a child's surface version came from, for the report: asked for, or its build's own.</summary>
+        public static string VersionOrigin(int? asked, int build) =>
+            asked != null ? "asked; build " + build.ToString(Inv) : "the build's own";
+
+        /// <summary>A warning when a and b run different surface versions that were not both asked for, else null.</summary>
+        public static string? VersionNote(IReadOnlyList<(string Name, int? Asked, int Version)> children)
+        {
+            if (children.Count != 2 || children[0].Version == children[1].Version) return null;
+            if (children[0].Asked != null && children[1].Asked != null) return null;
+            return children[0].Name + " and " + children[1].Name + " run different surface versions (" + children[0].Version.ToString(Inv) + " and " +
+                   children[1].Version.ToString(Inv) + "), not both asked for: the deltas include the change of version. --version N times both at N.";
+        }
+
+        /// <summary>
+        /// Why a child gave no ready line: <paramref name="line"/> is its first line of output (null: none) and
+        /// <paramref name="exit"/> its exit code if it has stopped.
+        /// </summary>
+        public static string StartFailure(string name, string build, string? line, int? exit)
+        {
+            string who = "Build " + name + " (" + build + ")";
+            if (line == null)
+                return who + " stopped before starting the cost server" + (exit != null ? " (exit code " + exit.Value.ToString(Inv) + ")" : "") +
+                       "; its error output is above.";
+            if (line.StartsWith("error ", StringComparison.Ordinal))
+            {
+                string why = line.Substring("error ".Length);
+                return who + " refused to start the cost server: " + why +
+                       (why.StartsWith("surface version ", StringComparison.Ordinal)
+                           ? ". Leave out --version, --version-a and --version-b to run each build at its own version, or ask each for one it has."
+                           : ".");
+            }
+            return who + " did not start the cost server (builds from before surface features W2 have no --cost-serve); it printed: " + line;
+        }
 
         // ---- --cost-cmd ----
 

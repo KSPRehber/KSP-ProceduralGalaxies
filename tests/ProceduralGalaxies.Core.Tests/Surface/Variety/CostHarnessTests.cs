@@ -190,6 +190,93 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Variety
         }
 
         [Fact]
+        public void ServerRefusesAVersionItDoesNotHave()
+        {
+            foreach (int version in new[] { SurfaceGenerator.Version + 1, SurfaceGenerator.MinSupportedVersion - 1 })
+            {
+                var output = new StringWriter(CultureInfo.InvariantCulture);
+                int code = CostServe.Serve(new[] { "--cost-serve", "--version", version.ToString(CultureInfo.InvariantCulture) }, new StringReader("quit\n"), output);
+                Assert.Equal(2, code);
+                Assert.Equal("error surface version " + version + " is not in this build (it has " + SurfaceGenerator.MinSupportedVersion + " to " +
+                             SurfaceGenerator.Version + ")", output.ToString().Trim());
+            }
+            var bad = new StringWriter(CultureInfo.InvariantCulture);
+            Assert.Equal(2, CostServe.Serve(new[] { "--cost-serve", "--bogus" }, new StringReader(""), bad));
+            Assert.Equal("error unknown argument --bogus", bad.ToString().Trim());
+            bad = new StringWriter(CultureInfo.InvariantCulture);
+            Assert.Equal(2, CostServe.Serve(new[] { "--cost-serve", "--version" }, new StringReader(""), bad));
+            Assert.Equal("error no value after --version", bad.ToString().Trim());
+        }
+
+        [Fact]
+        public void ChildrenRunTheirOwnVersionUnlessOneIsAsked()
+        {
+            // The driver's own SurfaceGenerator.Version never reaches a child unasked: a build under test that bumps the version
+            // is timed at its new version.
+            List<string> own = CostAB.ServeArgs(null, 2000, new[] { "golden", "x.txt:set" });
+            Assert.Equal(new[] { "--cost-serve", "--directions", "2000", "--set", "golden", "--set", "x.txt:set" }, own);
+            Assert.Equal(new[] { "--cost-serve", "--version", "3", "--directions", "50", "--set", "golden" }, CostAB.ServeArgs(3, 50, new[] { "golden" }));
+
+            const string ready = "ready 970 runtime Mono_4.0.30319.42000 build 5 version 4 directions 2000 protocol 1";
+            Assert.Equal(5, CostAB.ReadyField(ready, "build"));
+            Assert.Equal(4, CostAB.ReadyField(ready, "version"));
+            Assert.Null(CostAB.ReadyField(ready, "missing"));
+
+            Assert.Equal("the build's own", CostAB.VersionOrigin(null, 5));
+            Assert.Equal("asked; build 5", CostAB.VersionOrigin(4, 5));
+            Assert.Contains("a and b run different surface versions (4 and 5), not both asked for", CostAB.VersionNote(new[] { ("a", (int?)null, 4), ("b", (int?)null, 5) }));
+            Assert.NotNull(CostAB.VersionNote(new[] { ("a", (int?)4, 4), ("b", (int?)null, 5) }));
+            Assert.Null(CostAB.VersionNote(new[] { ("a", (int?)4, 4), ("b", (int?)5, 5) }));  // both asked: what the user wanted
+            Assert.Null(CostAB.VersionNote(new[] { ("a", (int?)null, 4), ("b", (int?)null, 4) }));
+            Assert.Null(CostAB.VersionNote(new[] { ("a", (int?)null, 4) }));
+
+            // A refusal is passed on as such, not as "a build from before W2".
+            string refused = CostAB.StartFailure("a", "base.exe", "error surface version 5 is not in this build (it has 1 to 4)", 2);
+            Assert.StartsWith("Build a (base.exe) refused to start the cost server: surface version 5 is not in this build (it has 1 to 4). Leave out --version", refused);
+            Assert.DoesNotContain("W2", refused);
+            Assert.Equal("Build b (x) stopped before starting the cost server (exit code 1); its error output is above.", CostAB.StartFailure("b", "x", null, 1));
+            Assert.Contains("builds from before surface features W2 have no --cost-serve); it printed: runtime: Mono 6.12",
+                            CostAB.StartFailure("b", "old.exe", "runtime: Mono 6.12", null));
+        }
+
+        [Fact]
+        public void DriverReportsEachChildsVersion()
+        {
+            // Two children of this build (dotnet ProceduralGalaxies.GoldenCheck.dll) on three set bodies, one quick round.
+            var refs = CostSet.Read(File.ReadAllText(CostFile()), "set").Take(3).ToList();
+            string dir = Path.Combine(Path.GetTempPath(), "pg-cost-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string file = Path.Combine(dir, "three.txt"), report = Path.Combine(dir, "report.txt");
+                File.WriteAllText(file, "[set]\n" + string.Concat(refs.Select(r => "body " + r.Id + " " + r.Stratum + "\n")));
+                string[] Args(params string[] extra) =>
+                    new[] { "--cost-ab", "self", "--set", file + ":set", "--measure", "sample", "--rounds", "1", "--directions", "20", "--cpu", "none", "--out", report }
+                        .Concat(extra).ToArray();
+                int v = SurfaceGenerator.Version;
+
+                Assert.Equal(0, CostAB.Run(Args()));
+                string text = File.ReadAllText(report);
+                Assert.Contains("# surface versions: a " + v + " (the build's own), b " + v + " (the build's own)\n", text);
+                Assert.DoesNotContain("# note:", text);
+                Assert.Contains("# surfaces identical in a and b (digest): 3 of 3\n", text);
+
+                Assert.Equal(0, CostAB.Run(Args("--version-a", "1", "--version-b", v.ToString(CultureInfo.InvariantCulture))));
+                text = File.ReadAllText(report);
+                Assert.Contains("# surface versions: a 1 (asked; build " + v + "), b " + v + " (asked; build " + v + ")\n", text);
+                Assert.Contains(" build " + v + " version 1 ", text);
+
+                var e = Assert.Throws<InvalidOperationException>(() => CostAB.Run(Args("--version-b", (v + 1).ToString(CultureInfo.InvariantCulture))));
+                Assert.Contains("refused to start the cost server: surface version " + (v + 1) + " is not in this build", e.Message);
+                Assert.DoesNotContain("from before surface features W2", e.Message);
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
         public void StatisticsAreTheDocumentedOnes()
         {
             Assert.Equal(2.0, CostAB.Median(new[] { 3.0, 1, 2 }));

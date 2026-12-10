@@ -24,7 +24,19 @@ namespace ProceduralGalaxies.GoldenCheck
             if (args.Length >= 1 && args[0] == "--bench-scaled") return ScaledBench.Run(args);
             if (args.Length >= 1 && args[0] == "--landform-digest") return SurfaceDigest.Landforms();
             // Surface features W2: the cost harness (CostAB, CostServe, CostSet, CostBench, CostWalk; usage in tests/variety/cost-v4.txt).
-            if (args.Length >= 1 && args[0] == "--cost-ab") return CostAB.Run(args);
+            if (args.Length >= 1 && args[0] == "--cost-ab")
+            {
+                try
+                {
+                    return CostAB.Run(args);
+                }
+                catch (Exception failure) when (failure is InvalidOperationException || failure is ArgumentException)
+                {
+                    // A child that refused or stopped, or a bad option: the message says which, no stack trace needed.
+                    Console.Error.WriteLine("--cost-ab: " + failure.Message);
+                    return 1;
+                }
+            }
             if (args.Length >= 1 && args[0] == "--cost-cmd") return CostAB.Command(args);
             if (args.Length >= 1 && args[0] == "--cost-serve") return CostServe.Run(args);
             if (args.Length >= 1 && args[0] == "--cost-set") return CostSet.Run(args);

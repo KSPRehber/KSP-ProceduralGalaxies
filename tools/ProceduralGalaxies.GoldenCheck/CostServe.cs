@@ -12,10 +12,12 @@ namespace ProceduralGalaxies.GoldenCheck
     /// <c>--cost-ab</c> can drive two builds in lockstep on one pinned core: body by body, A then B then B then A, so that
     /// drift (clock, heat, other load) falls on both builds alike. Every later build keeps this protocol, so any two builds
     /// from W2 on can be compared.
-    /// <para>Arguments: <c>[--version N] [--directions N] [--set golden|&lt;file&gt;[:block]] ...</c></para>
+    /// <para>Arguments: <c>[--version N] [--directions N] [--set golden|&lt;file&gt;[:block]] ...</c>; without <c>--version</c> the
+    /// build's own <see cref="SurfaceGenerator.Version"/>.</para>
     /// <para>Start-up output: <c>ready &lt;bodies&gt; runtime &lt;name&gt; build &lt;SurfaceGenerator.Version&gt; version &lt;N&gt;
     /// directions &lt;N&gt;</c>, then <c>body &lt;i&gt; &lt;set&gt; &lt;address&gt; &lt;system&gt; &lt;surface digest&gt;
-    /// &lt;label&gt;</c> per body, then <c>end</c>.</para>
+    /// &lt;label&gt;</c> per body, then <c>end</c>. A server that cannot start (a bad argument, a set it cannot read, a surface
+    /// version this build does not have) prints one <c>error &lt;message&gt;</c> line instead and exits with code 2.</para>
     /// <para>Commands and answers (µs per point unless said): <c>sample i</c>, <c>height i</c>; <c>ctor i reps</c> (µs per
     /// constructor); <c>gen i reps</c> (ms per <see cref="SurfaceGenerator.Generate"/>, <c>nan</c> when a direct call cannot
     /// reproduce the mapping); <c>map i reps</c> (ms per system with looks, then without); <c>globe i</c> (ms per
@@ -35,27 +37,44 @@ namespace ProceduralGalaxies.GoldenCheck
         {
             int version = SurfaceGenerator.Version, directions = CostBench.DefaultDirections;
             var sets = new List<string>();
-            for (int i = 1; i < args.Length; i++)
-            {
-                switch (args[i])
-                {
-                    case "--version": version = int.Parse(args[++i], Inv); break;
-                    case "--directions": directions = int.Parse(args[++i], Inv); break;
-                    case "--set": sets.Add(args[++i]); break;
-                    default:
-                        Console.Error.WriteLine("--cost-serve: unknown argument " + args[i]);
-                        return 2;
-                }
-            }
-            if (sets.Count == 0) sets.Add("golden");
             var bodies = new List<CostBody>();
-            foreach (string s in sets)
+            CostBench bench;
+            try
             {
-                int first = 0;
-                foreach (CostBody b in bodies) first = Math.Max(first, b.System + 1);
-                bodies.AddRange(CostBench.Load(s, version, first));
+                for (int i = 1; i < args.Length; i++)
+                {
+                    string Value() => i + 1 < args.Length ? args[++i] : throw new ArgumentException("no value after " + args[i]);
+                    switch (args[i])
+                    {
+                        case "--version": version = int.Parse(Value(), Inv); break;
+                        case "--directions": directions = int.Parse(Value(), Inv); break;
+                        case "--set": sets.Add(Value()); break;
+                        default: throw new ArgumentException("unknown argument " + args[i]);
+                    }
+                }
+                // Without --version the build's own; a version this build does not have is refused here, in words the driver
+                // passes on (the driver asks for one only when its user did).
+                if (version < SurfaceGenerator.MinSupportedVersion || version > SurfaceGenerator.Version)
+                    throw new ArgumentException("surface version " + version.ToString(Inv) + " is not in this build (it has " +
+                                                SurfaceGenerator.MinSupportedVersion.ToString(Inv) + " to " + SurfaceGenerator.Version.ToString(Inv) + ")");
+                if (sets.Count == 0) sets.Add("golden");
+                foreach (string s in sets)
+                {
+                    int first = 0;
+                    foreach (CostBody b in bodies) first = Math.Max(first, b.System + 1);
+                    bodies.AddRange(CostBench.Load(s, version, first));
+                }
+                bench = new CostBench(bodies, version, directions);
             }
-            var bench = new CostBench(bodies, version, directions);
+            catch (Exception e) when (e is FormatException || e is ArgumentException || e is InvalidOperationException || e is IOException)
+            {
+                // The first line, in place of "ready": the driver stops with it.
+                string message = e.Message.Replace('\n', ' ');
+                output.WriteLine("error " + message);
+                output.Flush();
+                Console.Error.WriteLine("--cost-serve: " + message);
+                return 2;
+            }
             bench.WarmUp();
             GC.Collect();
             GC.WaitForPendingFinalizers();
