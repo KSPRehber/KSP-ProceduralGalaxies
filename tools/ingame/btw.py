@@ -640,7 +640,9 @@ def course():
 
 
 def cap():
-    """The course watch at the top rate with a fast drive: 300 c, no record, toward the far star (100 ly)."""
+    """The course watch's 60 ly look-ahead at the top rate: 300 c with no record and no target, from 99 ly out toward the
+    far star (1 ly out from home, flying away from it). At 1e7x the ship covers about 95 ly a real second, more than the
+    look-ahead between two course checks; the look-ahead covers 1.2e6x at 300 c."""
     m = mark("cap" + TAG)
     key = "cap" + TAG
     fresh()
@@ -649,26 +651,36 @@ def cap():
     rates_ = live_rates()
     top = top_index(rates_)
     stop_all()
-    gap_place("home", 6e12)
+    st = f4()
+    r0 = (st.get("reload") or {}).get("count", 0)
+    gap_place(far, 99 * LY)
+    call("/fly4/record", {"clear": "true"})
     call("/fly4/reset", {})
     call("/fly4/drive", {"on": "true", "star": far, "speedC": 300, "aimOffsetM": 0})
     call("/fly4/record", {"clear": "true"})
     time.sleep(1.5)
-    call("/btw/sample", {"steps": 400})
+    b0 = bt()
+    call("/btw/sample", {"steps": 2500})
     warp(top)
-    time.sleep(6)
+    st, took = wait(lambda s: (s.get("reload") or {}).get("count", 0) > r0 or (s.get("warp") or {}).get("index") == 0, 60, every=0.5)
+    time.sleep(1.0)
     ss = samples()
     save_samples("cap-samples" + TAG, ss)
+    st, _ = wait(in_flight, 90)
     b = bt()
-    look = (b.get("course") or {}).get("lookAheadM")
-    rates_seen = sorted({s.get("rate") for s in ss})
-    v = 300 * C
-    per_check = v * max(rates_seen or [1]) * 1.0
-    out = {"lookAheadM": look, "lookAheadLy": (look or 0) / LY, "ratesSeen": rates_seen, "metresPerCheckAtTopSeen": per_check,
-           "course": b.get("course"), "guard": b.get("guard")}
+    gd = st.get("guard") or {}
+    dists = [x.get("distanceM") for x in ss if x.get("distanceM") is not None]
+    dmin = min(dists) if dists else None
+    passed = bool(dists) and dists.index(dmin) < len(dists) - 1 and dists[-1] > dmin * 1.5
+    out = {"lookAheadLyAtEngage": ((b0.get("course") or {}).get("lookAheadM") or 0) / LY, "rateCapAtEngage": (b0.get("course") or {}).get("rateCap"),
+           "ratesSeen": sorted({x.get("rate") for x in ss}), "maxRateSeen": max((x.get("rate") or 0) for x in ss) if ss else None,
+           "loaded": took is not None and st.get("anchorStar") == far, "anchorStar": st.get("anchorStar"), "minDistanceM": dmin, "passed": passed,
+           "worstShare": gd.get("worstShare"), "throttleSeconds": gd.get("throttleSeconds"), "courseEvents": ((b.get("course") or {}).get("events") or [])[-4:],
+           "guardEvents": (gd.get("events") or [])[-6:]}
     log(key + ".result", out)
-    verdict(key + ".lookAheadCoversACheck", look is not None and per_check * 5 <= look * 1.0001,
-            "look-ahead %.3g m, %.3g m per 1 s check at %.3g x" % (look or 0, per_check, max(rates_seen or [1])))
+    verdict(key + ".loadedAtApproachRadius", out["loaded"], out["anchorStar"])
+    verdict(key + ".noOvershoot", dmin is not None and dmin > SOI and not passed, {"min": dmin, "passed": passed})
+    verdict(key + ".stepsUnderATenth", 0 < (gd.get("worstShare") or 0) <= 0.1 + 1e-9, gd.get("worstShare"))
     stop_all()
     select(STANDARD)
     no_errors(key, m)
@@ -720,11 +732,16 @@ def r32():
             steps_.append({"ut": a["ut"], "rate": a["rate"], "speedMps": a.get("speedMps"), "leftM": left, "movedM": moved,
                            "share": moved / left if left > 0 else None, "dAfter": bb["distanceM"]})
         dmin = min((s["distanceM"] for s in ss if s.get("distanceM") is not None), default=None)
-        out = {"raised": res_txt, "steps": steps_, "minDistanceM": dmin, "events": (gd.get("events") or [])[-10:], "worstShare": gd.get("worstShare"),
-               "insideSoi": dmin is not None and dmin < SOI}
+        # Passed the star: a step that leaves the ship farther from it than before while flying at it.
+        passed = any(x["movedM"] < 0 for x in steps_)
+        raise_step = next((x for x in steps_ if (x.get("speedMps") or 0) > v0 * C * 1.5), None)
+        out = {"raised": res_txt, "raiseStep": raise_step, "steps": steps_, "minSampledDistanceM": dmin, "passedTheStar": passed,
+               "events": (gd.get("events") or [])[-10:], "worstShare": gd.get("worstShare")}
         log(key, out)
         res[k] = out
-        verdict(key + ".outsideSoi", dmin is not None and dmin > SOI, dmin)
+        verdict(key + ".notPassed", not passed and dmin is not None and dmin > SOI, {"passed": passed, "minSampled": dmin})
+        verdict(key + ".raiseStepUnderATenth", raise_step is not None and 0 < (raise_step.get("share") or 0) <= 0.1 + 1e-9,
+                raise_step.get("share") if raise_step else None)
         stop_all()
     R["r32" + TAG + ".numbers"] = res
     s2.save_results()
@@ -876,38 +893,40 @@ def clock():
 
 
 def display():
-    """R36 at the top rate: 30 c in the gap 60 ly out (the far star), the navball and the map (screenshots)."""
+    """R36 at the top rate: 30 c from about 5 ly out toward the far star (100 ly), so the ship passes 40 to 60 ly from the
+    root while the pictures are taken (at 1e7x it covers about 9.5 ly a real second): R36's cruise view (the course line,
+    no orbit lines), the navball's north turn per frame, the flight view and the map (screenshots)."""
     m = mark("display" + TAG)
     fresh()
     far = stars()["far"]
     select(SET)
     top = top_index()
     stop_all()
-    gap_place(far, 40 * LY)
+    gap_place(far, 95 * LY)
     call("/fly4/record", {"star": far})
     call("/fly4/drive", {"on": "true", "star": far, "speedC": 30, "aimOffsetM": 2e11})
     time.sleep(1.5)
     warp(top)
-    time.sleep(2)
+    time.sleep(3.5)
     w = bt()
     call("/trace/start", {"frames": 60})
-    shot("display%s-1-flight" % TAG, wait=0.5)
-    time.sleep(0.4)
-    shot("display%s-2-flight" % TAG, wait=0.1)
-    call("/map", {"on": "true"}); time.sleep(2)
-    shot("display%s-3-map" % TAG, wait=0.5)
-    time.sleep(0.4)
-    shot("display%s-4-map" % TAG, wait=0.1)
-    call("/map", {"on": "false"}); time.sleep(1)
+    shot("display%s-1-flight" % TAG, wait=0.3)
+    cv1 = call("/cruise")
+    call("/map", {"on": "true"}); time.sleep(1.2)
+    shot("display%s-2-map" % TAG, wait=0.2)
+    cv2 = call("/cruise")
+    call("/map", {"on": "false"}); time.sleep(0.5)
     tr = call("/trace")
+    a = f4()
     sm = tr.get("samples") or []
-    flips = 0
-    for a, b in zip(sm, sm[1:]):
-        if (b.get("navNorthTurnDeg") or 0) > 10:
-            flips += 1
-    out = {"warp": {k: w.get(k) for k in ("index", "rate")}, "traceSamples": len(sm), "navNorthTurnsOver10deg": flips,
-           "sampleKeys": sorted(sm[0].keys()) if sm else []}
+    turns = [x.get("navNorthTurnDeg") for x in sm if isinstance(x.get("navNorthTurnDeg"), (int, float)) and x.get("navNorthTurnDeg") >= 0]
+    out = {"warp": {k: w.get(k) for k in ("index", "rate")}, "fromRootLy": ((a.get("active") or {}).get("fromRootM") or 0) / LY,
+           "traceSamples": len(sm), "navNorthTurnMaxDeg": max(turns) if turns else None, "navNorthTurnsOver1deg": sum(1 for t in turns if t > 1),
+           "cruiseFlight": {k: cv1.get(k) for k in ("cruising", "label", "linesSkipped", "patchesSkipped", "drawFrames")},
+           "cruiseMap": {k: cv2.get(k) for k in ("cruising", "label", "linesSkipped", "patchesSkipped", "drawFrames")}}
     log("display" + TAG, out)
+    verdict("display%s.cruiseView" % TAG, bool(cv1.get("cruising")) and bool(cv2.get("cruising")), out["cruiseFlight"])
+    verdict("display%s.navballSteady" % TAG, out["navNorthTurnMaxDeg"] is not None and out["navNorthTurnMaxDeg"] < 1, out["navNorthTurnMaxDeg"])
     stop_all()
     select(STANDARD)
     no_errors("display" + TAG, m)
