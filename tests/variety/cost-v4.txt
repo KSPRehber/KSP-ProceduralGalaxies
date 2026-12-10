@@ -1,0 +1,675 @@
+# Cost baseline of surface version 4 (docs/surface-features-plan.md, Budgets and "How a unit proves it"; research 30
+# §8.6-8.7). Written by GoldenCheck's cost harness (wave 0 unit W2: CostAB.cs, CostServe.cs, CostSet.cs, CostBench.cs,
+# CostWalk.cs); regenerate, never edit by hand. The [set] and [walkset] blocks are inputs (CostHarnessTests pins them to
+# the version-4 selection); every other block is a measurement on one machine, so a wave's allowance is checked as the
+# b - a delta of one interleaved run against a version-4 build, never against the absolute numbers here.
+#
+# Machine: Intel i9-13900KF (CPUs 0-15 are 8 P-cores with two threads each, 16-31 E-cores), Linux; Mono 6.12.0 (the net48
+# build; budgets are Mono's), .NET 10.0.14 (the net8.0 build, DOTNET_ROLL_FORWARD=Major) for reference. Children load
+# unpinned, then every thread is pinned to CPU 2 (a P-core) for the timings. Other load during the runs (2026-12-10
+# 07:28-07:56 UTC): a KSP instance and other agents' builds, load average 3-12 (20-32 during the --validate runs).
+#
+# Headline, Mono, per body the least of the rounds, then over bodies (the old --bench-terrain's mean and p99 rule):
+#   TerrainField.Sample  golden bodies (970): 2.083 µs mean, 2.825 p99, 3.000 max; stratified set (200): 2.035 mean,
+#                        2.704 p99, 2.095 strata-weighted (galaxy estimate). .NET: 1.077 / 1.500 (golden).
+#   TerrainField.Height  golden 1.855 µs mean, 2.589 p99; set 1.807 / 2.485.
+#   Cost walk (16 bodies, 47,040 points through 146 caps and 151 overlaps): mean 1.99 µs; worst 16-point segment
+#                        4.14 µs (a rift on G510E527FADE682D1/S706.348.-17/6/5, Rocky/Carbon); with materials (the ground
+#                        map's call) 4.16 µs; the texture plan's mesa body 2.67 (2.72 with materials). --bench-groundmap at
+#                        the mesa spot today: 2.3-2.9 µs per sample (the plan's 5.3-5.7 µs is an older measurement).
+#   TerrainField constructor  35.4 µs mean, 135.5 p99, 145.2 max (budget 1 ms).
+#   SurfaceGenerator.Generate 8.81 ms mean, 14.23 p99, 14.91 max per body (budget +5 ms).
+#   KspMapper.Map per system  61.2 ms mean, 222.8 p99 with looks; 0.055 ms without.
+#   Galaxy-map globe (512 wide, colour, one core) 245.7 ms mean, 315.0 p99 (25 bodies).
+#   --bench-scaled 25.5 s wall (every core); --validate (100,000 systems, 544,715 bodies, every core) 222.7 s Mono,
+#   84.6 s .NET (least of 2; whole-machine timings move with the machine's load).
+#   An earlier run of the same commands (06:19-07:02 UTC, the first version of this harness) read Sample 2.072 / 2.025,
+#   Height 1.852 / 1.800, constructor 35.5, Generate 8.74, Map 61.2, globe 241.7 (this run: +0.5 %, +0.2-0.4 %, -0.1 %,
+#   +0.8 %, 0 %, +1.7 %) and 242.6 s / 89.0 s for --validate: absolute numbers move by about 1-2 % between sessions.
+#
+# Noise floor (A/A: the same build as a and b) and sensitivity, Sample on the golden bodies (set in brackets):
+#   - inside one start of the two children the paired standard error is 0.0002-0.0006 µs (0.01-0.03 %);
+#   - a fresh start can move a whole process by up to about ±0.01 µs (±0.5 %), the same for every body (its code and
+#     heap layout): single-start A/A runs have read +0.0005, -0.0055 and -0.0003 µs. --restarts 3 pools three fresh starts
+#     and prints each start's delta (delta.*.starts): the 3-start A/A run reads -0.0023 (-0.0034) µs, starts +0.0009,
+#     -0.0066, -0.0062; the earlier run read -0.0002, starts +0.0006, -0.0004, +0.0003;
+#   - a separately compiled build of this commit with an inert probe in TerrainField.Sample (a static field read and a
+#     loop of 0 steps) reads -0.0055 (-0.0071) µs, starts -0.0042, +0.0023, -0.0109 (the earlier probe build read
+#     +0.0065 in all three): compiling alone moves a build by up to ±0.007 µs, either way. With 3 dependent sqrt steps
+#     per sample it reads +0.0143 (+0.0138) µs (earlier +0.0183), 0.020 µs above its own inert run (earlier 0.012)
+#     ([*.mono.sens0], [*.mono.sens3]). So with --restarts 3 the harness resolves about 0.01 µs (0.5 %): the smallest
+#     allowance (wave 0's empty pipeline, +0.02 µs) is only 2x that (use --restarts 5 or more and read the starts), the
+#     wave allowances (+0.04 to +0.12 µs) 4-12x.
+#   - surface version 3 against 4 in one build, on the set: +0.038 ± 0.005 µs (+1.9 %), the version-4 landforms
+#     ([set.mono.v3v4]; the earlier run read the same).
+#
+# Blocks
+#   [set]                 200 solid bodies stratified at surface version 4 (strata: the L1-v4 class, kind/style; wave 0 W4
+#                         switches CostSet.StratumOf to the regime), from the reduced variety sample; at least 6 per
+#                         stratum, the rest in proportion. Bodies by address; every build regenerates them at its own
+#                         version (or --version N).
+#   [walkset]             the cost walk's bodies: the texture plan's four test bodies, then the 12 bodies of the sample
+#                         with the most placed B3/B6 features (at most two per stratum).
+#   [golden.mono.point] [set.mono.point]   Sample and Height per point, 2,000 Fibonacci directions per body, 5 rounds, A/A.
+#   [golden.mono.aa3] [set.mono.aa3]       Sample, A/A, 3 rounds x 3 fresh starts (the between-start noise).
+#   [set.mono.body]       TerrainField constructor (µs), Generate (ms; checked to reproduce the mapping), Map per system
+#                         with and without looks (ms), 3 rounds of the least of 2.
+#   [set.mono.globe]      the galaxy map's globe, every 8th body of the set, 3 rounds.
+#   [walkset.mono.walk]   the cost walk (CostWalk), 3 rounds of the least of 5.
+#   [golden.net.point] [set.net.point]     Sample and Height under .NET, a only, 3 rounds.
+#   [golden.mono.sens0] [set.mono.sens0] [golden.mono.sens3] [set.mono.sens3]   sensitivity (b: a scratch build of this
+#                         commit with an inert probe loop in TerrainField.Sample, PG_EXTRA steps; never committed).
+#   [set.mono.v3v4]       surface version 3 (a) against 4 (b) in this build.
+#   [cmd.bench-scaled.mono] [cmd.validate.mono] [cmd.validate.net]   wall time of whole commands (--cost-cmd).
+#
+# How to use (from the repository root; a = the base build, b = the build under test; deltas are b - a; children are
+# GoldenCheck builds: a .exe runs under mono, a .dll under dotnet, "self" is the running build). Surface versions: each
+# build runs at its own SurfaceGenerator.Version unless --version N (both), --version-a N or --version-b N asks for one;
+# the report's "surface versions" line says what each ran (with a note when they differ unasked), and a build asked for
+# a version it does not have refuses to start, saying so.
+#   Terrain per point, constructor and Generate (the defaults: golden + [set], 5 rounds, pinned to CPU 2):
+#     mono <base>/GoldenCheck.exe --cost-ab <unit>/GoldenCheck.exe --restarts 3 --rounds 3
+#   A unit that bumps the surface version (say to 5) is timed at 5 against the base at 4, the wave's cost. The same
+#   with the versions named, so the report shows they were meant:
+#     ... --cost-ab <unit>/GoldenCheck.exe --version-a 4 --version-b 5
+#   Did the unit slow an older version's path? Time both builds at it: ... --cost-ab <unit>/GoldenCheck.exe --version 4
+#   Also Height, Map per system, globes, the walk:
+#     ... --measure sample,height,ctor,gen,map    ... --set tests/variety/cost-v4.txt:set --measure globe --every 8
+#     ... --set tests/variety/cost-v4.txt:walkset --measure walk --rounds 3 --reps 5
+#   One build at two surface versions: mono <unit>/GoldenCheck.exe --cost-ab self --version-a 4 --version-b 5
+#   Whole commands (each build runs its own version):
+#     mono <base>/GoldenCheck.exe --cost-cmd <unit>/GoldenCheck.exe --rounds 3 -- --validate
+#   A new stratified set at version N: GoldenCheck --cost-set <file> --version N
+#   --tag names a report's blocks, --out writes the report, --cpu none runs unpinned. Builds older than W2 have no
+#   --cost-serve, so --cost-ab needs two builds from W2 on; --cost-cmd works with any build.
+#
+
+[set]
+# The stratified set: strata from the bodies' surfaces at set.version; stratum lines: name, bodies in the sample, share of
+# the sample, bodies taken (at least 6 or all, the rest in proportion). Bodies by address.
+set.version 4
+set.sample 4 seeds x 250 systems (VarietySampler), 3444 solid bodies
+set.strata class (L1-v4 key: kind/style)
+set.bodies 200
+stratum Ice/Classic 311 0.090302 15
+stratum Ice/Nitrogen 145 0.042102 10
+stratum Ice/TigerStripes 51 0.014808 7
+stratum IcyMoon/Classic 448 0.130081 18
+stratum IcyMoon/Nitrogen 152 0.044135 10
+stratum IcyMoon/TigerStripes 228 0.066202 12
+stratum Lava/Classic 26 0.007549 7
+stratum Moon/Carbon 97 0.028165 9
+stratum Moon/Classic 523 0.151858 20
+stratum Moon/DarkRubble 239 0.069396 13
+stratum Moon/Sulfur 132 0.038328 10
+stratum Ocean/Archipelago 4 0.001161 4
+stratum Ocean/Classic 13 0.003775 6
+stratum Rocky/Carbon 115 0.033391 9
+stratum Rocky/Classic 585 0.169861 22
+stratum Rocky/Desert 75 0.021777 8
+stratum Rocky/IronRed 250 0.072590 13
+stratum Rocky/Sulfur 50 0.014518 7
+body G92678FBC1719A9CB/S204.-51.-8/1702/0 Ice/Classic
+body GA54FF53A5F1D36F1/S-542.-631.-7/3/2 Ice/Classic
+body G510E527FADE682D1/S5.-119.-25/1616/3 Ice/Classic
+body G92678FBC1719A9CB/S338.41.-15/321/3 Ice/Classic
+body GA54FF53A5F1D36F1/S-233.416.7/344/7 Ice/Classic
+body G92678FBC1719A9CB/S105.60.-11/620/0 Ice/Classic
+body G92678FBC1719A9CB/S-30.194.37/487/2 Ice/Classic
+body GA54FF53A5F1D36F1/S-423.-462.-28/12/5 Ice/Classic
+body GA54FF53A5F1D36F1/S68.23.-1/8770/1 Ice/Classic
+body G3C6EF372FE94F82B/S-288.-61.37/27/1 Ice/Classic
+body GA54FF53A5F1D36F1/S-372.65.-29/159/2 Ice/Classic
+body G510E527FADE682D1/S82.167.-17/1940/1 Ice/Classic
+body G510E527FADE682D1/S391.-124.-2/1018/0 Ice/Classic
+body G510E527FADE682D1/S105.-203.-17/413/7 Ice/Classic
+body G92678FBC1719A9CB/S-63.-174.3/2371/1 Ice/Classic
+body G3C6EF372FE94F82B/S-214.-106.1/406/5 Ice/Nitrogen
+body GA54FF53A5F1D36F1/S-18.-378.-13/399/0 Ice/Nitrogen
+body G92678FBC1719A9CB/S-305.-120.42/127/0 Ice/Nitrogen
+body G3C6EF372FE94F82B/S28.-20.-44/595/5 Ice/Nitrogen
+body G92678FBC1719A9CB/S50.171.-25/694/0 Ice/Nitrogen
+body G3C6EF372FE94F82B/S-72.-34.-11/3869/1 Ice/Nitrogen
+body G92678FBC1719A9CB/S16.-3.0/14672/1 Ice/Nitrogen
+body G3C6EF372FE94F82B/S-15.-14.4/2522/5 Ice/Nitrogen
+body G510E527FADE682D1/S27.81.35/736/2 Ice/Nitrogen
+body G92678FBC1719A9CB/S-189.-214.4/784/1 Ice/Nitrogen
+body GA54FF53A5F1D36F1/S617.76.8/15/1 Ice/TigerStripes
+body GA54FF53A5F1D36F1/S57.2.-8/1772/2 Ice/TigerStripes
+body GA54FF53A5F1D36F1/S113.162.8/644/2 Ice/TigerStripes
+body GA54FF53A5F1D36F1/S-46.-157.-70/51/1 Ice/TigerStripes
+body G510E527FADE682D1/S-293.-200.31/18/4 Ice/TigerStripes
+body G92678FBC1719A9CB/S-247.235.-6/1183/1 Ice/TigerStripes
+body GA54FF53A5F1D36F1/S15.-262.-1/1101/5 Ice/TigerStripes
+body G510E527FADE682D1/S-18.-37.90/12/4.2 IcyMoon/Classic
+body G3C6EF372FE94F82B/S299.128.21/546/5.4 IcyMoon/Classic
+body G3C6EF372FE94F82B/S28.-20.-44/595/4.2 IcyMoon/Classic
+body G510E527FADE682D1/S15.-111.5/7332/4.2 IcyMoon/Classic
+body G510E527FADE682D1/S399.225.-8/16/6.1 IcyMoon/Classic
+body GA54FF53A5F1D36F1/S74.231.-5/2493/6.1 IcyMoon/Classic
+body G92678FBC1719A9CB/S6.-607.-13/116/4.1 IcyMoon/Classic
+body G3C6EF372FE94F82B/S-26.-223.-47/76/0.1 IcyMoon/Classic
+body GA54FF53A5F1D36F1/S74.231.-5/2493/6.5 IcyMoon/Classic
+body G510E527FADE682D1/S-201.-36.31/822/0.2 IcyMoon/Classic
+body GA54FF53A5F1D36F1/S530.-102.-55/3/3.2 IcyMoon/Classic
+body G92678FBC1719A9CB/S16.-3.0/14672/2.1 IcyMoon/Classic
+body G510E527FADE682D1/S52.-58.-4/4940/1.0 IcyMoon/Classic
+body G3C6EF372FE94F82B/S191.-424.15/275/2.0 IcyMoon/Classic
+body G510E527FADE682D1/S399.225.-8/16/6.5 IcyMoon/Classic
+body G92678FBC1719A9CB/S-355.14.-11/245/7.3 IcyMoon/Classic
+body GA54FF53A5F1D36F1/S40.112.4/4747/2.0 IcyMoon/Classic
+body GA54FF53A5F1D36F1/S109.-21.2/7345/4.2 IcyMoon/Classic
+body G92678FBC1719A9CB/S-63.-174.3/2371/3.2 IcyMoon/Nitrogen
+body GA54FF53A5F1D36F1/S-76.70.-16/2273/8.0 IcyMoon/Nitrogen
+body G92678FBC1719A9CB/S44.93.-67/182/0.0 IcyMoon/Nitrogen
+body GA54FF53A5F1D36F1/S-345.-38.1/147/2.5 IcyMoon/Nitrogen
+body G3C6EF372FE94F82B/S6.303.9/201/1.0 IcyMoon/Nitrogen
+body G3C6EF372FE94F82B/S85.51.-20/673/8.5 IcyMoon/Nitrogen
+body G3C6EF372FE94F82B/S-42.-32.33/273/0.0 IcyMoon/Nitrogen
+body G3C6EF372FE94F82B/S-512.288.12/28/5.5 IcyMoon/Nitrogen
+body GA54FF53A5F1D36F1/S403.-86.18/186/1.2 IcyMoon/Nitrogen
+body G3C6EF372FE94F82B/S-168.-249.14/81/2.1 IcyMoon/Nitrogen
+body G3C6EF372FE94F82B/S85.51.-20/673/6.3 IcyMoon/TigerStripes
+body GA54FF53A5F1D36F1/S-76.70.-16/2273/7.6 IcyMoon/TigerStripes
+body GA54FF53A5F1D36F1/S-123.-18.-2/5053/3.0 IcyMoon/TigerStripes
+body G92678FBC1719A9CB/S-50.93.45/104/2.2 IcyMoon/TigerStripes
+body G92678FBC1719A9CB/S-29.382.7/1022/4.0 IcyMoon/TigerStripes
+body G510E527FADE682D1/S399.225.-8/16/7.2 IcyMoon/TigerStripes
+body G510E527FADE682D1/S-253.220.9/1151/2.0 IcyMoon/TigerStripes
+body GA54FF53A5F1D36F1/S34.246.13/1476/8.1 IcyMoon/TigerStripes
+body G3C6EF372FE94F82B/S74.-240.-11/180/2.2 IcyMoon/TigerStripes
+body G92678FBC1719A9CB/S245.90.9/783/8.3 IcyMoon/TigerStripes
+body G92678FBC1719A9CB/S-120.89.-26/101/6.0 IcyMoon/TigerStripes
+body GA54FF53A5F1D36F1/S216.508.13/23/2.0 IcyMoon/TigerStripes
+body G92678FBC1719A9CB/S-355.14.-11/245/1 Lava/Classic
+body G92678FBC1719A9CB/S158.106.-2/1594/1 Lava/Classic
+body G92678FBC1719A9CB/S49.-214.9/405/0 Lava/Classic
+body G510E527FADE682D1/S-51.-252.-6/2392/0 Lava/Classic
+body G510E527FADE682D1/S-28.53.4/2566/2 Lava/Classic
+body G3C6EF372FE94F82B/S-169.230.-18/341/1 Lava/Classic
+body G92678FBC1719A9CB/S158.106.-2/1594/0 Lava/Classic
+body G3C6EF372FE94F82B/S66.-16.-10/4612/2.1 Moon/Carbon
+body G3C6EF372FE94F82B/S284.217.-5/1061/0.0 Moon/Carbon
+body G92678FBC1719A9CB/S253.-526.-13/146/1.2 Moon/Carbon
+body GA54FF53A5F1D36F1/S282.-18.8/2139/4.0 Moon/Carbon
+body G510E527FADE682D1/S96.37.0/7071/6.0 Moon/Carbon
+body GA54FF53A5F1D36F1/S-175.-136.6/916/0.0 Moon/Carbon
+body G92678FBC1719A9CB/S75.367.13/580/2.0 Moon/Carbon
+body G92678FBC1719A9CB/S49.-214.9/405/4.0 Moon/Carbon
+body GA54FF53A5F1D36F1/S254.73.-3/168/1.0 Moon/Carbon
+body G3C6EF372FE94F82B/S159.14.-3/1125/4.0 Moon/Classic
+body G92678FBC1719A9CB/S-44.-115.11/2152/1.1 Moon/Classic
+body GA54FF53A5F1D36F1/S3.104.42/558/1.0 Moon/Classic
+body G3C6EF372FE94F82B/S402.-31.118/0/1.0 Moon/Classic
+body G92678FBC1719A9CB/S-375.-155.16/77/0.0 Moon/Classic
+body G3C6EF372FE94F82B/S-16.232.12/635/0.0 Moon/Classic
+body G3C6EF372FE94F82B/S106.109.-36/227/3.0 Moon/Classic
+body G3C6EF372FE94F82B/S68.281.-2/705/3.1 Moon/Classic
+body G92678FBC1719A9CB/S-220.143.1/3032/1.0 Moon/Classic
+body GA54FF53A5F1D36F1/S213.-53.-12/487/3.0 Moon/Classic
+body GA54FF53A5F1D36F1/S-76.70.-16/2273/7.5 Moon/Classic
+body GA54FF53A5F1D36F1/S152.222.15/268/0.0 Moon/Classic
+body G92678FBC1719A9CB/S42.38.-40/107/1.0 Moon/Classic
+body GA54FF53A5F1D36F1/S-107.-84.9/2627/1.1 Moon/Classic
+body G3C6EF372FE94F82B/S192.92.-6/3810/5.0 Moon/Classic
+body G3C6EF372FE94F82B/S-57.-64.2/6066/1.0 Moon/Classic
+body GA54FF53A5F1D36F1/S46.-8.7/461/1.0 Moon/Classic
+body G3C6EF372FE94F82B/S20.288.-5/2769/0.0 Moon/Classic
+body GA54FF53A5F1D36F1/S34.246.13/1476/4.0 Moon/Classic
+body GA54FF53A5F1D36F1/S57.2.-8/1772/0.0 Moon/Classic
+body G3C6EF372FE94F82B/S250.60.3/1995/1.0 Moon/DarkRubble
+body G3C6EF372FE94F82B/S-204.-157.8/1753/2.0 Moon/DarkRubble
+body G92678FBC1719A9CB/S168.-196.-2/1668/3.2 Moon/DarkRubble
+body GA54FF53A5F1D36F1/S-345.-38.1/147/0.0 Moon/DarkRubble
+body G92678FBC1719A9CB/S7.-26.1/6584/1.1 Moon/DarkRubble
+body G92678FBC1719A9CB/S7.-26.1/6584/2.2 Moon/DarkRubble
+body GA54FF53A5F1D36F1/S74.231.-5/2493/7.3 Moon/DarkRubble
+body G3C6EF372FE94F82B/S285.-149.-5/900/3.1 Moon/DarkRubble
+body GA54FF53A5F1D36F1/S-76.70.-16/2273/5.2 Moon/DarkRubble
+body G510E527FADE682D1/S2.154.1/1371/1.0 Moon/DarkRubble
+body GA54FF53A5F1D36F1/S-163.-325.-1/307/1.0 Moon/DarkRubble
+body G510E527FADE682D1/S95.-10.-27/1320/4.0 Moon/DarkRubble
+body G92678FBC1719A9CB/S343.391.9/30/0.0 Moon/DarkRubble
+body GA54FF53A5F1D36F1/S207.0.2/4753/2.0 Moon/Sulfur
+body G510E527FADE682D1/S-51.-252.-6/2392/2.0 Moon/Sulfur
+body GA54FF53A5F1D36F1/S-251.226.-9/643/6.0 Moon/Sulfur
+body G510E527FADE682D1/S592.43.-20/28/2.0 Moon/Sulfur
+body GA54FF53A5F1D36F1/S207.0.2/4753/2.2 Moon/Sulfur
+body G3C6EF372FE94F82B/S-163.-59.29/127/3.1 Moon/Sulfur
+body G3C6EF372FE94F82B/S-179.4.-35/477/2.0 Moon/Sulfur
+body G92678FBC1719A9CB/S-516.169.-12/84/0.0 Moon/Sulfur
+body G3C6EF372FE94F82B/S7.-213.24/333/2.0 Moon/Sulfur
+body G3C6EF372FE94F82B/S12.-427.-19/40/1.0 Moon/Sulfur
+body G510E527FADE682D1/S-91.-48.-33/699/0 Ocean/Archipelago
+body G3C6EF372FE94F82B/S18.-51.18/2921/1 Ocean/Archipelago
+body G510E527FADE682D1/S-206.-15.-8/3328/1 Ocean/Archipelago
+body G3C6EF372FE94F82B/S34.15.-23/262/0 Ocean/Archipelago
+body GA54FF53A5F1D36F1/S6.-170.-97/1/0 Ocean/Classic
+body G510E527FADE682D1/S33.-206.0/2632/2 Ocean/Classic
+body GA54FF53A5F1D36F1/S-242.141.-26/236/2 Ocean/Classic
+body G510E527FADE682D1/S360.-130.-22/6/2 Ocean/Classic
+body GA54FF53A5F1D36F1/S15.-262.-1/1101/2 Ocean/Classic
+body GA54FF53A5F1D36F1/S-75.95.-7/4290/2 Ocean/Classic
+body G92678FBC1719A9CB/S127.-29.5/5443/1 Rocky/Carbon
+body G3C6EF372FE94F82B/S36.-96.-6/1929/3 Rocky/Carbon
+body GA54FF53A5F1D36F1/S174.-61.18/438/1 Rocky/Carbon
+body G510E527FADE682D1/S399.225.-8/16/1 Rocky/Carbon
+body GA54FF53A5F1D36F1/S105.-49.15/2679/1 Rocky/Carbon
+body G92678FBC1719A9CB/S17.15.-25/1676/0 Rocky/Carbon
+body GA54FF53A5F1D36F1/S57.57.-6/6817/2 Rocky/Carbon
+body G510E527FADE682D1/S33.-206.0/2632/0 Rocky/Carbon
+body G92678FBC1719A9CB/S-341.424.-30/24/5 Rocky/Carbon
+body G92678FBC1719A9CB/S-247.235.-6/1183/0 Rocky/Classic
+body G92678FBC1719A9CB/S194.25.-26/1493/2 Rocky/Classic
+body GA54FF53A5F1D36F1/S109.-21.2/7345/1 Rocky/Classic
+body G3C6EF372FE94F82B/S84.505.-78/2/1 Rocky/Classic
+body G92678FBC1719A9CB/S-164.35.2/3117/2 Rocky/Classic
+body GA54FF53A5F1D36F1/S83.-55.13/1233/2 Rocky/Classic
+body G510E527FADE682D1/S592.43.-20/28/1 Rocky/Classic
+body G92678FBC1719A9CB/S403.43.-11/847/2 Rocky/Classic
+body G510E527FADE682D1/S-166.40.-16/875/1 Rocky/Classic
+body G3C6EF372FE94F82B/S26.-80.5/7718/0 Rocky/Classic
+body GA54FF53A5F1D36F1/S-372.65.-29/159/1 Rocky/Classic
+body G3C6EF372FE94F82B/S20.288.-5/2769/2 Rocky/Classic
+body G510E527FADE682D1/S-98.187.-3/5597/1 Rocky/Classic
+body G3C6EF372FE94F82B/S135.-210.15/277/0 Rocky/Classic
+body G510E527FADE682D1/S-406.72.-7/898/3 Rocky/Classic
+body G510E527FADE682D1/S2.154.1/1371/0 Rocky/Classic
+body GA54FF53A5F1D36F1/S34.246.13/1476/7 Rocky/Classic
+body G510E527FADE682D1/S-187.33.1/3171/0 Rocky/Classic
+body G92678FBC1719A9CB/S-505.-522.2/118/5 Rocky/Classic
+body G92678FBC1719A9CB/S-445.60.22/55/0 Rocky/Classic
+body G510E527FADE682D1/S10.-42.-1/17948/1 Rocky/Classic
+body G510E527FADE682D1/S-11.493.20/5/1 Rocky/Classic
+body G3C6EF372FE94F82B/S192.92.-6/3810/6 Rocky/Desert
+body G92678FBC1719A9CB/S30.19.-11/795/0 Rocky/Desert
+body G92678FBC1719A9CB/S-791.154.4/31/0 Rocky/Desert
+body G92678FBC1719A9CB/S-98.-168.-5/2775/2 Rocky/Desert
+body G3C6EF372FE94F82B/S18.-51.18/2921/2 Rocky/Desert
+body GA54FF53A5F1D36F1/S174.-61.18/438/0 Rocky/Desert
+body G510E527FADE682D1/S142.-253.1/829/0 Rocky/Desert
+body G92678FBC1719A9CB/S300.145.-1/576/0 Rocky/Desert
+body G510E527FADE682D1/S45.132.-1/4757/0 Rocky/IronRed
+body G92678FBC1719A9CB/S-101.191.7/2756/1 Rocky/IronRed
+body G92678FBC1719A9CB/S-290.-6.8/1787/1 Rocky/IronRed
+body G510E527FADE682D1/S-37.-220.1/773/0 Rocky/IronRed
+body GA54FF53A5F1D36F1/S267.-6.-4/2152/1 Rocky/IronRed
+body G510E527FADE682D1/S551.-76.-4/287/0 Rocky/IronRed
+body G92678FBC1719A9CB/S235.-87.6/981/4 Rocky/IronRed
+body G92678FBC1719A9CB/S-328.-484.-14/43/2 Rocky/IronRed
+body G92678FBC1719A9CB/S-164.35.2/3117/3 Rocky/IronRed
+body G3C6EF372FE94F82B/S-67.127.-32/825/1 Rocky/IronRed
+body G3C6EF372FE94F82B/S250.60.3/1995/0 Rocky/IronRed
+body G510E527FADE682D1/S207.8.-7/262/1 Rocky/IronRed
+body GA54FF53A5F1D36F1/S-76.-457.-3/107/1 Rocky/IronRed
+body G92678FBC1719A9CB/S-528.0.-3/211/0 Rocky/Sulfur
+body GA54FF53A5F1D36F1/S-109.83.-12/208/0 Rocky/Sulfur
+body G3C6EF372FE94F82B/S-181.-374.14/144/0 Rocky/Sulfur
+body G3C6EF372FE94F82B/S36.-96.-6/1929/2 Rocky/Sulfur
+body G92678FBC1719A9CB/S364.527.-21/16/2 Rocky/Sulfur
+body G510E527FADE682D1/S390.-484.28/30/0 Rocky/Sulfur
+body GA54FF53A5F1D36F1/S-76.70.-16/2273/0 Rocky/Sulfur
+
+[walkset]
+# The cost walk's bodies: the texture plan's four test bodies, then the sample's bodies with the most placed features.
+set.version 4
+body G92678FBC1719A9CB/S420.0.0/6/0 ref-mesa
+body G92678FBC1719A9CB/S420.0.0/6/2.1 ref-crater
+body G92678FBC1719A9CB/S420.0.0/8/0 ref-ice
+body G92678FBC1719A9CB/S420.0.0/31/0 ref-lava
+body G3C6EF372FE94F82B/S201.211.-19/372/2 busy-11 Rocky/Desert
+body G92678FBC1719A9CB/S-98.-168.-5/2775/2 busy-9 Rocky/Desert
+body GA54FF53A5F1D36F1/S127.342.10/889/0 busy-9 Rocky/Sulfur
+body G510E527FADE682D1/S-514.52.0/389/3 busy-9 Rocky/IronRed
+body G510E527FADE682D1/S706.348.-17/6/5 busy-9 Rocky/Carbon
+body G92678FBC1719A9CB/S-203.-120.12/1906/2 busy-9 Rocky/IronRed
+body GA54FF53A5F1D36F1/S-51.-256.22/310/1 busy-8 Rocky/Classic
+body G3C6EF372FE94F82B/S84.505.-78/2/3 busy-8 Rocky/Carbon
+body G92678FBC1719A9CB/S-120.89.-26/101/3 busy-8 Rocky/Classic
+body G3C6EF372FE94F82B/S-353.673.-3/1/2.0 busy-7 IcyMoon/Classic
+body GA54FF53A5F1D36F1/S-15.-174.20/85/2.0 busy-7 Moon/Sulfur
+body G510E527FADE682D1/S143.-84.7/2418/1.1 busy-7 Moon/Sulfur
+
+# v4 baseline: Sample and Height per point, Mono, A/A (same build twice: the deltas are the noise floor)
+# 2026-12-10 07:30 UTC; 32 logical processors; children pinned to CPU 2; 5 interleaved rounds; 2000 directions per body; repeats inside a timing 3
+# a: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | ready 1170 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# b: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | ready 1170 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# surface versions: a 4 (the build's own), b 4 (the build's own)
+# surfaces identical in a and b (digest): 1170 of 1170
+# Per body: min = least of the rounds, med = median of the rounds; then over bodies: mean, p50, p99 (sorted value at
+# floor(0.99 (n - 1)), as --bench-terrain) and max. delta = b - a per body, paired: mean ± standard error, p99 and max of b
+# minus those of a. Units: sample, height, walk µs per point; ctor µs; gen, map, globe ms. wmean: mean weighted by the
+# strata's shares of the sample (the set file's stratum lines), an estimate for the whole galaxy. walk: per body the mean
+# over the walk, the worst segment of 16 neighbouring points (the worst point as a quad meets it; the 6 µs bar) and
+# where, and the worst single point re-timed alone (runs warmer, so lower); each the least of the rounds. material*:
+# the same walk with Sample(..., out GroundMaterial), the ground map's call (as --bench-groundmap times it).
+
+[golden.mono.point]
+sample.bodies 970
+a.sample.min mean 2.0829 p50 2.0557 p99 2.8246 max 3.0000
+a.sample.med mean 2.0976 p50 2.0691 p99 2.8457 max 3.0394
+b.sample.min mean 2.0826 p50 2.0536 p99 2.8313 max 3.0213
+b.sample.med mean 2.0968 p50 2.0749 p99 2.8420 max 3.0324
+delta.sample.min mean -0.0003 ± 0.0003 p99 +0.0067 max +0.0213 rel -0.01 %
+delta.sample.med mean -0.0008 ± 0.0003 p99 -0.0037 max -0.0070 rel -0.04 %
+a.sample.rounds 2.1021 2.1048 2.1070 2.1140 2.0874
+b.sample.rounds 2.1033 2.1028 2.1076 2.1150 2.0872
+a.sample.worst G0123456789ABCDEF/S420.0.0/14/5.0 Moon 3.0000
+b.sample.worst G0123456789ABCDEF/S420.0.0/14/5.0 Moon 3.0213
+height.bodies 970
+a.height.min mean 1.8548 p50 1.8321 p99 2.5894 max 2.7429
+a.height.med mean 1.8676 p50 1.8408 p99 2.6023 max 2.7863
+b.height.min mean 1.8535 p50 1.8259 p99 2.5877 max 2.7699
+b.height.med mean 1.8660 p50 1.8360 p99 2.6174 max 2.7844
+delta.height.min mean -0.0013 ± 0.0003 p99 -0.0017 max +0.0270 rel -0.07 %
+delta.height.med mean -0.0016 ± 0.0003 p99 +0.0151 max -0.0019 rel -0.09 %
+a.height.rounds 1.8710 1.8719 1.8717 1.8770 1.8709
+b.height.rounds 1.8697 1.8710 1.8704 1.8743 1.8691
+
+[set.mono.point]
+sample.bodies 200
+a.sample.min mean 2.0351 p50 2.0148 p99 2.7040 max 2.8278 wmean 2.0945
+a.sample.med mean 2.0480 p50 2.0318 p99 2.7306 max 2.8662 wmean 2.1076
+b.sample.min mean 2.0346 p50 2.0214 p99 2.7213 max 2.8524 wmean 2.0939
+b.sample.med mean 2.0473 p50 2.0288 p99 2.7283 max 2.8593 wmean 2.1071
+delta.sample.min mean -0.0005 ± 0.0006 p99 +0.0173 max +0.0246 rel -0.03 %
+delta.sample.med mean -0.0007 ± 0.0006 p99 -0.0023 max -0.0069 rel -0.03 %
+a.sample.rounds 2.0490 2.0513 2.0524 2.0514 2.0426
+b.sample.rounds 2.0484 2.0499 2.0516 2.0500 2.0424
+a.sample.worst G510E527FADE682D1/S399.225.-8/16/1 Rocky/Carbon 2.8278
+b.sample.worst G510E527FADE682D1/S399.225.-8/16/1 Rocky/Carbon 2.8524
+height.bodies 200
+a.height.min mean 1.8069 p50 1.7840 p99 2.4846 max 2.6092 wmean 1.8651
+a.height.med mean 1.8185 p50 1.7906 p99 2.4943 max 2.6289 wmean 1.8768
+b.height.min mean 1.8059 p50 1.7782 p99 2.4783 max 2.6057 wmean 1.8641
+b.height.med mean 1.8178 p50 1.7928 p99 2.4971 max 2.6180 wmean 1.8764
+delta.height.min mean -0.0010 ± 0.0006 p99 -0.0063 max -0.0035 rel -0.06 %
+delta.height.med mean -0.0007 ± 0.0006 p99 +0.0028 max -0.0109 rel -0.04 %
+a.height.rounds 1.8218 1.8218 1.8275 1.8194 1.8170
+b.height.rounds 1.8181 1.8210 1.8251 1.8182 1.8183
+
+# noise floor: Sample A/A with 3 fresh starts of the same build
+# 2026-12-10 07:33 UTC; 32 logical processors; children pinned to CPU 2; 9 interleaved rounds (3 fresh starts of the builds); 2000 directions per body; repeats inside a timing 3
+# a: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | ready 1170 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# b: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | ready 1170 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# surface versions: a 4 (the build's own), b 4 (the build's own)
+# surfaces identical in a and b (digest): 1170 of 1170
+
+[golden.mono.aa3]
+sample.bodies 970
+a.sample.min mean 2.0752 p50 2.0458 p99 2.8126 max 2.9923
+a.sample.med mean 2.0987 p50 2.0768 p99 2.8398 max 3.0247
+b.sample.min mean 2.0729 p50 2.0471 p99 2.8113 max 2.9929
+b.sample.med mean 2.0950 p50 2.0718 p99 2.8387 max 3.0137
+delta.sample.min mean -0.0023 ± 0.0002 p99 -0.0013 max +0.0006 rel -0.11 %
+delta.sample.med mean -0.0037 ± 0.0005 p99 -0.0011 max -0.0110 rel -0.18 %
+delta.sample.starts +0.0009 -0.0066 -0.0062
+a.sample.rounds 2.1483 2.1144 2.1187 2.1004 2.1033 2.1250 2.8368 2.2268 2.9495
+b.sample.rounds 2.1479 2.1149 2.1211 2.0902 2.0982 2.1121 2.8258 2.2245 2.9785
+a.sample.worst G0123456789ABCDEF/S420.0.0/14/5.0 Moon 2.9923
+b.sample.worst G0123456789ABCDEF/S420.0.0/14/5.0 Moon 2.9929
+
+[set.mono.aa3]
+sample.bodies 200
+a.sample.min mean 2.0256 p50 2.0123 p99 2.6994 max 2.8288 wmean 2.0843
+a.sample.med mean 2.0430 p50 2.0271 p99 2.7172 max 2.8584 wmean 2.1023
+b.sample.min mean 2.0221 p50 2.0041 p99 2.6914 max 2.8268 wmean 2.0809
+b.sample.med mean 2.0380 p50 2.0261 p99 2.7091 max 2.8408 wmean 2.0971
+delta.sample.min mean -0.0034 ± 0.0003 p99 -0.0080 max -0.0020 rel -0.17 %
+delta.sample.med mean -0.0050 ± 0.0007 p99 -0.0081 max -0.0176 rel -0.25 %
+delta.sample.starts +0.0006 -0.0077 -0.0064
+a.sample.rounds 2.0296 2.0494 2.1248 2.0362 2.0536 2.0518 2.9524 2.0373 2.0364
+b.sample.rounds 2.0303 2.0492 2.1193 2.0284 2.0438 2.0485 2.9398 2.0332 2.0303
+a.sample.worst G510E527FADE682D1/S399.225.-8/16/1 Rocky/Carbon 2.8288
+b.sample.worst G510E527FADE682D1/S399.225.-8/16/1 Rocky/Carbon 2.8268
+
+# v4 baseline: TerrainField constructor, Generate, Map per system with and without looks, Mono, A/A
+# 2026-12-10 07:36 UTC; 32 logical processors; children pinned to CPU 2; 3 interleaved rounds; 2000 directions per body; repeats inside a timing 2
+# a: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | ready 200 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# b: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | ready 200 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# surface versions: a 4 (the build's own), b 4 (the build's own)
+# surfaces identical in a and b (digest): 200 of 200
+
+[set.mono.body]
+ctor.bodies 200
+a.ctor.min mean 35.4355 p50 29.3000 p99 135.5000 max 145.2000 wmean 35.8741
+a.ctor.med mean 35.8350 p50 29.6000 p99 135.7000 max 145.5000 wmean 36.2528
+b.ctor.min mean 35.5900 p50 29.3000 p99 139.6000 max 149.0000 wmean 35.9993
+b.ctor.med mean 36.0285 p50 29.9000 p99 143.2000 max 149.9000 wmean 36.4301
+delta.ctor.min mean +0.1545 ± 0.0604 p99 +4.1000 max +3.8000 rel +0.44 %
+delta.ctor.med mean +0.1935 ± 0.1060 p99 +7.5000 max +4.4000 rel +0.54 %
+gen.bodies 200
+a.gen.min mean 8.8076 p50 8.7410 p99 14.2330 max 14.9120 wmean 9.1039
+a.gen.med mean 8.8915 p50 8.8060 p99 15.0440 max 16.0250 wmean 9.1968
+b.gen.min mean 8.8116 p50 8.7130 p99 14.2530 max 14.8290 wmean 9.1068
+b.gen.med mean 8.8965 p50 8.8590 p99 14.7920 max 15.1130 wmean 9.1982
+delta.gen.min mean +0.0040 ± 0.0030 p99 +0.0200 max -0.0830 rel +0.05 %
+delta.gen.med mean +0.0049 ± 0.0087 p99 -0.2520 max -0.9120 rel +0.06 %
+map.bodies 163
+a.map.looks.min mean 61.1993 p50 48.4600 p99 222.7780 max 260.0810 wmean 62.1259
+a.map.looks.med mean 61.5712 p50 48.7920 p99 223.6440 max 260.4140 wmean 62.5217
+b.map.looks.min mean 61.4171 p50 48.7130 p99 222.6940 max 260.1370 wmean 62.3666
+b.map.looks.med mean 61.7662 p50 49.1640 p99 222.8770 max 260.2990 wmean 62.7350
+delta.map.looks.min mean +0.2178 ± 0.0347 p99 -0.0840 max +0.0560 rel +0.36 %
+delta.map.looks.med mean +0.1950 ± 0.0385 p99 -0.7670 max -0.1150 rel +0.32 %
+a.map.bare.min mean 0.0547 p50 0.0490 p99 0.1460 max 0.1720 wmean 0.0536
+a.map.bare.med mean 0.0564 p50 0.0510 p99 0.1470 max 0.1730 wmean 0.0553
+b.map.bare.min mean 0.0544 p50 0.0490 p99 0.1460 max 0.1710 wmean 0.0532
+b.map.bare.med mean 0.0560 p50 0.0490 p99 0.1460 max 0.1710 wmean 0.0547
+delta.map.bare.min mean -0.0003 ± 0.0001 p99 +0.0000 max -0.0010 rel -0.56 %
+delta.map.bare.med mean -0.0005 ± 0.0001 p99 -0.0010 max -0.0020 rel -0.83 %
+
+# v4 baseline: galaxy-map globe (512 wide, colour only, as MapWorker builds it) on one core, Mono, A/A
+# 2026-12-10 07:37 UTC; 32 logical processors; children pinned to CPU 2; 3 interleaved rounds; 2000 directions per body; repeats inside a timing 3; every 8th body of each set
+# a: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | ready 200 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# b: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | ready 200 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# surface versions: a 4 (the build's own), b 4 (the build's own)
+# surfaces identical in a and b (digest): 200 of 200
+
+[set.mono.globe]
+globe.bodies 25
+a.globe.min mean 245.6572 p50 239.9700 p99 315.0300 max 338.2700 wmean 249.3068
+a.globe.med mean 249.4336 p50 246.4200 p99 316.7200 max 343.6300 wmean 253.2125
+b.globe.min mean 245.0756 p50 241.1100 p99 315.1400 max 338.6000 wmean 248.6664
+b.globe.med mean 248.5996 p50 245.6400 p99 323.0900 max 351.6300 wmean 252.1214
+delta.globe.min mean -0.5816 ± 0.2754 p99 +0.1100 max +0.3300 rel -0.24 %
+delta.globe.med mean -0.8340 ± 0.9937 p99 +6.3700 max +8.0000 rel -0.33 %
+
+# v4 baseline: cost walk through caps (plain Sample as PQS calls it, and with materials as the ground map calls it), Mono, A/A
+# 2026-12-10 07:37 UTC; 32 logical processors; children pinned to CPU 2; 3 interleaved rounds; 2000 directions per body; repeats inside a timing 5
+# a: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | ready 16 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# b: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | ready 16 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# surface versions: a 4 (the build's own), b 4 (the build's own)
+# surfaces identical in a and b (digest): 16 of 16
+
+[walkset.mono.walk]
+walk.bodies 16
+a.walk.body G92678FBC1719A9CB/S420.0.0/6/0 caps 8 pairs 10 points 2688 mean 1.9108 worst 2.6688 at -26.68 160.78 mesas point 2.6750 material mean 1.9538 worst 2.7188 | ref-mesa
+a.walk.body G92678FBC1719A9CB/S420.0.0/6/2.1 caps 3 pairs 2 points 896 mean 2.4564 worst 2.8563 at -20.64 21.99 rayed_crater point 3.1500 material mean 2.5012 worst 2.9063 | ref-crater
+a.walk.body G92678FBC1719A9CB/S420.0.0/8/0 caps 7 pairs 6 points 2176 mean 1.8063 worst 2.4375 at -44.26 13.95 vents point 2.4594 material mean 1.8468 worst 2.4813 | ref-ice
+a.walk.body G92678FBC1719A9CB/S420.0.0/31/0 caps 2 pairs 0 points 512 mean 1.6309 worst 1.7063 at 49.78 -173.42 lava_lake point 1.7625 material mean 1.6676 worst 1.7438 | ref-lava
+a.walk.body G3C6EF372FE94F82B/S201.211.-19/372/2 caps 11 pairs 1 points 2880 mean 1.9325 worst 2.7375 at -29.07 13.53 mesas point 2.7531 material mean 1.9746 worst 2.7688 | busy-11 Rocky/Desert
+a.walk.body G92678FBC1719A9CB/S-98.-168.-5/2775/2 caps 11 pairs 15 points 3776 mean 2.2603 worst 3.0125 at 50.64 167.45 volcano point 3.0125 material mean 2.3062 worst 3.0625 | busy-9 Rocky/Desert
+a.walk.body GA54FF53A5F1D36F1/S127.342.10/889/0 caps 9 pairs 0 points 2304 mean 1.6135 worst 2.2000 at -9.47 154.75 rift point 2.2969 material mean 1.6549 worst 2.2563 | busy-9 Rocky/Sulfur
+a.walk.body G510E527FADE682D1/S-514.52.0/389/3 caps 13 pairs 19 points 4544 mean 2.4781 worst 3.3188 at -4.47 71.77 rayed_crater point 3.4344 material mean 2.5198 worst 3.3688 | busy-9 Rocky/IronRed
+a.walk.body G510E527FADE682D1/S706.348.-17/6/5 caps 9 pairs 10 points 2944 mean 2.8429 worst 4.1375 at 27.81 83.65 rift point 4.2531 material mean 2.8842 worst 4.1625 | busy-9 Rocky/Carbon
+a.walk.body G92678FBC1719A9CB/S-203.-120.12/1906/2 caps 11 pairs 11 points 3520 mean 2.3616 worst 3.0313 at -24.15 -43.47 rayed_crater point 2.9375 material mean 2.4050 worst 3.0813 | busy-9 Rocky/IronRed
+a.walk.body GA54FF53A5F1D36F1/S-51.-256.22/310/1 caps 10 pairs 9 points 3136 mean 2.1500 worst 2.6938 at 44.85 51.06 volcano_x_rayed_crater point 2.7125 material mean 2.1944 worst 2.7313 | busy-8 Rocky/Classic
+a.walk.body G3C6EF372FE94F82B/S84.505.-78/2/3 caps 11 pairs 21 points 4160 mean 2.5082 worst 3.3750 at -9.61 -167.67 rayed_crater point 3.5438 material mean 2.5517 worst 3.4188 | busy-8 Rocky/Carbon
+a.walk.body G92678FBC1719A9CB/S-120.89.-26/101/3 caps 12 pairs 11 points 3776 mean 1.7647 worst 2.4500 at 7.19 126.56 rift point 2.6125 material mean 1.8073 worst 2.4938 | busy-8 Rocky/Classic
+a.walk.body G3C6EF372FE94F82B/S-353.673.-3/1/2.0 caps 15 pairs 34 points 6016 mean 2.0688 worst 3.4938 at 62.35 61.41 vents point 3.4594 material mean 2.1087 worst 3.4813 | busy-7 IcyMoon/Classic
+a.walk.body GA54FF53A5F1D36F1/S-15.-174.20/85/2.0 caps 7 pairs 1 points 1856 mean 0.8659 worst 0.9750 at 8.32 -18.34 volcano point 0.9219 material mean 0.9039 worst 1.0188 | busy-7 Moon/Sulfur
+a.walk.body G510E527FADE682D1/S143.-84.7/2418/1.1 caps 7 pairs 1 points 1856 mean 1.2251 worst 1.3125 at -28.46 63.45 lava_lake point 1.3094 material mean 1.2635 worst 1.3500 | busy-7 Moon/Sulfur
+a.walk.mean mean 1.9923 p50 1.9325 p99 2.5082 max 2.8429
+a.walk.worst mean 2.6504 p50 2.6938 p99 3.4938 max 4.1375
+a.walk.point mean 2.7059 p50 2.7125 p99 3.5438 max 4.2531
+a.walk.materialMean mean 2.0340 p50 1.9746 p99 2.5517 max 2.8842
+a.walk.materialWorst mean 2.6903 p50 2.7313 p99 3.4813 max 4.1625
+a.walk.worstAt 4.1375 G510E527FADE682D1/S706.348.-17/6/5 at 27.81 83.65 rift
+b.walk.body G92678FBC1719A9CB/S420.0.0/6/0 caps 8 pairs 10 points 2688 mean 1.9256 worst 2.6750 at -26.68 160.78 mesas point 2.6906 material mean 1.9578 worst 2.7188 | ref-mesa
+b.walk.body G92678FBC1719A9CB/S420.0.0/6/2.1 caps 3 pairs 2 points 896 mean 2.4637 worst 2.8813 at -20.64 21.99 rayed_crater point 3.1500 material mean 2.5068 worst 2.9313 | ref-crater
+b.walk.body G92678FBC1719A9CB/S420.0.0/8/0 caps 7 pairs 6 points 2176 mean 1.8095 worst 2.4438 at -44.26 13.95 vents point 2.4469 material mean 1.8490 worst 2.4875 | ref-ice
+b.walk.body G92678FBC1719A9CB/S420.0.0/31/0 caps 2 pairs 0 points 512 mean 1.6301 worst 1.7125 at 49.78 -173.42 lava_lake point 1.7625 material mean 1.6680 worst 1.7500 | ref-lava
+b.walk.body G3C6EF372FE94F82B/S201.211.-19/372/2 caps 11 pairs 1 points 2880 mean 1.9755 worst 2.7750 at -29.07 13.53 mesas point 2.7813 material mean 1.9752 worst 2.7875 | busy-11 Rocky/Desert
+b.walk.body G92678FBC1719A9CB/S-98.-168.-5/2775/2 caps 11 pairs 15 points 3776 mean 2.3044 worst 3.0625 at 50.64 167.45 volcano point 3.0594 material mean 2.3083 worst 3.0688 | busy-9 Rocky/Desert
+b.walk.body GA54FF53A5F1D36F1/S127.342.10/889/0 caps 9 pairs 0 points 2304 mean 1.6140 worst 2.2063 at -9.47 154.75 rift point 2.2969 material mean 1.6555 worst 2.2500 | busy-9 Rocky/Sulfur
+b.walk.body G510E527FADE682D1/S-514.52.0/389/3 caps 13 pairs 19 points 4544 mean 2.4787 worst 3.3000 at -11.38 68.31 rayed_crater point 3.3844 material mean 2.5210 worst 3.3563 | busy-9 Rocky/IronRed
+b.walk.body G510E527FADE682D1/S706.348.-17/6/5 caps 9 pairs 10 points 2944 mean 2.8481 worst 4.1813 at 27.81 83.65 rift point 4.2625 material mean 2.8869 worst 4.2063 | busy-9 Rocky/Carbon
+b.walk.body G92678FBC1719A9CB/S-203.-120.12/1906/2 caps 11 pairs 11 points 3520 mean 2.3617 worst 3.0375 at -24.15 -43.47 rayed_crater point 3.1938 material mean 2.4062 worst 3.0938 | busy-9 Rocky/IronRed
+b.walk.body GA54FF53A5F1D36F1/S-51.-256.22/310/1 caps 10 pairs 9 points 3136 mean 2.1509 worst 2.6938 at 45.08 51.36 rayed_crater_x_lava_lake point 2.7000 material mean 2.1962 worst 2.7313 | busy-8 Rocky/Classic
+b.walk.body G3C6EF372FE94F82B/S84.505.-78/2/3 caps 11 pairs 21 points 4160 mean 2.5086 worst 3.3938 at -9.61 -167.67 rayed_crater point 3.5938 material mean 2.5513 worst 3.4375 | busy-8 Rocky/Carbon
+b.walk.body G92678FBC1719A9CB/S-120.89.-26/101/3 caps 12 pairs 11 points 3776 mean 1.7914 worst 2.5250 at 7.19 126.56 rift point 2.6500 material mean 1.8090 worst 2.5188 | busy-8 Rocky/Classic
+b.walk.body G3C6EF372FE94F82B/S-353.673.-3/1/2.0 caps 15 pairs 34 points 6016 mean 2.0626 worst 3.4188 at 52.61 76.01 vents point 2.9000 material mean 2.1072 worst 3.4750 | busy-7 IcyMoon/Classic
+b.walk.body GA54FF53A5F1D36F1/S-15.-174.20/85/2.0 caps 7 pairs 1 points 1856 mean 0.8666 worst 0.9750 at 21.93 -20.75 volcano point 0.9250 material mean 0.9065 worst 1.0188 | busy-7 Moon/Sulfur
+b.walk.body G510E527FADE682D1/S143.-84.7/2418/1.1 caps 7 pairs 1 points 1856 mean 1.2252 worst 1.3125 at 63.00 -115.82 volcano point 1.3125 material mean 1.2633 worst 1.3563 | busy-7 Moon/Sulfur
+b.walk.mean mean 2.0010 p50 1.9755 p99 2.5086 max 2.8481
+b.walk.worst mean 2.6621 p50 2.6938 p99 3.4188 max 4.1813
+b.walk.point mean 2.6944 p50 2.7000 p99 3.5938 max 4.2625
+b.walk.materialMean mean 2.0355 p50 1.9752 p99 2.5513 max 2.8869
+b.walk.materialWorst mean 2.6993 p50 2.7313 p99 3.4750 max 4.2063
+b.walk.worstAt 4.1813 G510E527FADE682D1/S706.348.-17/6/5 at 27.81 83.65 rift
+
+# v4 reference: Sample and Height per point under .NET (budgets are Mono's)
+# 2026-12-10 07:38 UTC; 32 logical processors; children pinned to CPU 2; 3 interleaved rounds; 2000 directions per body; repeats inside a timing 3
+# a: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net8.0/ProceduralGalaxies.GoldenCheck.dll) | ready 1170 runtime .NET_10.0.14 build 4 version 4 directions 2000 protocol 1
+# surface versions: a 4 (the build's own)
+
+[golden.net.point]
+sample.bodies 970
+a.sample.min mean 1.0773 p50 1.0768 p99 1.5002 max 1.5504
+a.sample.med mean 1.1035 p50 1.1101 p99 1.5509 max 1.8687
+a.sample.rounds 1.1943 1.0995 1.1189
+a.sample.worst G0000000000000001/S420.0.0/15/4.2 Moon 1.5504
+height.bodies 970
+a.height.min mean 0.9913 p50 0.9921 p99 1.4059 max 1.4638
+a.height.med mean 1.0105 p50 1.0146 p99 1.4474 max 1.6961
+a.height.rounds 1.0119 1.0204 1.0193
+
+[set.net.point]
+sample.bodies 200
+a.sample.min mean 1.0451 p50 1.0323 p99 1.4818 max 1.5481 wmean 1.0789
+a.sample.med mean 1.0648 p50 1.0637 p99 1.5057 max 1.5486 wmean 1.0995
+a.sample.rounds 1.0561 1.0682 1.0727
+a.sample.worst G510E527FADE682D1/S399.225.-8/16/1 Rocky/Carbon 1.5481
+height.bodies 200
+a.height.min mean 0.9575 p50 0.9395 p99 1.3674 max 1.4184 wmean 0.9907
+a.height.med mean 0.9756 p50 0.9572 p99 1.4053 max 1.4190 wmean 1.0085
+a.height.rounds 0.9678 1.0229 0.9775
+
+# sensitivity: b = a separately compiled build with the probe loop at 0 steps (PG_EXTRA=0), 3 fresh starts
+# 2026-12-10 07:41 UTC; 32 logical processors; children pinned to CPU 2; 9 interleaved rounds (3 fresh starts of the builds); 2000 directions per body; repeats inside a timing 3
+# a: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | ready 1170 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# b: <scratch probe build>/tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe | ready 1170 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# surface versions: a 4 (the build's own), b 4 (the build's own)
+# surfaces identical in a and b (digest): 1170 of 1170
+
+[golden.mono.sens0]
+sample.bodies 970
+a.sample.min mean 2.0874 p50 2.0583 p99 2.8308 max 3.0146
+a.sample.med mean 2.1234 p50 2.0945 p99 2.8810 max 3.1176
+b.sample.min mean 2.0819 p50 2.0560 p99 2.8358 max 3.0118
+b.sample.med mean 2.1193 p50 2.0922 p99 2.8641 max 3.0822
+delta.sample.min mean -0.0055 ± 0.0004 p99 +0.0050 max -0.0028 rel -0.26 %
+delta.sample.med mean -0.0042 ± 0.0007 p99 -0.0169 max -0.0354 rel -0.20 %
+delta.sample.starts -0.0042 +0.0023 -0.0109
+a.sample.rounds 2.1167 2.1175 2.1111 2.1892 2.1670 2.1839 2.1118 2.3250 2.1625
+b.sample.rounds 2.1142 2.1153 2.1071 2.1952 2.1730 2.1818 2.1019 2.3169 2.1563
+a.sample.worst G0123456789ABCDEF/S420.0.0/14/5.0 Moon 3.0146
+b.sample.worst G0123456789ABCDEF/S420.0.0/14/5.0 Moon 3.0118
+
+[set.mono.sens0]
+sample.bodies 200
+a.sample.min mean 2.0303 p50 2.0182 p99 2.7064 max 2.8378 wmean 2.0894
+a.sample.med mean 2.0660 p50 2.0494 p99 2.7556 max 2.8614 wmean 2.1254
+b.sample.min mean 2.0232 p50 2.0132 p99 2.6929 max 2.8416 wmean 2.0821
+b.sample.med mean 2.0618 p50 2.0447 p99 2.7541 max 2.8796 wmean 2.1219
+delta.sample.min mean -0.0071 ± 0.0006 p99 -0.0135 max +0.0038 rel -0.35 %
+delta.sample.med mean -0.0042 ± 0.0017 p99 -0.0015 max +0.0182 rel -0.20 %
+delta.sample.starts -0.0042 +0.0002 -0.0088
+a.sample.rounds 2.1434 2.0538 2.1175 2.1589 2.1131 2.1138 2.0874 2.1435 2.0344
+b.sample.rounds 2.1385 2.0494 2.1017 2.1650 2.1127 2.1169 2.0845 2.1467 2.0255
+a.sample.worst G510E527FADE682D1/S399.225.-8/16/1 Rocky/Carbon 2.8378
+b.sample.worst G510E527FADE682D1/S399.225.-8/16/1 Rocky/Carbon 2.8416
+
+# sensitivity: b = the probe build with 3 extra dependent sqrt steps per Sample (PG_EXTRA=3), 3 fresh starts
+# 2026-12-10 07:43 UTC; 32 logical processors; children pinned to CPU 2; 9 interleaved rounds (3 fresh starts of the builds); 2000 directions per body; repeats inside a timing 3
+# a: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | ready 1170 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# b: <scratch probe build>/tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe | ready 1170 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# surface versions: a 4 (the build's own), b 4 (the build's own)
+# surfaces identical in a and b (digest): 1170 of 1170
+
+[golden.mono.sens3]
+sample.bodies 970
+a.sample.min mean 2.0738 p50 2.0452 p99 2.8140 max 2.9856
+a.sample.med mean 2.1093 p50 2.0811 p99 2.8579 max 3.0403
+b.sample.min mean 2.0881 p50 2.0581 p99 2.8313 max 2.9972
+b.sample.med mean 2.1230 p50 2.0939 p99 2.8853 max 3.0743
+delta.sample.min mean +0.0143 ± 0.0002 p99 +0.0173 max +0.0116 rel +0.69 %
+delta.sample.med mean +0.0137 ± 0.0006 p99 +0.0274 max +0.0340 rel +0.65 %
+delta.sample.starts +0.0069 +0.0174 +0.0155
+a.sample.rounds 2.4502 2.1372 2.0871 2.1508 2.1446 2.1346 2.1628 2.0927 2.1085
+b.sample.rounds 2.4614 2.1481 2.0939 2.1682 2.1608 2.1524 2.1770 2.1064 2.1201
+a.sample.worst G0123456789ABCDEF/S420.0.0/14/5.0 Moon 2.9856
+b.sample.worst G0123456789ABCDEF/S420.0.0/14/5.0 Moon 2.9972
+
+[set.mono.sens3]
+sample.bodies 200
+a.sample.min mean 2.0228 p50 2.0048 p99 2.6976 max 2.8271 wmean 2.0816
+a.sample.med mean 2.0550 p50 2.0347 p99 2.7553 max 2.8636 wmean 2.1155
+b.sample.min mean 2.0366 p50 2.0192 p99 2.7079 max 2.8407 wmean 2.0953
+b.sample.med mean 2.0662 p50 2.0340 p99 2.7698 max 2.9171 wmean 2.1265
+delta.sample.min mean +0.0138 ± 0.0004 p99 +0.0103 max +0.0136 rel +0.68 %
+delta.sample.med mean +0.0112 ± 0.0013 p99 +0.0145 max +0.0535 rel +0.55 %
+delta.sample.starts +0.0050 +0.0146 +0.0145
+a.sample.rounds 2.2184 2.0398 2.0376 2.0909 2.1102 2.0808 2.1287 2.0297 2.0383
+b.sample.rounds 2.2403 2.0440 2.0428 2.1065 2.1263 2.0955 2.1430 2.0433 2.0512
+a.sample.worst G510E527FADE682D1/S399.225.-8/16/1 Rocky/Carbon 2.8271
+b.sample.worst G510E527FADE682D1/S399.225.-8/16/1 Rocky/Carbon 2.8407
+
+# in-build version A/B: a = surface version 3, b = version 4, same bodies
+# 2026-12-10 07:44 UTC; 32 logical processors; children pinned to CPU 2; 3 interleaved rounds; 2000 directions per body; repeats inside a timing 3
+# a: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | ready 200 runtime Mono_4.0.30319.42000 build 4 version 3 directions 2000 protocol 1
+# b: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | ready 200 runtime Mono_4.0.30319.42000 build 4 version 4 directions 2000 protocol 1
+# surface versions: a 3 (asked; build 4), b 4 (asked; build 4)
+# surfaces identical in a and b (digest): 0 of 200
+
+[set.mono.v3v4]
+sample.bodies 200
+a.sample.min mean 1.9957 p50 1.9619 p99 2.7373 max 2.8672 wmean 2.0545
+a.sample.med mean 2.0068 p50 1.9639 p99 2.7411 max 2.8673 wmean 2.0658
+b.sample.min mean 2.0333 p50 2.0210 p99 2.7323 max 2.8440 wmean 2.0915
+b.sample.med mean 2.0458 p50 2.0273 p99 2.7543 max 2.8487 wmean 2.1039
+delta.sample.min mean +0.0377 ± 0.0053 p99 -0.0050 max -0.0232 rel +1.89 %
+delta.sample.med mean +0.0390 ± 0.0054 p99 +0.0132 max -0.0186 rel +1.95 %
+a.sample.rounds 1.9988 2.0105 2.0199
+b.sample.rounds 2.0422 2.0488 2.0611
+a.sample.worst G510E527FADE682D1/S399.225.-8/16/1 Rocky/Carbon 2.8672
+b.sample.worst G510E527FADE682D1/S399.225.-8/16/1 Rocky/Carbon 2.8440
+
+[cmd.bench-scaled.mono]
+# cost harness: --cost-cmd --bench-scaled; wall seconds, 2 alternating rounds, every core; 2026-12-10 07:45 UTC
+# a: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | exit 0: lava   PG 420.0.0-31 b    r  384 km  2 x 2: everyday 1024 wide     287 ms (2.10 M samples, digest 1AC2908F0F9D4D8C); close-up 4096    3748 ms (33.55 M samples, digest D78C6FB34519962E)
+#   runtime: Mono 4.0.30319.42000; 32 logical processors
+#   mesa   PG 420.0.0-6 b     r  660 km  1 x 1: everyday 2048 wide     621 ms (2.10 M samples, digest 261A44649CD7DD49); close-up 4096    1394 ms (8.39 M samples, digest 0E71E25705CBDAA0)
+#   mesa   PG 420.0.0-6 b     r  660 km  2 x 2: everyday 2048 wide    1119 ms (8.39 M samples, digest 9247ECA13C17AE74); close-up 4096    3768 ms (33.55 M samples, digest C670C5FAC438FA1C)
+#   crater PG 420.0.0-6 d II  r  183 km  1 x 1: everyday 1024 wide     153 ms (0.52 M samples, digest A7F2584CAC3A58DA); close-up 4096    1451 ms (8.39 M samples, digest E0FEB81BB9972DD6)
+#   crater PG 420.0.0-6 d II  r  183 km  2 x 2: everyday 1024 wide     414 ms (2.10 M samples, digest 03FFAAE70A1A5FAE); close-up 4096    4759 ms (33.55 M samples, digest 508645CD685FA736)
+#   ice    Jeivon             r  391 km  1 x 1: everyday 1024 wide     121 ms (0.52 M samples, digest E600C1BE43D45CF8); close-up 4096    1545 ms (8.39 M samples, digest 6F194BA18316BB6F)
+#   ice    Jeivon             r  391 km  2 x 2: everyday 1024 wide     276 ms (2.10 M samples, digest 42FB6515429976FE); close-up 4096    3937 ms (33.55 M samples, digest 6A5404596893AF97)
+#   lava   PG 420.0.0-31 b    r  384 km  1 x 1: everyday 1024 wide     106 ms (0.52 M samples, digest E6033D6E8BD03629); close-up 4096    1199 ms (8.39 M samples, digest A1749BEFA35D8300)
+#   lava   PG 420.0.0-31 b    r  384 km  2 x 2: everyday 1024 wide     287 ms (2.10 M samples, digest 1AC2908F0F9D4D8C); close-up 4096    3748 ms (33.55 M samples, digest D78C6FB34519962E)
+a.wall min 25.52 med 25.89 max 26.26 runs 26.26 25.52
+
+[cmd.validate.mono]
+# cost harness: --cost-cmd --validate; wall seconds, 2 alternating rounds, every core; 2026-12-10 07:52 UTC
+# a: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net48/ProceduralGalaxies.GoldenCheck.exe) | exit 0: validation OK
+#   100000 systems, 544715 bodies mapped in 223 s
+#   validation OK
+a.wall min 222.70 med 223.29 max 223.89 runs 223.89 222.70
+
+[cmd.validate.net]
+# cost harness: --cost-cmd --validate; wall seconds, 2 alternating rounds, every core; 2026-12-10 07:55 UTC
+# a: this build (tools/ProceduralGalaxies.GoldenCheck/bin/Release/net8.0/ProceduralGalaxies.GoldenCheck.dll) | exit 0: validation OK
+#   100000 systems, 544715 bodies mapped in 87 s
+#   validation OK
+a.wall min 84.56 med 85.96 max 87.37 runs 84.56 87.37
