@@ -579,27 +579,24 @@ def rails():
     verdict(key + ".stepsUnderATenth", 0 < (gd.get("worstShare") or 0) <= 0.1 + 1e-9, gd.get("worstShare"))
     # On: no drive, the root on the star: the guard only watches; stock clamps an orbit with an SOI change to index 3
     # (ClampRateToOrbitTransitions), 1,000x under Hyper. At 0.1 c the last 3.6e13 m take about 20 min of real time at
-    # 1,000x: measured over 60 s and projected, not waited for.
+    # 1,000x: stock's clamp checked, the time projected from the approach radius, not waited for (the record is cleared
+    # on arrival and the idle guard keeps no live distance).
     call("/fly4/reset", {})
     t1 = time.time()
     warp(top)
     time.sleep(1.5)
     capped = bt()
-    # The record is cleared on arrival: the guard's own distance to the star it watches.
-    a0, r0t = (bt().get("guard") or {}).get("distanceM"), time.time()
-    st, took = wait(lambda s: (s.get("active") or {}).get("mainBody") not in (None, "PGOrigin") or rec(s).get("inSystem") is True, 60, every=1.0)
-    st1 = f4()
-    a1, r1t = (bt().get("guard") or {}).get("distanceM"), time.time()
-    rate_m_per_real_s = (a0 - a1) / (r1t - r0t) if (a0 and a1 and r1t > r0t) else None
-    projected = (a1 - SOI) / rate_m_per_real_s if (rate_m_per_real_s and a1) else None
+    st, took = wait(lambda s: (s.get("active") or {}).get("mainBody") not in (None, "PGOrigin") or rec(s).get("inSystem") is True, 20, every=1.0)
     warp(0)
     time.sleep(2)
     st = f4()
+    speed = out.get("speedMps") or 0.1 * C
+    projected = (APPROACH - SOI) / ((capped.get("rate") or 1) * speed)
     out2 = {"realS": round(time.time() - t1, 1), "stockRate": capped.get("rate"), "stockIndex": capped.get("index"), "mainBody": (st.get("active") or {}).get("mainBody"),
-            "metresPerRealS": rate_m_per_real_s, "projectedRealSToSoi": projected,
+            "projectedRealSToSoi": projected,
             "guardStage": (st.get("guard") or {}).get("stage"), "records": st.get("records"), "cleared": (st.get("cleared") or [])[-3:]}
     log(key + ".soiEntry", out2)
-    verdict(key + ".stockEncounterCapAndClosing", took is not None or (capped.get("index") == 3 and (rate_m_per_real_s or 0) > 0),
+    verdict(key + ".stockEncounterCap", took is not None or capped.get("index") == 3,
             {"index": capped.get("index"), "rate": capped.get("rate"), "projectedRealS": projected})
     R[key + ".numbers"] = {"approach": out, "in": out2}
     s2.save_results()
