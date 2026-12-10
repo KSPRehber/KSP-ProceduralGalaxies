@@ -69,6 +69,26 @@ namespace ProceduralGalaxies.Flight
         private float noSleepUntil;
         private int allowedIndex = -1;
         private Vessel allowedFor;
+        // FD12 stops a drive once per approach: the vessel and star the SOI stop was made for (cleared once the ship is
+        // clearly away from the edge, or arrives).
+        private Guid soiStopVessel;
+        private Vbid soiStopStar;
+        // R18: a drive the guard brought to 1x short of a star's approach radius, and its speed then (Blueshift drops out by
+        // itself at 1x, about a second short): within that margin the star loads as if the ship were there.
+        private Guid dropVessel;
+        private Vbid dropStar;
+        private double dropSpeedMps;
+        // R18 at the SOI edge: an engaged drive the guard brought to 1x for the edge. Blueshift then drops out by itself,
+        // about a second short, so StopAtSoi never runs: once the drive is seen off, that counts as the SOI stop and the
+        // player's next throttle-up flies in. A drive that stays on is stopped at the edge (fly4 arrive and glide).
+        private Guid soiDropVessel;
+        private Vbid soiDropStar;
+
+        /// <summary>The last drop-out margin used (dev builds read it), metres.</summary>
+        internal static double LastDropOutMarginM { get; private set; }
+
+        /// <summary>Beyond this many SOIs from the star a past SOI stop no longer counts: coming back, the drive stops again.</summary>
+        internal const double SoiStopForgetMultiple = 1.5;
 
         private void Start()
         {
@@ -205,7 +225,23 @@ namespace ProceduralGalaxies.Flight
             // about 4.5e14 m at 30 c over that second (fly4 arrive after the merge).
             int stepIndex = ApproachRules.EffectiveRateIndex(rateIndex, TimeWarp.CurrentRate, rateList);
 
-            var input = new GuardInput(d, speed, loaded, inSystem, soi, drive, stepIndex, rateList, frame, rootOn);
+            if (soiStopStar != null && (soiStopVessel != v.id || !soiStopStar.Equals(r.Star) || inSystem || !(d < soi * SoiStopForgetMultiple)))
+                soiStopStar = null;
+            if (soiDropStar != null && (soiDropVessel != v.id || !soiDropStar.Equals(r.Star) || inSystem || !(d < soi * SoiStopForgetMultiple)))
+                soiDropStar = null;
+            if (soiDropStar != null && !drive)
+            {
+                soiStopVessel = v.id;
+                soiStopStar = r.Star;
+                soiDropStar = null;
+                AddEvent("the drive dropped out at 1× " + (d - soi).ToString("E3", CultureInfo.InvariantCulture) + " m outside the SOI: counted as the SOI stop (R18)");
+            }
+            bool soiStopDone = soiStopStar != null;
+            if (dropStar != null && (dropVessel != v.id || !dropStar.Equals(r.Star) || inSystem || (loaded && rootOn)))
+                dropStar = null;
+            double dropMargin = dropStar != null ? ApproachGuardRules.DropOutMarginFor(dropSpeedMps) : 0;
+            LastDropOutMarginM = dropMargin;
+            var input = new GuardInput(d, speed, loaded, inSystem, soi, drive, stepIndex, rateList, frame, rootOn, soiStopDone, dropMargin);
             GuardDecision g = ApproachGuardRules.Decide(input);
             Trace(ut, d, speed, v.obt_speed, rateIndex, frame, g, v);
             DistanceM = d;
@@ -262,9 +298,36 @@ namespace ProceduralGalaxies.Flight
                              "×, " + g.LeftM.ToString("E3", CultureInfo.InvariantCulture) + " m to the stop at " + speed.ToString("E3", CultureInfo.InvariantCulture) +
                              " m/s, frame " + frame.ToString("F4", CultureInfo.InvariantCulture) + " s");
                     SetRate(target);
+                    // Blueshift drops out by itself at 1x (the course unlocks, the cruise comes off, the throttle reads 0:
+                    // fly5 near, 2026-12-09), so StopAtSoi may never run. If the drive is off at a later check, that
+                    // counts as the stop (above): the player's next throttle-up flies in instead of being stopped again.
+                    if (target == 0 && loaded && rootOn && drive)
+                    {
+                        soiDropVessel = v.id;
+                        soiDropStar = r.Star;
+                    }
+                    // The same drop short of the approach radius (R18): remember the drive's speed for the margin.
+                    if (target == 0 && !(loaded && rootOn) && drive)
+                    {
+                        dropVessel = v.id;
+                        dropStar = r.Star;
+                        dropSpeedMps = speed;
+                    }
                     return;
                 }
+                case GuardStage.FlyingIn:
+                    if (g.SetRateIndex >= 0)
+                    {
+                        AddEvent("flying in with the drive on: warp " + TimeWarp.CurrentRate.ToString("0.#", CultureInfo.InvariantCulture) + "× -> 1×, " +
+                                 g.LeftM.ToString("E3", CultureInfo.InvariantCulture) + " m to the SOI edge");
+                        SetRate(0);
+                    }
+                    SetStage(GuardStage.FlyingIn, "flying in at 1×, " + FlightText.Distance(g.LeftM) + " to the SOI edge");
+                    return;
                 case GuardStage.StopAtSoi:
+                    soiStopVessel = v.id;
+                    soiStopStar = r.Star;
+                    soiDropStar = null; // stopped here, not dropped out
                     SetRate(0);
                     EndThrottleClock();
                     WarpDrives.DisengageAll(v, "the SOI edge of " + StarPlaces.NameOf(r.Star) + " (FD12)");
@@ -283,7 +346,8 @@ namespace ProceduralGalaxies.Flight
                     SetStage(g.Stage, g.Stage == GuardStage.Overshoot ? "inside the SOI: converting" : "at the approach radius: loading");
                     AddEvent((g.Stage == GuardStage.Overshoot ? "overshoot" : "approach radius") + ": " + d.ToString("E4", CultureInfo.InvariantCulture) +
                              " m from " + StarPlaces.NameOf(r.Star) + " (" + r.Star + "), loaded " + loaded + ", root on it " + rootOn + ", speed " +
-                             speed.ToString("E3", CultureInfo.InvariantCulture) + " m/s, worst step share " + WorstShare.ToString("F4", CultureInfo.InvariantCulture));
+                             speed.ToString("E3", CultureInfo.InvariantCulture) + " m/s, worst step share " + WorstShare.ToString("F4", CultureInfo.InvariantCulture) +
+                             (dropMargin > 0 && g.LeftM > 0 ? ", the drive dropped out " + g.LeftM.ToString("E3", CultureInfo.InvariantCulture) + " m short (R18)" : ""));
                     StartCoroutine(Approach(v, r.Star, g.Stage == GuardStage.Overshoot));
                     return;
             }

@@ -271,12 +271,20 @@ namespace ProceduralGalaxies.UI
             }
             if (dest == null)
             {
-                if (HighLogic.LoadedSceneIsFlight) BuildFlyThere(col, null);
+                if (HighLogic.LoadedSceneIsFlight)
+                {
+                    BuildFlyThere(col, null);
+                    BuildDrive(col, null);
+                }
                 BuildPicks(col);
                 return;
             }
             BuildDestination(col, ctx, dest);
-            if (HighLogic.LoadedSceneIsFlight) BuildFlyThere(col, dest);
+            if (HighLogic.LoadedSceneIsFlight)
+            {
+                BuildFlyThere(col, dest);
+                BuildDrive(col, dest);
+            }
             BuildMode(col);
             if (HighLogic.LoadedSceneIsFlight) BuildArriveAt(col);
             if (HighLogic.LoadedSceneIsFlight)
@@ -680,7 +688,10 @@ namespace ProceduralGalaxies.UI
             sb.Append(r?.Star).Append(',').Append(r?.VesselName).Append(',').Append(Reanchor.Offered(v)).Append(',').Append(FlightReload.WhyNot(v)).Append(',');
             if (star != null)
                 sb.Append(StarPlaces.InSystemOf(v, star)).Append(',').Append(StarPlaces.IsLoaded(star)).Append(',').Append(FlyThere.LoadLine(star)).Append(',')
-                  .Append(SystemLoader.WhyNot(star) == null).Append(',').Append(FlyThere.Loading != null && FlyThere.Loading.Pending);
+                  .Append(SystemLoader.WhyNot(star) == null).Append(',').Append(FlyThere.Loading != null && FlyThere.Loading.Pending).Append(',')
+                  .Append(StarPlaces.RootOn(star));
+            WarpDriveState drive = WarpDrives.Describe(v);
+            if (drive != null) sb.Append("|drive,").Append(drive.Name).Append(',').Append(drive.Engaged);
             return sb.ToString();
         }
 
@@ -704,7 +715,8 @@ namespace ProceduralGalaxies.UI
             if (r == null || !r.Star.Equals(star))
                 UIF.Muted(card, "Point at target aims the vessel at " + name + " and records this flight: " + name +
                                 " stays in KSP for it, or loads again when the vessel gets near.").Body();
-            if (!inSystem)
+            // With a warp drive fitted the drive card carries the button.
+            if (!inSystem && WarpDrives.Describe(v) == null)
                 UIF.Button(card, "Point at target", () => PointAtTarget(), BtnStyle.Secondary, 28);
             if (!inSystem && !StarPlaces.IsLoaded(star))
             {
@@ -719,11 +731,69 @@ namespace ProceduralGalaxies.UI
         private void UpdateFlyThere()
         {
             Vessel v = FlightGlobals.ActiveVessel;
+            UpdateDrive(v);
             FlightRecord r = FlightRecords.For(v);
             if (r == null) return;
             if (StarPlaces.WorldPosition(r.Star, out Vector3d at)) Set("flyDistance", FlightText.Distance((at - v.GetWorldPos3D()).magnitude));
             double speed = v.obt_speed + WarpDrives.TranslationSpeedMps(v);
             Set("flySpeed", speed >= 0.01 * TravelSettings.SpeedOfLight ? TravelFormat.FractionOfC(speed / TravelSettings.SpeedOfLight) : TravelFormat.Speed(speed));
+        }
+
+        // ------------------------------------------------------------------ the warp drive card (flying plan step 5)
+
+        /// <summary>
+        /// The drive card, when the vessel carries a warp drive the mod reads (Blueshift): its state, and for the destination
+        /// (or the recorded star) the distance, where the drive drops out (FD7, FD12), and the arrival there at the drive's
+        /// current and top speed, in game time and in real time at the current warp rate; "Point at target" and "Disengage".
+        /// </summary>
+        private void BuildDrive(El col, Vbid dest)
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            WarpDriveState drive = WarpDrives.Describe(v);
+            if (drive == null) return;
+            Vbid star = dest ?? FlightRecords.For(v)?.Star;
+            var card = UIF.Card(col, "WarpDrive").Column(Theme.Space2).Pad(Theme.Space3);
+            UIF.Label(card, "Warp drive", Theme.FontSm).Bold();
+            fields["driveState"] = UIF.Label(card, "-", Theme.FontXs).Body();
+            if (star != null && !StarPlaces.InSystemOf(v, star))
+            {
+                string name = StarPlaces.NameOf(star);
+                Grid(card, ("Distance", "driveDistance"), ("Drops out", "driveDropOut"));
+                Grid(card, ("Arrival at this speed", "driveNow"), ("At top speed", "driveTop"));
+                DriveCard c = DriveCardFor(v, star, drive);
+                string stop = DriveText.StopLine(c, name);
+                if (stop != null) UIF.Muted(card, stop).Body();
+                UIF.Muted(card, "Arrival is at the drop-out point. Times in real seconds are at the current time warp.").Body();
+                UIF.Button(card, "Point at target", () => PointAtTarget(), BtnStyle.Secondary, 28);
+            }
+            if (drive.Engaged) UIF.Button(card, TravelGate.DisengageLabel, () => Fix(TravelGate.DisengageLabel), BtnStyle.Ghost, 28);
+        }
+
+        private static DriveCard DriveCardFor(Vessel v, Vbid star, WarpDriveState drive)
+        {
+            double d = StarPlaces.WorldPosition(star, out Vector3d at) ? (at - v.GetWorldPos3D()).magnitude : double.NaN;
+            CelestialBody b = StarPlaces.BodyOf(star);
+            double soi = b != null && b.sphereOfInfluence > 0 && !double.IsInfinity(b.sphereOfInfluence) ? b.sphereOfInfluence
+                : Core.Systems.GalaxyObjects.SphereOfInfluenceM(star);
+            bool ready = b != null && StarPlaces.RootOn(star);
+            double rate = TimeWarp.fetch != null ? TimeWarp.CurrentRate : 1;
+            return DriveCard.For(d, soi, ready, StarPlaces.InSystemOf(v, star), drive.Engaged ? drive.SpeedC : 0, drive.TopSpeedC, rate);
+        }
+
+        private void UpdateDrive(Vessel v)
+        {
+            if (!fields.ContainsKey("driveState")) return;
+            WarpDriveState drive = WarpDrives.Describe(v);
+            if (drive == null) return;
+            string state = DriveText.State(drive.Name, drive.Engaged, drive.CourseLocked, drive.SpeedC, drive.TopSpeedC);
+            Set("driveState", drive.Problem != null && drive.Engaged ? state + " " + drive.Problem : state);
+            Vbid star = Navigation.Destination ?? FlightRecords.For(v)?.Star;
+            if (star == null || !fields.ContainsKey("driveNow")) return;
+            DriveCard c = DriveCardFor(v, star, drive);
+            Set("driveDistance", FlightText.Distance(c.DistanceM));
+            Set("driveDropOut", DriveText.DropOut(c, StarPlaces.NameOf(star)));
+            Set("driveNow", DriveText.Arrival(c.GameSecondsNow, c.RealSecondsNow, c.WarpRate));
+            Set("driveTop", DriveText.Arrival(c.GameSecondsTop, c.RealSecondsTop, c.WarpRate));
         }
 
         private void BuildReanchor(El col)
@@ -780,12 +850,37 @@ namespace ProceduralGalaxies.UI
                 { "record", r?.Star?.ToString() }, { "recordShip", r?.VesselName }, { "star", star?.ToString() },
                 { "loadLine", star != null ? FlyThere.LoadLine(star) : null }, { "free", star != null && FlyThere.GroupFree(star, v.id) },
                 { "reanchorOffered", Reanchor.Offered(v) }, { "fromRootM", Reanchor.FromRootM(v) },
+                { "drive", DescribeDrive(v, star) },
             };
+        }
+
+        private static Dictionary<string, object> DescribeDrive(Vessel v, Vbid star)
+        {
+            WarpDriveState drive = WarpDrives.Describe(v);
+            if (drive == null) return null;
+            var d = new Dictionary<string, object>
+            {
+                { "name", drive.Name }, { "engaged", drive.Engaged }, { "locked", drive.CourseLocked }, { "speedC", drive.SpeedC },
+                { "topSpeedC", drive.TopSpeedC }, { "problem", drive.Problem },
+            };
+            if (star == null) return d;
+            DriveCard c = DriveCardFor(v, star, drive);
+            d["kind"] = c.Kind.ToString();
+            d["distanceM"] = c.DistanceM;
+            d["stopRadiusM"] = c.StopRadiusM;
+            d["toDropOutM"] = c.ToDropOutM;
+            d["gameSecondsNow"] = c.GameSecondsNow;
+            d["gameSecondsTop"] = c.GameSecondsTop;
+            d["realSecondsNow"] = c.RealSecondsNow;
+            d["realSecondsTop"] = c.RealSecondsTop;
+            d["warpRate"] = c.WarpRate;
+            d["stopLine"] = DriveText.StopLine(c, StarPlaces.NameOf(star));
+            return d;
         }
 
         // ------------------------------------------------------------------ actions
 
-        /// <summary>A row's fix button: "Set 1×", "Delete nodes", "Warp to the exit radius".</summary>
+        /// <summary>A row's fix button: "Set 1×", "Delete nodes", "Warp to the exit radius", "Disengage".</summary>
         internal string Fix(string label)
         {
             string done;
@@ -806,6 +901,11 @@ namespace ProceduralGalaxies.UI
                     }
                 done = n == 1 ? "Deleted 1 maneuver node." : "Deleted " + n + " maneuver nodes.";
             }
+            else if (label == TravelGate.DisengageLabel)
+            {
+                List<string> stopped = WarpDrives.DisengageAll(v, "Disengage (Travel tab)");
+                done = stopped.Count > 0 ? string.Join(", ", stopped.ToArray()) + " disengaged." : "No warp drive was engaged.";
+            }
             else if (label == TravelGate.WarpToExitLabel)
             {
                 string why = Tx != null ? Tx.WarpToExit() : "Travel is not available.";
@@ -818,7 +918,7 @@ namespace ProceduralGalaxies.UI
             }
             else
                 return "No such fix: " + label;
-            Owner?.Toast(label == "Delete nodes" ? "Nodes deleted" : label == "Set 1×" ? "Time warp 1×" : "Warping", done);
+            Owner?.Toast(label == "Delete nodes" ? "Nodes deleted" : label == "Set 1×" ? "Time warp 1×" : label == TravelGate.DisengageLabel ? "Warp drive off" : "Warping", done);
             check = null;
             nextCheck = 0;
             MarkDirty();

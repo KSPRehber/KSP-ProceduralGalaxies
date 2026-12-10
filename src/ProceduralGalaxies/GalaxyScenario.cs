@@ -354,6 +354,7 @@ namespace ProceduralGalaxies
             Pool.OriginRoot.OnScenarioLoad(node);
             // Flying plan step 4 (FD8): which vessels fly to which stars.
             Flight.FlightRecords.Load(node);
+            Compat.DriveCruises.Load(node);
         }
 
         private void LoadPoolState(ConfigNode node)
@@ -527,6 +528,8 @@ namespace ProceduralGalaxies
             SavePoolState(node);
             Pool.OriginRoot.SaveLayout(node);
             Flight.FlightRecords.Save(node);
+            // Flying plan step 5: a warp engine cruising with its velocity in the orbit gets it back on load.
+            Compat.DriveCruises.Save(node);
         }
 
         private void SavePoolState(ConfigNode node)

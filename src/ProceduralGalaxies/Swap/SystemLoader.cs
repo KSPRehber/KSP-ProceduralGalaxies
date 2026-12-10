@@ -319,6 +319,7 @@ namespace ProceduralGalaxies.Swap
             string why = WhyNotNow(star, split);
             if (why != null) return LoadOutcome.Refused(star, why);
             if (sc.IsLoaded(star)) return new LoadOutcome { Star = star, Name = NameOf(star), AlreadyLoaded = true, Group = sc.GroupShowing(star) };
+            DrivesOff(star);
             if (split)
             {
                 int group = GroupFor(star, out why);
@@ -336,6 +337,16 @@ namespace ProceduralGalaxies.Swap
                 return LoadOutcome.Refused(star, "The system could not be generated; see the log.");
             }
             return Load(spec, false);
+        }
+
+        /// <summary>Raised on the main thread when a load succeeded, in flight or the Tracking Station (Blueshift's zones are rebuilt).</summary>
+        internal static event Action<LoadOutcome> Loaded;
+
+        /// <summary>Flying plan FD13: a load in flight stops the active vessel's warp drive first.</summary>
+        private static void DrivesOff(Vbid star)
+        {
+            if (!HighLogic.LoadedSceneIsFlight) return;
+            Flight.WarpDrives.DisengageAll(FlightGlobals.ActiveVessel, "loading " + NameOf(star) + " (FD13)");
         }
 
         private static LoadOutcome NewOutcome(GalaxyScenario sc, Vbid star, string name, int group)
@@ -377,6 +388,7 @@ namespace ProceduralGalaxies.Swap
             int group = GroupFor(star, out why);
             if (group < 0) return new LoadOutcome { Star = star, Name = name, Error = why };
             LoadOutcome o = NewOutcome(sc, star, name, group);
+            DrivesOff(star);
             if (split) return SplitLoad.Start(sc, spec, o);
             var sw = Stopwatch.StartNew();
             if (HighLogic.LoadedSceneIsFlight) ApplyInFlight(sc, spec, o);
@@ -481,6 +493,14 @@ namespace ProceduralGalaxies.Swap
         /// </summary>
         internal static void Notify(LoadOutcome o)
         {
+            try
+            {
+                Loaded?.Invoke(o);
+            }
+            catch (Exception e)
+            {
+                Log.Warn("Load: a load listener threw: " + e);
+            }
             // Flying plan FD8: the ships flying to the system that left are named too (it loads again when one gets near).
             string kept = o.Replaced != null ? Flight.FlightRecords.KeptWarning(o.Replaced) : null;
             if (o.Replaced == null || (o.Parked <= 0 && kept == null)) return;

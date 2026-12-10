@@ -648,7 +648,133 @@ merged run's reloads were slower. G is 39.85 ly from home at real scale, not abo
   star → unloaded star with the drive engaged; a save and reload while engaged; a Jump refused with the drive on and
   allowed after "Disengage".
 
-**Built:** not yet. **In game:** not yet.
+**Built (5a, 2026-12-10, branch `flying-step5` from `main` 4d57a2c; not merged into main; Core 882 tests pass, 15 of
+them step 5's; the plugin also builds without the dev routes).**
+- **Core (`Core/Flight`, `Core/Travel`):** `TravelGate`'s row `WarpDriveOff` ("Warp drive off", fix "Disengage"; only
+  when a drive is fitted); `DriveCard` and `DriveText` (the card's numbers and lines: distance, drop-out point, arrival
+  at the current and top speed in game time and in real time at the current warp); `DriveCruise` (a locked cruise kept
+  across a save); `ApproachGuardRules` gains `FlyingIn` (FD12 stops a drive once per approach: engaged again at the edge,
+  it flies in at 1×) and the drop-out margin (R18, below).
+- **Plugin:**
+  - `Compat/WarpDriveCompat.cs`: detection at the main menu by type name (`Blueshift.WBIWarpEngine` bound to the adapter;
+    `FNPlugin.Propulsion.AlcubierreDrive` and `WarpEngine.USI_ModuleWarpEngine` logged only); `BlueshiftFlight` (zones
+    refreshed at flight start and after each in-flight load, saved cruises given back, the guard woken on a drive change,
+    a flight record made when the drive starts toward a targeted star); `CruiseKeeper` (saved cruises given back in the
+    Space Center and the Tracking Station); `DriveCruises` (`WARP_CRUISES` in `GalaxyScenario`).
+  - `Compat/BlueshiftDrive.cs`: the adapter (`IWarpDrive`, `IWarpDriveInfo`), by reflection only, off after its first
+    reflection failure (logged once).
+  - `Flight/WarpDrives.cs`: `IWarpDriveInfo`, `WarpDriveState`, `Describe` (the engaged drive first, else a fitted one).
+  - Drives off (FD13) before in-flight loads (`SystemLoader`), Jump and Cruise (`TravelTransaction`), root moves
+    (`FlightReload`, step 4) and at the guard's stops. `TripCheck` fills the gate row; `TravelPanel` has the "Warp drive"
+    card ("Point at target", "Disengage") and the row's "Disengage" fix; the Fly there card leaves "Point at target" to it.
+  - Dev builds: `Dev/Fly5Probe.cs` (`/fly5` routes: state, Blueshift's multiplier, ignite, throttle, aim, zones, cheats,
+    star search, a load straight into flight).
+- **Blueshift 1.19.1, what the adapter uses:** on `WBIWarpEngine` (a `ModuleEngines`: `EngineIgnited`,
+  `thrustPercentage`) the fields `warpSpeed` (c), `lockedCourseAndSpeed`, `warpCruiseVector`, `warpCruiseVelocityApplied`,
+  `needsVelocityUpdate`, `warpFlameout`, `spatialLocation`, `absoluteMaxSpeed`, `status`, `statusL2`, and the methods
+  `CalculateBestSpeedSimulated()` and `cancelWarpCruiseVelocity()`; on `BlueshiftScenario` the statics `shared` and
+  `interstellarWarpSpeedMultiplier`, the caches `stars`, `planets`, `lastPlanets`, `lastPlanetByStar`, `solarSOIs`, and
+  the methods `GetEveryLastPlanet()` and `calculateSolarSOIs()`. Not called: `IsFlamedOut()` (it changes state).
+- **Decisions taken while building:**
+  - **Engaged** = ignited and (course locked, or throttle × thrust limit above 0). **Disengage** = Blueshift's own
+    `cancelWarpCruiseVelocity` when a cruise is on, the course unlocked, the throttle to 0; the engine stays ignited.
+  - **Top speed** = Blueshift's simulated best speed, times the interstellar multiplier when the ship is not in
+    interstellar space now, capped by the part's maximum; read once a second.
+  - **Point at target** does not load the star at once while a drive is engaged (the load would stop it); the card says
+    so, and the guard loads at the approach radius.
+  - **Blueshift drops out by itself at 1× (R18).** When time warp reaches 1×, Blueshift unlocks the course, takes its
+    cruise off and the throttle reads 0, about one second (at 1×) before the guard's stop. Both stops accept it: at the
+    SOI edge, a drive seen off after the guard brought it to 1× counts as the stop (the next throttle-up flies in; a
+    drive that stays on is stopped at the edge as before); short of the approach radius the guard keeps the drive's
+    speed at the drop and loads the star within 3 s of it (capped at half the way to the SOI).
+    Who sets the throttle to 0 is not confirmed (not the mod: no disengage is logged; likely Blueshift's flameout reset).
+  - **Zones:** rebuilt by reflection (caches cleared, then Blueshift's own two methods) at flight start and after each
+    in-flight load; a root move does not make them stale (radii about bodies). F0.8's question answered: refreshed.
+  - **Saving while engaged:** Blueshift does not save its course lock, so a save under warp kept 30 c in the ship's orbit.
+    The mod saves the cruise and the ship's own velocity (`WARP_CRUISES`) and gives the own velocity back on load: at
+    flight start for every vessel, when a vessel goes off rails, and in the Space Center and Tracking Station (R20).
+    Saved in KSP's fixed frame: orbit vectors are in `Planetarium.Zup`'s local frame, which turns with the planetarium's
+    inverse rotation (built from `inverseRotAngle`; a ship that sat on Kerbin's pad leaves it non-zero, a load resets
+    it), so a local vector taken off after the load missed by 0.86 degrees, 0.45 c of 30 c (found in game). The mod's
+    actions need not refuse while engaged.
+  - **A flight record** is made when the drive starts toward a targeted star without one (source "drive"); with no
+    target star nothing guards the flight (R19).
+- **Test craft:** `tools/ingame/craft/PG Blueshift Test.craft` (3.4 kB: probe core, battery, S1 warp core, two S1 coils;
+  1.80 c at Kerbin).
+
+**In game (2026-12-10, `Root-1` with Blueshift 1.19.1, `tools/ingame/fly5.py`; results in
+`test-output/flying/step5-2026-12-09/`, run 5 on the final build, run 4 before the last guard change).** Run 5: 60
+checks, 55 pass; the 5 that fail are "no new exceptions" checks failing only on stock's "UNK-BOT-353 had a NaN Orbit and
+was removed", a Blueshift space anomaly (R24 below). Every check of the drive, the guard, the load, the save and the gate
+passed, in both runs. The numbers are run 5's; run 4's agree to a few per cent.
+- **The craft and its speed (R21):** the test craft makes 1.80 c on the pad and 1.76 c in a 700 km Kerbin orbit. The
+  test sets Blueshift's `interstellarWarpSpeedMultiplier` in memory through a dev route (17.03 for 30.0 c), again before
+  each leg, since Blueshift reads its settings file (multiplier 1) at each scene load. No default and no file changed.
+  Infinite propellant and electricity are on. The S1 core needs 600 km of altitude at Kerbin.
+- **The card** before each leg: the distance, "The drive drops out 40,000.0 Gm from <star> while <star> loads into KSP,
+  then again at the edge of its sphere of influence.", the arrival at top speed: the near star 4.04e6 s of game time
+  (40 s real at 100,000×), the 100 ly star 1.05e8 s (17.5 min real).
+- **Near star (3.85 ly, PG 420.0.0-1149, 30 c):** "Point at target" (aim error under 0.011 degree on every leg) loaded
+  the star into the free group at once. Kerbin's SOI left in 14 s (1×, then 100×). The guard took 100,000× to 1× in
+  6.3 s (worst step 0.098 of what was left, run 4). Blueshift dropped out 8.5e9 m short of the approach radius and the
+  load started 0.02 s later (R18; on day 1 it never started). The reload moved the root onto the star (about 11 s); the
+  ship kept its own 7,661 m/s, drive off. The drive again: stock capped warp at 50× ("orbit event imminent"), so the
+  3.6e13 m to the SOI took 39 s real; Blueshift dropped out 8.3e9 m outside the SOI at the guard's 1×, counted as the
+  SOI stop; throttle up again: in at 1× (FlyingIn), inside the SOI 1.0 s later. Throttle-up to root on the star: 70 s
+  real.
+- **Star to unloaded star (PG 420.0.0-1108, 5.27 ly from there):** 100,000× to 1× in 6.3 s; the load 0.02 s after the
+  drop; the star loaded into group 1 in place of the first (771 ms, split); stopped 8.7e9 m outside its SOI; in 1.5 s
+  after the throttle-up. Leg 71 s real.
+- **100 ly (PG 419.-1.-1-278, 100.003 ly):** Kerbin left in 14 s; 1,072 s real at 100,000× to the approach radius;
+  100,000× to 1× in 6.2 s; the load 0.02 s after the drop; stopped 9.0e9 m outside the SOI; in 1.5 s. Leg 18.1 min
+  real.
+- **Save and reload while engaged:** locked at 30 c under 1,000× warp, saved (`WARP_CRUISES` holds the own velocity,
+  7,661.20 m/s about the root). That save loaded straight into flight (stock's F9 through a dev route): the ship at
+  7,661.20 m/s, 1e-6 m/s off the saved own velocity, course unlocked. Loaded into the Tracking Station: the cruise taken
+  off there (R20); flown again: 7,659.12 m/s, 2.1 m/s off (R25 below). Before the fixed frame (run 2) the load left
+  1.35e8 m/s (0.45 c) on the ship.
+- **Jump refused, then allowed:** from the 700 km orbit with the drive engaged, the row "Warp drive off" failed ("The
+  Blueshift warp engine is engaged. Disengage it first.", fix "Disengage") and the review button read "Resolve the
+  checks above"; "Disengage" on the row turned the drive off (course unlocked, throttle 0); the row passed and "Review
+  trip" was enabled with no other reasons.
+- **Found and fixed in game:** Blueshift dropping out by itself at 1× (R18, both stops); the saved cruise in the orbit's
+  turning local frame (above); the first SOI-stop fix let a drive that stays on fly in with no stop (fly4's dev drive in
+  `arrive` and `glide`, 0 m out): now only a drive seen off after the guard's 1× counts as the stop (fly4: 4.0016e12 m
+  and 4.00148e12 m, steps under a tenth). In the tests: Blueshift's multiplier read from a cached top speed; the Jump
+  case run in the gap, where Jump is refused for any ship ("The vessel's orbit cannot be read", step 4's), now from
+  the orbit save; an exact 0 aim error read as missing.
+- **Seen, not ours:** from a 700 km orbit with the star below the horizon, the drive's first move at 1× (by position)
+  takes the ship under Blueshift's warp altitude and it flames out ("Needs higher altitude"); the test starts again
+  from another point of the orbit (the 100 ly leg, both runs). Blueshift's own zone for a generated star ends at its
+  last planet (5.7e8 m for the far star's slot), so inside our 4e12 m SOI the drive keeps interstellar speed: a
+  throttle-up just after the fly-in took the ship back out within seconds.
+- **New limits:**
+  - **R24:** Blueshift's space anomalies (`SPACE_ANOMALY` "tetrahedon", `spawnMode = randomOrbit`) spawn about any body,
+    pool slots included, with no body stamp; when the slot is parked stock removes them ("had a NaN Orbit and was
+    removed"), and Blueshift spawns them again. Seen in fly5, fly2 `scenes` and fly4 `point` on `Root-1`. Blueshift's
+    `celestialBlacklist` would also hide the generated stars from its zones, so it is not the fix; keeping its spawner
+    off pool slots is (not built).
+  - **R25:** a cruise saved in flight and given back in the Tracking Station or the Space Center (root at home) is about
+    2 m/s off for a ship in the gap: the mod's carry keeps a gap ship's velocity relative to its nearest star, and the
+    own velocity saved in the flight's frame is given back in the other frame without that offset (a round trip without
+    a cruise holds 5e-8 m/s). Fix: save the own velocity relative to the nearest star, as the carry does (not built).
+- **Regressions with this build (`Root-1`, Blueshift installed):** `fly4.py` (all twelve cases) 66/0 on the final
+  build (`regress-fly4c/`: arrive stopped 4.00155e12 m out, glide 4.00148e12 m, steps under a tenth, formation 1.1 mm
+  across the rails cycle). Its first run found the SOI-stop regression above, and that the in-flight load now turns the
+  dev drive off (FD13, as planned): its `replace` case checks that and engages the drive again. `fly2.py scenes trips`
+  80/1 and `p4step2.py trips` 75/0 (on 8be7bc8; the last change after them only clears a flag at the guard's own SOI
+  stop); fly2's one failure is R24's warning. No exceptions; no NaN apart from R24's anomalies.
+
+**Left for 5b (KSP Interstellar Extended) and 5c (USI).** Both are found at the main menu by type name
+(`FNPlugin.Propulsion.AlcubierreDrive`, `WarpEngine.USI_ModuleWarpEngine`) and only logged ("disengage it yourself before
+Jump, Cruise or a system load"): without an adapter the gate row, the card and the guard do not see the drive, and nothing
+turns it off before a load or a trip. Each step needs its own install copy with the mod and, by reading its behaviour (no
+code copied): how the drive moves the ship (by position each frame, or by velocity in the orbit as Blueshift does under
+warp); the fields for fitted, engaged, speed, top speed and a locked course; a disengage; whether its state survives a
+save (if it bakes velocity into the orbit, a `DriveCruise` of its own); whether it drops out by itself when warp reaches
+1× (Blueshift's R18 behaviour; the guard's margin works for any drive); and any zones of its own. The adapter implements
+`IWarpDrive` and `IWarpDriveInfo` and registers in `WarpDriveCompat`; the card, the gate row and the guard need no change.
+Then `fly5.py`'s cases on that install with a test craft of that mod.
 
 ### Step 6: exit tests
 `tools/ingame/flyexit.py`, results in `docs/flying-results.md`.
