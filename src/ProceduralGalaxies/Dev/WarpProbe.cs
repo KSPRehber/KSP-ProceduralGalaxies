@@ -19,6 +19,8 @@ namespace ProceduralGalaxies.Dev
     /// <item><c>POST /warp/event {event}</c>: a drive's own part action by name on the active vessel (KSPIE's master drive:
     /// <c>StartCharging</c>, <c>ActivateWarpDrive</c>, <c>DeactivateWarpDrive</c>; USI's first drive).</item>
     /// <item><c>POST /warp/speed {speedC}</c>: KSPIE's selected speed, the table step nearest (KSPIE caps it near bodies).</item>
+    /// <item>Both take <c>vessels</c> ("A|B"): the loaded vessels named instead of the active one, all in the same frame;
+    /// the event also takes <c>speedC</c>, KSPIE's speed set right after it in the same frame.</item>
     /// <item><c>POST /warp/set {field, value}</c>: a number or flag field on every drive module of the active vessel (USI's
     /// <c>TurboFactor</c>, KSPIE's <c>matchExitToDestinationSpeed</c>), until the next scene.</item>
     /// <item><c>POST /warp/ignite</c>: USI's drive engine staged (activated).</item>
@@ -114,6 +116,8 @@ namespace ProceduralGalaxies.Dev
                     { "packed", v.packed }, { "driveOn", on.Value }, { "mainBody", v.orbit?.referenceBody?.bodyName },
                     { "orbitSpeed", v.orbit != null ? v.orbit.getOrbitalVelocityAtUT(ut).magnitude : double.NaN },
                     { "ownMps", v.loaded && on.Value ? KspieDrive.Instance.OwnSpeedMps(v) : (double?)null },
+                    { "distanceM", FlightGlobals.ActiveVessel != null ? (v.GetWorldPos3D() - FlightGlobals.ActiveVessel.GetWorldPos3D()).magnitude : (double?)null },
+                    { "raw", v.loaded ? KspieDrive.Instance.Raw(v) : null },
                 });
             }
             return list;
@@ -160,25 +164,76 @@ namespace ProceduralGalaxies.Dev
             return null;
         }
 
+        /// <summary>
+        /// The vessels a route acts on: the active one, or the loaded ones named in <c>vessels</c> ("A|B"), all in the same
+        /// frame (R34's test starts two ships side by side at once). Null with a reason when one is missing.
+        /// </summary>
+        private static List<Vessel> Targets(IDictionary<string, object> body, out string reason)
+        {
+            reason = null;
+            var list = new List<Vessel>();
+            if (!HighLogic.LoadedSceneIsFlight || FlightGlobals.ActiveVessel == null)
+            {
+                reason = "Only in flight.";
+                return null;
+            }
+            string names = Str(body, "vessels");
+            if (string.IsNullOrEmpty(names))
+            {
+                list.Add(FlightGlobals.ActiveVessel);
+                return list;
+            }
+            foreach (string n in names.Split('|'))
+            {
+                Vessel found = null;
+                foreach (Vessel v in FlightGlobals.Vessels)
+                    if (v != null && v.loaded && v.vesselName == n) { found = v; break; }
+                if (found == null)
+                {
+                    reason = "No loaded vessel named '" + n + "'.";
+                    return null;
+                }
+                list.Add(found);
+            }
+            return list;
+        }
+
         private static object Event(IDictionary<string, object> body)
         {
-            Vessel v = FlightGlobals.ActiveVessel;
-            if (!HighLogic.LoadedSceneIsFlight || v == null) return Refuse("Only in flight.");
+            List<Vessel> vessels = Targets(body, out string reason);
+            if (vessels == null) return Refuse(reason);
             string name = Str(body, "event");
-            PartModule m = DriveModule(v);
-            if (m == null) return Refuse("No KSPIE or USI drive on the vessel.");
-            BaseEvent e = name != null ? m.Events[name] : null;
-            if (e == null) return Refuse("No part action '" + name + "' on " + m.moduleName + ".");
-            e.Invoke();
-            return new Dictionary<string, object> { { "ok", true }, { "module", m.moduleName }, { "event", name } };
+            var events = new List<BaseEvent>();
+            PartModule m = null;
+            foreach (Vessel v in vessels)
+            {
+                m = DriveModule(v);
+                if (m == null) return Refuse("No KSPIE or USI drive on '" + v.vesselName + "'.");
+                BaseEvent e = name != null ? m.Events[name] : null;
+                if (e == null) return Refuse("No part action '" + name + "' on " + m.moduleName + ".");
+                events.Add(e);
+            }
+            foreach (BaseEvent e in events) e.Invoke();
+            // KSPIE's speed in the same frame (two ships started side by side keep together only at the same speed).
+            double c = Num(body, "speedC", double.NaN);
+            if (!double.IsNaN(c) && KspieDrive.Working)
+                foreach (Vessel v in vessels) KspieDrive.Instance.SelectSpeed(v, c);
+            return new Dictionary<string, object> { { "ok", true }, { "module", m.moduleName }, { "event", name }, { "vessels", events.Count } };
         }
 
         private static object Speed(IDictionary<string, object> body)
         {
-            Vessel v = FlightGlobals.ActiveVessel;
-            if (!HighLogic.LoadedSceneIsFlight || v == null || !KspieDrive.Working) return Refuse("Only in flight with the KSPIE adapter working.");
-            double c = KspieDrive.Instance.SelectSpeed(v, Num(body, "speedC", double.NaN));
-            return double.IsNaN(c) ? Refuse("No KSPIE drive, or speedC not above 0.") : new Dictionary<string, object> { { "ok", true }, { "selectedC", c } };
+            if (!KspieDrive.Working) return Refuse("Only with the KSPIE adapter working.");
+            List<Vessel> vessels = Targets(body, out string reason);
+            if (vessels == null) return Refuse(reason);
+            var selected = new List<double>();
+            foreach (Vessel v in vessels)
+            {
+                double c = KspieDrive.Instance.SelectSpeed(v, Num(body, "speedC", double.NaN));
+                if (double.IsNaN(c)) return Refuse("No KSPIE drive on '" + v.vesselName + "', or speedC not above 0.");
+                selected.Add(c);
+            }
+            return new Dictionary<string, object> { { "ok", true }, { "selectedC", selected[0] }, { "each", selected } };
         }
 
         private static object Set(IDictionary<string, object> body)

@@ -36,7 +36,8 @@ Cases, in order (each starts where the one before left the ship):
   jump       a Jump refused with the drive on ("Warp drive off" row), allowed after "Disengage" (at 1x Blueshift and USI
              move the ship by position, which near a planet can take it below the warp altitude)
   ownstop    (kspie) KSPIE's own "Deactivate" with an unloaded star targeted (R30): the ship keeps its own velocity
-  switch     (kspie) R34: a drive works only for the active vessel. Two ships at 32 c in the gap, the active one switched
+  switch     (kspie) R34: a drive works only for the active vessel. In the gap, the ship and a copy 60 m away started in
+             the same frame at KSPIE's lowest step (0.001 c; at 32 c a wobble parts them at once); the active one switched
              to the other (loaded): the one left behind is stopped (its own velocity kept), the new active one flies on;
              then back to the first, now far away (stock reloads the scene): the other one is stopped at flight start
   leave      (usi) from the 700 km orbit out of Kerbol's SOI into the gap on the drive (R31: it kept moving there)
@@ -316,7 +317,8 @@ class Kspie:
         the guard's tenth before it throttles (R32; 0.57 of what was left in run 2)."""
         d = drive(st)
         g = st.get("guard") or {}
-        left = (g.get("distanceM") or 0) - (g.get("stopRadiusM") or 0)
+        # No stop known (no record and nothing on the course yet, R19): nothing for a raise to pass.
+        left = float("inf") if g.get("distanceM") is None else g["distanceM"] - (g.get("stopRadiusM") or 0)
         if d.get("engaged") and (d.get("speedC") or 0) < self.speed_c * 0.99 and ((st.get("warp") or {}).get("index") == 0 or left > 2e14):
             call("/warp/speed", {"speedC": self.speed_c})
 
@@ -929,6 +931,8 @@ def ownstop():
 
 
 PARTNER = "PG KSPIE Partner"
+PAIR_C = 0.001   # KSPIE's lowest step: KSPIE turns its warp velocity with the ship, so two ships side by side keep together
+                 # only slowly (a wobble of 1e-3 rad is 300 m/s apart at 0.001 c, 1e7 m/s at 32 c)
 
 
 def kships(stw=None):
@@ -936,10 +940,16 @@ def kships(stw=None):
     return {s.get("name"): s for s in (((stw or fw()).get("kspie") or {}).get("ships") or [])}
 
 
+def kmaster(ship):
+    r = (ship or {}).get("raw") or []
+    return ([x for x in r if not x.get("slave")] or r or [{}])[0]
+
+
 def switch():
-    """KSPIE only (R34): a drive works only for the active vessel. Two ships at 32 c side by side in the gap; the active one
-    switched to the other (both loaded): the one left is stopped with its own velocity, the new active one flies on. Then
-    back to the first, by then far away (stock saves and loads the scene again): the other is stopped at flight start."""
+    """KSPIE only (R34): a drive works only for the active vessel. In the gap, the ship and a copy of it 60 m away, both
+    charged and started in the same frame at KSPIE's lowest step; the active one switched to the other (both loaded): the
+    one left is stopped with its own velocity, the new active one flies on. Then back to the first, by then far away
+    (stock saves and loads the scene again): the other is stopped at flight start, in its saved state."""
     if DRIVE != "kspie":
         return
     back_to_orbit("switch-reload")
@@ -954,19 +964,40 @@ def switch():
     warp(4)
     st, took = wait(lambda s: (s.get("active") or {}).get("mainBody") == "PGOrigin", 600, every=1.0, tick=D.tick)
     warp(0)
-    st, _ = wait(lambda s: D.cruising(s) and (s.get("warp") or {}).get("index") == 0, 60, every=0.5, tick=D.tick)
-    # The partner: a copy of this ship 60 m away (its drive on too, the same velocity).
+    # Stopped in the gap, a copy alongside (spawned at the ship's own velocity, so it loads next to it).
+    call("/warp/disengage", {"why": "fly5 switch: the pair starts together"})
+    wait(lambda s: not drive(s).get("engaged") and in_flight(s), 30, every=0.5)
+    time.sleep(2)
     sp = call("/fly4/spawn-copy", {"dx": 60, "name": PARTNER})
-    ks, took = wait(lambda s: (kships(s).get(PARTNER) or {}).get("loaded") is True, 30, every=0.5, fn=fw)
+    ks, took = wait(lambda s: (kships(s).get(PARTNER) or {}).get("loaded") is True and (kships(s).get(PARTNER) or {}).get("packed") is False,
+                    60, every=0.5, fn=fw)
+    out["spawn"] = {"route": sp, "loadedAfterS": took, "partner": kships(ks).get(PARTNER)}
+    log("switch.spawn", out["spawn"])
+    both = SHIP + "|" + PARTNER
+    call("/warp/event", {"event": "StartCharging", "vessels": both})
+    time.sleep(1.0)
+    ks, took = wait(lambda s: all(Kspie.charged(kmaster(kships(s).get(n))) for n in (SHIP, PARTNER)), 60, every=0.5, fn=fw)
+    time.sleep(1.0)
+    out["charged"] = {"took": took, "ship": kmaster(kships(ks).get(SHIP)), "partner": kmaster(kships(ks).get(PARTNER))}
+    act = None
+    for attempt in range(5):
+        act = call("/warp/event", {"event": "ActivateWarpDrive", "vessels": both, "speedC": PAIR_C})
+        ks, took = wait(lambda s: any((kships(s).get(n) or {}).get("driveOn") for n in (SHIP, PARTNER)), 4, every=0.25, fn=fw)
+        if took is not None:
+            break
+        log("switch.activateRetry", {"attempt": attempt + 1, "ship": kmaster(kships(ks).get(SHIP))})
+    time.sleep(1.0)
+    ks = fw()
     a0, b0 = kships(ks).get(SHIP) or {}, kships(ks).get(PARTNER) or {}
     n0 = (ks.get("kspie") or {}).get("offNotActive") or 0
-    out["before"] = {"spawn": sp, "ship": a0, "partner": b0}
+    out["before"] = {"activate": act, "ship": a0, "partner": b0}
     log("switch.before", out["before"])
-    verdict("switch.pairWarping", a0.get("driveOn") is True and b0.get("driveOn") is True and b0.get("loaded") is True, out["before"])
+    verdict("switch.pairWarping", a0.get("driveOn") is True and b0.get("driveOn") is True and b0.get("loaded") is True and
+            (b0.get("distanceM") or 9e99) < 2000, {"ship": a0, "partner": b0})
     own_a = a0.get("ownMps") or float("nan")
     # 1. To the partner (loaded): the ship left behind is no longer the active vessel.
     sw = call("/warp/switch", {"name": PARTNER})
-    st, took = wait(lambda s: (s.get("active") or {}).get("name") == PARTNER, 30, every=0.5)
+    st, took = wait(lambda s: (s.get("active") or {}).get("name") == PARTNER, 30, every=0.25)
     time.sleep(2)
     stw = fw()
     k = stw.get("kspie") or {}
@@ -974,11 +1005,11 @@ def switch():
     out["toPartner"] = {"switch": sw, "took": took, "ship": a1, "partner": b1, "offNotActive": k.get("offNotActive"), "last": k.get("lastOffNotActive")}
     log("switch.toPartner", out["toPartner"])
     verdict("switch.leftStopped", a1.get("driveOn") is False and abs((a1.get("orbitSpeed") or 9e99) - own_a) < max(1.0, 1e-4 * own_a),
-            {"ship": a1, "ownBefore": own_a})
+            {"ship": a1, "ownBefore": own_a, "offMps": (a1.get("orbitSpeed") or 9e99) - own_a})
     verdict("switch.newActiveFliesOn", b1.get("active") is True and b1.get("driveOn") is True, b1)
     verdict("switch.counted", (k.get("offNotActive") or 0) > n0 and SHIP in str(k.get("lastOffNotActive")), out["toPartner"])
     own_b = b1.get("ownMps") or float("nan")
-    # 2. Back to the first ship, far away by now: stock reloads the scene; the partner is not the active vessel there.
+    # 2. Back to the first ship, far away by now: stock saves and loads the scene; the partner is not the active vessel there.
     wait(lambda s: (kships(s).get(SHIP) or {}).get("loaded") is False, 30, every=0.5, fn=fw)
     sw = call("/warp/switch", {"name": SHIP})
     time.sleep(5)
@@ -993,7 +1024,7 @@ def switch():
             abs((a2.get("orbitSpeed") or 9e99) - own_a) < max(1.0, 1e-4 * own_a), {"ship": a2, "ownBefore": own_a})
     verdict("switch.partnerStoppedAtStart", b2.get("loaded") is False and b2.get("driveOn") is False and
             abs((b2.get("orbitSpeed") or 9e99) - own_b) < max(1.0, 1e-4 * own_b) and PARTNER in str(k.get("lastOffNotActive")),
-            {"partner": b2, "ownBefore": own_b, "last": k.get("lastOffNotActive")})
+            {"partner": b2, "ownBefore": own_b, "offMps": (b2.get("orbitSpeed") or 9e99) - own_b, "last": k.get("lastOffNotActive")})
     R["switch.numbers"] = out
     s2.save_results()
     no_errors("switch", m)
