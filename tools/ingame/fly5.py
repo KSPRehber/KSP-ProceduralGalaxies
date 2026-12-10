@@ -246,12 +246,20 @@ class Kspie:
         c = call("/warp/cheats", {"electricity": "true", "heat": "true", "propellant": "true"})
         return {"cheats": c, "ok": c.get("ok") is True and self.raw().get("part") is not None}
 
+    @staticmethod
+    def charged(r):
+        """Half the exotic matter KSPIE asks for is there (its own "Ready." test)."""
+        need = r.get("exoticNeeded")
+        if need is not None:
+            return need > 0 and (r.get("exotic") or 0) >= 0.999 * 0.5 * need
+        return str(r.get("status") or "").lower().startswith("ready")
+
     def start(self, settle):
         """Charge, then activate (KSPIE starts at 1 c or what its cap near a body allows), then ask for speed_c."""
         r = self.raw()
         if not r.get("enabled"):
             call("/warp/event", {"event": "StartCharging"})
-            wait(lambda s: str(self.raw(s).get("status") or "").lower().startswith("ready"), 30, every=0.5, fn=fw)
+            wait(lambda s: self.charged(self.raw(s)), 30, every=0.5, fn=fw)
             call("/warp/event", {"event": "ActivateWarpDrive"})
             wait(lambda s: self.raw(s).get("enabled") is True, 10, every=0.5, fn=fw)
         call("/warp/speed", {"speedC": self.speed_c})
@@ -772,16 +780,20 @@ def ownstop():
     for fixed in (False, True):
         tag = "fixed" if fixed else "unfixed"
         call("/warp/fixes", {"stopGuard": "true" if fixed else "false"})
-        star = stars()["far"]
-        call("/nav", {"destination": star})
-        call("/fly5/aim", {"star": star, "snap": "true"})   # the target: the empty point of an unloaded star
+        # Out to the gap toward the near star (pointing at it loads it), then pointed at the far star with the drive on: the
+        # far star is not loaded while a drive is engaged, so the target is the empty point of an unloaded star.
+        near_star, star = stars()["near"], stars()["far"]
+        call("/nav", {"destination": near_star})
+        call("/fly5/aim", {"star": near_star, "snap": "true"})
         D.prepare()
-        engage("ownstop", star, out)
+        engage("ownstop", near_star, out)
         warp(4)
         st, took = wait(lambda s: (s.get("active") or {}).get("mainBody") == "PGOrigin", 600, every=1.0, tick=D.tick)
         warp(0)
         wait(in_flight, 30)
-        time.sleep(2)
+        call("/nav", {"destination": star})
+        call("/fly5/aim", {"star": star, "snap": "true"})
+        time.sleep(4)   # KSPIE turns its warp velocity with the ship after its own timeout (50 physics steps)
         stw, st = fw(), f5()
         own = (stw.get("active") or {}).get("ownMps")
         before = {"target": (st.get("active") or {}).get("target"), "drive": drive(st), "ownMps": own, "orbitSpeed": (st.get("active") or {}).get("orbitSpeed")}

@@ -50,6 +50,22 @@ namespace ProceduralGalaxies.Core.Flight
         }
 
         /// <summary>
+        /// The step of <paramref name="factors"/> to select for <paramref name="speedC"/> under a cap: the nearest step by ratio
+        /// when it is not above <paramref name="capC"/>, else the highest step not above the cap (KSPIE drops out when the
+        /// selected step is too fast for the distance to the nearest body, so a step above its cap must never be selected);
+        /// -1 when no step is at or under the cap. A NaN cap is no cap.
+        /// </summary>
+        public static int StepUnderCap(IReadOnlyList<double> factors, double speedC, double capC)
+        {
+            int i = NearestIndex(factors, speedC);
+            if (i < 0 || double.IsNaN(capC) || factors[i] <= capC) return i;
+            int best = -1;
+            for (int j = 0; j < factors.Count; j++)
+                if (factors[j] > 0 && factors[j] <= capC && (best < 0 || factors[j] > factors[best])) best = j;
+            return best;
+        }
+
+        /// <summary>
         /// USI's warp engine status while it moves the ship: "&lt;speed&gt;c [Max &lt;top here&gt;c] T@&lt;turbo start&gt;c", numbers in the
         /// game's culture (a decimal point or comma, maybe an exponent). False for any other status ("inactive",
         /// "failsafe: 300km").

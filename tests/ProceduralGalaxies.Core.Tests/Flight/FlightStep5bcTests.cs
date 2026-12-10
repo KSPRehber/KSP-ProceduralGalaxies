@@ -45,6 +45,18 @@ namespace ProceduralGalaxies.Core.Tests.Flight
             Assert.Equal(-1, DriveReadings.NearestIndex(new double[0], 1));
         }
 
+        [Fact]
+        public void StepUnderCap_NeverAboveTheCap()
+        {
+            Assert.Equal(7, DriveReadings.StepUnderCap(Table, 30, 100));          // 32, under the cap
+            Assert.Equal(7, DriveReadings.StepUnderCap(Table, 30, 32));           // at the cap
+            Assert.Equal(2, DriveReadings.StepUnderCap(Table, 30, 0.63));         // 0.1: the highest under 0.63 (in game near Kerbin)
+            Assert.Equal(0, DriveReadings.StepUnderCap(Table, 30, 0.0063));       // 0.001
+            Assert.Equal(-1, DriveReadings.StepUnderCap(Table, 30, 0.0001));      // nothing under the cap
+            Assert.Equal(7, DriveReadings.StepUnderCap(Table, 30, double.NaN));   // no cap
+            Assert.Equal(-1, DriveReadings.StepUnderCap(Table, 0, 100));
+        }
+
         // ---------- USI's status line and top speed (5c)
 
         [Theory]

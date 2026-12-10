@@ -51,7 +51,7 @@ namespace ProceduralGalaxies.Compat
         internal static bool StopGuardEnabled = true;
 
         private readonly Type moduleType;
-        private readonly FieldInfo enabled, slave, existingSpeed, selectedFactor, table, maxAllowed, massRatio, status, stablePower, heading;
+        private readonly FieldInfo enabled, slave, existingSpeed, selectedFactor, table, maxAllowed, massRatio, status, stablePower, heading, charging, exotic, exoticNeeded;
         private readonly MethodInfo powerFor, deactivate;
 
         public string Name => "KSPIE Alcubierre drive";
@@ -70,6 +70,9 @@ namespace ProceduralGalaxies.Compat
             status = Field(module, "driveStatus", typeof(string));
             stablePower = Field(module, "_stablePowerSupply", typeof(double));
             heading = Field(module, "_headingAct", typeof(Vector3d));
+            charging = Field(module, "IsCharging", typeof(bool));
+            exotic = Field(module, "_currentExoticMatter", typeof(double));
+            exoticNeeded = Field(module, "exotic_power_required", typeof(double));
             powerFor = Method(module, "GetPowerRequirementForWarp", typeof(double), typeof(double));
             deactivate = Method(module, "DeactivateWarpDrive", typeof(void), typeof(bool));
         }
@@ -236,13 +239,7 @@ namespace ProceduralGalaxies.Compat
                     s.Engaged = true;
                     s.SpeedC = Math.Max(s.SpeedC, (double)existingSpeed.GetValue(m));
                 }
-                if (!s.Engaged)
-                {
-                    double ratio = (double)massRatio.GetValue(master);
-                    string st = status.GetValue(master) as string;
-                    if (ratio > 0 && ratio < 1) s.Problem = "Too heavy for its warp strength.";
-                    else if (!string.IsNullOrEmpty(st) && !st.StartsWith("Ready", StringComparison.OrdinalIgnoreCase)) s.Problem = st;
-                }
+                if (!s.Engaged) s.Problem = Problem(master);
                 s.TopSpeedC = TopSpeedC(v, master);
                 return s;
             }
@@ -251,6 +248,21 @@ namespace ProceduralGalaxies.Compat
                 Fail("Read", e);
                 return null;
             }
+        }
+
+        /// <summary>
+        /// Why the drive cannot start now, or null when it is charged: too heavy, charging (how far), or not charged. KSPIE's own
+        /// status line is not used (it reads "Charging: 0.00%" for a drive nobody charges, and it is translated).
+        /// </summary>
+        private string Problem(PartModule master)
+        {
+            double ratio = (double)massRatio.GetValue(master);
+            if (ratio > 0 && ratio < 1) return "Too heavy for its warp strength.";
+            double have = (double)exotic.GetValue(master), half = 0.5 * (double)exoticNeeded.GetValue(master);
+            if (half <= 0 || have >= 0.999 * half) return null;
+            if ((bool)charging.GetValue(master))
+                return "Charging (" + Math.Min(100.0, 100.0 * have / half).ToString("0", CultureInfo.InvariantCulture) + " %).";
+            return "Not charged: \"Start Charging\" first.";
         }
 
         /// <summary>
@@ -285,14 +297,17 @@ namespace ProceduralGalaxies.Compat
                     { "speedC", (double)existingSpeed.GetValue(m) }, { "selected", (int)selectedFactor.GetValue(m) },
                     { "maxAllowedC", (double)maxAllowed.GetValue(m) }, { "massRatio", (double)massRatio.GetValue(m) }, { "status", status.GetValue(m) as string },
                     { "stablePower", (double)stablePower.GetValue(m) }, { "headingC", h.magnitude / FlightConstants.SpeedOfLight },
+                    { "charging", (bool)charging.GetValue(m) }, { "exotic", (double)exotic.GetValue(m) }, { "exoticNeeded", (double)exoticNeeded.GetValue(m) },
                 });
             }
             return list;
         }
 
         /// <summary>
-        /// For the dev routes: the master drive's selected speed set to the table step nearest <paramref name="speedC"/> (KSPIE
-        /// itself caps it near bodies and swaps the warp velocity at its next physics step). The step chosen, or NaN.
+        /// For the dev routes: the master drive's selected speed set to the table step nearest <paramref name="speedC"/>, never
+        /// above KSPIE's own cap for the distance to the nearest body (<c>maximumAllowedWarpThrotle</c>): KSPIE checks its drop-out
+        /// distance with the selected step before it caps it, so a step above the cap near Kerbin dropped the ship out at once
+        /// (found in game). KSPIE swaps the warp velocity at its next physics step. The step chosen, or NaN.
         /// </summary>
         internal double SelectSpeed(Vessel v, double speedC)
         {
@@ -300,7 +315,7 @@ namespace ProceduralGalaxies.Compat
             PartModule master = Master(Drives(v));
             if (master == null) return double.NaN;
             double[] steps = (double[])table.GetValue(master);
-            int i = DriveReadings.NearestIndex(steps, speedC);
+            int i = DriveReadings.StepUnderCap(steps, speedC, (double)maxAllowed.GetValue(master));
             if (i < 0) return double.NaN;
             selectedFactor.SetValue(master, i);
             return steps[i];
