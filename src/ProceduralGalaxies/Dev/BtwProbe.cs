@@ -121,7 +121,8 @@ namespace ProceduralGalaxies.Dev
             }
             d["timeScale"] = (double)Time.timeScale;
             d["fixedDeltaTime"] = (double)Time.fixedDeltaTime;
-            d["ut"] = Planetarium.fetch != null ? Planetarium.GetUniversalTime() : double.NaN;
+            d["planetariumStep"] = Planetarium.fetch != null ? Planetarium.fetch.fixedDeltaTime : double.NaN;
+            d["ut"] =Planetarium.fetch != null ? Planetarium.GetUniversalTime() : double.NaN;
             ApproachGuard g = ApproachGuard.Instance;
             if (g != null)
                 d["guard"] = new Dictionary<string, object>
@@ -134,6 +135,7 @@ namespace ProceduralGalaxies.Dev
             {
                 { "lookAheadM", CourseWatch.LastLookAheadM }, { "entryM", CourseWatch.LastEntryM }, { "candidates", CourseWatch.LastCandidates },
                 { "checks", CourseWatch.Checks }, { "queries", CourseWatch.Queries }, { "finds", CourseWatch.Finds }, { "last", CourseWatch.Last },
+                { "rateCap", CapOf(FlightGlobals.ActiveVessel) },
                 { "events", new List<string>(CourseWatch.Events) },
             };
             d["pendingSpeedResult"] = pendingResult;
@@ -220,7 +222,14 @@ namespace ProceduralGalaxies.Dev
                 { "stage", g?.Stage.ToString() }, { "wakeInS", g != null ? (double)g.WakeInSeconds : double.NaN }, { "allowedIndex", g?.AllowedIndex ?? -1 },
                 { "speedMps", v.orbit != null ? v.orbit.getOrbitalVelocityAtUT(Planetarium.GetUniversalTime()).magnitude : double.NaN },
                 { "packed", v.packed }, { "fixedDeltaTime", (double)Time.fixedDeltaTime }, { "timeScale", (double)Time.timeScale },
+                { "planetariumStep", Planetarium.fetch != null ? Planetarium.fetch.fixedDeltaTime : double.NaN }, { "courseCap", CapOf(v) },
             });
+        }
+
+        private static double? CapOf(Vessel v)
+        {
+            double c = v != null && HighLogic.LoadedSceneIsFlight ? CourseWatch.RateCap(v) : double.PositiveInfinity;
+            return double.IsPositiveInfinity(c) ? (double?)null : c;
         }
 
         /// <summary>The active vessel's distance to the star its flight record (or the course watch) names; NaN without one.</summary>

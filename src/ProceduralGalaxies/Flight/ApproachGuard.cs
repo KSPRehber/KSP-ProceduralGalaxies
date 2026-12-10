@@ -72,6 +72,10 @@ namespace ProceduralGalaxies.Flight
         private float noSleepUntil;
         private int allowedIndex = -1;
         private Vessel allowedFor;
+        // The top rate a sleep was computed for: a rate in effect above it wakes the guard (a BetterTimeWarp set switch).
+        private double sleptForRate = double.PositiveInfinity;
+        // R19's look-ahead cap as a warp limit (CourseWatch.RateCap) while the course watch guards the ship; held in LateUpdate.
+        private double courseCapRate = double.PositiveInfinity;
         // FD12 stops a drive once per approach: the vessel and star the SOI stop was made for (cleared once the ship is
         // clearly away from the edge, or arrives).
         private Guid soiStopVessel;
@@ -184,6 +188,13 @@ namespace ProceduralGalaxies.Flight
                 }
             }
             else if (CourseWatch.Held(v) != null) CourseWatch.Release("a flight record names a star");
+            // The course watch's own limit: warp no faster than its capped look-ahead covers (none with a flight record).
+            courseCapRate = cachedRecord == null ? CourseWatch.RateCap(v) : double.PositiveInfinity;
+            if (!double.IsPositiveInfinity(courseCapRate))
+            {
+                allowedFor = v;
+                Hold("the course look-ahead covers " + courseCapRate.ToString("E2", CultureInfo.InvariantCulture) + "× at most");
+            }
             if (r == null)
             {
                 allowedIndex = -1;   // no record, no limit: never hold the warp for a flight that ended between checks
@@ -191,7 +202,15 @@ namespace ProceduralGalaxies.Flight
                 return;
             }
             if (Time.unscaledTime >= nextSlowTick) SlowTick(v, r);
-            if (Time.unscaledTime < wakeAt) return;
+            if (Time.unscaledTime < wakeAt)
+            {
+                // Asleep: a rate above the top the sleep assumed (a faster BetterTimeWarp set and a warp key, or rails warp
+                // after physics warp) wakes the guard now; the sleep may otherwise last up to 30 s.
+                if (!ApproachGuardRules.WakeForRate(TimeWarp.CurrentRate, sleptForRate)) return;
+                AddEvent("woke: warp " + TimeWarp.CurrentRate.ToString("0.#", CultureInfo.InvariantCulture) + "× is above the " +
+                         sleptForRate.ToString("0.#", CultureInfo.InvariantCulture) + "× the sleep was computed for");
+                Wake();
+            }
             try
             {
                 Check(v, r);
@@ -225,8 +244,12 @@ namespace ProceduralGalaxies.Flight
             int rateIndex = TimeWarp.CurrentRateIndex;
             double ut = Planetarium.GetUniversalTime();
 
-            // The live frame: game seconds per physics step at this rate (the UT step between consecutive checks).
-            double frame = Time.fixedDeltaTime;
+            // The live frame: game seconds per physics step per rate unit. KSP advances UT by Planetarium's own step times the
+            // rate (Planetarium.FixedUpdate: time += fixedDeltaTime * timeScale), 0.02 s in rails and physics warp alike.
+            // Unity's Time.fixedDeltaTime is 0.02 s times the rate in physics warp: it counted the rate twice (BetterTimeWarp's
+            // 12x physics warp: a step judged 12 times too long). Also the UT step between consecutive checks, measured.
+            // M1-VERIFY: stock never changes Planetarium.fixedDeltaTime (BetterTimeWarp's optional lossless physics sets it).
+            double frame = Planetarium.fetch != null && Planetarium.fetch.fixedDeltaTime > 0 ? Planetarium.fetch.fixedDeltaTime : ApproachRules.FrameSeconds;
             double rate = TimeWarp.CurrentRate > 0 ? TimeWarp.CurrentRate : 1;
             if (lastWasCheck && !double.IsNaN(lastUt) && ut > lastUt)
             {
@@ -259,17 +282,14 @@ namespace ProceduralGalaxies.Flight
                 dropStar = null;
             double dropMargin = dropStar != null ? ApproachGuardRules.DropOutMarginFor(dropSpeedMps) : 0;
             LastDropOutMarginM = dropMargin;
-            var input = new GuardInput(d, speed, loaded, inSystem, soi, drive, stepIndex, rateList, frame, rootOn, soiStopDone, dropMargin);
+            var input = new GuardInput(d, speed, loaded, inSystem, soi, drive, stepIndex, rateList, frame, rootOn, soiStopDone, dropMargin, TimeWarp.CurrentRate);
             GuardDecision g = ApproachGuardRules.Decide(input);
             Trace(ut, d, speed, v.obt_speed, rateIndex, frame, g, v);
             DistanceM = d;
             SpeedMps = speed;
             StopRadiusM = g.StopRadiusM;
             // The highest rate allowed until the next check, held in LateUpdate (a warp raise lands between two checks).
-            allowedIndex = -1;
-            if (!double.IsNaN(g.AllowedRate))
-                for (int k = rateList.Count - 1; k >= 0; k--)
-                    if (rateList[k] <= g.AllowedRate) { allowedIndex = k; break; }
+            allowedIndex = double.IsNaN(g.AllowedRate) ? -1 : ApproachRules.IndexAtMost(rateList, g.AllowedRate);
             allowedFor = v;
 
             // FD22's measure: each step against what was left at the step before.
@@ -292,21 +312,23 @@ namespace ProceduralGalaxies.Flight
                     return;
                 case GuardStage.Idle:
                     SetStage(GuardStage.Idle, double.IsNaN(d) ? "no position" : "nothing to stop for");
-                    Sleep(1f);
+                    Sleep(1f, double.PositiveInfinity);
                     return;
                 case GuardStage.Watching:
                 {
                     SetStage(GuardStage.Watching, "watching " + FlightText.Distance(g.LeftM) + " out");
-                    double top = rateList[rateList.Count - 1];
+                    // The top of the list in use (BetterTimeWarp's sets need not ascend); a higher rate later wakes the guard.
+                    double top = Math.Min(ApproachRules.TopRate(rateList), courseCapRate);
                     double s = ApproachGuardRules.SleepSeconds(d, g.StopRadiusM, speed, top, frame);
                     if (drive) s = Math.Min(s, MaxSleepWithDriveSeconds);
-                    if (s > 0.25 && Time.unscaledTime >= noSleepUntil) Sleep((float)Math.Min(s, 30.0));
+                    if (s > 0.25 && Time.unscaledTime >= noSleepUntil) Sleep((float)Math.Min(s, 30.0), top);
                     return;
                 }
                 case GuardStage.Throttling:
                 {
                     // Never above stock's own index: while stock glides down to 50x, cut the glide to 50x, don't raise it.
-                    int target = Math.Min(g.SetRateIndex, Math.Max(0, Math.Min(rateIndex, rateList.Count - 1)));
+                    int stockIndex = Math.Max(0, Math.Min(rateIndex, rateList.Count - 1));
+                    int target = rateList[stockIndex] <= rateList[g.SetRateIndex] ? stockIndex : g.SetRateIndex;
                     if (ThrottleStartedAt < 0)
                     {
                         ThrottleStartedAt = Time.realtimeSinceStartup;
@@ -339,7 +361,7 @@ namespace ProceduralGalaxies.Flight
                     {
                         AddEvent("flying in with the drive on: warp " + TimeWarp.CurrentRate.ToString("0.#", CultureInfo.InvariantCulture) + "× -> 1×, " +
                                  g.LeftM.ToString("E3", CultureInfo.InvariantCulture) + " m to the SOI edge");
-                        SetRate(0);
+                        SetRate(g.SetRateIndex);
                     }
                     SetStage(GuardStage.FlyingIn, "flying in at 1×, " + FlightText.Distance(g.LeftM) + " to the SOI edge");
                     return;
@@ -347,7 +369,7 @@ namespace ProceduralGalaxies.Flight
                     soiStopVessel = v.id;
                     soiStopStar = r.Star;
                     soiDropStar = null; // stopped here, not dropped out
-                    SetRate(0);
+                    ToNormalRate(rateList);
                     EndThrottleClock();
                     WarpDrives.DisengageAll(v, "the SOI edge of " + StarPlaces.NameOf(r.Star) + " (FD12)");
                     SetStage(GuardStage.StopAtSoi, "dropped out " + FlightText.Distance(d - soi) + " outside the SOI");
@@ -359,7 +381,7 @@ namespace ProceduralGalaxies.Flight
                 case GuardStage.LoadStar:
                 case GuardStage.Overshoot:
                     if (Time.unscaledTime < retryAt) return;
-                    SetRate(0);
+                    ToNormalRate(rateList);
                     EndThrottleClock();
                     if (g.Disengage) WarpDrives.DisengageAll(v, "approach to " + StarPlaces.NameOf(r.Star) + " (FD13)");
                     SetStage(g.Stage, g.Stage == GuardStage.Overshoot ? "inside the SOI: converting" : "at the approach radius: loading");
@@ -400,19 +422,46 @@ namespace ProceduralGalaxies.Flight
         /// </summary>
         private void LateUpdate()
         {
-            if (allowedIndex < 0 || running || TimeWarp.fetch == null) return;
+            if (running || TimeWarp.fetch == null || (allowedIndex < 0 && double.IsPositiveInfinity(courseCapRate))) return;
             if (allowedFor == null || allowedFor != FlightGlobals.ActiveVessel)
             {
                 allowedIndex = -1;
+                courseCapRate = double.PositiveInfinity;
                 return;
             }
-            int now = TimeWarp.CurrentRateIndex;
-            bool gliding = TimeWarp.CurrentRate > RateAt(allowedIndex) * 1.001;
-            if (now <= allowedIndex && !gliding) return;
-            AddEvent((now > allowedIndex ? "warp raised to #" + now : "warp gliding down at " + TimeWarp.CurrentRate.ToString("0", CultureInfo.InvariantCulture) + "×") +
-                     "; held at #" + Math.Min(allowedIndex, now));
-            SetRate(Math.Min(allowedIndex, now)); // a glide is cut at stock's own index, never raised to the limit
+            Hold(null);
+        }
+
+        /// <summary>
+        /// Brings a rate in effect above the limit (the last check's, and the course watch's cap) back to it: to stock's own
+        /// index when that names a rate within the limit (a glide is cut there, never raised to the limit), else to the
+        /// highest listed rate within it. By rate, not index: BetterTimeWarp's sets need not ascend ("Slow-Mo" lists 1, 0.5,
+        /// 0.25, 0.1, and a slow rate is never "above" 1×), and a set switched while warping leaves a rate in effect that no
+        /// listed rate matches.
+        /// </summary>
+        private void Hold(string why)
+        {
+            double limit = Math.Min(allowedIndex >= 0 ? RateAt(allowedIndex) : double.PositiveInfinity, courseCapRate);
+            double now = TimeWarp.CurrentRate;
+            if (double.IsPositiveInfinity(limit) || now <= limit * 1.001) return;
+            float[] list = TimeWarp.WarpMode == TimeWarp.Modes.LOW ? TimeWarp.fetch.physicsWarpRates : TimeWarp.fetch.warpRates;
+            if (list == null || list.Length == 0) return;
+            var rates = new List<double>(list.Length);
+            foreach (float f in list) rates.Add(f);
+            int nowIndex = Math.Max(0, Math.Min(TimeWarp.CurrentRateIndex, rates.Count - 1));
+            bool raised = rates[nowIndex] > limit * 1.001;
+            int target = raised ? ApproachRules.IndexAtMost(rates, limit) : nowIndex;
+            if (target < 0) target = ApproachRules.NormalIndex(rates);
+            AddEvent((raised ? "warp raised to #" + nowIndex : "warp gliding down at " + now.ToString("0", CultureInfo.InvariantCulture) + "×") +
+                     "; held at #" + target + (why != null ? " (" + why + ")" : ""));
+            SetRate(target);
             Wake();
+        }
+
+        /// <summary>To 1× at a stop, from above only: a slow-motion rate (BetterTimeWarp's "Slow-Mo") is left as it is.</summary>
+        private void ToNormalRate(List<double> rates)
+        {
+            if (TimeWarp.CurrentRate > 1.001f) SetRate(ApproachRules.NormalIndex(rates));
         }
 
         private static double RateAt(int index)
@@ -421,9 +470,10 @@ namespace ProceduralGalaxies.Flight
             return list == null || list.Length == 0 ? 1 : list[Math.Max(0, Math.Min(index, list.Length - 1))];
         }
 
-        private void Sleep(float seconds)
+        private void Sleep(float seconds, double forTopRate)
         {
             allowedIndex = -1;
+            sleptForRate = forTopRate;
             wakeAt = Time.unscaledTime + seconds;
             lastWasCheck = false;
             Sleeps++;

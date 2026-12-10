@@ -86,6 +86,23 @@ namespace ProceduralGalaxies.Core.Flight
         }
 
         /// <summary>
+        /// The highest warp rate the look-ahead still covers at <paramref name="speedMps"/>: above it <see cref="LookAheadM"/>
+        /// is cut short by <see cref="MaxLookAheadLy"/>, and a star beyond the window could be reached within the guard's watch
+        /// margin plus <see cref="LookAheadSeconds"/>. About 1.2e7× at 30 c, 1.2e6× at 300 c: BetterTimeWarp's sets reach
+        /// 1e7× (and any rate in a set of the player's own). Infinity when the ship does not move.
+        /// </summary>
+        public static double MaxRateCovered(double speedMps, double frameSeconds = ApproachRules.FrameSeconds,
+            double largestSphereOfInfluenceM = FlightConstants.CentralBlackHoleSoiM)
+        {
+            double v = double.IsNaN(speedMps) || double.IsInfinity(speedMps) ? 0 : Math.Abs(speedMps);
+            if (!(v > 0)) return double.PositiveInfinity;
+            double frame = frameSeconds > 0 ? frameSeconds : ApproachRules.FrameSeconds;
+            double room = MaxLookAheadLy * FlightConstants.MetresPerLy -
+                          FlightConstants.ApproachSoiMultiple * Math.Max(largestSphereOfInfluenceM, FlightConstants.StarSoiM);
+            return Math.Max(1, room / (v * (frame / ApproachRules.StepShare + LookAheadSeconds)));
+        }
+
+        /// <summary>
         /// Where a straight path from <paramref name="fromM"/> along <paramref name="direction"/> enters a sphere: the distance
         /// along the path to its edge, 0 when <paramref name="fromM"/> is inside, NaN when the path misses it or it lies behind.
         /// <paramref name="missM"/> is the path's closest distance to the centre.

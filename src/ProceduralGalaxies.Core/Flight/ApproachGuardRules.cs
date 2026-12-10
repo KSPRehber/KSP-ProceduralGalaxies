@@ -43,7 +43,7 @@ namespace ProceduralGalaxies.Core.Flight
     {
         public GuardInput(double distanceM, double speedMps, bool starLoaded, bool inStarSystem, double sphereOfInfluenceM, bool driveEngaged,
             int currentRateIndex, IReadOnlyList<double>? warpRates = null, double frameSeconds = ApproachRules.FrameSeconds, bool rootOnStar = true,
-            bool soiStopDone = false, double dropOutMarginM = 0)
+            bool soiStopDone = false, double dropOutMarginM = 0, double rateInEffect = double.NaN)
         {
             SoiStopDone = soiStopDone;
             DropOutMarginM = dropOutMarginM;
@@ -57,6 +57,8 @@ namespace ProceduralGalaxies.Core.Flight
             CurrentRateIndex = currentRateIndex;
             WarpRates = warpRates ?? ApproachRules.StockWarpRates;
             FrameSeconds = frameSeconds;
+            double listed = WarpRates.Count > 0 ? WarpRates[Math.Max(0, Math.Min(currentRateIndex, WarpRates.Count - 1))] : 1;
+            RateInEffect = double.IsNaN(rateInEffect) || double.IsInfinity(rateInEffect) ? listed : Math.Max(listed, rateInEffect);
         }
 
         /// <summary>From the ship to the star's centre (its real position, loaded or not), metres.</summary>
@@ -102,6 +104,13 @@ namespace ProceduralGalaxies.Core.Flight
         public int CurrentRateIndex { get; }
 
         public IReadOnlyList<double> WarpRates { get; }
+
+        /// <summary>
+        /// The rate to judge this step by: the listed rate at <see cref="CurrentRateIndex"/>, or the rate in effect when that is
+        /// higher (a glide, or a BetterTimeWarp set switched to a slower one while warping: stock keeps the old rate under the
+        /// same index until the next key).
+        /// </summary>
+        public double RateInEffect { get; }
 
         /// <summary>Game seconds per rate unit covered by one guard check (one physics step: 0.02 s).</summary>
         public double FrameSeconds { get; }
@@ -207,12 +216,21 @@ namespace ProceduralGalaxies.Core.Flight
                 GuardStage stage = i.StarReady ? GuardStage.StopAtSoi : GuardStage.LoadStar;
                 return new GuardDecision(stage, Drop(i), i.DriveEngaged, !i.StarLoaded, false, stop, left, 1);
             }
-            if (i.CurrentRateIndex > t.RateIndex)
+            if (i.RateInEffect > t.Rate * (1 + 1e-6))
                 return new GuardDecision(GuardStage.Throttling, t.RateIndex, false, false, false, stop, left, t.Rate);
             return new GuardDecision(GuardStage.Watching, -1, false, false, false, stop, left, t.Rate);
         }
 
-        private static int Drop(GuardInput i) => i.CurrentRateIndex > 0 ? 0 : -1;
+        /// <summary>To 1× when warping above it; a slow-motion rate (below 1×, BetterTimeWarp's "Slow-Mo") is left alone.</summary>
+        private static int Drop(GuardInput i) => i.RateInEffect > 1.001 ? ApproachRules.NormalIndex(i.WarpRates) : -1;
+
+        /// <summary>
+        /// While the guard sleeps it holds no limit, and the sleep was computed for the top rate listed then. A rate in effect
+        /// above that top (a BetterTimeWarp set switched to a faster one and a warp key, or physics warp left for rails warp)
+        /// must wake it at once: Hyper Warp's 10,000,000× covers about 4.8 ly in its one-second glide at 30 c.
+        /// </summary>
+        public static bool WakeForRate(double rateInEffect, double sleptForTopRate) =>
+            !double.IsNaN(rateInEffect) && (double.IsNaN(sleptForTopRate) || rateInEffect > sleptForTopRate * 1.001);
 
         /// <summary>Real seconds at 1× a drive may stop short of the approach radius and still count as there (R18).</summary>
         public const double DropOutSeconds = 3;

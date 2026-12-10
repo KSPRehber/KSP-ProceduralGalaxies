@@ -5,6 +5,7 @@ Runs on `Warp-BTW` (a copy of `Root-1`: Blueshift 1.19.1, plus BetterTimeWarp wi
 with a dev build (the /fly4, /fly5 and /btw routes). Save: pgbtw, a fresh copy of the install's pgfly made by `setup` (L in
 slot group 0, group 1 empty, the home probe P4T2-home in a Kerbin orbit). Never the owner's saves.
 
+BTW's main addon is KSPAddon(SpaceCentre, once): it starts at the first Space Centre of a session (the script visits it).
 BTW's rate sets (its PluginData config): rails sets always have 8 rates, physics sets 4, the first always 1x.
   Standard Warp          1, 5, 10, 50, 100, 1,000, 10,000, 100,000        (stock)
   Five Warp              1, 5, 25, 125, 1,000, 10,000, 100,000, 1,000,000
@@ -148,7 +149,41 @@ def fly_ship(name=SHIP):
     return s2.fly(name)
 
 
+def ensure_btw():
+    """BTW's main addon is KSPAddon(SpaceCentre, once): it starts at the first Space Centre of a session and lives on."""
+    if bt().get("instance"):
+        return True
+    s2.scene("SPACECENTER", save=False)
+    b, _ = wait(lambda x: x.get("instance") is True, 60, fn=bt)
+    time.sleep(2)
+    return bool(b and b.get("instance"))
+
+
+START = "btw-start"   # the save file written by setup: the root at home, group 1 empty, no flight records
+
+
+def fresh():
+    """Back to setup's start (no test star loaded, the root at home, no flight records), then flying the home probe."""
+    st = f4()
+    test = {x for x in (stars().get("near"), stars().get("near2"), stars().get("far")) if x}
+    g = groups(st) if st.get("groups") else []
+    clean = (st.get("scene") == "FLIGHT" and not (set(g) & test) and st.get("anchorStar") not in test and not st.get("records")
+             and in_flight(st) and (st.get("active") or {}).get("name") == SHIP)
+    if clean:
+        return st
+    if ksp.state().get("gameLoaded"):
+        s2.scene("MAINMENU", save=False); time.sleep(4)
+    ksp.load_save(SAVE, scene="SPACECENTER", file=START); time.sleep(6)
+    guard()
+    ensure_btw()
+    fly_ship()
+    st, _ = wait(in_flight, 90)
+    time.sleep(2)
+    return st
+
+
 def ensure_flying():
+    ensure_btw()
     st = f4()
     if not in_flight(st) or (st.get("active") or {}).get("name") != SHIP:
         fly_ship()
@@ -241,8 +276,9 @@ def setup():
     if os.path.isdir(b):
         shutil.rmtree(b)
     shutil.copytree(a, b, ignore=shutil.ignore_patterns("*.kabbackup-*", "pg-before-trip*", "quicksave*", "Backup*", "p4-*", "p4s4-*", "pg-f9*"))
-    ksp.load_save(SAVE, scene="TRACKSTATION"); time.sleep(10)
+    ksp.load_save(SAVE, scene="SPACECENTER"); time.sleep(10)
     guard()
+    ensure_btw()
     st = f4()
     if groups(st)[0] != s2.L:
         call("/gmap/load", {"star": s2.L, "group": 0}); time.sleep(3)
@@ -260,6 +296,7 @@ def setup():
     pid, where = s2.find(SHIP)
     verdict("setup.ready", bool(ns) and where == "flight" and b.get("instance") is True, {"stars": R["setup.stars"], "ship": where, "btw": b.get("instance")})
     ksp.save("persistent")
+    ksp.save(START)
 
 
 def rates():
@@ -301,64 +338,86 @@ def rates():
     no_errors("rates", m)
 
 
+def switch_leg(key, star, place_m, inbound, drive_c, min_sleep):
+    """Standard Warp at 100,000x until the guard sleeps (its sleep computed for a top of 100,000x), then Hyper Warp and a
+    warp key at the top index at once (stock glides to 10,000,000x over a second)."""
+    fresh()
+    select(STANDARD)
+    stop_all()
+    gap_place(star, place_m, inbound=inbound, lateral=1000 if inbound else 0)
+    call("/fly4/record", {"star": star})
+    if drive_c:
+        d = call("/fly4/drive", {"on": "true", "star": star, "speedC": drive_c, "aimOffsetM": 2e11})
+        log(key + ".drive", d)
+        time.sleep(1.0)
+    call("/fly4/reset", {})
+    warp(7)
+    g = {}
+    t0 = time.time()
+    while time.time() - t0 < 20:
+        g = bt().get("guard") or {}
+        if (g.get("wakeInS") or 0) > min_sleep:
+            break
+        time.sleep(0.05)
+    call("/btw/sample", {"steps": 1500})
+    t1 = time.time()
+    select("Hyper Warp")
+    kp = warp(7, instant=False)
+    lag = round(time.time() - t1, 3)
+    log(key + ".key", {"guardBefore": g, "selectAndKeyRealS": lag, "key": kp})
+    st, took = wait(lambda s: (s.get("reload") or {}).get("busy") or rec(s).get("loaded") or (s.get("warp") or {}).get("index") == 0, 40, every=0.3)
+    time.sleep(2)
+    ss = samples()
+    save_samples(key + "-samples", ss)
+    st = f4()
+    gd = st.get("guard") or {}
+    raise_i = next((i for i, x in enumerate(ss) if (x.get("rate") or 0) > 1.001e5), None)
+    cut_i = None
+    if raise_i is not None:
+        for i in range(raise_i + 1, len(ss)):
+            if ss[i]["rate"] < ss[i - 1]["rate"] * 0.999:
+                cut_i = i
+                break
+    dists = [x.get("distanceM") for x in ss if x.get("distanceM") is not None]
+    dmin = min(dists) if dists else None
+    imin = dists.index(dmin) if dists else None
+    passed = dmin is not None and imin < len(dists) - 1 and dists[-1] > dmin * 1.5
+    worst = None
+    if raise_i is not None:
+        hi = cut_i if cut_i is not None else len(ss) - 1
+        for i in range(raise_i, hi):
+            x, y = ss[i], ss[i + 1]
+            if x.get("distanceM") and y.get("distanceM"):
+                left = x["distanceM"] - APPROACH
+                if left > 0:
+                    worst = max(worst or 0, (x["distanceM"] - y["distanceM"]) / left)
+    out = {"raiseStep": raise_i, "cutStep": cut_i,
+           "stepsAtRaisedRate": (cut_i - raise_i) if (raise_i is not None and cut_i is not None) else None,
+           "realSecondsAtRaisedRate": round(ss[cut_i]["real"] - ss[raise_i]["real"], 3) if (raise_i is not None and cut_i is not None) else None,
+           "peakRate": max(x["rate"] for x in ss[raise_i:cut_i + 1]) if (raise_i is not None and cut_i is not None) else None,
+           "distanceAtRaise": ss[raise_i]["distanceM"] if raise_i is not None else None,
+           "distanceAtCut": ss[cut_i]["distanceM"] if cut_i is not None else None, "worstStepShareWhileRaised": worst,
+           "minDistanceM": dmin, "passedTheStar": passed, "loaded": rec(st).get("loaded"),
+           "events": (gd.get("events") or [])[-8:], "worstShare": gd.get("worstShare")}
+    log(key + ".result", out)
+    verdict(key + ".guardSeesNewRateAtOnce", out["stepsAtRaisedRate"] is not None and out["stepsAtRaisedRate"] <= 2, out["stepsAtRaisedRate"])
+    verdict(key + ".noOvershoot", dmin is not None and dmin > SOI and not passed, {"min": dmin, "passed": passed})
+    stop_all()
+    select(STANDARD)
+    return out
+
+
 def switch():
-    """A set switch mid-flight while the guard sleeps between checks (1 s at most with a drive engaged)."""
+    """A set switch mid-flight while the guard sleeps between checks: with the dev drive at 30 c 1.2 ly out (a sleep of
+    up to 1 s), and on rails alone at 0.1 c 5e15 m out (up to 30 s)."""
     m = mark("switch")
     ensure_flying()
     near = stars()["near"]
-    select(STANDARD)
-    stop_all()
-    gap_place(near, 1.5 * LY)
-    call("/fly4/record", {"star": near})
-    call("/fly4/reset", {})
-    d = call("/fly4/drive", {"on": "true", "star": near, "speedC": 30, "aimOffsetM": 2e11})
-    log("switch.drive", d)
-    time.sleep(1.0)
-    warp(7)
-    time.sleep(2.5)
-    st0 = bt()
-    log("switch.before", {"guard": st0.get("guard"), "rate": st0.get("rate")})
-    call("/btw/sample", {"steps": 600})
-    select("Hyper Warp")
-    # Press the key just after the guard has gone to sleep (the worst moment), as a player may at any time.
-    t0 = time.time()
-    while time.time() - t0 < 4:
-        g = bt().get("guard") or {}
-        if (g.get("wakeInS") or 0) > 0.5:
-            break
-        time.sleep(0.03)
-    key = warp(7, instant=False)
-    log("switch.key", {"key": key, "guardAtKey": g})
-    st, took = wait(lambda s: (s.get("reload") or {}).get("busy") or rec(s).get("loaded") or (s.get("warp") or {}).get("index") == 0, 20, every=0.3)
-    time.sleep(3)
-    ss = samples()
-    save_samples("switch-samples", ss)
-    st = f4()
-    gd = st.get("guard") or {}
-    # The steps: the first above 100,000x, the first the guard cut, the closest approach.
-    raise_i = next((i for i, s in enumerate(ss) if (s.get("rate") or 0) > 1.001e5), None)
-    cut_i = None
-    if raise_i is not None:
-        peak = ss[raise_i]["rate"]
-        for i in range(raise_i + 1, len(ss)):
-            peak = max(peak, ss[i]["rate"])
-            if ss[i]["rate"] < peak * 0.999 or (ss[i].get("allowedIndex") or -1) >= 0:
-                cut_i = i
-                break
-    dists = [s.get("distanceM") for s in ss if s.get("distanceM") is not None]
-    dmin = min(dists) if dists else None
-    imin = dists.index(dmin) if dists else None
-    passed = dmin is not None and imin is not None and imin < len(dists) - 1 and dists[-1] > dmin * 1.5
-    out = {"raiseStep": raise_i, "cutStep": cut_i, "stepsAtRaisedRate": (cut_i - raise_i) if (raise_i is not None and cut_i is not None) else None,
-           "distanceAtRaise": ss[raise_i]["distanceM"] if raise_i is not None else None,
-           "distanceAtCut": ss[cut_i]["distanceM"] if cut_i is not None else None,
-           "rateAtCut": ss[cut_i - 1]["rate"] if cut_i else None, "minDistanceM": dmin, "passedTheStar": passed,
-           "loaded": rec(st).get("loaded"), "events": (gd.get("events") or [])[-12:], "worstShare": gd.get("worstShare")}
-    log("switch.result", out)
-    verdict("switch.guardSeesNewRateAtOnce", out["stepsAtRaisedRate"] is not None and out["stepsAtRaisedRate"] <= 2, out["stepsAtRaisedRate"])
-    verdict("switch.noOvershoot", dmin is not None and dmin > SOI and not passed, {"min": dmin, "passed": passed})
-    stop_all()
-    select(STANDARD)
+    R["switch.numbers"] = {
+        "drive": switch_leg("switch.drive", near, 1.2 * LY, 0, 30, 0.6),
+        "rails": switch_leg("switch.rails", near, 5e15, 0.1 * C, 0, 5.0),
+    }
+    s2.save_results()
     no_errors("switch", m)
 
 
@@ -366,7 +425,7 @@ def approach():
     """The dev drive at 30 c from home to the near star at the set's top rate (fly4 cruise2 and arrive, with BTW)."""
     m = mark("approach" + TAG)
     key = "approach" + TAG
-    ensure_flying()
+    fresh()
     near = stars()["near"]
     select(SET)
     rates_ = live_rates()
@@ -435,7 +494,7 @@ def rails():
     """Rails warp alone (no drive) at the top rate with a flight record: 0.1 c from 5e15 m."""
     m = mark("rails" + TAG)
     key = "rails" + TAG
-    ensure_flying()
+    fresh()
     near = stars()["near"]
     select(SET)
     top = top_index()
@@ -483,7 +542,7 @@ def course():
     """R19 at the top rate: no record and no target. The dev drive at 30 c aimed at the near star, then rails warp alone."""
     m = mark("course" + TAG)
     key = "course" + TAG
-    ensure_flying()
+    fresh()
     near = stars()["near"]
     select(SET)
     top = top_index()
@@ -511,6 +570,8 @@ def course():
     verdict(key + ".noRecord", not any(r.get("star") == near for r in st.get("records") or []), st.get("records"))
     # Rails warp alone, no record: 0.1 c toward the second near star from 5e15 m.
     other = stars().get("near2") or near
+    fresh()
+    select(SET)
     st = f4()
     r0 = (st.get("reload") or {}).get("count", 0)
     stop_all()
@@ -539,7 +600,7 @@ def cap():
     """The course watch at the top rate with a fast drive: 300 c, no record, toward the far star (100 ly)."""
     m = mark("cap" + TAG)
     key = "cap" + TAG
-    ensure_flying()
+    fresh()
     far = stars()["far"]
     select(SET)
     rates_ = live_rates()
@@ -581,6 +642,8 @@ def r32():
     res = {}
     for k in (10, 30):
         key = "r32%s.k%d" % (TAG, k)
+        fresh()
+        select(SET)
         stop_all()
         st = f4()
         r0 = (st.get("reload") or {}).get("count", 0)
@@ -630,7 +693,7 @@ def physics():
     """Physics warp 12x (BTW "Physics Warp 4-12"): the dev drive at 1 c toward an unloaded star, from just outside the
     guard's reach. Which rate the guard picks against the distance left shows the physics step it uses."""
     m = mark("physics")
-    ensure_flying()
+    fresh()
     near = stars()["near"]
     select(STANDARD)
     select("Physics Warp 4-12")
@@ -681,7 +744,7 @@ def slowmo():
     """Slow-Mo (physics rates 1, 0.5, 0.25, 0.1, descending) in physics mode: the guard's hold right after a drive change,
     a rate below 1x left alone, and the stop at the approach radius at 1x (each step under a tenth of what is left)."""
     m = mark("slowmo")
-    ensure_flying()
+    fresh()
     near = stars()["near"]
     select(STANDARD)
     select("Slow-Mo")
@@ -720,13 +783,15 @@ def slowmo():
 def clock():
     """UT at 1e11 and 1e12 s: the clock's step, the guard and the drive card at the top rate."""
     m = mark("clock" + TAG)
-    ensure_flying()
+    fresh()
     near = stars()["near"]
     select(SET)
     top = top_index()
     res = {}
     for ut in (1e11, 1e12):
         key = "clock%s.%g" % (TAG, ut)
+        fresh()
+        select(SET)
         stop_all()
         sk = call("/travel/probe/skip", {"ut": ut, "force": "true"})
         log(key + ".skip", sk)
@@ -770,7 +835,7 @@ def clock():
 def display():
     """R36 at the top rate: 30 c in the gap 60 ly out (the far star), the navball and the map (screenshots)."""
     m = mark("display" + TAG)
-    ensure_flying()
+    fresh()
     far = stars()["far"]
     select(SET)
     top = top_index()

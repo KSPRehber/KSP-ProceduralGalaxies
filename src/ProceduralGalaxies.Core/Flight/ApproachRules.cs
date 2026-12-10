@@ -53,17 +53,64 @@ namespace ProceduralGalaxies.Core.Flight
         public const double StepShare = 0.1;
 
         /// <summary>
-        /// The warp rate index to judge a step by: the lowest listed rate at or above the rate in effect, never below
-        /// <paramref name="index"/>. Stock lowers warp with a one-second glide (its "orbit event imminent" drop), during
-        /// which the index already names the lower rate while the ship still moves at up to the higher one.
+        /// The warp rate index to judge a step by: the listed rate at <paramref name="index"/> when it is at or above the rate
+        /// in effect, else the lowest listed rate at or above it (the top rate when none is). Stock lowers warp with a
+        /// one-second glide (its "orbit event imminent" drop), during which the index already names the lower rate while the
+        /// ship still moves at up to the higher one. The list may be in any order (BetterTimeWarp's sets: its "Slow-Mo"
+        /// physics set is 1, 0.5, 0.25, 0.1). A rate in effect above every listed rate (a set switched to a slower one
+        /// while warping: stock keeps the old rate until the next key) yields the top index; judge by the rate itself then.
         /// </summary>
         public static int EffectiveRateIndex(int index, double rateInEffect, IReadOnlyList<double> warpRates)
         {
             if (warpRates == null) throw new ArgumentNullException(nameof(warpRates));
             if (warpRates.Count == 0) return 0;
             int k = Math.Max(0, Math.Min(index, warpRates.Count - 1));
-            while (k < warpRates.Count - 1 && warpRates[k] < rateInEffect * 0.999) k++;
-            return k;
+            double floor = rateInEffect * 0.999;
+            if (warpRates[k] >= floor) return k;
+            int best = -1;
+            for (int i = 0; i < warpRates.Count; i++)
+                if (warpRates[i] >= floor && (best < 0 || warpRates[i] < warpRates[best])) best = i;
+            return best >= 0 ? best : TopIndex(warpRates);
+        }
+
+        /// <summary>The index of the highest listed rate (the last of equal ones). BetterTimeWarp's sets need not ascend.</summary>
+        public static int TopIndex(IReadOnlyList<double> warpRates)
+        {
+            if (warpRates == null) throw new ArgumentNullException(nameof(warpRates));
+            int best = 0;
+            for (int i = 1; i < warpRates.Count; i++)
+                if (warpRates[i] >= warpRates[best]) best = i;
+            return best;
+        }
+
+        /// <summary>The highest listed rate (1 for an empty list).</summary>
+        public static double TopRate(IReadOnlyList<double> warpRates) =>
+            warpRates == null || warpRates.Count == 0 ? 1 : warpRates[TopIndex(warpRates)];
+
+        /// <summary>
+        /// The index of the highest listed rate at or below <paramref name="rate"/> (the last of equal ones), or -1 when every
+        /// listed rate is above it. In any order.
+        /// </summary>
+        public static int IndexAtMost(IReadOnlyList<double> warpRates, double rate)
+        {
+            if (warpRates == null) throw new ArgumentNullException(nameof(warpRates));
+            int best = -1;
+            for (int i = 0; i < warpRates.Count; i++)
+                if (warpRates[i] <= rate && (best < 0 || warpRates[i] >= warpRates[best])) best = i;
+            return best;
+        }
+
+        /// <summary>
+        /// The index of 1× (the lowest listed rate at or above 1; stock and BetterTimeWarp always list 1× first). The guard
+        /// drops to it at a stop, and only from above it: a slow-motion rate (below 1×) is left alone.
+        /// </summary>
+        public static int NormalIndex(IReadOnlyList<double> warpRates)
+        {
+            if (warpRates == null) throw new ArgumentNullException(nameof(warpRates));
+            int best = -1;
+            for (int i = 0; i < warpRates.Count; i++)
+                if (warpRates[i] >= 0.999 && (best < 0 || warpRates[i] < warpRates[best])) best = i;
+            return best >= 0 ? best : 0;
         }
 
         /// <summary>FD7: the approach radius for a star with SOI <paramref name="sphereOfInfluenceM"/> (10 SOIs: 4e13 m for 4e12 m).</summary>
@@ -74,7 +121,8 @@ namespace ProceduralGalaxies.Core.Flight
         }
 
         /// <summary>
-        /// The highest warp rate whose step this frame stays under a tenth of the distance left to the approach radius.
+        /// The highest warp rate whose step this frame stays under a tenth of the distance left to the approach radius (the
+        /// list in any order; rates below 1× are never picked).
         /// <paramref name="distanceM"/> is the ship's distance to the star's position, <paramref name="speedMps"/> its speed
         /// (towards the star or not: the bound uses the full speed).
         /// </summary>
@@ -89,11 +137,16 @@ namespace ProceduralGalaxies.Core.Flight
             if (left <= 0) return new ThrottleDecision(ThrottleAction.Arrived, -1, 1);
             double speed = Math.Abs(speedMps);
             double maxStep = StepShare * left;
-            for (int i = rates.Count - 1; i >= 0; i--)
+            // The highest rate within the bound, wherever it is listed; rates below 1x (slow motion) are never chosen: the
+            // guard does not slow time below normal, it stops at 1x.
+            int best = -1;
+            for (int i = 0; i < rates.Count; i++)
             {
-                if (rates[i] * speed * frameSeconds <= maxStep) return new ThrottleDecision(ThrottleAction.Warp, i, rates[i]);
+                double r = rates[i];
+                if (!(r >= 0.999) || r * speed * frameSeconds > maxStep) continue;
+                if (best < 0 || r >= rates[best]) best = i;
             }
-            return new ThrottleDecision(ThrottleAction.DropOut, -1, 1);
+            return best >= 0 ? new ThrottleDecision(ThrottleAction.Warp, best, rates[best]) : new ThrottleDecision(ThrottleAction.DropOut, -1, 1);
         }
     }
 
