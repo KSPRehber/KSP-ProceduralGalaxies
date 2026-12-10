@@ -81,6 +81,10 @@ namespace ProceduralGalaxies.Flight
         private float nextSlowTick;
         private float noSleepUntil;
         private int allowedIndex = -1;
+        // The rate allowedIndex named when the check set it. The hold compares rates: a step is rate x 0.02 s in rails and
+        // physics warp alike, so the limit holds across a mode change, where an index would name another list's rate
+        // (slowmo, 2026-12-10: rails #4 read in the physics list as 0.1x).
+        private double allowedRate = double.PositiveInfinity;
         private Vessel allowedFor;
         // The top rate a sleep was computed for: a rate in effect above it wakes the guard (a BetterTimeWarp set switch).
         private double sleptForRate = double.PositiveInfinity;
@@ -208,6 +212,7 @@ namespace ProceduralGalaxies.Flight
             if (r == null)
             {
                 allowedIndex = -1;   // no record, no limit: never hold the warp for a flight that ended between checks
+                allowedRate = double.PositiveInfinity;
                 if (Stage != GuardStage.Idle) SetStage(GuardStage.Idle, "no flight record and no star on the course");
                 return;
             }
@@ -258,7 +263,8 @@ namespace ProceduralGalaxies.Flight
             // rate (Planetarium.FixedUpdate: time += fixedDeltaTime * timeScale), 0.02 s in rails and physics warp alike.
             // Unity's Time.fixedDeltaTime is 0.02 s times the rate in physics warp: it counted the rate twice (BetterTimeWarp's
             // 12x physics warp: a step judged 12 times too long). Also the UT step between consecutive checks, measured.
-            // M1-VERIFY: stock never changes Planetarium.fixedDeltaTime (BetterTimeWarp's optional lossless physics sets it).
+            // In game (btw.py physics, 2026-12-10): 0.02 s at 1x to 12x physics warp, UT advancing 0.02 s x rate a step.
+            // BetterTimeWarp's optional lossless physics sets it too.
             double frame = Planetarium.fetch != null && Planetarium.fetch.fixedDeltaTime > 0 ? Planetarium.fetch.fixedDeltaTime : ApproachRules.FrameSeconds;
             double rate = TimeWarp.CurrentRate > 0 ? TimeWarp.CurrentRate : 1;
             if (lastWasCheck && !double.IsNaN(lastUt) && ut > lastUt)
@@ -300,6 +306,7 @@ namespace ProceduralGalaxies.Flight
             StopRadiusM = g.StopRadiusM;
             // The highest rate allowed until the next check, held in LateUpdate (a warp raise lands between two checks).
             allowedIndex = double.IsNaN(g.AllowedRate) ? -1 : ApproachRules.IndexAtMost(rateList, g.AllowedRate);
+            allowedRate = allowedIndex >= 0 ? rateList[allowedIndex] : double.PositiveInfinity;
             allowedFor = v;
 
             // FD22's measure: each step against what was left at the step before.
@@ -433,10 +440,11 @@ namespace ProceduralGalaxies.Flight
         /// </summary>
         private void LateUpdate()
         {
-            if (running || TimeWarp.fetch == null || (allowedIndex < 0 && double.IsPositiveInfinity(courseCapRate))) return;
+            if (running || TimeWarp.fetch == null || (double.IsPositiveInfinity(allowedRate) && double.IsPositiveInfinity(courseCapRate))) return;
             if (allowedFor == null || allowedFor != FlightGlobals.ActiveVessel)
             {
                 allowedIndex = -1;
+                allowedRate = double.PositiveInfinity;
                 courseCapRate = double.PositiveInfinity;
                 return;
             }
@@ -452,7 +460,7 @@ namespace ProceduralGalaxies.Flight
         /// </summary>
         private void Hold(string why)
         {
-            double limit = Math.Min(allowedIndex >= 0 ? RateAt(allowedIndex) : double.PositiveInfinity, courseCapRate);
+            double limit = Math.Min(allowedRate, courseCapRate);
             double now = TimeWarp.CurrentRate;
             if (double.IsPositiveInfinity(limit) || now <= limit * 1.001) return;
             float[] list = TimeWarp.WarpMode == TimeWarp.Modes.LOW ? TimeWarp.fetch.physicsWarpRates : TimeWarp.fetch.warpRates;
@@ -484,6 +492,7 @@ namespace ProceduralGalaxies.Flight
         private void Sleep(float seconds, double forTopRate)
         {
             allowedIndex = -1;
+            allowedRate = double.PositiveInfinity;
             sleptForRate = forTopRate;
             wakeAt = Time.unscaledTime + seconds;
             lastWasCheck = false;
