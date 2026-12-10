@@ -413,19 +413,19 @@ def switch_leg(key, star, place_m, inbound, drive_c, min_sleep):
 
 
 def switch_down(key, star):
-    """Hyper Warp at 10,000,000x, 2.5 ly out at 30 c (the top rate allowed down to 1.9 ly), then Standard Warp selected:
-    stock keeps 10,000,000x under index 7, which now lists 100,000x. The guard must judge by the rate in effect."""
+    """Hyper Warp at 10,000,000x, 6 ly out at 30 c (the top rate allowed down to 1.9 ly), then Standard Warp selected at
+    once: stock keeps 10,000,000x under index 7, which now lists 100,000x. The guard must judge by the rate in effect and
+    cut to 100,000x well before Hyper's own throttle would (1.9 ly)."""
     fresh()
     select("Hyper Warp")
     stop_all()
-    gap_place(star, 2.5 * LY)
+    gap_place(star, 6 * LY)
     call("/fly4/record", {"star": star})
     call("/fly4/drive", {"on": "true", "star": star, "speedC": 30, "aimOffsetM": 2e11})
     time.sleep(1.0)
     call("/fly4/reset", {})
-    warp(7)
-    time.sleep(0.15)
     call("/btw/sample", {"steps": 1500})
+    warp(7)
     select(STANDARD)
     st, took = wait(lambda s: (s.get("reload") or {}).get("busy") or rec(s).get("loaded") or (s.get("warp") or {}).get("index") == 0, 40, every=0.3)
     time.sleep(2)
@@ -433,16 +433,16 @@ def switch_down(key, star):
     save_samples(key + "-samples", ss)
     st = f4()
     gd = st.get("guard") or {}
-    cut = next((i for i, x in enumerate(ss) if i > 0 and x.get("rate", 0) <= 1.001e5), None)
+    above = [x for x in ss if x.get("rate", 0) > 1.001e5]   # physics steps run above Standard's top after the switch
     dists = [x.get("distanceM") for x in ss if x.get("distanceM") is not None]
     dmin = min(dists) if dists else None
     imin = dists.index(dmin) if dists else None
     passed = dmin is not None and imin < len(dists) - 1 and dists[-1] > dmin * 1.5
-    out = {"stepsAt1e7AfterSelect": cut, "distanceAtCut": ss[cut]["distanceM"] if cut is not None else None, "minDistanceM": dmin,
+    out = {"stepsAbove1e5": len(above), "maxRate": max((x.get("rate", 0) for x in ss), default=None), "minDistanceM": dmin,
            "passedTheStar": passed, "loaded": rec(st).get("loaded"), "anchorStar": st.get("anchorStar"),
            "events": (gd.get("events") or [])[-8:], "worstShare": gd.get("worstShare")}
     log(key + ".result", out)
-    verdict(key + ".guardJudgesTheRateInEffect", cut is not None and cut <= 60, cut)
+    verdict(key + ".guardJudgesTheRateInEffect", len(above) <= 3, {"stepsAbove1e5": len(above), "maxRate": out["maxRate"]})
     verdict(key + ".noOvershoot", dmin is not None and dmin > SOI and not passed, {"min": dmin, "passed": passed})
     stop_all()
     select(STANDARD)
@@ -462,6 +462,15 @@ def switch():
     }
     s2.save_results()
     no_errors("switch", m)
+
+
+def switchdown():
+    """The switch case's last leg alone (a slower set selected at 1e7x)."""
+    m = mark("switchdown")
+    ensure_flying()
+    R["switchdown.numbers"] = switch_down("switch.down", stars()["near"])
+    s2.save_results()
+    no_errors("switchdown", m)
 
 
 def approach():
