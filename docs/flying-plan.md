@@ -657,7 +657,8 @@ them step 5's; the plugin also builds without the dev routes).**
   it flies in at 1×) and the drop-out margin (R18, below).
 - **Plugin:**
   - `Compat/WarpDriveCompat.cs`: detection at the main menu by type name (`Blueshift.WBIWarpEngine` bound to the adapter;
-    `FNPlugin.Propulsion.AlcubierreDrive` and `WarpEngine.USI_ModuleWarpEngine` logged only); `BlueshiftFlight` (zones
+    `FNPlugin.Propulsion.AlcubierreDrive` and `WarpEngine.USI_ModuleWarpEngine` logged only); `BlueshiftFlight` (since
+    5b/5c part of `WarpDriveWatch`; zones
     refreshed at flight start and after each in-flight load, saved cruises given back, the guard woken on a drive change,
     a flight record made when the drive starts toward a targeted star); `CruiseKeeper` (saved cruises given back in the
     Space Center and the Tracking Station); `DriveCruises` (`WARP_CRUISES` in `GalaxyScenario`).
@@ -836,8 +837,9 @@ passed, in both runs. The numbers are run 5's; run 4's agree to a few per cent.
   lifetime leaves Blueshift's list (expiry drops an entry whose vessel is missing) and comes back with the system as a
   plain vessel that never expires. From Blueshift's behaviour; not seen in game.
 
-**Built (5b and 5c, 2026-12-10, branch `flying-step5bc` from `main` 4b88b17; not merged into main; Core 899 tests pass,
-17 of them 5b/5c's).** Neither drive needed a change to the card, the gate row or the guard. All three read any drive
+**Built (5b and 5c, 2026-12-10, branch `flying-step5bc` from `main` 4b88b17, the step 5 fixes above merged in (baac56d);
+not merged into main; Core 911 tests pass, 17 of them 5b/5c's and 12 the fixes').** Neither drive needed a change to
+the card, the gate row or the guard. All three read any drive
 through `WarpDrives` (`IWarpDrive`, `IWarpDriveInfo`). The guard adds the drive's `TranslationSpeedMps` to the orbit
 speed it reads, so it covers both kinds of drive: KSPIE puts its speed in the orbit (as Blueshift does under warp), and
 USI moves the ship by position. Both register in `WarpDriveCompat` by type name and reflection (no assembly reference).
@@ -847,11 +849,15 @@ Each is off after its first reflection failure, logged once.
   status line in any culture) and `UsiTopSpeedC`.
 - **Plugin:**
   - `Compat/KspieDrive.cs` and `Compat/UsiDrive.cs`: the adapters, with the Harmony patches for R30, R31 and R33 below.
-  - `Compat/WarpDriveWatch.cs`: does for these drives what `BlueshiftFlight` does for Blueshift. It wakes the guard when
-    a drive starts, stops or changes speed. It makes a flight record when a drive starts toward a targeted star that has
-    none.
+  - `Compat/WarpDriveWatch.cs`: one watch in flight for all three drives (5a's `BlueshiftFlight` folded in). It wakes
+    the guard and the course watch (R19) when the active vessel's drive starts, stops, changes speed or locks its
+    course. It makes a flight record when a drive starts toward a targeted star that has none. For Blueshift it
+    refreshes the zones and gives saved cruises back, as `BlueshiftFlight` did. For KSPIE it stops the drive on every
+    ship that is not the active vessel (R34). `CruiseKeeper` does R34 in the Space Center and the Tracking Station.
+  - `Flight/WarpDrives.cs`: `IWarpDriveCourse`, optional, the direction a by-position drive moves the ship. USI moves it
+    along its own drive part's up, not the control part's, and the course watch now uses that direction.
   - Dev builds: `Dev/WarpProbe.cs` (`/warp` routes: readings, the frame, part actions by name, KSPIE's speed, fields,
-    USI's ignition, cheats, each fix on or off).
+    USI's ignition, cheats, each fix on or off, every ship with a KSPIE drive loaded or not, a vessel switch).
 - **Test craft:** `tools/ingame/craft/PG KSPIE Test.craft` (RC-001S on KSPIE's Alcubierre Drive (Light)) and
   `PG USI Test.craft` (RC-001S on USI's Alcubierre Drive Z-model 1.25m). `fly5.py` takes `--drive=blueshift|kspie|usi`
   (or `PG_DRIVE`). Each drive is a small class (craft, adapter check, prepare, start, restart, stop, cruise test).
@@ -905,8 +911,9 @@ Each is off after its first reflection failure, logged once.
     the bubble deployed, as when the player cuts the throttle.
   - **USI's other readings:** `TranslationSpeedMps` = that speed, since it moves the ship by position. **Top speed** =
     `WarpFactor` × `TurboFactor` × `TurboMult`. **Problem** = flamed out, or the failsafe's "Needs higher altitude".
-  - **The watch** (`WarpDriveWatch`) repeats `BlueshiftFlight`'s wake and record for the other drives rather than
-    change step 5a's code, where another branch works. One watch for every drive is a later tidy-up.
+  - **One watch for every drive:** at first `WarpDriveWatch` repeated `BlueshiftFlight`'s wake and record for the other
+    drives, so that step 5a's code, where the fixes branch worked, stayed untouched. With the fixes merged, the two are
+    one `WarpDriveWatch`.
 
 **In game (5b, 2026-12-10, `Warp-KSPIE` (a copy of `Fly-2` with KSPIE 1.29.6), `fly5.py --drive=kspie`; results in
 `test-output/flying/step5bc-2026-12-10/kspie/run3/`; run 3 on the final build, 67/67).**
@@ -1006,10 +1013,16 @@ USI's shared folder), `fly5.py --drive=usi`; results in `test-output/flying/step
   rotation (5a's finding), and reads it back as it is. After a load in another frame (the Tracking Station, the Space
   Center), the warp velocity taken off at the stop missed the one in the orbit: 1.16e7 m/s left on the ship. The mod
   saves the vector in KSP's fixed frame as well (`pgWarpFixed`) and turns KSPIE's into the frame of now at `OnStart`.
-- **R34 (limit):** a KSPIE ship that is not the active vessel keeps warping (switched away, or the Tracking Station or
-  the Space Center open). Its warp velocity is in the orbit and nothing guards it. Blueshift's cruise is taken off
-  there (R20); KSPIE's is KSPIE's own state and is left. Owner decision: stop it as Blueshift's is, or guard unloaded
-  ships.
+- **R34 (fixed; the rule the owner accepted for Blueshift's cruises, R20: a drive works only for the active vessel):**
+  a KSPIE ship that was not the active vessel kept warping: switched away from, or seen in the Tracking Station or the
+  Space Center. Its warp velocity is in the orbit, and nothing guarded it. Now `WarpDriveWatch` stops the drive on a
+  ship that stops being the active vessel, on one that goes on rails while not active, and at flight start on every
+  ship but the active one. `CruiseKeeper` stops it on every ship in the Space Center and the Tracking Station. Each ship
+  keeps its own velocity. A loaded ship is stopped by KSPIE's own uncontrolled stop, as the guard's stop is. For an
+  unloaded ship the mod writes the stop into its saved part state: every drive off, and the warp velocity taken off
+  its orbit. The warp velocity comes from the fixed-frame value that R33 saves, or KSPIE's own if that is missing.
+  The active vessel going on rails under time warp stays engaged, since that is how the drive is flown. USI moves only
+  the active vessel, and only at 1× and in physics warp, so it needs nothing. Results: ROUND2_R34.
 
 **Regressions with this build (`Warp-USI`, results in `test-output/flying/step5bc-2026-12-10/usi/regress-*`).** The
 plugin is as of f1625a0; the later commits change only `fly5.py` and this plan.
