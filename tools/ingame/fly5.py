@@ -485,7 +485,8 @@ def starhop():
 def back_to_orbit(key):
     """The orbit case's save again (through the Space Center): the craft in a 700 km Kerbin orbit, the root at home."""
     m = mark(key)
-    s2.scene("SPACECENTER", save=False); time.sleep(3)
+    if ksp.state().get("gameLoaded"):   # from the main menu (a run of the later cases alone) the save loads directly
+        s2.scene("SPACECENTER", save=False); time.sleep(3)
     ksp.load_save(SAVE, scene="SPACECENTER", file=ORBIT_SAVE); time.sleep(6)
     guard()
     fly_ship()
