@@ -23,6 +23,9 @@ namespace ProceduralGalaxies.Compat
     /// <c>IsEnabled</c>, <c>existing_warp_speed</c> and the warp velocity (<c>serialisedwarpvector</c>) are saved with the part,
     /// so a ship saved under warp loads still warping and can be stopped as usual (no saved cruise of the mod's own needed).
     /// It drops out near bodies by itself (one frame's step plus a margin from the nearest body); it keeps no zones.</para>
+    /// <para>The mod adds: R30 (its controlled stop with a target that has no orbit made uncontrolled), R33 (the saved warp
+    /// velocity kept in KSP's fixed frame) and R34 (a drive works only for the active vessel: the others are stopped, by
+    /// <see cref="WarpDriveWatch"/> in flight and <see cref="CruiseKeeper"/> in the Space Center and the Tracking Station).</para>
     /// Members used, on <c>FNPlugin.Propulsion.AlcubierreDrive</c>: <c>IsEnabled</c>, <c>IsSlave</c>, <c>existing_warp_speed</c>,
     /// <c>selected_factor</c>, <c>_engineThrottle</c>, <c>maximumAllowedWarpThrotle</c>, <c>warpToMassRatio</c>,
     /// <c>driveStatus</c>, <c>_stablePowerSupply</c>, <c>GetPowerRequirementForWarp(double)</c> (top speed for the power on
@@ -473,6 +476,124 @@ namespace ProceduralGalaxies.Compat
             {
                 Fail("restoring the warp velocity", e);
             }
+        }
+
+        // ------------------------------------------------------------------ R34: a drive works only for the active vessel
+
+        /// <summary>Drives stopped because their ship was not the active vessel (R34), and the last one, for the dev routes.</summary>
+        internal static int OffNotActive { get; private set; }
+        internal static string LastOffNotActive { get; private set; }
+
+        /// <summary>
+        /// R34: a drive works only for the active vessel, the rule Blueshift's cruises follow (R20). KSPIE keeps warping a ship
+        /// that is not the active one (switched away from, or seen in the Tracking Station or the Space Center): its warp
+        /// velocity is in the orbit and nothing guards it there. Every ship but <paramref name="active"/> (null: every ship)
+        /// with a drive on is stopped: a loaded one by KSPIE's own uncontrolled stop, an unloaded one in its saved part state.
+        /// The count stopped.
+        /// </summary>
+        internal int StopAllBut(Vessel active, string why)
+        {
+            if (Failure != null || FlightGlobals.Vessels == null) return 0;
+            int n = 0;
+            foreach (Vessel v in new List<Vessel>(FlightGlobals.Vessels))
+                if (v != null && v != active && StopNotActive(v, why)) n++;
+            return n;
+        }
+
+        /// <summary>R34 for one ship that is not the active vessel; true when a drive was on and is now off.</summary>
+        internal bool StopNotActive(Vessel v, string why)
+        {
+            if (Failure != null || v == null) return false;
+            bool stopped = v.loaded ? Disengage(v, why + ", R34") : StopUnloaded(v, why);
+            if (stopped)
+            {
+                OffNotActive++;
+                LastOffNotActive = v.vesselName + " (" + why + ")";
+            }
+            return stopped;
+        }
+
+        /// <summary>
+        /// An unloaded ship's drive stopped in its saved part state: the warp velocity taken off its orbit (from the fixed-frame
+        /// value R33 saves, else KSPIE's own vector), every drive of the ship saved off with no warp velocity, as KSPIE's
+        /// uncontrolled stop leaves it. The ship keeps its own velocity.
+        /// </summary>
+        private bool StopUnloaded(Vessel v, string why)
+        {
+            ProtoVessel pv = v.protoVessel;
+            if (pv?.protoPartSnapshots == null || v.orbit == null || v.orbit.referenceBody == null) return false;
+            try
+            {
+                string name = moduleType.Name;
+                var nodes = new List<ConfigNode>();
+                ConfigNode master = null;
+                foreach (ProtoPartSnapshot p in pv.protoPartSnapshots)
+                {
+                    if (p?.modules == null) continue;
+                    foreach (ProtoPartModuleSnapshot m in p.modules)
+                    {
+                        if (m?.moduleValues == null || m.moduleName != name) continue;
+                        nodes.Add(m.moduleValues);
+                        if (master == null && IsTrue(m.moduleValues, "IsEnabled") && !IsTrue(m.moduleValues, "IsSlave")) master = m.moduleValues;
+                    }
+                }
+                if (master == null) return false;
+                string fixedText = master.GetValue(FixedKey), localText = master.GetValue("serialisedwarpvector");
+                Vector3d warp;
+                string frame;
+                if (!string.IsNullOrEmpty(fixedText))
+                {
+                    warp = Planetarium.Zup.WorldToLocal(ConfigNode.ParseVector3D(fixedText));
+                    frame = "from KSP's fixed frame";
+                }
+                else if (!string.IsNullOrEmpty(localText))
+                {
+                    warp = ConfigNode.ParseVector3D(localText);
+                    frame = "as KSPIE saved it";
+                }
+                else return false;
+                Orbit o = v.orbit;
+                double ut = Planetarium.GetUniversalTime();
+                Vector3d pos = o.getRelativePositionAtUT(ut);
+                Vector3d vel = o.getOrbitalVelocityAtUT(ut);
+                // M1-VERIFY: as DriveCruises gives a cruise back (R20): the unloaded vessel's orbit is saved from v.orbit.
+                o.UpdateFromStateVectors(pos, vel - warp, o.referenceBody, ut);
+                foreach (ConfigNode n in nodes)
+                {
+                    n.SetValue("IsEnabled", "False", true);
+                    n.SetValue("serialisedwarpvector", ConfigNode.WriteVector(Vector3d.zero), true);
+                    n.RemoveValues(FixedKey);
+                }
+                Log.Info("KSPIE drive: " + (warp.magnitude / FlightConstants.SpeedOfLight).ToString("0.###", CultureInfo.InvariantCulture) + " c taken off '" +
+                         v.vesselName + "' (" + why + ", R34; its warp velocity " + frame + "); it keeps its own " +
+                         (vel - warp).magnitude.ToString("0.###", CultureInfo.InvariantCulture) + " m/s about " + o.referenceBody.bodyName + ".");
+                return true;
+            }
+            catch (Exception e)
+            {
+                Fail("stopping an unloaded ship's drive", e);
+                return false;
+            }
+        }
+
+        private static bool IsTrue(ConfigNode n, string key) => bool.TryParse(n.GetValue(key), out bool b) && b;
+
+        /// <summary>For the dev routes: whether a ship (loaded or not) has a KSPIE drive on; null when it has no drive.</summary>
+        internal bool? DriveOn(Vessel v)
+        {
+            if (Failure != null || v == null) return null;
+            if (v.loaded) return Drives(v).Count > 0 ? IsEngaged(v) : (bool?)null;
+            bool any = false, on = false;
+            if (v.protoVessel?.protoPartSnapshots != null)
+                foreach (ProtoPartSnapshot p in v.protoVessel.protoPartSnapshots)
+                    if (p?.modules != null)
+                        foreach (ProtoPartModuleSnapshot m in p.modules)
+                            if (m?.moduleValues != null && m.moduleName == moduleType.Name)
+                            {
+                                any = true;
+                                on |= IsTrue(m.moduleValues, "IsEnabled");
+                            }
+            return any ? on : (bool?)null;
         }
     }
 }

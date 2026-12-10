@@ -28,7 +28,7 @@ namespace ProceduralGalaxies.Compat
     /// <c>TurboMult</c>, <c>MinThrottle</c>, and for R31 <c>GravityBrake()</c> and <c>GravityBrakes</c>; the part's stock
     /// <c>ModuleEngines</c> (ignition, throttle). Main thread.
     /// </summary>
-    internal sealed class UsiDrive : IWarpDrive, IWarpDriveInfo
+    internal sealed class UsiDrive : IWarpDrive, IWarpDriveInfo, IWarpDriveCourse
     {
         internal const string ModuleTypeName = "WarpEngine.USI_ModuleWarpEngine";
         private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -198,6 +198,15 @@ namespace ProceduralGalaxies.Compat
                 Fail("TranslationSpeedMps", e);
                 return 0;
             }
+        }
+
+        /// <summary>USI moves the active vessel along its own drive part's up (not the control part's): the first engaged one's.</summary>
+        public Vector3d? TranslationDirection(Vessel v)
+        {
+            if (Failure != null) return null;
+            foreach (PartModule m in Drives(v))
+                if (Engaged(m)) return ((Vector3d)m.transform.up).normalized;
+            return null;
         }
 
         /// <summary>

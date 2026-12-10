@@ -26,7 +26,9 @@ namespace ProceduralGalaxies.Dev
     /// ignore-max-temperature cheat (KSPIE honours all three).</item>
     /// <item><c>POST /warp/disengage</c>: the mod's own disengage (FD13), as the gate row's fix does.</item>
     /// <item><c>POST /warp/fixes {stopGuard, brake, frames}</c>: R30's, R31's and R33's fixes on or off (to show the failure they fix).</item>
+    /// <item><c>POST /warp/switch {name}</c>: the active vessel switched to another (R34's test).</item>
     /// </list>
+    /// <c>GET /warp</c> also lists every ship with a KSPIE drive, loaded or not, in any scene (<c>kspie.ships</c>, R34).
     /// </summary>
     internal static class WarpProbe
     {
@@ -42,6 +44,7 @@ namespace ProceduralGalaxies.Dev
                 case "POST /warp/cheats": return Cheats(body);
                 case "POST /warp/disengage": return Disengage(body);
                 case "POST /warp/fixes": return Fixes(body);
+                case "POST /warp/switch": return Switch(body);
                 default: return null;
             }
         }
@@ -57,7 +60,8 @@ namespace ProceduralGalaxies.Dev
                         { "bound", KspieDrive.Instance != null }, { "working", KspieDrive.Working }, { "failure", KspieDrive.Failure },
                         { "stopGuardPatched", KspieDrive.StopGuardPatched }, { "stopGuardEnabled", KspieDrive.StopGuardEnabled }, { "stopsGuarded", KspieDrive.StopsGuarded },
                         { "framesPatched", KspieDrive.FramesPatched }, { "frameFixEnabled", KspieDrive.FrameFixEnabled }, { "framesTurned", KspieDrive.FramesTurned },
-                        { "lastTurnDeg", KspieDrive.LastTurnDeg },
+                        { "lastTurnDeg", KspieDrive.LastTurnDeg }, { "offNotActive", KspieDrive.OffNotActive }, { "lastOffNotActive", KspieDrive.LastOffNotActive },
+                        { "ships", KspieShips() },
                     } },
                 { "usi", new Dictionary<string, object>
                     {
@@ -92,6 +96,45 @@ namespace ProceduralGalaxies.Dev
             if (KspieDrive.Working) d["kspieRaw"] = KspieDrive.Instance.Raw(v);
             if (UsiDrive.Working) d["usiRaw"] = UsiDrive.Instance.Raw(v);
             return d;
+        }
+
+        /// <summary>Every ship with a KSPIE drive, loaded or not (R34): its drive on or off, its orbit speed, active or not.</summary>
+        private static List<Dictionary<string, object>> KspieShips()
+        {
+            var list = new List<Dictionary<string, object>>();
+            if (!KspieDrive.Working || FlightGlobals.Vessels == null) return list;
+            double ut = Planetarium.GetUniversalTime();
+            foreach (Vessel v in FlightGlobals.Vessels)
+            {
+                bool? on = v != null ? KspieDrive.Instance.DriveOn(v) : null;
+                if (on == null) continue;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "name", v.vesselName }, { "pid", v.id.ToString("N") }, { "active", v == FlightGlobals.ActiveVessel }, { "loaded", v.loaded },
+                    { "packed", v.packed }, { "driveOn", on.Value }, { "mainBody", v.orbit?.referenceBody?.bodyName },
+                    { "orbitSpeed", v.orbit != null ? v.orbit.getOrbitalVelocityAtUT(ut).magnitude : double.NaN },
+                    { "ownMps", v.loaded && on.Value ? KspieDrive.Instance.OwnSpeedMps(v) : (double?)null },
+                });
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// The active vessel switched to another by name: a loaded one at once (as stock's "[" and "]" keys do), an unloaded
+        /// one through stock's own switch (it saves and loads the flight scene again).
+        /// </summary>
+        private static object Switch(IDictionary<string, object> body)
+        {
+            if (!HighLogic.LoadedSceneIsFlight || FlightGlobals.ActiveVessel == null) return Refuse("Only in flight.");
+            string name = Str(body, "name");
+            Vessel to = null;
+            foreach (Vessel v in FlightGlobals.Vessels)
+                if (v != null && v != FlightGlobals.ActiveVessel && v.vesselName == name) { to = v; break; }
+            if (to == null) return Refuse("No other vessel named '" + name + "'.");
+            bool loaded = to.loaded;
+            if (loaded) FlightGlobals.ForceSetActiveVessel(to);
+            else if (!FlightGlobals.SetActiveVessel(to)) return Refuse("Stock refused the switch.");
+            return new Dictionary<string, object> { { "ok", true }, { "to", to.vesselName }, { "loaded", loaded } };
         }
 
         private static List<string> Names()

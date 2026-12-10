@@ -114,9 +114,11 @@ namespace ProceduralGalaxies.Flight
             Checks++;
             Vector3d vel = OriginRoot.ReadVel(v.orbit, ut);
             double drive = WarpDrives.TranslationSpeedMps(v);
-            // A drive that moves the ship by position (Blueshift at 1x) does so along the control part's up.
-            if (drive > 0 && v.ReferenceTransform != null)
-                vel += Planetarium.Zup.LocalToWorld(((Vector3d)v.ReferenceTransform.up).xzy).normalized * drive;
+            // A drive that moves the ship by position (Blueshift at 1x) does so along the control part's up; USI along its own
+            // part's up (IWarpDriveCourse).
+            Vector3d? along = drive > 0 ? WarpDrives.TranslationDirection(v) : null;
+            if (drive > 0 && (along.HasValue || v.ReferenceTransform != null))
+                vel += Planetarium.Zup.LocalToWorld((along ?? (Vector3d)v.ReferenceTransform.up).xzy).normalized * drive;
             double speed = vel.magnitude;
             double look = CourseRules.LookAheadM(speed, TopRate());
             LastLookAheadM = look;
