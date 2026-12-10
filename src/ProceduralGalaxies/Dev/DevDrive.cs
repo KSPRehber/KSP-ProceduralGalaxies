@@ -86,6 +86,26 @@ namespace ProceduralGalaxies.Dev
         }
 
         /// <summary>
+        /// R32 at BetterTimeWarp's rates: the drive's speed changed with time warp kept, as a real drive does under warp
+        /// (Blueshift leaving a star's zone, KSPIE's speed buttons). On rails the vessel's orbit is rewritten in place (the ship
+        /// keeps its place and its course), and the guard is told at once, as the drive watch tells it. Null when done.
+        /// </summary>
+        internal string SetSpeedKeepingWarp(Vessel v, double speed)
+        {
+            if (!IsEngaged(v)) return "The dev drive is off.";
+            if (v != FlightGlobals.ActiveVessel || !v.packed || v.orbit == null || OriginRoot.Body == null) return "Only the active vessel on rails (under time warp).";
+            double ut = Planetarium.GetUniversalTime();
+            Vector3d pos = OriginRoot.ReadPos(v.orbit, ut);
+            speedMps = speed;
+            v.orbit.UpdateFromFixedVectors(pos, baseVel + dir * speedMps, OriginRoot.Body, ut);
+            Save(v);
+            WarpDrives.RaiseChanged(v);
+            Log.Info("Dev drive: speed set to " + (speed / FlightConstants.SpeedOfLight).ToString("F2", CultureInfo.InvariantCulture) + " c under " +
+                     TimeWarp.CurrentRate.ToString("0", CultureInfo.InvariantCulture) + "× (warp kept)");
+            return null;
+        }
+
+        /// <summary>
         /// Sets the active vessel's velocity about the root, its place kept (<c>FlightGlobals.SetShipOrbit</c> with the
         /// elements of a temporary orbit, then the frame-safety reset, as probe F0.x). Null when done.
         /// </summary>

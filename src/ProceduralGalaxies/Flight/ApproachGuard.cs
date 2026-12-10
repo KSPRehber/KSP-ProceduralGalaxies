@@ -594,5 +594,9 @@ namespace ProceduralGalaxies.Flight
         }
 
         internal bool Running => running;
+
+        /// <summary>Dev readouts: real seconds until the next check (0 or less: checking), and the warp index held between checks (-1: none).</summary>
+        internal float WakeInSeconds => wakeAt - Time.unscaledTime;
+        internal int AllowedIndex => allowedIndex;
     }
 }
