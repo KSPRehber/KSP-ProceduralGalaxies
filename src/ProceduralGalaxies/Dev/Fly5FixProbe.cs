@@ -183,7 +183,8 @@ namespace ProceduralGalaxies.Dev
                 if (template == null) return Refuse("No randomOrbit anomaly template.");
                 int refusedBefore = BlueshiftBodies.HostsRefused, skippedBefore = BlueshiftBodies.SpawnsSkipped;
                 var hosts = new Dictionary<string, int>();
-                int nonTravel = 0, nulls = 0, notFinite = 0;
+                int nonTravel = 0, nulls = 0, notFinite = 0, notClear = 0;
+                int openBefore = BlueshiftBodies.RefusedOpen, lowBefore = BlueshiftBodies.RefusedLow;
                 for (int i = 0; i < sample; i++)
                 {
                     object copy = Activator.CreateInstance(an, template);
@@ -193,10 +194,12 @@ namespace ProceduralGalaxies.Dev
                     hosts[name] = hosts.TryGetValue(name, out int k) ? k + 1 : 1;
                     if (NonTravelBodies.Is(o.referenceBody)) nonTravel++;
                     if (double.IsNaN(o.semiMajorAxis) || double.IsNaN(o.eccentricity)) notFinite++;
+                    if (!BlueshiftBodies.GoodAnomalyOrbit(o)) notClear++;
                 }
                 d["sample"] = new Dictionary<string, object>
                 {
                     { "draws", sample }, { "nonTravelHosts", nonTravel }, { "noOrbit", nulls }, { "notFinite", notFinite },
+                    { "notClear", notClear }, { "refusedOpen", BlueshiftBodies.RefusedOpen - openBefore }, { "refusedLow", BlueshiftBodies.RefusedLow - lowBefore },
                     { "refusedFirstPicks", BlueshiftBodies.HostsRefused - refusedBefore }, { "skipped", BlueshiftBodies.SpawnsSkipped - skippedBefore },
                     { "hosts", hosts }, { "bodies", FlightGlobals.Bodies.Count },
                 };
@@ -235,6 +238,8 @@ namespace ProceduralGalaxies.Dev
                         { "mainBody", v?.mainBody?.bodyName }, { "hostNonTravel", v != null && NonTravelBodies.Is(v.mainBody) },
                         { "hostLiveGenerated", v != null && v.mainBody != null && PoolRegistry.Find(v.mainBody) != null && !NonTravelBodies.Is(v.mainBody) },
                         { "sma", v?.orbit != null ? v.orbit.semiMajorAxis : double.NaN }, { "finite", v?.orbit != null && !double.IsNaN(v.orbit.semiMajorAxis) && !double.IsNaN(v.orbit.eccentricity) },
+                        { "periapsisM", v?.orbit != null ? v.orbit.PeR : double.NaN },
+                        { "orbitProblem", v?.orbit != null ? BlueshiftBodies.AnomalyOrbitProblem(v.orbit, out _) : "no vessel" },
                     });
                 }
             d["anomalies"] = list;

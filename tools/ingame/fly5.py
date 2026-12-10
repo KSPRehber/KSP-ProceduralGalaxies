@@ -1332,6 +1332,10 @@ def anomalies():
     out["liveSpawn"] = {"attempts": attempt + 1, "anomaly": live, "counters": g.get("counters")}
     log("anomalies.liveSpawn", out["liveSpawn"])
     verdict("anomalies.liveSpawned", live is not None and live.get("finite") is True, out["liveSpawn"])
+    # R36's regressions: Blueshift drew one at an 89.5 km semi-major axis about a 161 km moon, destroyed at the next load.
+    # The draw is now refused unless the orbit is closed and its periapsis clears the host's atmosphere and terrain.
+    verdict("anomalies.liveClearsHost", live is not None and live.get("orbitProblem") is None,
+            live and {k: live.get(k) for k in ("mainBody", "sma", "periapsisM", "orbitProblem")})
     nan_total = 0
     for i, where in enumerate(["SPACECENTER", "TRACKSTATION", "FLIGHT", "SPACECENTER", "TRACKSTATION", "FLIGHT"]):
         mi = mark("anomalies-%d" % i)
@@ -1353,12 +1357,13 @@ def anomalies():
         # A parked slot as host: non-travel and not the root (an anomaly that escaped Kerbol, e.g. a "homeworld" one on a
         # hyperbolic orbit after years of game time, flies on in the gap like any vessel; its orbit is finite).
         parked = [r.get("vesselName") for r in rows if r.get("vessel") and r.get("hostNonTravel") and r.get("mainBody") != "PGOrigin"]
-        entry = {"scene": where, "sample": {k: smp.get(k) for k in ("draws", "nonTravelHosts", "noOrbit", "notFinite", "refusedFirstPicks", "skipped", "bodies")},
+        entry = {"scene": where, "sample": {k: smp.get(k) for k in ("draws", "nonTravelHosts", "noOrbit", "notFinite", "notClear", "refusedOpen", "refusedLow",
+                                                                    "refusedFirstPicks", "skipped", "bodies")},
                  "hosts": smp.get("hosts"), "spawned": a.get("spawned"), "anomalies": rows, "unk": a2.get("unkVessels"), "nan": nan, "parkedHosts": parked}
         out["loads"].append(entry)
         log("anomalies.load%d" % i, {"scene": where, "sample": entry["sample"], "spawned": a.get("spawned"), "n": len(rows), "nan": nan,
                                       "hosts": [(r.get("vesselName"), r.get("fixedBody"), r.get("mainBody"), r.get("vessel"), r.get("finite")) for r in rows]})
-        verdict("anomalies.load%d.noParkedHost" % i, smp.get("nonTravelHosts") == 0 and smp.get("notFinite") == 0 and not parked,
+        verdict("anomalies.load%d.noParkedHost" % i, smp.get("nonTravelHosts") == 0 and smp.get("notFinite") == 0 and smp.get("notClear") == 0 and not parked,
                 {"sample": entry["sample"], "parkedHosts": parked})
         if live:
             kept = next((r for r in rows if r.get("vesselId") == live.get("vesselId")), None)

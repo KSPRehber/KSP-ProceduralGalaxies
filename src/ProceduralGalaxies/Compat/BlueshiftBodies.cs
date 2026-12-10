@@ -1,6 +1,7 @@
 using System;
 using System.Reflection;
 using HarmonyLib;
+using ProceduralGalaxies.Core.Orbits;
 using ProceduralGalaxies.Pool;
 using UnityEngine;
 
@@ -68,7 +69,7 @@ namespace ProceduralGalaxies.Compat
         internal static Type AnomalyType { get; private set; }
         internal static string AnomalyFailure { get; private set; }
 
-        /// <summary>Hosts refused (a parked pool slot or the root picked, or an orbit that is not finite) and spawns given up.</summary>
+        /// <summary>Draws refused (<see cref="AnomalyOrbitProblem"/>) and spawns given up.</summary>
         internal static int HostsRefused { get; private set; }
         internal static int SpawnsSkipped { get; private set; }
         internal static string LastRefused { get; private set; }
@@ -86,8 +87,10 @@ namespace ProceduralGalaxies.Compat
         /// stars from its zones too, so instead a postfix on its orbit draw (<c>WBISpaceAnomaly.generateOrbit</c>, read for
         /// behaviour only) refuses a parked slot or the root as host, and an orbit that is not finite: the draw runs again
         /// (Blueshift's own choice, up to <see cref="AnomalyRetries"/> times); if every draw is refused it returns no orbit,
-        /// which Blueshift takes as "no spawn this time". Anomalies about Kerbol's bodies and live generated ones are left
-        /// alone. A failure to find the method logs once and leaves the spawner as it is.
+        /// which Blueshift takes as "no spawn this time". It also refuses an open orbit and one whose periapsis does not clear
+        /// the host's atmosphere and terrain by 10 km (<see cref="HostClearance"/>; R36's regressions saw Blueshift draw an
+        /// 89.5 km orbit about a 161 km moon, and stock destroyed the anomaly at the next load). Other anomalies about Kerbol's
+        /// bodies and live generated ones are left alone. A failure to find the method logs once and leaves the spawner as it is.
         /// </summary>
         private static void PatchAnomalyHosts(Harmony h)
         {
@@ -113,10 +116,50 @@ namespace ProceduralGalaxies.Compat
             }
         }
 
-        /// <summary>A host and orbit Blueshift may spawn an anomaly with: a travel body and a finite orbit.</summary>
-        internal static bool GoodAnomalyOrbit(Orbit o) =>
-            o != null && o.referenceBody != null && !NonTravelBodies.Is(o.referenceBody) && Finite(o.semiMajorAxis) && Finite(o.eccentricity) && Finite(o.inclination) &&
-            (!DevGeneratedHostsOnly || Pool.PoolRegistry.Find(o.referenceBody) != null);
+        /// <summary>
+        /// A host and orbit Blueshift may spawn an anomaly with: a travel body, and a finite, closed orbit whose periapsis
+        /// clears the host's atmosphere and terrain (<see cref="HostClearance"/>).
+        /// </summary>
+        internal static bool GoodAnomalyOrbit(Orbit o) => AnomalyOrbitProblem(o, out _) == null;
+
+        /// <summary>Draws refused for an open orbit, and for a periapsis under the host's atmosphere or terrain (dev readouts).</summary>
+        internal static int RefusedOpen { get; private set; }
+        internal static int RefusedLow { get; private set; }
+
+        /// <summary>Why an anomaly's host or orbit is refused (for the log), or null when it is good.</summary>
+        internal static string AnomalyOrbitProblem(Orbit o, out HostClearance.Problem clearance)
+        {
+            clearance = HostClearance.Problem.None;
+            if (o == null || o.referenceBody == null) return "no host";
+            CelestialBody b = o.referenceBody;
+            if (NonTravelBodies.Is(b)) return "a parked pool slot or the root";
+            if (DevGeneratedHostsOnly && Pool.PoolRegistry.Find(b) == null) return "not a live generated body (dev)";
+            if (!Finite(o.inclination)) return "no finite orbit";
+            double lowest = HostClearance.LowestPeriapsisM(b.Radius, b.atmosphere ? b.atmosphereDepth : 0, HighestTerrainM(b));
+            clearance = HostClearance.Check(o.semiMajorAxis, o.eccentricity, lowest);
+            switch (clearance)
+            {
+                case HostClearance.Problem.NotFinite: return "no finite orbit";
+                case HostClearance.Problem.NotClosed: return "an open orbit (e " + o.eccentricity.ToString("G4", System.Globalization.CultureInfo.InvariantCulture) + ")";
+                case HostClearance.Problem.BelowSurface:
+                    return "periapsis " + (o.semiMajorAxis * (1 - o.eccentricity)).ToString("E3", System.Globalization.CultureInfo.InvariantCulture) +
+                           " m, under " + lowest.ToString("E3", System.Globalization.CultureInfo.InvariantCulture) + " m";
+                default: return null;
+            }
+        }
+
+        /// <summary>The host's highest terrain above its radius: its sphere's, or a pool slot's terrain field's; 0 with none.</summary>
+        private static double HighestTerrainM(CelestialBody b)
+        {
+            PQS pqs = b.pqsController;
+            if (pqs == null) return 0;
+            // M1-VERIFY (decompile 1.12.5, PQS.SetupMods): radiusMax = radius + the sum of its mods' GetVertexMaxHeight().
+            double h = Finite(pqs.radiusMax) && Finite(pqs.radius) ? pqs.radiusMax - pqs.radius : 0;
+            PGTerrainMod mod = pqs.GetComponentInChildren<PGTerrainMod>(true);
+            if (mod != null && mod.Field != null) h = Math.Max(h, mod.Field.Spec.MaxHeightM);
+            // A value left from another body (above the radius itself) would refuse every orbit: no terrain is that high.
+            return h > 0 && h < b.Radius ? h : 0;
+        }
 
         /// <summary>
         /// Dev routes only (<c>/fly5fix/anomalies</c>): also refuse hosts that are not live generated bodies, so Blueshift's own
@@ -126,9 +169,18 @@ namespace ProceduralGalaxies.Compat
 
         private static bool Finite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
 
+        private static void CountRefusal(HostClearance.Problem c)
+        {
+            if (c == HostClearance.Problem.NotClosed) RefusedOpen++;
+            else if (c == HostClearance.Problem.BelowSurface) RefusedLow++;
+        }
+
         private static void AnomalyOrbitPostfix(object __instance, object[] __args, ref Orbit __result)
         {
-            if (!Enabled || drawingAgain || __result == null || GoodAnomalyOrbit(__result)) return;
+            if (!Enabled || drawingAgain || __result == null) return;
+            string why = AnomalyOrbitProblem(__result, out HostClearance.Problem clearance);
+            if (why == null) return;
+            CountRefusal(clearance);
             string first = __result.referenceBody != null ? __result.referenceBody.bodyName : "no body";
             Orbit found = null;
             int draws = 0;
@@ -139,7 +191,8 @@ namespace ProceduralGalaxies.Compat
                 {
                     Orbit o = (Orbit)AnomalyOrbit.Invoke(__instance, __args);
                     if (o == null) break;
-                    if (GoodAnomalyOrbit(o)) found = o;
+                    if (AnomalyOrbitProblem(o, out HostClearance.Problem c) == null) found = o;
+                    else CountRefusal(c);
                 }
             }
             catch (Exception e)
@@ -153,7 +206,7 @@ namespace ProceduralGalaxies.Compat
             HostsRefused++;
             LastRefused = first + " -> " + (found != null ? found.referenceBody.bodyName : "none") + " after " + draws + " draw(s)";
             if (found == null) SpawnsSkipped++;
-            Log.Info("Blueshift: an anomaly's host " + first + " refused (a parked pool slot, the root or no finite orbit); " +
+            Log.Info("Blueshift: an anomaly's host " + first + " refused (" + why + "); " +
                      (found != null ? "drawn again: " + found.referenceBody.bodyName + "." : "no host found, this spawn is skipped."));
             __result = found;
         }
