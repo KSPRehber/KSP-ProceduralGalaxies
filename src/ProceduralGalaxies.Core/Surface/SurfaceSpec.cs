@@ -46,11 +46,13 @@ namespace ProceduralGalaxies.Core.Surface
             SurfaceColor lowColor, SurfaceColor midColor, SurfaceColor highColor, SurfaceColor accentColor, SurfaceColor polarColor,
             SurfaceColor seabedColor, double accentAmount,
             double minHeightM, double maxHeightM, double bandLowM, double bandHighM, int biomeMask,
-            SurfaceStyle style = SurfaceStyle.Classic, SurfaceFeatures? features = null, SurfaceLandforms? landforms = null)
+            SurfaceStyle style = SurfaceStyle.Classic, SurfaceFeatures? features = null, SurfaceLandforms? landforms = null,
+            Features.FeatureSet? featureSet = null)
         {
             Style = style;
             Features = features ?? SurfaceFeatures.None;
             Landforms = landforms ?? SurfaceLandforms.None;
+            FeatureSet = featureSet ?? Surface.Features.FeatureSet.None;
             BiomeMask = biomeMask;
             Version = version;
             Kind = kind;
@@ -158,6 +160,8 @@ namespace ProceduralGalaxies.Core.Surface
             else if (!Landforms.IsValid(maxAmplitudeM) || (Landforms.Kinds & ~SurfaceGenerator.LandformsAt(Version)) != 0 ||
                      Landforms.LavaLakeCount > Features.VolcanoCount)
                 reason = "landforms"; // none before version 3; mesas, rifts and vent fields only from version 4
+            else if (FeatureSet.Problem(Version, maxAmplitudeM) is string featureProblem)
+                reason = "feature set: " + featureProblem; // none before version 5 (surface features W5)
             else if (!InRange(RadiusM, 1, 1e9)) reason = "radius";
             else if (!InRange(ContinentFrequency, 1e-6, maxFrequency) || ContinentOctaves < 1 || ContinentOctaves > 12 ||
                      !InRange(ContinentGain, 0, 1) || !InRange(ContinentAmplitudeM, 0, maxAmplitudeM)) reason = "continents";
@@ -197,6 +201,12 @@ namespace ProceduralGalaxies.Core.Surface
         /// valleys and vent fields (<see cref="SurfaceGenerator.LandformsAt"/>); <see cref="SurfaceLandforms.None"/> before.
         /// </summary>
         public SurfaceLandforms Landforms { get; }
+
+        /// <summary>
+        /// The selected features and the body character (surface features plan SFD6, W5): stored as the FEATURESET node.
+        /// <see cref="Surface.Features.FeatureSet.None"/> before version 5, and whenever absent.
+        /// </summary>
+        public Features.FeatureSet FeatureSet { get; }
 
         /// <summary>True when <see cref="SurfaceSample.Glow"/> can be above zero: lava worlds, sulfur calderas and lava lakes.</summary>
         public bool Glows => Kind == BodyKind.Lava || Style == SurfaceStyle.Sulfur || Landforms.LavaLakeCount > 0;
