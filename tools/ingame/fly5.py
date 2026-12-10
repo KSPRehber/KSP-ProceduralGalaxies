@@ -900,15 +900,25 @@ def leave():
     time.sleep(10)
     st2, w2 = f5(), fw()
     d2 = rec(st2).get("distanceM")
-    physics_warp(0)
     rate = (w2.get("active") or {}).get("warpRate") or 1
     moved = (d1 - d2) if d1 and d2 else None
     out.update({"inGap": {"drive": drive(st2), "raw": w2.get("usiRaw"), "rootBrakes": (w2.get("usi") or {}).get("rootBrakes")},
                 "movedIn10sM": moved, "warpRate": rate, "realS": round(time.time() - t0, 1)})
+    # R31 shown: the fix off for 10 s (USI's own walk throws every step), recorded, not judged; then on again.
+    call("/warp/fixes", {"brake": "false"})
+    time.sleep(2)
+    d3 = rec(f5()).get("distanceM")
+    time.sleep(10)
+    w4 = fw()
+    d4 = rec(f5()).get("distanceM")
+    call("/warp/fixes", {"brake": "true"})
+    out["unfixed"] = {"movedIn10sM": (d3 - d4) if d3 and d4 else None, "raw": w4.get("usiRaw")}
+    physics_warp(0)
     log("leave.gap", out)
     verdict("leave.inGap", took is not None, {"took": took, "active": st.get("active")})
     verdict("leave.movesInGap", moved is not None and moved > 1e10 and drive(st2).get("speedC", 0) > 10, out)
     verdict("leave.brakeFixUsed", ((w2.get("usi") or {}).get("rootBrakes") or 0) > 0, w2.get("usi"))
+    D.release()
     R["leave.numbers"] = out
     s2.save_results()
     no_errors("leave", m)
