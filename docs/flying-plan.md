@@ -797,6 +797,13 @@ passed, in both runs. The numbers are run 5's; run 4's agree to a few per cent.
   sma 4,204,422 m; a dev switch limits hosts to generated bodies for that one spawn) kept its host and orbit across all
   six loads. The mod's unload parks vessels by main body, so such an
   anomaly is parked with its system and comes back with it (5a's leftover `UNK-BOT-353` came back so).
+  - **Also refused since R36's regressions:** an open orbit (e ≥ 1), and one whose periapsis does not clear the host:
+    its radius, plus the higher of its atmosphere's depth and its highest terrain (its sphere's `radiusMax`, or a pool
+    slot's terrain field), plus 10 km (`Core/Orbits/HostClearance.cs`; 10 km is about the Mun's tallest peaks, a low
+    orbit a player would fly). Blueshift had drawn an anomaly at an 89.5 km semi-major axis about PGSlot60, an icy moon
+    161 km in radius with peaks to 7.0 km, and stock destroyed it at the next load ("crashed through terrain"). The
+    check applies to Kerbol's bodies too. `/fly5fix/anomalies` counts such refusals, and `fly5.py anomalies` checks
+    that the live spawn's orbit clears its host.
 - **R25, a cruise given back in the Tracking Station:** the saved cruise also holds the ship's own velocity relative to
   the nearest shown star (`star`, `rel`; older saves read as before), the frame the mod's carry keeps a gap ship in when
   the root moves; the Tracking Station and Space Center give it back relative to that star there. In game (`savereload`,
@@ -1107,9 +1114,12 @@ New since round 1: `switch` (R34) for KSPIE, and, from the step 5 fixes, `notarg
     another vessel active, or a scene change. In a star system the cost is one compare a frame; in the gap, a drive
     check four times a second.
   - **In their place** (the owner: "we need some kind of indicator of direction if we gotta replace lines at such
-    speeds"): a straight lime course line from the ship along its velocity (the orbit's velocity plus a by-position
+    speeds"): a straight course line from the ship along its velocity (the orbit's velocity plus a by-position
     drive's), in flight view and map view, worked out in doubles relative to the camera. It runs to the closest-approach
-    point when there is a star, else toward the vanishing point. A diamond marks the closest approach to the target's
+    point when there is a star, else toward the vanishing point. It is drawn in stock's own blue for the active vessel's
+    orbit (the owner's choice, after a first lime version), read at run time from the first patch's colour so a mod
+    that recolours orbits is followed; the marker and the label use lighter tints of it, so they read against the sky
+    and the galaxy band. A diamond marks the closest approach to the target's
     star, else the flight record's, else the course watch's (R19), with a three-line label, the verdict first: "PG
     420.0.0-1546: will enter its SOI" or "...: will miss its SOI by 15,999.2 Gm"; "passes 999.7 Gm from it (SOI 4,000.0
     Gm)"; and "closest in 15d 1h 52m, 5m 30s at 1,000x". A hand-aimed course from 5 ly must be within about 0.005
@@ -1169,14 +1179,26 @@ New since round 1: `switch` (R34) for KSPIE, and, from the step 5 fixes, `notarg
   - `fly5.py`, Blueshift (`Root-1`): 94/6. The six are `anomalies.load0-5.liveKept`, one cause: the live anomaly that
     Blueshift's own generator drew this time sat at a 89.5 km semi-major axis about PGSlot60, an icy moon 161 km in
     radius, and crashed through the terrain at the first load ("Vessel UNK-ELC-634 crashed through terrain"). Not
-    R36's: the host is a random draw (round 2's was a star, at 2.7e11 m), and R24's host check takes any finite orbit.
-    A check that the periapsis clears the host's radius would refuse such an orbit and draw again. Every other case
-    passed, the 100 ly `far` leg among them.
+    R36's: the host is a random draw (round 2's was a star, at 2.7e11 m), and R24's host check took any finite orbit.
+    Every other case passed, the 100 ly `far` leg among them. Fixed in R24 (above): the orbit must be closed and clear
+    the host.
+  - `fly5.py`, Blueshift, again with that fix, every case, on the build with the final label (only the cue's colour
+    changed since) (`r36/final-fly5-blueshift/`): 101/0,
+    `anomalies.liveClearsHost` among them (the live spawn's first pick, PGSlot60, refused and drawn again 11 times, to
+    PGSlot13 at a 2.35e8 m periapsis). Of each scene load's 300 sampled draws, 50 to 71 came back with a periapsis under
+    the host's surface plus margin and were drawn again; none was open and no spawn was skipped. Blueshift draws such
+    orbits about Kerbol's bodies too (Laythe at 58 km from its centre, Vall at 294 km, inside both).
   - `fly5.py`, KSPIE (`Warp-KSPIE`): 93/0.
   - `Warp-USI`: `r36b.py drive` (USI at 1×: the cue and the lines, the ball steady, the lines back after the stop),
     `fly4.py` all twelve cases 66/0, `fly2.py pgfly pgfly5r scenes trips` 81/0.
   - The two `fly5.py` runs were on the build before the label's last change (its wording and placement only); USI's
-    and the final proof run on the final build. Core tests 933/0.
+    and the final proof run on the final build. Core tests 936/0 with the R24 fix.
+  - The cue in stock's orbit blue (the final build, `r36/final-blue/`, Root-1, `r36b.py dev coursent`): the colour read
+    from the active vessel's first patch (`colorSource: patch`; stock's `patchColor` is half of it, drawn with the
+    additive `KSP/Orbit Line` shader), and the line on screen is RGB (0, 133, 139) against stock's own orbit line's
+    (0, 132, 140). The marker and label tints read against the dark sky and the galaxy band; the ball, the lines and
+    the approach stop as before. KSPIE's pictures 16 to 18 retaken with the final wording (`r36/final-kspie/`, ball max
+    0.011° at 100,000×), the blue ones are 19 to 21.
 - **Round 2, on the build with both merges (`Warp-USI`, KSP relaunched before each script; results in
   `test-output/flying/step5bc-2026-12-10/round2/usi/regress-final-*`):**
   - `fly4.py`, all twelve cases: 65/1. The one is `formation.keptAcrossWarp` again: 1.27 cm across the rails cycle

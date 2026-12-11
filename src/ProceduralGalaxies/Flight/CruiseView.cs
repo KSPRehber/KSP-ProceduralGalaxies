@@ -299,12 +299,66 @@ namespace ProceduralGalaxies.Flight
     /// </summary>
     internal sealed class CourseCueDraw : MonoBehaviour
     {
-        // UI-VERIFY: a 2 px lime line and a 9 px diamond read as "your course" against the stock orbit colours (vessel blue,
-        // target magenta, maneuver orange, body colours) and the star target's gold ring.
-        internal static readonly Color LineColor = new Color(0.62f, 1f, 0.3f, 0.85f);
-        internal static readonly Color LabelColor = new Color(0.75f, 1f, 0.55f, 0.95f);
+        /// <summary>
+        /// Stock's own blue for the active vessel's first orbit patch, as it looks on screen: what the hidden line would have
+        /// been drawn in (the owner asked for KSP's orbit blue). The fallback, when the read fails, is the colour stock 1.12.5
+        /// draws by default, sampled from its map view: RGB (0, 132, 140).
+        /// </summary>
+        internal static readonly Color StockOrbitBlue = new Color(0f, 0.518f, 0.549f, 1f);
+
         private const float LineWidthPx = 2f;
         private const float MarkerPx = 9f;
+
+        // The line in the orbit's colour; the marker and the label in lighter tints of it, so they read against the dark sky
+        // and the galaxy band. UI-VERIFY: the tints' readability in both views.
+        private static Color lineColor = StockOrbitBlue, markerColor = Tint(StockOrbitBlue, 0.35f), labelColor = Tint(StockOrbitBlue, 0.6f);
+        private static string colorSource = "default";
+        private static Vessel colorFor;
+        private static float nextColorRead;
+
+        private static Color Tint(Color c, float towardWhite) => new Color(
+            Mathf.Lerp(c.r, 1f, towardWhite), Mathf.Lerp(c.g, 1f, towardWhite), Mathf.Lerp(c.b, 1f, towardWhite), 0.95f);
+
+        /// <summary>
+        /// Reads the colour once a second (and for a new ship). M1-VERIFY (decompile 1.12.5): PatchedConicRenderer colours the
+        /// active vessel's patch i with <c>MapView.PatchColors[i]</c> (<c>GetPatchColor</c>) through
+        /// <c>PatchRendering.SetColor</c>, which keeps it as <c>nodeColor</c> and draws the line in <c>patchColor</c> = half of
+        /// it (alpha kept) with MapView's additive orbit-line material, which doubles it again: on screen the line is
+        /// <c>nodeColor</c>. So this takes the first patch's <c>nodeColor</c> (a mod that recolours orbits through
+        /// <c>SetColor</c> or <c>MapView.PatchColors</c> is followed), else <c>MapView.PatchColors[0]</c>, else the default.
+        /// </summary>
+        private static void ReadColor(Vessel v)
+        {
+            if (v == colorFor && Time.unscaledTime < nextColorRead) return;
+            colorFor = v;
+            nextColorRead = Time.unscaledTime + 1f;
+            Color c = StockOrbitBlue;
+            string from = "default";
+            try
+            {
+                List<PatchRendering> patches = v != null && v.patchedConicRenderer != null ? v.patchedConicRenderer.patchRenders : null;
+                if (patches != null && patches.Count > 0 && patches[0] != null && patches[0].nodeColor.a > 0)
+                {
+                    c = patches[0].nodeColor;
+                    from = "patch";
+                }
+                else if (MapView.fetch != null && MapView.PatchColors != null && MapView.PatchColors.Length > 0 && MapView.PatchColors[0].a > 0)
+                {
+                    c = MapView.PatchColors[0];
+                    from = "MapView";
+                }
+            }
+            catch (Exception e)
+            {
+                if (colorSource != "failed") Log.Warn("Course cue: reading stock's orbit colour failed; the default blue stands: " + e.Message);
+                from = "failed";
+            }
+            c.a = 1f;
+            lineColor = c;
+            markerColor = Tint(c, 0.35f);
+            labelColor = Tint(c, 0.6f);
+            colorSource = from;
+        }
 
         private static Material material;
         private static bool noShader;
@@ -396,15 +450,16 @@ namespace ProceduralGalaxies.Flight
             }
 
             if (material == null && !MakeMaterial()) return;
+            ReadColor(v);
             GL.PushMatrix();
             material.SetPass(0);
             GL.LoadPixelMatrix();
             GL.Begin(GL.QUADS);
             float ui = Mathf.Max(0.5f, GameSettings.UI_SCALE);
-            if (lineShown) Segment(shipPx, endPx, LineWidthPx * ui, LineColor);
+            if (lineShown) Segment(shipPx, endPx, LineWidthPx * ui, lineColor);
             if (markerShown)
             {
-                Color mc = LineColor;
+                Color mc = markerColor;
                 if (markerAtEdge) mc.a *= 0.6f;
                 Diamond(markerPx, MarkerPx * ui, mc);
             }
@@ -535,7 +590,7 @@ namespace ProceduralGalaxies.Flight
             float ui = Mathf.Max(0.5f, GameSettings.UI_SCALE);
             if (label == null)
                 label = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.UpperLeft, fontSize = Mathf.RoundToInt(12 * ui), wordWrap = false };
-            label.normal.textColor = LabelColor;
+            label.normal.textColor = labelColor;
             if (!ReferenceEquals(text, sizedText))
             {
                 sizedText = text;
@@ -617,6 +672,20 @@ namespace ProceduralGalaxies.Flight
             d["markerPx"] = new[] { markerPx.x, markerPx.y };
             d["labelRect"] = new[] { labelRect.x, labelRect.y, labelRect.width, labelRect.height };
             d["noShader"] = noShader;
+            d["colorSource"] = colorSource;
+            d["lineColor"] = new[] { lineColor.r, lineColor.g, lineColor.b };
+            try
+            {
+                List<PatchRendering> p = FlightGlobals.ActiveVessel?.patchedConicRenderer?.patchRenders;
+                if (p != null && p.Count > 0 && p[0] != null)
+                    d["stockPatchColor"] = new[] { p[0].patchColor.r, p[0].patchColor.g, p[0].patchColor.b, p[0].patchColor.a };
+                Material m = MapView.OrbitLinesMaterial;
+                d["stockLineShader"] = m != null && m.shader != null ? m.shader.name : null;
+            }
+            catch (Exception e)
+            {
+                d["stockColorError"] = e.Message;
+            }
         }
     }
 
