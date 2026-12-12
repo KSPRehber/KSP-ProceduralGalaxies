@@ -13,8 +13,12 @@ namespace ProceduralGalaxies.Core.Surface.Composition
     /// <item>1 Base: today's continents and ridged ranges, then base terms;</item>
     /// <item>2 Constructs: today's basins, volcanoes, canyons, mesas and rifts, then construct terms;</item>
     /// <item>3 Craters: today's crater scales, then crater terms;</item>
-    /// <item>4 Fills: today's dunes, vents, rayed craters and lava lakes, then fill terms;</item>
-    /// <item>5 Overprints: overprint terms.</item>
+    /// <item>4 Fills: the sand of today's dune seas burying the small craters, then fill terms;</item>
+    /// <item>5 Overprints: overprint terms;</item>
+    /// <item>then today's younger landforms (dunes, vents, rayed craters, lava lakes, in today's order) on the composed ground:
+    /// fresh craters, active lava, sand and vents are the youngest units on a body, younger than any mare, plain, mantle or
+    /// overprint a feature adds (research 30 §5.6: rays fade within about 1 Gyr), so they lie on top, their levels read from
+    /// that ground, and their marks always describe the final surface. A feature younger than one of them replaces it.</item>
     /// </list>
     /// Colour runs the same way (stages 1-7, see <c>TerrainComposed.cs</c>), then biomes by rank, glow and materials.
     /// <para>Terms are ordered by stage, then the registry's order (stage, SF number) of the feature that added them, then the
@@ -54,17 +58,18 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         internal const Legacy HeightTerms = Legacy.Continents | Legacy.RidgedRanges | Legacy.Craters | Legacy.Volcanoes | Legacy.Basins |
                                             Legacy.Canyons | Legacy.DuneSeas | Legacy.Mesas | Legacy.RiftValleys | Legacy.RayedCraters |
                                             Legacy.FrostVents | Legacy.LavaLakes;
-        /// <summary>The legacy landforms (looks phase B6), run at stage 4 on the heights of stages 0-3.</summary>
+        /// <summary>
+        /// The legacy landforms (looks phase B6): mesas and rifts at stage 2 after today's constructs, the others after every
+        /// feature height term (the dune seas' sand at stage 4, before the fills).
+        /// </summary>
         internal const Legacy Landforms = Legacy.DuneSeas | Legacy.Mesas | Legacy.RiftValleys | Legacy.RayedCraters | Legacy.FrostVents |
                                           Legacy.LavaLakes;
-        /// <summary>The height stages before the landforms and fills: Base, Constructs and Craters.</summary>
-        private const int BeforeFills = (1 << (int)Stage.Base) | (1 << (int)Stage.Constructs) | (1 << (int)Stage.Craters);
         /// <summary>
-        /// Something composed can move a height before stage 4 (a substrate term or site lookup, a height term at stages 1-3, a
-        /// replaced legacy height term other than a landform): the landforms' absolute levels are then read again from the
-        /// composed field (<c>TerrainComposed.cs</c>, <c>FollowLevels</c>).
+        /// Something composed can move the ground today's landforms were placed on (a substrate term or site lookup, a height
+        /// term at any stage, a replaced legacy height term other than a landform): their absolute levels are then read again
+        /// from the composed ground (<c>TerrainComposed.cs</c>, <c>FollowLevels</c>).
         /// </summary>
-        internal readonly bool MovesBeforeFills;
+        internal readonly bool MovesGround;
         /// <summary>The raw bounds through every stage (set once by the field that composed the pipeline).</summary>
         internal double RawMinM, RawMaxM;
 
@@ -157,7 +162,7 @@ namespace ProceduralGalaxies.Core.Surface.Composition
                 if (ColourStart[st + 1] > ColourStart[st]) ColourStages |= 1 << st;
             }
             MovesHeights = HasSubstrate || HasHeights || (replaced & HeightTerms) != 0;
-            MovesBeforeFills = HasSubstrate || (HeightStages & BeforeFills) != 0 || (replaced & HeightTerms & ~Landforms) != 0;
+            MovesGround = HasSubstrate || HasHeights || (replaced & HeightTerms & ~Landforms) != 0;
             Active = MovesHeights || HasColours || Biomes.Length > 0 || Materials.Length > 0 || Glows.Length > 0 || replaced != Legacy.None;
             foreach (HeightTerm t in Heights) t.Probes(_probes);
             foreach (var p in _probes)
@@ -172,9 +177,9 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         }
 
         /// <summary>
-        /// The heights of stages 0-3 with every landform skipped (stages 4 and 5 do not run), for reading the landforms'
-        /// levels: with <paramref name="composed"/> this pipeline's substrate, site lookups, height terms of stages 1-3 and
-        /// replacements; without, today's legacy terms alone (the field the levels were placed on). Never runs colours.
+        /// The heights with every landform skipped, for reading the landforms' levels: with <paramref name="composed"/> this
+        /// pipeline's substrate, site lookups, height terms of every stage and replacements (the ground today's younger
+        /// landforms lie on); without, today's legacy terms alone (the field the levels were placed on). Never runs colours.
         /// </summary>
         private TerrainPipeline(TerrainPipeline p, bool composed)
         {
@@ -182,7 +187,7 @@ namespace ProceduralGalaxies.Core.Surface.Composition
             Substrate = composed ? p.Substrate : Array.Empty<SubstrateTerm>();
             Heights = p.Heights;
             HeightStart = p.HeightStart;
-            HeightStages = composed ? p.HeightStages & BeforeFills : 0;
+            HeightStages = composed ? p.HeightStages : 0;
             Colours = Array.Empty<ColourTerm>();
             ColourStart = new int[StageCount + 1];
             Biomes = Array.Empty<BiomeTerm>();
@@ -199,18 +204,18 @@ namespace ProceduralGalaxies.Core.Surface.Composition
             }
             HasSubstrate = Substrate.Length > 0 || LookUpProvinces || LookUpUnits || LookUpPlates;
             HasHeights = HeightStages != 0;
-            MovesHeights = MovesBeforeFills = HasSubstrate || HasHeights || (Replaced & HeightTerms & ~Landforms) != 0;
+            MovesHeights = MovesGround = HasSubstrate || HasHeights || (Replaced & HeightTerms & ~Landforms) != 0;
             Active = true;
             _problems = new List<string>();
             _features = p._features;
             _marks = p._marks;
         }
 
-        /// <summary>The composed heights of stages 0-3 without landforms (<see cref="TerrainPipeline(TerrainPipeline, bool)"/>).</summary>
-        internal TerrainPipeline BeforeLandforms() => new TerrainPipeline(this, true);
+        /// <summary>The composed ground without landforms (<see cref="TerrainPipeline(TerrainPipeline, bool)"/>).</summary>
+        internal TerrainPipeline WithoutLandforms() => new TerrainPipeline(this, true);
 
-        /// <summary>Today's heights of stages 0-3 without landforms: the field the landforms were placed on.</summary>
-        internal TerrainPipeline TodayBeforeLandforms() => new TerrainPipeline(this, false);
+        /// <summary>Today's ground without landforms: the field the landforms were placed on.</summary>
+        internal TerrainPipeline TodayWithoutLandforms() => new TerrainPipeline(this, false);
 
         /// <summary>
         /// The pipeline of <paramref name="spec"/> (version 5 or later) with <paramref name="registry"/>'s features. A

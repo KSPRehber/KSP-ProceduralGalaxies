@@ -222,7 +222,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 SurfaceSpec s = Golden[b];
                 var v4 = new TerrainField(s);
                 var v5 = new TerrainField(TermStubs.Spec(s, TermStubs.NoOp), TermStubs.Registry);
-                Assert.True(v5.Pipeline!.MovesBeforeFills);
+                Assert.True(v5.Pipeline!.MovesGround);
                 Assert.Equal(v4.LavaLakes.Count, v5.LavaLakes.Count);
                 for (int k = 0; k < v4.LavaLakes.Count; k++)
                 {

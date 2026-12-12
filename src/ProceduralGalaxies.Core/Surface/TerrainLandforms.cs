@@ -275,7 +275,21 @@ namespace ProceduralGalaxies.Core.Surface
 
         private double Dunes(Placed lf, double x, double y, double z, double h, double craters, ref Marks mk)
         {
-            double best = 0, sandMax = 0, crest = 0;
+            double sandMax = DuneSea(lf, x, y, z, ref mk, out double best);
+            if (sandMax <= 0) return h;
+            return h - 0.7 * sandMax * craters + best; // sand buries the small craters
+        }
+
+        /// <summary>
+        /// The dune seas at a direction: the sand cover (returned, 0 outside every erg) and the dune height
+        /// (<paramref name="best"/>); sets the dune marks where there is sand. <see cref="Dunes"/> buries the small craters
+        /// under the sand and adds the dunes; a composed field does the two apart (surface features W6, <c>TerrainComposed.cs</c>).
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private static double DuneSea(Placed lf, double x, double y, double z, ref Marks mk, out double best)
+        {
+            double sandMax = 0, crest = 0;
+            best = 0;
             foreach (Erg g in lf.Ergs)
             {
                 double dot = x * g.X + y * g.Y + z * g.Z;
@@ -296,10 +310,10 @@ namespace ProceduralGalaxies.Core.Surface
                 }
                 if (sand > sandMax) sandMax = sand;
             }
-            if (sandMax <= 0) return h;
+            if (sandMax <= 0) return 0;
             mk.Dune = sandMax;
             mk.DuneCrest = crest;
-            return h - 0.7 * sandMax * craters + best; // sand buries the small craters
+            return sandMax;
         }
 
         /// <summary>Long ridges along the wind, gently wandering, with extra ridges between them in patches. 0–1.</summary>
@@ -776,10 +790,15 @@ namespace ProceduralGalaxies.Core.Surface
 
         // ---- colours ----
 
-        /// <summary>The landforms' colours (taste), before the polar caps and the sea; the lava lakes come last, in <see cref="LakeColor"/>.</summary>
-        private SurfaceColor LandformColor(SurfaceColor col, in Marks mk, double v)
+        /// <summary>
+        /// The landforms' colours (taste), before the polar caps and the sea; the lava lakes come last, in <see cref="LakeColor"/>.
+        /// <paramref name="older"/>: the landforms older than the crater field (mesas, then rifts); <paramref name="younger"/>:
+        /// those younger (dune seas, fresh rays, fractures, then plume fans). Today's fields paint both at once; a composed field
+        /// with stage 2-4 colour terms paints them apart, the terms between (surface features W6, <c>TerrainComposed.cs</c>).
+        /// </summary>
+        private SurfaceColor LandformColor(SurfaceColor col, in Marks mk, double v, bool older = true, bool younger = true)
         {
-            if (mk.Mesa > 0)
+            if (older && mk.Mesa > 0)
             {
                 // Albedo by geology, so a field reads from orbit: a pale eroded plain (paler sand in the washes), mid-toned
                 // talus on the aprons and benches, banded cliff walls (beds of uneven thickness: pale cliff-formers, darker
@@ -797,7 +816,7 @@ namespace ProceduralGalaxies.Core.Surface
                     col = SurfaceColor.Lerp(col, cap.Scaled(0.86 + 0.04 * v + 0.06 * mk.MesaTone), 0.75 * mk.MesaCap);
                 }
             }
-            if (mk.Rift > 0 || mk.RiftShoulder > 0 || mk.RiftScarp > 0)
+            if (older && (mk.Rift > 0 || mk.RiftShoulder > 0 || mk.RiftScarp > 0))
             {
                 // A darker rift floor (paler sediment in the washes), slightly paler eroded shoulders, and bright fresh fault
                 // faces on the scarps. The floor is the low colour a little darkened, not much darker than the ground around.
@@ -807,6 +826,7 @@ namespace ProceduralGalaxies.Core.Surface
                 col = SurfaceColor.Lerp(col, SurfaceColor.Lerp(_s.MidColor, _s.HighColor, 0.7).Scaled(1.04), 0.18 * mk.RiftShoulder);
                 col = SurfaceColor.Lerp(col, SurfaceColor.Lerp(_s.HighColor, _s.PolarColor, 0.2).Scaled(1.12), 0.6 * mk.RiftScarp);
             }
+            if (!younger) return col;
             if (mk.Dune > 0)
             {
                 // Sand: pale on sandy worlds, dark basaltic or organic dunes elsewhere; interdune corridors show the floor.

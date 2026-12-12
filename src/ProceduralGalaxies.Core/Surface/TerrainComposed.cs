@@ -15,8 +15,10 @@ namespace ProceduralGalaxies.Core.Surface
     /// stage. Versions 1-4 never get a pipeline, so <see cref="Raw"/> and <see cref="Evaluate"/> run today's code for them,
     /// bit for bit (one flag test each). A version-5 field with nothing composed runs today's code too, and one whose
     /// features only colour runs today's <see cref="Raw"/>; with identity terms at every hook the composed path evaluates
-    /// exactly as version 4 (tests). The landforms' absolute levels (lava lakes, rayed craters' pre-impact level) follow
-    /// the composed field (<see cref="FollowLevels"/>).
+    /// exactly as version 4 (tests). Today's younger landforms (dunes, vents, rayed craters, lava lakes) are the youngest
+    /// units on a body and run after every feature height term, on the composed ground; their absolute levels (lava lakes,
+    /// rayed craters' pre-impact level) are read from it (<see cref="FollowLevels"/>), and their colours are painted over the
+    /// features' stage 2-4 colours.
     /// </summary>
     public sealed partial class TerrainField
     {
@@ -99,7 +101,7 @@ namespace ProceduralGalaxies.Core.Surface
             TerrainPipeline p = TerrainPipeline.Compose(this, spec, registry ?? FeatureRegistry.Default);
             raw = p.MovesHeights;
             eval = p.Active;
-            if (p.MovesBeforeFills && _lf != null) FollowLevels(p);
+            if (p.MovesGround && _lf != null) FollowLevels(p);
             // _pipe is still null here, so RawMinM and RawMaxM are today's bounds: kept, bit for bit, when no height term was
             // added and no legacy height term replaced (substrate terms keep the continent value in [-1, 1], which they assume).
             if (!p.HasHeights && (p.Replaced & TerrainPipeline.HeightTerms) == 0) p.SetRawBounds(RawMinM, RawMaxM);
@@ -118,16 +120,27 @@ namespace ProceduralGalaxies.Core.Surface
         // ---- levels ----
 
         /// <summary>
+        /// A lake held under its rim to less than this above the lowest point of its floor (a caldera buried to its rim) holds
+        /// no lava at all: it is removed. Far above rounding (heights carry about 1e-11 m of it), far below a visible lake.
+        /// </summary>
+        private const double DrainedM = 0.001;
+
+        /// <summary>
         /// The landforms' absolute levels on a composed field. A lava lake fills its caldera to a level, and a fresh rayed
         /// crater pulls the old surface inside its rim to the pre-impact level; both are heights read at placement from today's
         /// field without landforms (the caldera floor's mean plus the fill; the mean around the rim). When something composed
-        /// moves heights before stage 4 (<see cref="TerrainPipeline.MovesBeforeFills"/>), they are read again at the same
-        /// points by the same formulas from the composed heights of stages 0-3 without landforms, so a lake stays in its
-        /// caldera and a crater floor stays below the plain however the ground under them moved (a constant shift moves both by
-        /// exactly that much). A lake also stays below the lowest point of its caldera rim (eight points one caldera radius
-        /// out), as today's lake stood (a lake above a notch in today's rim keeps that much): where a construct buried the
-        /// caldera, the lava is gone. With nothing that moves the ground under them (identity terms) the levels are today's,
-        /// bit for bit. Placement draws nothing here; only the levels change.
+        /// moves that ground (<see cref="TerrainPipeline.MovesGround"/>), they are read again at the same points by the same
+        /// formulas from the composed ground without landforms (every feature height term included: the younger landforms run
+        /// after them), so a lake stays in its caldera and a crater floor stays below the plain however the ground under them
+        /// moved (a constant shift moves both by exactly that much), and a crater lands on a fill, not under it.
+        /// <para>A lake also stays below the lowest point of its caldera rim (eight points one caldera radius out). Today's lake
+        /// may stand above a notch in today's rim (about one golden lake in four, by up to about 600 m where today's caldera
+        /// sits on a slope): it keeps that much only in proportion to the caldera left, its depth (the rim's mean height over
+        /// the floor's mean) and its relief (the highest less the lowest of the fifteen points) against today's. A caldera
+        /// buried flat (by a plateau, a fill, a flood) keeps none, and a lake held to less than <see cref="DrainedM"/> over its
+        /// floor is removed: no lava, no lava biome, no lake glow, not listed in <see cref="LavaLakes"/>. With nothing that
+        /// moves the ground under them (identity terms) the levels are today's, bit for bit. Placement draws nothing here; only
+        /// the levels change.</para>
         /// </summary>
         private void FollowLevels(TerrainPipeline p)
         {
@@ -135,7 +148,7 @@ namespace ProceduralGalaxies.Core.Surface
             bool craters = lf.Craters.Length > 0 && (p.Replaced & Legacy.RayedCraters) == 0;
             bool lakes = lf.Lakes.Length > 0 && (p.Replaced & Legacy.LavaLakes) == 0;
             if (!craters && !lakes) return;
-            TerrainPipeline now = p.BeforeLandforms();
+            TerrainPipeline now = p.WithoutLandforms();
             if (craters)
                 for (int i = 0; i < lf.Craters.Length; i++)
                 {
@@ -148,45 +161,86 @@ namespace ProceduralGalaxies.Core.Surface
                     lf.Craters[i].H0 = sum / 8;
                 }
             if (!lakes) return;
-            TerrainPipeline today = p.TodayBeforeLandforms();
+            TerrainPipeline today = p.TodayWithoutLandforms();
+            var kept = new List<Lake>(lf.Lakes.Length);
             for (int i = 0; i < lf.Lakes.Length; i++)
             {
-                ref Lake k = ref lf.Lakes[i];
+                Lake k = lf.Lakes[i];
+                Dome v = _volcanoes[k.Volcano];
+                // The caldera floor now and today: the mean of its centre and six points halfway to the wall, as placed.
                 var (fx, fy, fz) = lf.LakeFloors[7 * i];
-                double floor = RawFresh(now, fx, fy, fz, out _), lowest = floor;
+                double floor = RawFresh(now, fx, fy, fz, out _), lowest = floor, floorToday = RawFresh(today, fx, fy, fz, out _);
+                double top = floor, bottom = floor, topToday = floorToday, bottomToday = floorToday; // the caldera's relief
                 for (int j = 1; j < 7; j++)
                 {
                     (fx, fy, fz) = lf.LakeFloors[7 * i + j];
-                    double hj = RawFresh(now, fx, fy, fz, out _);
+                    double hj = RawFresh(now, fx, fy, fz, out _), ht = RawFresh(today, fx, fy, fz, out _);
                     floor += hj;
                     if (hj < lowest) lowest = hj;
+                    floorToday += ht;
+                    Span(hj, ref bottom, ref top);
+                    Span(ht, ref bottomToday, ref topToday);
                 }
                 floor /= 7;
-                Dome v = _volcanoes[k.Volcano];
+                floorToday /= 7;
                 double level = floor + _s.Landforms.LavaLakeFill * v.Dc;
-                if (level != k.Level)
+                // The rim now and today: its lowest point (the notch) and its mean.
+                Perpendicular(v.X, v.Y, v.Z, 0.31, 0.83, 0.47, out double e1x, out double e1y, out double e1z);
+                double e2x = v.Y * e1z - v.Z * e1y, e2y = v.Z * e1x - v.X * e1z, e2z = v.X * e1y - v.Y * e1x;
+                double cr = DetMath.Cos(v.Rc), sr = DetMath.Sin(v.Rc);
+                double rimLow = double.PositiveInfinity, rimLowToday = double.PositiveInfinity, rim = 0, rimToday = 0;
+                for (int j = 0; j < 8; j++)
                 {
-                    // Below the rim's lowest point, or as far above it as today's lake stood.
-                    Perpendicular(v.X, v.Y, v.Z, 0.31, 0.83, 0.47, out double e1x, out double e1y, out double e1z);
-                    double e2x = v.Y * e1z - v.Z * e1y, e2y = v.Z * e1x - v.X * e1z, e2z = v.X * e1y - v.Y * e1x;
-                    double cr = DetMath.Cos(v.Rc), sr = DetMath.Sin(v.Rc), rimNow = double.PositiveInfinity, rimToday = double.PositiveInfinity;
-                    for (int j = 0; j < 8; j++)
+                    double a = j * DetMath.TwoPi / 8, ca = DetMath.Cos(a), sa = DetMath.Sin(a);
+                    double x = cr * v.X + sr * (ca * e1x + sa * e2x), y = cr * v.Y + sr * (ca * e1y + sa * e2y), z = cr * v.Z + sr * (ca * e1z + sa * e2z);
+                    double hn = RawFresh(now, x, y, z, out _), ht = RawFresh(today, x, y, z, out _);
+                    rimLow = Math.Min(rimLow, hn);
+                    rimLowToday = Math.Min(rimLowToday, ht);
+                    rim += hn;
+                    rimToday += ht;
+                    Span(hn, ref bottom, ref top);
+                    Span(ht, ref bottomToday, ref topToday);
+                }
+                // How much of the caldera is left, 0-1: its depth (the rim's mean over the floor's) against today's, where today's
+                // is a depression, and its relief (highest less lowest of the fifteen points) against today's. 1 where both are at
+                // least today's (identity terms, a constant shift), 0 where the ground across it is flat (buried to its rim).
+                // Today's height above the notch is kept only in that proportion.
+                double depth = rim / 8 - floor, depthToday = rimToday / 8 - floorToday, relief = top - bottom, reliefToday = topToday - bottomToday;
+                double left = depthToday <= 0 || depth >= depthToday ? 1 : depth <= 0 ? 0 : depth / depthToday;
+                if (relief < reliefToday) left = Math.Min(left, relief / reliefToday);
+                double allowance = Math.Max(0, k.Level - rimLowToday) * left;
+                if (level - rimLow > allowance)
+                {
+                    level = rimLow + allowance;
+                    if (level - lowest < DrainedM)
                     {
-                        double a = j * DetMath.TwoPi / 8, ca = DetMath.Cos(a), sa = DetMath.Sin(a);
-                        double x = cr * v.X + sr * (ca * e1x + sa * e2x), y = cr * v.Y + sr * (ca * e1y + sa * e2y), z = cr * v.Z + sr * (ca * e1z + sa * e2z);
-                        rimNow = Math.Min(rimNow, RawFresh(now, x, y, z, out _));
-                        rimToday = Math.Min(rimToday, RawFresh(today, x, y, z, out _));
+                        SetLakeDetail(lf, i, k.Volcano, v.Rc, 0); // buried: the dev readout keeps the placement, 0 m deep
+                        continue;
                     }
-                    double top = rimNow + Math.Max(0, k.Level - rimToday);
-                    if (level > top) level = top;
                 }
                 k.Level = level;
                 k.Floor = lowest;
-                int info = lf.LakeInfo[i];
-                LandformInfo old = lf.Info[info];
-                lf.Info[info] = new LandformInfo(old.Kind, old.X, old.Y, old.Z, old.Tx, old.Ty, old.Tz, old.RadiusM, old.ScaleM, old.SizeM,
-                    LakeDetail(k.Volcano, v.Rc * Math.Max(1, _s.RadiusM), level - lowest));
+                kept.Add(k);
+                SetLakeDetail(lf, i, k.Volcano, v.Rc, level - lowest);
             }
+            // The levels moved; a buried lake is gone. LakeFloors and LakeInfo stay in placement order: nothing reads them by
+            // lake after this (the constructor calls this once).
+            lf.Lakes = kept.ToArray();
+        }
+
+        private static void Span(double h, ref double low, ref double high)
+        {
+            if (h < low) low = h;
+            if (h > high) high = h;
+        }
+
+        /// <summary>Lake <paramref name="i"/>'s dev readout with its new depth.</summary>
+        private void SetLakeDetail(Placed lf, int i, int volcano, double rc, double depthM)
+        {
+            int info = lf.LakeInfo[i];
+            LandformInfo old = lf.Info[info];
+            lf.Info[info] = new LandformInfo(old.Kind, old.X, old.Y, old.Z, old.Tx, old.Ty, old.Tz, old.RadiusM, old.ScaleM, old.SizeM,
+                LakeDetail(volcano, rc * Math.Max(1, _s.RadiusM), depthM));
         }
 
         // ---- bounds ----
@@ -194,8 +248,9 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>
         /// The raw range through the stages, each legacy term at its stage unless replaced, each height term by its declared
         /// bounds (<see cref="HeightBounds.Apply"/>). Today's landforms add their whole range (<c>Up</c>, <c>Down</c>) with the
-        /// constructs, and again after the craters when a max, min, fill or scale term sits between (the younger landforms
-        /// then act on its result).
+        /// constructs; again after the crater terms when a max, min, fill or scale term sits between and dune seas run (their
+        /// sand then acts on its result), and again after the overprints when one sits anywhere from the constructs on (the
+        /// younger landforms act on the overprints' result).
         /// </summary>
         private void ComposedBounds(TerrainPipeline p, out double lo, out double hi)
         {
@@ -246,13 +301,18 @@ namespace ProceduralGalaxies.Core.Surface
                     hi += CraterField.RimHeight * c.MaxDepth * _radius;
                 }
             ApplyBounds(p, Stage.Craters, ref lo, ref hi);
-            if (landforms && NonAdditive(p, Stage.Constructs, Stage.Craters))
+            if (landforms && _lf!.Ergs.Length > 0 && (skip & Legacy.DuneSeas) == 0 && NonAdditive(p, Stage.Constructs, Stage.Craters))
             {
-                lo -= _lf!.Down;
+                lo -= _lf.Down;
                 hi += _lf.Up;
             }
             ApplyBounds(p, Stage.Fills, ref lo, ref hi);
             ApplyBounds(p, Stage.Overprints, ref lo, ref hi);
+            if (landforms && NonAdditive(p, Stage.Constructs, Stage.Overprints))
+            {
+                lo -= _lf!.Down;
+                hi += _lf.Up;
+            }
         }
 
         private bool LandformsLeft(Legacy skip)
@@ -412,12 +472,40 @@ namespace ProceduralGalaxies.Core.Surface
             ctx.Bowl = bowl;
             ctx.BigBowl = bigBowl;
             if ((hs & (1 << (int)Stage.Craters)) != 0) h = p.RunHeights((int)Stage.Craters, ref ctx, h);
-            // Stage 4: dunes, vents, rayed craters and lava lakes; then fills. Stage 5: overprints.
-            if (_lf != null) h = YoungerLandforms(x, y, z, h, craters, ref mk, skip);
+            // Stage 4: the sand of today's dune seas buries the small craters (where they still are), then the fills. Stage 5:
+            // overprints. Then today's younger landforms, the youngest units, on top: the dunes themselves, vents, rayed
+            // craters and lava lakes, in today's order (with no terms between, today's arithmetic in today's order).
+            double dunes = 0;
+            bool sand = false;
+            if (_lf != null && _lf.Ergs.Length > 0 && (skip & Legacy.DuneSeas) == 0)
+            {
+                double cover = SandAt(_lf, x, y, z, ref mk, out dunes);
+                if (cover > 0)
+                {
+                    h = h - 0.7 * cover * craters;
+                    sand = true;
+                }
+            }
             if ((hs & (1 << (int)Stage.Fills)) != 0) h = p.RunHeights((int)Stage.Fills, ref ctx, h);
             if ((hs & (1 << (int)Stage.Overprints)) != 0) h = p.RunHeights((int)Stage.Overprints, ref ctx, h);
+            if (_lf != null)
+            {
+                if (sand) h += dunes;
+                h = YoungerLandforms(x, y, z, h, ref mk, skip);
+                // The colour, biome, glow and material terms read the bowls as the fresh rayed craters left them (erased inside their rims).
+                ctx.Bowl = mk.Bowl;
+                ctx.BigBowl = mk.BigBowl;
+            }
             return h;
         }
+
+        /// <summary>
+        /// <see cref="DuneSea"/> (inlined into today's <see cref="Dunes"/>) in its own frame, so the composed height path does
+        /// not pay for the erg loop's temporaries at every sample.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static double SandAt(Placed lf, double x, double y, double z, ref Marks mk, out double dunes) =>
+            DuneSea(lf, x, y, z, ref mk, out dunes);
 
         /// <summary><see cref="LandformsBeforeCraters"/> with replaced kinds skipped.</summary>
         private double OlderLandforms(double x, double y, double z, double h, ref Marks mk, Legacy skip)
@@ -428,11 +516,13 @@ namespace ProceduralGalaxies.Core.Surface
             return h;
         }
 
-        /// <summary><see cref="LandformsAfterCraters"/> with replaced kinds skipped.</summary>
-        private double YoungerLandforms(double x, double y, double z, double h, double craters, ref Marks mk, Legacy skip)
+        /// <summary>
+        /// <see cref="LandformsAfterCraters"/> after the dunes (<see cref="RawComposed"/> buries the craters under their sand
+        /// before the fills and adds the dunes before this), with replaced kinds skipped.
+        /// </summary>
+        private double YoungerLandforms(double x, double y, double z, double h, ref Marks mk, Legacy skip)
         {
             Placed lf = _lf!;
-            if (lf.Ergs.Length > 0 && (skip & Legacy.DuneSeas) == 0) h = Dunes(lf, x, y, z, h, craters, ref mk);
             if (lf.Vents.Length > 0 && (skip & Legacy.FrostVents) == 0) h = Vents(lf, x, y, z, h, ref mk);
             if (lf.Craters.Length > 0 && (skip & Legacy.RayedCraters) == 0) h = RayCraters(lf, x, y, z, h, ref mk);
             if (lf.Lakes.Length > 0 && (skip & Legacy.LavaLakes) == 0) h = Lakes(lf, x, y, z, h, ref mk);
@@ -442,9 +532,11 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>
         /// Today's <see cref="Evaluate"/> with the colour stages, biome claims, glow and material terms (plan "Composition
         /// order and masks"): base colour (today's palette and accent, unless replaced) then stage-1 terms; today's feature
-        /// colours (bowls, basins, volcanoes, canyons, landforms) then stages 2-4; today's mottle; today's polar cap (unless
+        /// colours (bowls, basins, volcanoes, canyons, mesas and rifts) then stages 2-4, then today's younger landforms (dunes,
+        /// fresh rays, fractures, fans: they lie on top, as their heights do); today's mottle; today's polar cap (unless
         /// replaced) then stage 5; the seabed then stage 6 (liquids and life); lava lakes then stage 7 (glow). Biome claims
-        /// are weighed against today's chain by rank; glow and material terms follow today's.
+        /// are weighed against today's chain by rank; glow and material terms follow today's. With no stage 2-4 colour terms,
+        /// today's colours in today's order.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private SurfaceSample EvaluatePipe(double x, double y, double z, out BiomeCategory cat, bool wantMaterial, out GroundMaterial material)
@@ -462,6 +554,19 @@ namespace ProceduralGalaxies.Core.Surface
         {
             var ctx = default(FieldContext);
             return EvaluateComposed(x, y, z, out cat, wantMaterial, out material, ref ctx);
+        }
+
+        /// <summary>
+        /// The colour stages 2-4 between today's landforms: the older (mesas, rifts) under them, the younger (dunes, fresh rays,
+        /// fractures, fans) on top. Its own frame, so a field without such terms does not pay for it.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private SurfaceColor ColoursUnderYoungLandforms(TerrainPipeline p, ref FieldContext ctx, SurfaceColor col, in Marks mk, double v)
+        {
+            if (_lf != null) col = LandformColor(col, mk, v, younger: false);
+            col = p.RunColours((int)Stage.Constructs, (int)Stage.Fills, ref ctx, col);
+            if (_lf != null) col = LandformColor(col, mk, v, older: false);
+            return col;
         }
 
         private SurfaceSample EvaluateComposed(double x, double y, double z, out BiomeCategory cat, bool wantMaterial, out GroundMaterial material,
@@ -497,8 +602,9 @@ namespace ProceduralGalaxies.Core.Surface
             if (mk.Basin > 0) col = SurfaceColor.Lerp(col, _s.LowColor.Scaled(0.8), 0.45 * mk.Basin);
             if (mk.Volcano > 0) col = SurfaceColor.Lerp(col, _s.LowColor.Scaled(0.7), 0.4 * mk.Volcano).Scaled(1 - 0.25 * mk.Caldera);
             if (mk.Canyon > 0) col = col.Scaled(1 - 0.22 * mk.Canyon);
-            if (_lf != null) col = LandformColor(col, mk, v);
-            if ((cs & TerrainPipeline.ConstructsToFills) != 0) col = p.RunColours((int)Stage.Constructs, (int)Stage.Fills, ref ctx, col);
+            bool between = (cs & TerrainPipeline.ConstructsToFills) != 0; // colour terms between today's older and younger landforms
+            if (_lf != null && !between) col = LandformColor(col, mk, v);
+            if (between) col = ColoursUnderYoungLandforms(p, ref ctx, col, mk, v);
             col = col.Scaled(1 + 0.07 * v);
 
             bool polar = false;

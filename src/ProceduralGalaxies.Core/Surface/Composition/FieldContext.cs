@@ -6,9 +6,10 @@ namespace ProceduralGalaxies.Core.Surface.Composition
     /// fixed-slot <see cref="FeatureMarks"/> through which a feature's height terms pass their results to its colour, biome,
     /// material and glow terms without sampling again. Lives on the stack of one field evaluation; never stored.
     /// <para>Filled in order: the direction and <see cref="C"/> before stage 0; the site lookups at stage 0; <see cref="Ridge"/>
-    /// after the legacy ranges (stage 1); <see cref="Bowl"/> and <see cref="BigBowl"/> after the legacy craters (stage 3);
-    /// <see cref="Height"/>, <see cref="Band"/>, <see cref="Noise"/> and <see cref="Pattern"/> before the colour stages;
-    /// <see cref="Cap"/> after the legacy polar cap (stage 5 colour). Fields not yet filled read 0.</para>
+    /// after the legacy ranges (stage 1); <see cref="Bowl"/> and <see cref="BigBowl"/> after the legacy craters (stage 3), and
+    /// again after today's younger landforms (a fresh rayed crater erases the old bowls inside its rim), which run after
+    /// every height term; <see cref="Height"/>, <see cref="Band"/>, <see cref="Noise"/> and <see cref="Pattern"/> before the
+    /// colour stages; <see cref="Cap"/> after the legacy polar cap (stage 5 colour). Fields not yet filled read 0.</para>
     /// </summary>
     public struct FieldContext
     {
@@ -24,7 +25,10 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         /// <summary>Today's ridged-range strength, 0-1 (0 where there are no ranges or they are replaced).</summary>
         public double Ridge;
 
-        /// <summary>Today's crater bowls: how deep inside a crater of any scale, and of the two largest scales, 0-1.</summary>
+        /// <summary>
+        /// Today's crater bowls: how deep inside a crater of any scale, and of the two largest scales, 0-1. Height terms read
+        /// them as the legacy craters left them; colour, biome, glow and material terms as the fresh rayed craters left them.
+        /// </summary>
         public double Bowl, BigBowl;
 
         /// <summary>Colour stages: the final height in metres above the radius (after the sea-level offset and the bounds).</summary>
