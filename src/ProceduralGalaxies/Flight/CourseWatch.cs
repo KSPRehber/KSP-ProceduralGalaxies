@@ -36,6 +36,11 @@ namespace ProceduralGalaxies.Flight
         private static FlightRecord held;
         private static double heldSoi;
         private static float nextCheck;
+        // The top rate the last check's look-ahead was computed for: a BetterTimeWarp set switch checks again at once.
+        private static double checkedTop = double.NaN;
+        // The highest rate the capped look-ahead covers at the last check's speed (CourseRules.MaxRateCovered), and for whom.
+        private static double capRate = double.PositiveInfinity;
+        private static Guid capVessel;
 
         // The last finished query: the stars near the ship (not shown ones; those are read live), where and how far it reached.
         private static List<CourseStar> found = new List<CourseStar>();
@@ -63,6 +68,13 @@ namespace ProceduralGalaxies.Flight
         /// <summary>Checks at the next physics step (a drive started, stopped or changed speed).</summary>
         internal static void Wake() => nextCheck = 0;
 
+        /// <summary>
+        /// The highest warp rate the look-ahead covers for <paramref name="v"/> (its 60 ly cap binds above about 1.2e7× at
+        /// 30 c); infinity when it covers any rate the ship may use. The guard holds warp to it while no flight record names a
+        /// star (BetterTimeWarp's 1e7×, or a set of the player's own).
+        /// </summary>
+        internal static double RateCap(Vessel v) => v != null && v.id == capVessel ? capRate : double.PositiveInfinity;
+
         internal static void Release(string why)
         {
             if (held == null) return;
@@ -78,6 +90,15 @@ namespace ProceduralGalaxies.Flight
         {
             if (v == null) return null;
             if (held != null && v.id != heldVessel) Release("another vessel is active");
+            if (v.id != capVessel) capRate = double.PositiveInfinity;
+            double top = TopRate();
+            if (top != checkedTop)
+            {
+                // A faster (or slower) set of rates: the look-ahead and its query follow now, not at the next second.
+                if (!double.IsNaN(checkedTop)) AddEvent("the top warp rate is now " + top.ToString("0.#", CultureInfo.InvariantCulture) + "×: checking again");
+                checkedTop = top;
+                nextCheck = 0;
+            }
             if (Time.unscaledTime < nextCheck) return held;
             nextCheck = Time.unscaledTime + CheckSeconds;
             try
@@ -99,6 +120,7 @@ namespace ProceduralGalaxies.Flight
             bool gap = root != null && v.orbit != null && OriginRoot.IsOrigin(v.mainBody);
             if (!gap)
             {
+                capRate = double.PositiveInfinity;
                 // In a system: the guard sees an arrival in the held star's own system and lets go there.
                 if (held != null && !StarPlaces.InSystemOf(v, held.Star)) Release("the vessel is in another system");
                 return;
@@ -114,7 +136,9 @@ namespace ProceduralGalaxies.Flight
             Checks++;
             Vector3d vel = CourseVelocity(v, ut);
             double speed = vel.magnitude;
-            double look = CourseRules.LookAheadM(speed, TopRate());
+            capVessel = v.id;
+            capRate = CourseRules.MaxRateCovered(speed);
+            double look = CourseRules.LookAheadM(speed, Math.Min(TopRate(), capRate));
             LastLookAheadM = look;
             Query(p, look);
             List<CourseStar> stars = Candidates(ut);
@@ -163,11 +187,18 @@ namespace ProceduralGalaxies.Flight
             return Double3.Distance(OriginRoot.LayoutOfWorld(world), p);
         }
 
-        /// <summary>The highest rails warp rate (the player may raise warp to it between two checks).</summary>
+        /// <summary>
+        /// The highest warp rate listed, rails or physics (the player may raise warp to it between two checks). By value:
+        /// BetterTimeWarp's sets need not ascend.
+        /// </summary>
         private static double TopRate()
         {
-            float[] rates = TimeWarp.fetch != null ? TimeWarp.fetch.warpRates : null;
-            return rates != null && rates.Length > 0 ? rates[rates.Length - 1] : ApproachRules.StockWarpRates[ApproachRules.StockWarpRates.Count - 1];
+            if (TimeWarp.fetch == null) return ApproachRules.TopRate(ApproachRules.StockWarpRates);
+            double top = 1;
+            float[] rails = TimeWarp.fetch.warpRates, physics = TimeWarp.fetch.physicsWarpRates;
+            if (rails != null) foreach (float f in rails) top = Math.Max(top, f);
+            if (physics != null) foreach (float f in physics) top = Math.Max(top, f);
+            return top;
         }
 
         // ------------------------------------------------------------------ the stars near the course

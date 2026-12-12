@@ -1215,6 +1215,119 @@ New since round 1: `switch` (R34) for KSPIE, and, from the step 5 fixes, `notarg
   4.00148e12 m, steps under a tenth, the formation held 0.0085 m across the rails cycle); `fly2.py scenes trips` 81/0;
   `p4step2.py trips` 75/0.
 
+**BetterTimeWarp (2026-12-10, regressions 2026-12-12; branch `compat-btw`; results in `test-output/flying/btw-2026-12-10/`).**
+BetterTimeWarpContinued 2.3.13 (GPL; behaviour read from its code, reached by reflection in the dev routes, nothing
+copied) replaces stock's warp rate arrays with named sets, chosen in its window at any time:
+- Rails sets have 8 rates, physics sets 4, the first always 1×. Its config ships Standard Warp (stock's, to 100,000×),
+  Five Warp (to 1,000,000×), Hyper Warp (to 10,000,000×), and the physics sets Standard (to 4×), Soft (to 1.75×),
+  Physics Warp 4-12 (to 12×) and Slow-Mo (1, 0.5, 0.25, 0.1: descending). The player may make sets of any rates.
+- `TimeWarp.fetch.warpRates` (or `physicsWarpRates`) is swapped at once (`tools/ingame/btw.py rates`). Stock keeps
+  the rate in effect under the same index until the next key: at index 7 under Standard, Hyper Warp leaves 100,000×
+  until a key, which then glides to 10,000,000× over a second.
+- Its main window is a Space Center addon made once a session; its altitude limits (0 up to index 5, 100 km, 2,000 km)
+  go to every body at the main menu; a generated body takes the mod's own limits again when its system loads (both
+  read from the code). Stock clamps warp near an SOI change by index (`ClampRateToOrbitTransitions`: index 3), so that
+  clamp is 50× under Standard, 125× under Five and 1,000× under Hyper.
+
+- **Found and fixed** (`ApproachGuard`, `CourseWatch`, `ApproachRules`, `ApproachGuardRules`, `CourseRules`; Core
+  tests `BetterTimeWarpTests`). Before the fixes, on the same install (`base/`):
+  - **A faster set while the guard sleeps.** The sleep is computed for the top rate listed then, and lasts up to 1 s with
+    a drive engaged, 30 s without. Standard Warp at 100,000×, then Hyper Warp and a warp key: the dev drive at 30 c,
+    1.2 ly out, glided to 9.1e6× in 46 steps (0.92 s) before the guard woke, one step took 62 % of what was left, and
+    the ship passed the star (`switch.drive`). On rails alone at 0.1 c, 5e15 m out, the guard slept 30 s and never cut:
+    one step took 5.2 times what was left and the ship flew through the unloaded star's SOI, 8.3e11 m from it
+    (`switch.rails`). Now a rate in effect above the top the sleep assumed wakes the guard at once (also rails warp
+    after physics warp).
+  - **Rate lists in any order.** Slow-Mo's physics set descends (1, 0.5, 0.25, 0.1). The guard took its last rate
+    (0.1×) for the limit and its hold fired every frame at 0.25×: 366 log lines in 2.5 s (`slowmo`). The throttle now
+    picks the highest rate within the bound by value and never a rate below 1×; the hold compares rates; a stop goes
+    to 1× only from above.
+  - **The physics-warp step.** The guard took Unity's `Time.fixedDeltaTime` for its frame, which is 0.02 s times the
+    rate in physics warp, so the step was counted with the rate twice. At Physics Warp 4-12's 12× it lowered warp 12
+    times too early (12× to 8× with 8.59e9 m left, where 7.2e8 m was the bound; worst step 0.025 of what was left,
+    `physics`); at Slow-Mo's 0.25× it was 4 times too lax. The frame is now `Planetarium.fetch.fixedDeltaTime`, KSP's
+    own UT step per rate unit (0.02 s in both modes).
+  - **The course look-ahead (R19).** It took the last rails rate for the top, and changed it only at its next check
+    (once a second). It now takes the highest listed rate, rails or physics, and checks again when that changes. Its
+    60 ly cap covers about 1.2e7× at 30 c but only 1.2e6× at 300 c: at 1e7× and 300 c a ship covers 95 ly a real
+    second, so a star could come inside the watch radius between two checks. Before: from 99 ly out the check found
+    the far star 51.5 ly ahead, about 0.5 s after warp started (`cap`), by the luck of the check's phase. Now the guard
+    holds warp to what the capped look-ahead covers while no flight record names a star (`CourseRules.MaxRateCovered`).
+  - **A slower set while warping.** Stock keeps 10,000,000× under index 7, which now lists 100,000×. The guard's hold
+    already cut it while the guard was awake (`switchdown`: no step above 100,000× before, one after); the throttle now
+    judges by the rate in effect too.
+  - **R32 at 1e7×.** A speed raised k-fold at the worst moment (the top rate's step a tenth of what is left) moves k/10
+    of what is left in the next step, at any rate: above ×10 it crosses the approach radius. What the rate changes is
+    the distance: at 0.3 c the worst moment is 1.8e14 m out at 1e7×, 1.8e13 m at 1e6× and 1.8e12 m at 1e5×, so
+    passing the star (approach radius 4e13 m) takes ×12 at Hyper, ×32 at Five and ×230 at Standard. Blueshift's zone
+    exit (×17) is in that range at Hyper. Before (`r32`, the dev drive at 0.3 c raised inside a physics step 1.83e14 m
+    outside the approach radius): ×10 moved 0.98 of what was left and stopped 3.4e12 m outside the approach radius;
+    ×30 moved 5.4e14 m and passed through the star's SOI. Now the guard runs after the drives' own FixedUpdate
+    (`DefaultExecutionOrder(1000)`, the drive watch at 999) and cuts the rate before the next UT step: ×10 0.098, ×30
+    0.029, no pass. Blueshift changes its speed in `OnFixedUpdate`, so its raises are caught this way. A raise between
+    physics steps still makes one step at the old rate (R40).
+  - **A hold across a mode change.** The hold kept an index; after a physics-warp switch it read a rails index in the
+    physics list and forced Slow-Mo's 0.25× to 0.1× (`slowmo`, first fixed run). It now keeps the rate.
+- **With the fixes (`fixed/`, Hyper Warp unless named; stock at Standard for comparison: 100,000× to 1× in about
+  6.3 s of real time, stopped 8-9e9 m outside the SOI; all times below are real):**
+  - `approach` (the dev drive at 30 c, a flight record): 1e7× to 1× in 10.2 s, seven tiers about 1.7 s apart; the
+    worst step 0.098 of what was left; loaded at 4.0017e13 m; stopped 1.67e9 m outside the SOI (worst 0.096) under
+    stock's 1,000× clamp.
+  - `rails` (no drive, 0.1 c from 5e15 m, a flight record): 1e7× to 1× in 12.3 s, worst 0.098, loaded at 4.0000e13 m.
+    Then stock's encounter cap held 1,000×: the last 3.6e13 m to the SOI take about 20 min of real time at 0.1 c.
+  - `course` (R19, no record, no target): the drive at 30 c found the star 3.6e16 m ahead (looking 4.7e17 m ahead;
+    the cap, 1.2e7×, does not bind at Hyper), 1e7× to 1× in 10.2 s, worst 0.099; rails alone at 0.1 c found the
+    second near star 2.0e15 m ahead, 12.0 s, worst 0.0997. Both loaded.
+  - `cap` (no record, 300 c, from 99 ly out): warp held to 1,000,000× (the cap 1.21e6×); the check found the far star
+    56 ly ahead; loaded at 4.017e13 m, worst 0.099, 1e6× to 1× in 8.7 s.
+  - `switch`: the guard woke at 157,026× (the drive) and 238,977× (rails) in the glide's first steps; the worst step
+    while raised 0.095 and 0.093 of what was left; no pass. `switchdown`: one step above 100,000×.
+  - `physics` (Physics Warp 4-12, 12×, 1 c): lowered at 6.8e8, 4.4e8 and 2.2e8 m left (the bounds 7.2e8, 4.8e8,
+    2.4e8); worst 0.099; 12× to 1× in 0.28 s (4.5 s before). `slowmo`: 0.25× left alone, no hold
+    events, loaded, worst 0.093.
+  - `approach --set="Five Warp"`: 1e6× to 1× in 8.0 s, worst 0.098, loaded at 4.0009e13 m; stopped 1.70e9 m outside
+    the SOI under stock's 125× (worst 0.091).
+  - `clock` (UT skipped to 1e11 and 1e12 s, then the drive at 30 c from 0.5 ly out): both loaded, worst 0.098 and
+    0.097, 8.7 s. KSP's 1× step is 0.020004 s at 1e11 and 0.020020 s at 1e12 (research 26: the clock runs 0.1 % fast
+    there), well inside the guard's tenth. From today's 8.5e9 s, UT reaches the planner's 1e12 s limit
+    (`TravelSettings.KspUniversalTimeLimitS`) after about 27.5 h of real time at 1e7× (Five 11.5 days, Standard 115).
+  - `display` (R36 at 1e7×, 61 ly from the root, 30 c): the ball shown kept its north in all 60 traced frames, R36's
+    postfix applied in each (stock's own north, without it, turned up to 174° a frame); the course line drawn and no orbit lines, in
+    flight and map (`fixed/shots/display-*.png`).
+  - Blueshift at 30 c under Hyper (`fly5.py --drive=blueshift --btw="Hyper Warp" setup detect orbit near far
+    notarget`, `fly5-hyper/`): 47/0. `near` (3.85 ly): the leg 15.0 s (51.2 s at stock's 100,000×), 1e7× to 1× in
+    10.8 s (6.3 s), worst 0.098, loaded at 4.0018e13 m; the SOI stop 1.63e10 m outside (8.4e9 m), worst 0.099, the
+    drive dropping out at 1× (R18). `far` (100 ly): 25.4 s (1,069 s), 10.1 s, worst 0.09995, stopped 1.73e10 m
+    outside. `notarget` (R19, 5.2 ly, no target): found at once, 1e7× to 1× in about 10 s, stopped 1.76e10 m outside.
+- **Regressions with the final build** (447f972: this branch with `main` d787f22 merged; Warp-BTW, BetterTimeWarp at
+  Standard Warp, KSP relaunched before each; `final-*` in the results folder; Core tests 946/0):
+  - `fly4.py`, all twelve cases: 66/0. `arrive` stopped 4.0017e12 m out (SOI 4e12 m), `glide` 4.00164e12 m, steps under
+    a tenth (0.092, 0.092); the formation held 0.0061 m across the rails cycle.
+  - `fly5.py --drive=blueshift`, all cases: 100/0. `near`: 1e5× to 1× in 6.3 s, worst 0.098, stopped 8.9e9 m outside
+    the SOI; `far` (100 ly, 1,062 s): 6.1 s, worst 0.0997, 8.2e9 m outside; `notarget` 8.8e9 m outside; `anomalies`
+    with `main`'s host check included.
+  - `fly2.py scenes trips`: 81/0.
+- **Proposed:**
+  - **R40 (R32 between physics steps):** a speed raised between two physics steps (in Update, as a button's handler
+    may) still makes one step at the new speed under the rate the guard chose for the old one: `r32` ×30 at 1e7×, from
+    2.2e14 m, moved 5.4e14 m in that step and passed through the unloaded star's SOI to 3.2e14 m beyond (the probe's
+    `inUpdate` raise). Blueshift and the dev drive change speed inside the step; KSPIE's speed buttons are not checked.
+    Fix as R32 proposed: the guard throttles for the speed a drive may switch to at once. Passing the star needs the
+    raises above (×12 at Hyper, ×230 at Standard, at 0.3 c).
+  - **R41 (the drive card's real time):** "real at R×" is game time over the rate in effect and leaves out the guard's
+    throttle at the end, about 1.7 s a tenfold tier: 10-12 s at Hyper (8 s Five, 6-7 s Standard). At 1e7× a 1.2 ly
+    leg at 30 c reads 0.13 s on the card and takes about 10 s. Fix: add the throttle time for the rate list (Core
+    knows it: `DriveMath.SimulateApproach`), or say "plus about N s to slow down".
+  - USI's drive under physics warp was not run (Warp-USI); the guard's physics-warp step is now right for any drive
+    (`physics`, the dev drive at 12×).
+- **For the owner:** Hyper Warp and Five Warp are safe with this branch, and so is changing sets mid-flight (before it,
+  a faster set picked while warping could fly the ship through a star). The slow-down from the top rate takes about
+  10-12 s at Hyper (the card does not count it, R41). Rates above about 1.2e7× in a custom set add nothing at 30 c
+  with no flight aimed at a star, and at 300 c the limit is 1.2e6× (the course look-ahead's 60 ly cap); aimed, the guard
+  allows any rate. Physics Warp 4-12, Soft and Slow-Mo are fine. Leave "lossless physics" off: it changes KSP's UT
+  step, which the guard now reads, but nothing was run with it. About a day of Hyper warp reaches 1e12 s of UT, past
+  which trips are refused.
+
 ### Step 6: exit tests
 `tools/ingame/flyexit.py`, results in `docs/flying-results.md`.
 - The exit list at the top.
