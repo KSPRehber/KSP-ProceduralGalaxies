@@ -602,10 +602,38 @@ def slope(points):
     return sum((x - mx) * (y - my) for x, y in points) / den if den else None
 
 
+def rss_mb():
+    """The KSP process's resident memory from /proc (Process.WorkingSet64 and PrivateMemorySize64 read 0 under Wine)."""
+    root = os.path.realpath(ksp.root)
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            if open("/proc/%s/comm" % pid).read().strip() != "KSP_x64.exe" or os.path.realpath(os.readlink("/proc/%s/cwd" % pid)) != root:
+                continue
+            for line in open("/proc/%s/status" % pid):
+                if line.startswith("VmRSS:"):
+                    return round(int(line.split()[1]) / 1024, 1)
+        except OSError:
+            continue
+    return None
+
+
 def gc():
     pg("/gc", {}); time.sleep(1)
     m = pg("/gc", {}).get("memory") or {}
-    return {k: round(m[k] / 1048576, 1) for k in ("monoUsed", "unityAllocated", "unityReserved", "privateBytes") if k in m}
+    r = {k: round(m[k] / 1048576, 1) for k in ("monoUsed", "monoHeap", "unityAllocated", "unityReserved") if k in m}
+    r["rssMb"] = rss_mb()
+    try:
+        # Unity objects by type (Dev/MemProbe.cs, since P4-1): counts and estimated native sizes.
+        u = pg("/mem", {})
+        r["gcCount"] = u.get("gcCount")
+        r["unity"] = u.get("kinds")
+        r["repeatedTextures"] = (u.get("repeatedTextures") or [])[:8]
+        r["repeatedMaterials"] = (u.get("repeatedMaterials") or [])[:12]
+    except Exception as e:
+        r["memError"] = str(e)[:200]
+    return r
 
 
 def wait_reload(prev, timeout=180):
