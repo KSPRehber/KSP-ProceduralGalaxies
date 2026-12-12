@@ -75,6 +75,15 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>Today's continent value at a direction (composition helpers).</summary>
         internal double ContinentValueAt(double x, double y, double z) => ContinentAt(x, y, z);
 
+        /// <summary>Today's volcanoes: centre, caldera radius (radians) and caldera depth (raw metres), in placement order (tests, the census).</summary>
+        internal IEnumerable<(double X, double Y, double Z, double Rc, double Dc)> Calderas()
+        {
+            foreach (Dome v in _volcanoes) yield return (v.X, v.Y, v.Z, v.Rc, v.Dc);
+        }
+
+        /// <summary>Lava and sulfur worlds: every summit caldera glows (tests, the census).</summary>
+        internal bool HotCalderas => _hotCalderas;
+
         /// <summary>Today's raw height at a direction, every legacy term, no feature terms (composition only: the pipeline is not set yet).</summary>
         internal double LegacyRawHeightAt(double x, double y, double z)
         {
@@ -101,7 +110,8 @@ namespace ProceduralGalaxies.Core.Surface
             TerrainPipeline p = TerrainPipeline.Compose(this, spec, registry ?? FeatureRegistry.Default);
             raw = p.MovesHeights;
             eval = p.Active;
-            if (p.MovesGround && _lf != null) FollowLevels(p);
+            DropReplacedLakes(p);
+            if (p.MovesGround) FollowLevels(p);
             // _pipe is still null here, so RawMinM and RawMaxM are today's bounds: kept, bit for bit, when no height term was
             // added and no legacy height term replaced (substrate terms keep the continent value in [-1, 1], which they assume).
             if (!p.HasHeights && (p.Replaced & TerrainPipeline.HeightTerms) == 0) p.SetRawBounds(RawMinM, RawMaxM);
@@ -125,32 +135,167 @@ namespace ProceduralGalaxies.Core.Surface
         /// </summary>
         private const double DrainedM = 0.001;
 
+        /// <summary>Points on a caldera's rim (one caldera radius out) the lake levels and the calderas' share left are read at.</summary>
+        private const int RimPoints = 16;
+
         /// <summary>
-        /// The landforms' absolute levels on a composed field. A lava lake fills its caldera to a level, and a fresh rayed
-        /// crater pulls the old surface inside its rim to the pre-impact level; both are heights read at placement from today's
-        /// field without landforms (the caldera floor's mean plus the fill; the mean around the rim). When something composed
-        /// moves that ground (<see cref="TerrainPipeline.MovesGround"/>), they are read again at the same points by the same
-        /// formulas from the composed ground without landforms (every feature height term included: the younger landforms run
-        /// after them), so a lake stays in its caldera and a crater floor stays below the plain however the ground under them
-        /// moved (a constant shift moves both by exactly that much), and a crater lands on a fill, not under it.
-        /// <para>A lake also stays below the lowest point of its caldera rim (eight points one caldera radius out). Today's lake
-        /// may stand above a notch in today's rim (about one golden lake in four, by up to about 600 m where today's caldera
-        /// sits on a slope): it keeps that much only in proportion to the caldera left, its depth (the rim's mean height over
-        /// the floor's mean) and its relief (the highest less the lowest of the fifteen points) against today's. A caldera
-        /// buried flat (by a plateau, a fill, a flood) keeps none, and a lake held to less than <see cref="DrainedM"/> over its
-        /// floor is removed: no lava, no lava biome, no lake glow, not listed in <see cref="LavaLakes"/>. With nothing that
-        /// moves the ground under them (identity terms) the levels are today's, bit for bit. Placement draws nothing here; only
-        /// the levels change.</para>
+        /// Per volcano, the share of its caldera left on the composed ground (0-1; <see cref="FollowLevels"/>), or null when
+        /// every caldera is whole (nothing composed, or nothing that moves the ground under them): a buried hot caldera then
+        /// glows, darkens and walls only in proportion (<see cref="CalderaMark"/>). Set once, in the constructor.
+        /// </summary>
+        private double[]? _calderaLeft;
+
+        /// <summary>
+        /// One caldera read on one ground: its floor (the mean of its centre and six points halfway to the wall, as placed), the
+        /// lowest of those, its rim (<see cref="RimPoints"/> points one caldera radius out: lowest, highest, mean), and its
+        /// relief (highest less lowest of all of them).
+        /// </summary>
+        private struct CalderaGround
+        {
+            public double Floor, Lowest, RimLow, RimHigh, RimMean, Top, Bottom;
+        }
+
+        /// <summary>
+        /// How much of a caldera is left, 0-1: its depth (the rim's mean over the floor's) now against today's, where today's is
+        /// a depression, and its relief against today's. 1 where both are at least today's (identity terms, a constant shift), 0
+        /// where the ground across it is flat (buried to its rim, by a plateau, a fill or a flood; within <see cref="DrainedM"/>,
+        /// so the rounding of a fill to its level leaves nothing).
+        /// </summary>
+        private static double DepthLeft(in CalderaGround now, in CalderaGround today)
+        {
+            double depth = now.RimMean - now.Floor, depthToday = today.RimMean - today.Floor;
+            double relief = now.Top - now.Bottom, reliefToday = today.Top - today.Bottom;
+            double left = depthToday <= 0 || depth >= depthToday ? 1 : depth <= DrainedM ? 0 : depth / depthToday;
+            if (relief < reliefToday) left = relief <= DrainedM ? 0 : Math.Min(left, relief / reliefToday);
+            return left;
+        }
+
+        /// <summary>
+        /// <see cref="DepthLeft"/>, and how much of today's rim relief is left (the highest less the lowest rim point against
+        /// today's): a rim cut flat (a trough or graben across the caldera, a plain lapping over it) keeps none.
+        /// </summary>
+        private static double RimLeft(in CalderaGround now, in CalderaGround today)
+        {
+            double left = DepthLeft(now, today), spread = now.RimHigh - now.RimLow, spreadToday = today.RimHigh - today.RimLow;
+            if (spread < spreadToday) left = spread <= DrainedM ? 0 : Math.Min(left, spread / spreadToday);
+            return left;
+        }
+
+        /// <summary>Points read per caldera: seven on its floor, then <see cref="RimPoints"/> on its rim.</summary>
+        private const int CalderaPointCount = 7 + RimPoints;
+
+        /// <summary>
+        /// Volcano <paramref name="v"/>'s caldera points into <paramref name="into"/> from <paramref name="at"/>: its centre and
+        /// six points halfway to the wall (as the lakes' floors are placed), then <see cref="RimPoints"/> one caldera radius out.
+        /// </summary>
+        private static void CalderaPoints(in Dome v, double[] into, int at)
+        {
+            Perpendicular(v.X, v.Y, v.Z, 0.31, 0.83, 0.47, out double e1x, out double e1y, out double e1z);
+            double e2x = v.Y * e1z - v.Z * e1y, e2y = v.Z * e1x - v.X * e1z, e2z = v.X * e1y - v.Y * e1x;
+            into[at] = v.X;
+            into[at + 1] = v.Y;
+            into[at + 2] = v.Z;
+            int o = at + 3;
+            for (int j = 0; j < 6 + RimPoints; j++, o += 3)
+            {
+                bool floor = j < 6;
+                double a = floor ? j * DetMath.TwoPi / 6 : (j - 6) * DetMath.TwoPi / RimPoints, ca = DetMath.Cos(a), sa = DetMath.Sin(a);
+                double r = floor ? 0.5 * v.Rc : v.Rc, cr = DetMath.Cos(r), sr = DetMath.Sin(r);
+                into[o] = cr * v.X + sr * (ca * e1x + sa * e2x);
+                into[o + 1] = cr * v.Y + sr * (ca * e1y + sa * e2y);
+                into[o + 2] = cr * v.Z + sr * (ca * e1z + sa * e2z);
+            }
+        }
+
+        /// <summary>The caldera whose points start at <paramref name="at"/> (<see cref="CalderaPoints"/>) read on ground <paramref name="g"/>.</summary>
+        private CalderaGround ReadCaldera(TerrainPipeline g, double[] pts, int at)
+        {
+            var r = new CalderaGround();
+            r.Floor = r.Lowest = r.Top = r.Bottom = RawFresh(g, pts[at], pts[at + 1], pts[at + 2], out _);
+            r.RimLow = double.PositiveInfinity;
+            r.RimHigh = double.NegativeInfinity;
+            double rim = 0;
+            for (int j = 1; j < CalderaPointCount; j++)
+            {
+                int o = at + 3 * j;
+                double h = RawFresh(g, pts[o], pts[o + 1], pts[o + 2], out _);
+                Span(h, ref r.Bottom, ref r.Top);
+                if (j < 7)
+                {
+                    r.Floor += h;
+                    if (h < r.Lowest) r.Lowest = h;
+                }
+                else
+                {
+                    Span(h, ref r.RimLow, ref r.RimHigh);
+                    rim += h;
+                }
+            }
+            r.Floor /= 7;
+            r.RimMean = rim / RimPoints;
+            return r;
+        }
+
+        /// <summary>
+        /// The landforms' absolute levels on a composed field, and the share of each hot caldera left. A lava lake fills its
+        /// caldera to a level, and a fresh rayed crater pulls the old surface inside its rim to the pre-impact level; both are
+        /// heights read at placement from today's field without landforms (the caldera floor's mean plus the fill; the mean
+        /// around the rim). When something composed moves that ground (<see cref="TerrainPipeline.MovesGround"/>), they follow
+        /// it, every feature height term included (the younger landforms run after them), so a lake stays in its caldera and a
+        /// crater floor stays below the plain however the ground under them moved (a constant shift moves both by exactly that
+        /// much), and a crater lands on a fill, not under it. A crater's level is read again at the same points by the same
+        /// formula from the composed ground without landforms. A lake's moves with its caldera's floor (the mean of the same
+        /// points) on the ground the lava lies on: everything but the lakes (<see cref="TerrainPipeline.WithoutLakes"/>; the
+        /// rifts that cross calderas, the rayed craters' ejecta and pits on their rims; today's lakes were placed without them,
+        /// so each keeps today's level over that floor).
+        /// <para>A lake also stays below the lowest of <see cref="RimPoints"/> points on its caldera rim (one caldera radius out).
+        /// Today's lake may stand above a notch in today's rim (about one golden lake in four, by up to about 600 m where today's
+        /// caldera sits on a slope; more where a rift crosses it): it keeps that much only in proportion to the caldera left
+        /// (<see cref="RimLeft"/>: its depth, its relief and its rim's relief against today's). A caldera buried flat (a
+        /// plateau, a fill, a flood) or with its rim cut flat (a trough, a graben, a plain lapping over it) keeps none: its lava
+        /// stands at most brim-full. A lake left less than <see cref="DrainedM"/> over the lowest point of its floor (held under
+        /// its rim, or on ground that rose under it more than under today's lake) is removed: no lava, no lava biome, no lake
+        /// glow, not listed in <see cref="LavaLakes"/>. So is a lake the composed ground puts under the sea of an ocean body (its
+        /// level, its floor's lowest point or its rim's below the sea, where today's are not; KSP's sea covers every point below
+        /// it, inside a rim or not): the sea floods the caldera and quenches the lava.</para>
+        /// <para>On lava and sulfur worlds every summit caldera glows (<see cref="_hotCalderas"/>): a caldera the composed ground
+        /// buries glows, and darkens its floor and walls, only in proportion to the caldera left (<see cref="DepthLeft"/>,
+        /// <see cref="_calderaLeft"/>), read on the same ground.</para>
+        /// <para>With nothing that moves the ground under them (identity terms) the levels are today's, bit for bit, and every
+        /// caldera is whole. Placement draws nothing here; only the levels and the calderas' share change.</para>
         /// </summary>
         private void FollowLevels(TerrainPipeline p)
         {
-            Placed lf = _lf!;
-            bool craters = lf.Craters.Length > 0 && (p.Replaced & Legacy.RayedCraters) == 0;
-            bool lakes = lf.Lakes.Length > 0 && (p.Replaced & Legacy.LavaLakes) == 0;
-            if (!craters && !lakes) return;
-            TerrainPipeline now = p.WithoutLandforms();
+            Placed? lf = _lf;
+            bool craters = lf != null && lf.Craters.Length > 0 && (p.Replaced & Legacy.RayedCraters) == 0;
+            bool lakes = lf != null && lf.Lakes.Length > 0 && (p.Replaced & Legacy.LavaLakes) == 0;
+            bool calderas = _hotCalderas && _volcanoes.Length > 0 && (p.Replaced & Legacy.Volcanoes) == 0;
+            if (!craters && !lakes && !calderas) return;
+            // Today's calderas first: the ground the lava lies on holds today's rayed craters, whose levels move next.
+            int n = _volcanoes.Length;
+            bool[]? read = null;
+            double[]? pts = null;
+            CalderaGround[]? todays = null;
+            if (lakes || calderas)
+            {
+                read = new bool[n];
+                for (int i = 0; i < n; i++) read[i] = calderas;
+                if (lakes)
+                    foreach (Lake k in lf!.Lakes) read[k.Volcano] = true;
+                pts = new double[n * CalderaPointCount * 3];
+                todays = new CalderaGround[n];
+                TerrainPipeline today = p.TodayWithoutLakes();
+                for (int i = 0; i < n; i++)
+                {
+                    if (!read[i]) continue;
+                    CalderaPoints(_volcanoes[i], pts, i * CalderaPointCount * 3);
+                    todays[i] = ReadCaldera(today, pts, i * CalderaPointCount * 3);
+                }
+            }
             if (craters)
-                for (int i = 0; i < lf.Craters.Length; i++)
+            {
+                TerrainPipeline now = p.WithoutLandforms();
+                for (int i = 0; i < lf!.Craters.Length; i++)
                 {
                     double sum = 0;
                     for (int j = 0; j < 8; j++)
@@ -160,72 +305,102 @@ namespace ProceduralGalaxies.Core.Surface
                     }
                     lf.Craters[i].H0 = sum / 8;
                 }
-            if (!lakes) return;
-            TerrainPipeline today = p.TodayWithoutLandforms();
-            var kept = new List<Lake>(lf.Lakes.Length);
-            for (int i = 0; i < lf.Lakes.Length; i++)
+            }
+            if (read == null) return;
+            TerrainPipeline ground = p.WithoutLakes();
+            var nows = new CalderaGround[n];
+            for (int i = 0; i < n; i++)
+                if (read[i]) nows[i] = ReadCaldera(ground, pts!, i * CalderaPointCount * 3);
+            if (lakes)
             {
-                Lake k = lf.Lakes[i];
-                Dome v = _volcanoes[k.Volcano];
-                // The caldera floor now and today: the mean of its centre and six points halfway to the wall, as placed.
-                var (fx, fy, fz) = lf.LakeFloors[7 * i];
-                double floor = RawFresh(now, fx, fy, fz, out _), lowest = floor, floorToday = RawFresh(today, fx, fy, fz, out _);
-                double top = floor, bottom = floor, topToday = floorToday, bottomToday = floorToday; // the caldera's relief
-                for (int j = 1; j < 7; j++)
+                var kept = new List<Lake>(lf!.Lakes.Length);
+                double sea = -_s.SeaLevelOffsetM; // the sea's raw height
+                for (int i = 0; i < lf.Lakes.Length; i++)
                 {
-                    (fx, fy, fz) = lf.LakeFloors[7 * i + j];
-                    double hj = RawFresh(now, fx, fy, fz, out _), ht = RawFresh(today, fx, fy, fz, out _);
-                    floor += hj;
-                    if (hj < lowest) lowest = hj;
-                    floorToday += ht;
-                    Span(hj, ref bottom, ref top);
-                    Span(ht, ref bottomToday, ref topToday);
-                }
-                floor /= 7;
-                floorToday /= 7;
-                double level = floor + _s.Landforms.LavaLakeFill * v.Dc;
-                // The rim now and today: its lowest point (the notch) and its mean.
-                Perpendicular(v.X, v.Y, v.Z, 0.31, 0.83, 0.47, out double e1x, out double e1y, out double e1z);
-                double e2x = v.Y * e1z - v.Z * e1y, e2y = v.Z * e1x - v.X * e1z, e2z = v.X * e1y - v.Y * e1x;
-                double cr = DetMath.Cos(v.Rc), sr = DetMath.Sin(v.Rc);
-                double rimLow = double.PositiveInfinity, rimLowToday = double.PositiveInfinity, rim = 0, rimToday = 0;
-                for (int j = 0; j < 8; j++)
-                {
-                    double a = j * DetMath.TwoPi / 8, ca = DetMath.Cos(a), sa = DetMath.Sin(a);
-                    double x = cr * v.X + sr * (ca * e1x + sa * e2x), y = cr * v.Y + sr * (ca * e1y + sa * e2y), z = cr * v.Z + sr * (ca * e1z + sa * e2z);
-                    double hn = RawFresh(now, x, y, z, out _), ht = RawFresh(today, x, y, z, out _);
-                    rimLow = Math.Min(rimLow, hn);
-                    rimLowToday = Math.Min(rimLowToday, ht);
-                    rim += hn;
-                    rimToday += ht;
-                    Span(hn, ref bottom, ref top);
-                    Span(ht, ref bottomToday, ref topToday);
-                }
-                // How much of the caldera is left, 0-1: its depth (the rim's mean over the floor's) against today's, where today's
-                // is a depression, and its relief (highest less lowest of the fifteen points) against today's. 1 where both are at
-                // least today's (identity terms, a constant shift), 0 where the ground across it is flat (buried to its rim).
-                // Today's height above the notch is kept only in that proportion.
-                double depth = rim / 8 - floor, depthToday = rimToday / 8 - floorToday, relief = top - bottom, reliefToday = topToday - bottomToday;
-                double left = depthToday <= 0 || depth >= depthToday ? 1 : depth <= 0 ? 0 : depth / depthToday;
-                if (relief < reliefToday) left = Math.Min(left, relief / reliefToday);
-                double allowance = Math.Max(0, k.Level - rimLowToday) * left;
-                if (level - rimLow > allowance)
-                {
-                    level = rimLow + allowance;
-                    if (level - lowest < DrainedM)
+                    Lake k = lf.Lakes[i];
+                    double rc = _volcanoes[k.Volcano].Rc;
+                    CalderaGround r = nows[k.Volcano], t = todays![k.Volcano];
+                    double level = k.Level + (r.Floor - t.Floor); // today's level over the floor's mean, kept
+                    double allowance = Math.Max(0, k.Level - t.RimLow) * RimLeft(r, t);
+                    bool held = level - r.RimLow > allowance;
+                    if (held) level = r.RimLow + allowance;
+                    // Dry: held under its rim to (almost) its floor's lowest point, or on ground that rose under it: the level less
+                    // than that over the point, and lower against it than today's by more than that (today's lakes on uneven floors
+                    // can stand below all seven points, with lava between them).
+                    double margin = level - r.Lowest;
+                    bool dry = margin < DrainedM && (held || margin < k.Level - t.Lowest - DrainedM);
+                    // KSP's sea covers every point below it, inside a rim or not: a caldera whose level, floor or rim the composed
+                    // ground puts under the sea (where today's are not) is flooded, its lava quenched.
+                    bool flooded = _s.HasOcean && ((level < sea && !(k.Level < sea)) || (r.Lowest < sea && !(t.Lowest < sea)) ||
+                                                   (r.RimLow < sea && !(t.RimLow < sea)));
+                    if (dry || flooded)
                     {
-                        SetLakeDetail(lf, i, k.Volcano, v.Rc, 0); // buried: the dev readout keeps the placement, 0 m deep
+                        SetLakeDetail(lf, i, k.Volcano, rc, 0); // buried, dry or flooded: the dev readout keeps the placement, 0 m deep
                         continue;
                     }
+                    // Today's lowest floor point (placed without the landforms), moved as the ground there moved; the lowest on the
+                    // ground as it is where the level is held under that.
+                    k.Floor += r.Lowest - t.Lowest;
+                    if (!(level > k.Floor)) k.Floor = r.Lowest;
+                    k.Level = level;
+                    kept.Add(k);
+                    SetLakeDetail(lf, i, k.Volcano, rc, level - k.Floor);
                 }
-                k.Level = level;
-                k.Floor = lowest;
-                kept.Add(k);
-                SetLakeDetail(lf, i, k.Volcano, v.Rc, level - lowest);
+                // The levels moved; a buried lake is gone. LakeInfo stays in placement order: nothing reads it by lake after this
+                // (the constructor calls this once).
+                lf.Lakes = kept.ToArray();
             }
-            // The levels moved; a buried lake is gone. LakeFloors and LakeInfo stay in placement order: nothing reads them by
-            // lake after this (the constructor calls this once).
-            lf.Lakes = kept.ToArray();
+            if (!calderas) return;
+            double[]? left = null;
+            for (int i = 0; i < n; i++)
+            {
+                double l = DepthLeft(nows[i], todays![i]);
+                if (l >= 1 - 1e-9) continue; // whole (a constant shift moves the readings by rounding only)
+                if (left == null)
+                {
+                    left = new double[n];
+                    for (int j = 0; j < n; j++) left[j] = 1;
+                }
+                left[i] = l;
+            }
+            _calderaLeft = left;
+        }
+
+        /// <summary>
+        /// The caldera mark (<see cref="Volcanoes"/>'s, the largest over the volcanoes) with each caldera's share left
+        /// (<see cref="_calderaLeft"/>): a buried caldera neither glows nor darkens its floor. Composed fields only, and only
+        /// when a caldera is buried; the heights are untouched.
+        /// </summary>
+        private double CalderaMark(double x, double y, double z)
+        {
+            double[] left = _calderaLeft!;
+            double mark = 0;
+            for (int i = 0; i < _volcanoes.Length; i++)
+            {
+                Dome v = _volcanoes[i];
+                double dot = x * v.X + y * v.Y + z * v.Z;
+                if (dot < v.MinDot) continue;
+                double chord2 = Math.Max(0, 2 - 2 * dot);
+                if (1 - chord2 / (v.R * v.R) <= 0) continue;
+                double k = (1 - DetMath.Sqrt(chord2) / v.Rc) * 3;
+                if (k <= 0) continue;
+                if (k > 1) k = 1;
+                k = k * k * (3 - 2 * k) * left[i];
+                if (k > mark) mark = k;
+            }
+            return mark;
+        }
+
+        /// <summary>
+        /// Lakes the composition replaces (a feature replacing them or the volcanoes) are not listed in <see cref="LavaLakes"/>
+        /// and hold no lava (<see cref="LavaDepthAt"/>); their dev readouts keep the placement, 0 m deep.
+        /// </summary>
+        private void DropReplacedLakes(TerrainPipeline p)
+        {
+            Placed? lf = _lf;
+            if (lf == null || lf.Lakes.Length == 0 || (p.Replaced & Legacy.LavaLakes) == 0) return;
+            for (int i = 0; i < lf.Lakes.Length; i++) SetLakeDetail(lf, i, lf.Lakes[i].Volcano, _volcanoes[lf.Lakes[i].Volcano].Rc, 0);
+            lf.Lakes = Array.Empty<Lake>();
         }
 
         private static void Span(double h, ref double low, ref double high)
@@ -452,7 +627,11 @@ namespace ProceduralGalaxies.Core.Surface
             if ((hs & (1 << (int)Stage.Base)) != 0) h = p.RunHeights((int)Stage.Base, ref ctx, h);
             // Stage 2: basins, volcanoes, canyons, mesas and rifts.
             if (_basins.Length > 0 && (skip & Legacy.Basins) == 0) h = Basins(x, y, z, h, ref mk);
-            if (_volcanoes.Length > 0 && (skip & Legacy.Volcanoes) == 0) h += Volcanoes(x, y, z, ref mk);
+            if (_volcanoes.Length > 0 && (skip & Legacy.Volcanoes) == 0)
+            {
+                h += Volcanoes(x, y, z, ref mk);
+                if (_calderaLeft != null) mk.Caldera = CalderaMark(x, y, z); // a buried caldera leaves no glow
+            }
             if (_troughs.Length > 0 && (skip & Legacy.Canyons) == 0) h -= Canyons(x, y, z, ref mk);
             if (_lf != null) h = OlderLandforms(x, y, z, h, ref mk, skip);
             if ((hs & (1 << (int)Stage.Constructs)) != 0) h = p.RunHeights((int)Stage.Constructs, ref ctx, h);

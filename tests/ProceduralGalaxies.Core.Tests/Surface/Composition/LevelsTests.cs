@@ -104,13 +104,16 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             Assert.True(lakes > 40 && craters > 400, lakes + " lakes, " + craters + " rayed craters");
         }
 
-        /// <summary>The lowest raw height on the eight points one caldera radius out that the level is held under.</summary>
+        /// <summary>
+        /// The lowest raw height on the sixteen points one caldera radius out that the level is held under (the points of the
+        /// lake's own floor basis: eight of them alone miss a notch between them that the level keeps).
+        /// </summary>
         private static double RimLow(TerrainField f, in LandformInfo lake, double radius)
         {
             double low = double.PositiveInfinity;
-            for (int k = 0; k < 8; k++)
+            for (int k = 0; k < 16; k++)
             {
-                var (x, y, z) = Around(lake, lake.ScaleM / radius, k * Math.PI / 4);
+                var (x, y, z) = Around(lake, lake.ScaleM / radius, k * Math.PI / 8);
                 low = Math.Min(low, f.RawHeightM(x, y, z));
             }
             return low;

@@ -27,12 +27,12 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
         private static IReadOnlyList<SurfaceSpec> Golden => GoldenSurfaces.Specs;
 
         private const int Plateau = 986, PlateauNoLakes = 987, Fill = 988, FillNoLakes = 989, FillNoRays = 990, FillNoDunes = 991;
-        private const int Painted = 992, PaintedNoRays = 993, PaintedNoDunes = 994;
+        private const int Painted = 992, PaintedNoRays = 993, PaintedNoDunes = 994, Trough = 995;
 
         private static readonly FeatureRegistry Local = FeatureRegistry.Build(new[]
         {
             typeof(Plateau986), typeof(PlateauNoLakes987), typeof(Fill988), typeof(FillNoLakes989), typeof(FillNoRays990), typeof(FillNoDunes991),
-            typeof(Painted992), typeof(PaintedNoRays993), typeof(PaintedNoDunes994),
+            typeof(Painted992), typeof(PaintedNoRays993), typeof(PaintedNoDunes994), typeof(Trough995),
         });
 
         /// <summary>
@@ -111,7 +111,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             // raw maximum. Where the ground across the caldera (its centre, rings at 0.3-1 radii and 1.5 radii) is flat without
             // the lakes, the caldera is buried and must hold no lava, leaving no trace; elsewhere (a crater dug into the table
             // afterwards, a summit above it) the lava must not stand above every point of the ring at 1.5 radii, the review's
-            // measure (independent of the eight rim points the levels are held under).
+            // measure (independent of the sixteen rim points the levels are held under).
             int cases = 0, buried = 0, lava = 0;
             var fail = new List<string>();
             var lakes = new List<(int, LandformInfo)>(Placed(LandformKinds.LavaLakes));
@@ -157,6 +157,80 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                            " lakes left with lava (in a crater dug into the table, or a summit above it), none above the ground all around");
             Assert.True(fail.Count == 0, fail.Count + " failures, first: " + (fail.Count > 0 ? fail[0] : ""));
             Assert.True(lakes.Count > 40 && buried > cases / 2, buried + " of " + cases);
+        }
+
+        /// <summary>The lowest and highest raw height on <paramref name="n"/> points <paramref name="angle"/> radians from the landform.</summary>
+        private static (double Low, double High) Ring(TerrainField f, in LandformInfo i, double angle, int n)
+        {
+            double low = double.PositiveInfinity, high = double.NegativeInfinity;
+            for (int k = 0; k < n; k++)
+            {
+                var (x, y, z) = Around(i, angle, k * 2 * Math.PI / n);
+                double h = f.RawHeightM(x, y, z);
+                low = Math.Min(low, h);
+                high = Math.Max(high, h);
+            }
+            return (low, high);
+        }
+
+        [Fact]
+        public void TroughAcrossEveryLake_NoLavaStandsAboveTheGroundAround()
+        {
+            // The review's trough (a graben, a chasma: a stage-2 min term flat at its floor across 2.7 caldera radii, rising above
+            // every height at its edge), at 0.5, 0.75 and 0.999 of the way from today's lake floor to its rim's lowest point. It
+            // cuts the rim flat where the rim stood above its floor: the lava must not stand above every point of the rings at 1
+            // and 1.5 caldera radii (review: 33 of 51 trough cases across a notch lake did, by up to 425 m), nor higher above the
+            // lowest of 16 rim points than today's lake did. Today's lakes that already stand above both rings are left out
+            // (none of the golden ones do).
+            int cases = 0, notch = 0, drained = 0, frozen = 0;
+            double highest = double.NegativeInfinity;
+            var fail = new List<string>();
+            var lakes = new List<(int, LandformInfo)>(Placed(LandformKinds.LavaLakes));
+            Parallel.ForEach(lakes, c =>
+            {
+                var (b, i) = c;
+                SurfaceSpec s = Golden[b];
+                var v4 = new TerrainField(s);
+                double rc = i.ScaleM / s.RadiusM, cap = 2 * Math.Sin(2 * rc);
+                double surface4 = v4.RawHeightM(i.X, i.Y, i.Z), floor4 = surface4 - v4.LavaDepthAt(i.X, i.Y, i.Z);
+                var (rimLow4, rimHigh4) = Ring(v4, i, rc, 16);
+                double above4 = surface4 - Math.Max(rimHigh4, Ring(v4, i, 1.5 * rc, 16).High);
+                if (above4 > 0)
+                {
+                    lock (fail) frozen++;
+                    return;
+                }
+                foreach (double frac in new[] { 0.5, 0.75, 0.999 })
+                {
+                    double floor = floor4 + frac * (rimLow4 - floor4);
+                    if (!(floor > floor4 + 1)) continue;
+                    TerrainField f = Field(s, Trough, i.X, i.Y, i.Z, cap, floor);
+                    double depth = f.LavaDepthAt(i.X, i.Y, i.Z), surface = f.RawHeightM(i.X, i.Y, i.Z);
+                    var (low1, high1) = Ring(f, i, rc, 16);
+                    double high = Math.Max(high1, Ring(f, i, 1.5 * rc, 16).High);
+                    string label = "golden body " + b + " (" + s.Kind + "/" + s.Style + "), trough at " + frac + " of the depth";
+                    string? why = null;
+                    if (depth > 0 && surface > high + 1e-9 * Math.Max(1, Math.Abs(high)))
+                        why = "lava " + depth.ToString("F1") + " m deep, surface " + surface.ToString("F1") + " above every point of both rings (up to " +
+                              high.ToString("F1") + ")";
+                    double over = depth > 0 ? surface - low1 - Math.Max(0, surface4 - rimLow4) : double.NegativeInfinity;
+                    if (why == null && over > 1e-6 * Math.Max(1, Math.Abs(surface)))
+                        why = "lava " + over.ToString("F2") + " m higher over its rim's lowest point than today's";
+                    lock (fail)
+                    {
+                        cases++;
+                        if (surface4 > rimLow4 + 1) notch++;
+                        if (depth <= 0) drained++;
+                        if (depth > 0) highest = Math.Max(highest, surface - high);
+                        if (why != null) fail.Add(label + ": " + why);
+                    }
+                }
+            });
+            _out.WriteLine(lakes.Count + " lakes (" + frozen + " above both rings today, left out), " + cases + " troughs (" + notch +
+                           " across a lake above a notch in today's rim), " + drained + " drained; lava highest against both rings " +
+                           highest.ToString("F1") + " m");
+            Assert.True(fail.Count == 0, fail.Count + " failures, first: " + (fail.Count > 0 ? fail[0] : ""));
+            Assert.True(lakes.Count > 40 && cases > 100 && notch > 30, cases + " troughs, " + notch + " across a notch lake");
         }
 
         [Fact]
@@ -323,7 +397,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
 
         private static double Brightness(in SurfaceSample s) => s.R + s.G + s.B;
 
-        // The test's features (SF 986-994: never eligible; tests put their records on specs): one term centred on the
+        // The test's features (SF 986-995: never eligible; tests put their records on specs): one term centred on the
         // record's direction (values 0-2), its cap chord (value 3), its level (value 4).
 
         private abstract class LocalFeature : FeatureDef
@@ -369,6 +443,24 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             {
                 double v = _top - _drop * (1 - TermStubs.Smooth(3 * (1 - S(c))));
                 return v > h ? v : h;
+            }
+        }
+
+        /// <summary>A trough flat at its floor within two thirds of the cap, above every height at its edge, combined by min (a graben).</summary>
+        private sealed class Channel : CapTerm
+        {
+            private readonly double _floor, _rise;
+
+            public Channel(FeatureRecord r, double rise) : base(r, Stage.Constructs, HeightBounds.Min(r[4], r[4] + rise))
+            {
+                _floor = r[4];
+                _rise = rise;
+            }
+
+            public override double Apply(ref FieldContext c, double h)
+            {
+                double v = _floor + _rise * (1 - TermStubs.Smooth(3 * (1 - S(c))));
+                return v < h ? v : h;
             }
         }
 
@@ -448,6 +540,12 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 context.Add(new Flood(record));
                 context.Add(new Black(record));
             }
+        }
+
+        [Feature(995, "Test trough", Stage = Stage.Constructs)]
+        private sealed class Trough995 : LocalFeature
+        {
+            public override void Compose(FeatureRecord record, ComposeContext context) => context.Add(new Channel(record, context.LegacyRawMaxM - record[4] + 1));
         }
 
         [Feature(994, "Test fill painted black without dune seas", Stage = Stage.Fills, Replaces = Legacy.DuneSeas)]

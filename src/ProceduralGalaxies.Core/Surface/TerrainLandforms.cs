@@ -116,11 +116,10 @@ namespace ProceduralGalaxies.Core.Surface
             public readonly List<LandformInfo> Info = new List<LandformInfo>();
             /// <summary>
             /// Where the absolute levels were read (surface features W6: version 5 reads them again from the composed field,
-            /// <c>TerrainComposed.cs</c>): eight rim points per rayed crater, in crater order; seven floor points per lava lake,
-            /// in lake order; and each lake's entry in <see cref="Info"/>.
+            /// <c>TerrainComposed.cs</c>): eight rim points per rayed crater, in crater order; and each lake's entry in
+            /// <see cref="Info"/>.
             /// </summary>
             public readonly List<(double X, double Y, double Z)> CraterRims = new List<(double, double, double)>();
-            public readonly List<(double X, double Y, double Z)> LakeFloors = new List<(double, double, double)>();
             public readonly List<int> LakeInfo = new List<int>();
         }
 
@@ -1239,14 +1238,11 @@ namespace ProceduralGalaxies.Core.Surface
                     Perpendicular(v.X, v.Y, v.Z, 0.31, 0.83, 0.47, out double e1x, out double e1y, out double e1z);
                     double e2x = v.Y * e1z - v.Z * e1y, e2y = v.Z * e1x - v.X * e1z, e2z = v.X * e1y - v.Y * e1x;
                     double floor = Raw(v.X, v.Y, v.Z, out _), lowest = floor;
-                    p.LakeFloors.Add((v.X, v.Y, v.Z));
                     for (int j = 0; j < 6; j++)
                     {
                         double a = j * DetMath.TwoPi / 6, ca = DetMath.Cos(a), sa = DetMath.Sin(a), r = 0.5 * v.Rc;
                         double cr = DetMath.Cos(r), sr = DetMath.Sin(r);
-                        double px = cr * v.X + sr * (ca * e1x + sa * e2x), py = cr * v.Y + sr * (ca * e1y + sa * e2y), pz = cr * v.Z + sr * (ca * e1z + sa * e2z);
-                        p.LakeFloors.Add((px, py, pz));
-                        double hj = Raw(px, py, pz, out _);
+                        double hj = Raw(cr * v.X + sr * (ca * e1x + sa * e2x), cr * v.Y + sr * (ca * e1y + sa * e2y), cr * v.Z + sr * (ca * e1z + sa * e2z), out _);
                         floor += hj;
                         if (hj < lowest) lowest = hj;
                     }

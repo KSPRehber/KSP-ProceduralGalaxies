@@ -177,13 +177,14 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         }
 
         /// <summary>
-        /// The heights with every landform skipped, for reading the landforms' levels: with <paramref name="composed"/> this
-        /// pipeline's substrate, site lookups, height terms of every stage and replacements (the ground today's younger
-        /// landforms lie on); without, today's legacy terms alone (the field the levels were placed on). Never runs colours.
+        /// The heights with the landforms <paramref name="skip"/> skipped (every landform, or the lava lakes), for reading the
+        /// landforms' levels: with <paramref name="composed"/> this pipeline's substrate, site lookups, height terms of every
+        /// stage and replacements (the ground today's younger landforms lie on); without, today's legacy terms alone (with
+        /// every landform skipped, the field the levels were placed on). Never runs colours.
         /// </summary>
-        private TerrainPipeline(TerrainPipeline p, bool composed)
+        private TerrainPipeline(TerrainPipeline p, bool composed, Legacy skip)
         {
-            Replaced = (composed ? p.Replaced : Legacy.None) | Landforms;
+            Replaced = (composed ? p.Replaced : Legacy.None) | skip;
             Substrate = composed ? p.Substrate : Array.Empty<SubstrateTerm>();
             Heights = p.Heights;
             HeightStart = p.HeightStart;
@@ -211,11 +212,14 @@ namespace ProceduralGalaxies.Core.Surface.Composition
             _marks = p._marks;
         }
 
-        /// <summary>The composed ground without landforms (<see cref="TerrainPipeline(TerrainPipeline, bool)"/>).</summary>
-        internal TerrainPipeline WithoutLandforms() => new TerrainPipeline(this, true);
+        /// <summary>The composed ground without landforms (<see cref="TerrainPipeline(TerrainPipeline, bool, Legacy)"/>).</summary>
+        internal TerrainPipeline WithoutLandforms() => new TerrainPipeline(this, true, Landforms);
 
-        /// <summary>Today's ground without landforms: the field the landforms were placed on.</summary>
-        internal TerrainPipeline TodayWithoutLandforms() => new TerrainPipeline(this, false);
+        /// <summary>The composed ground the lava lakes lie on: every landform but the lakes, the youngest.</summary>
+        internal TerrainPipeline WithoutLakes() => new TerrainPipeline(this, true, Legacy.LavaLakes);
+
+        /// <summary>Today's ground the lava lakes lie on (with today's rayed craters' levels: read it before they move).</summary>
+        internal TerrainPipeline TodayWithoutLakes() => new TerrainPipeline(this, false, Legacy.LavaLakes);
 
         /// <summary>
         /// The pipeline of <paramref name="spec"/> (version 5 or later) with <paramref name="registry"/>'s features. A
