@@ -19,9 +19,12 @@ namespace ProceduralGalaxies.GoldenCheck
     /// and the sample with the ground material; per body: the constructor; and the site sets' cube map (build, lookup
     /// through the map, search over every seed). Arms rotate per body and round; the result per arm is the median over
     /// rounds of the mean over bodies, and each difference to version 4 is the median of the per-round differences.
-    /// The acceptance figure for the row's "empty pipeline" is the one-term arm, printed last: a version-5 field whose
-    /// pipeline is empty runs today's code (the "v5 empty" arm only shows the version gate is free), so the composed path's
-    /// fixed cost (the thread's context, the stage checks, one term's call) is what every field with a feature pays.
+    /// The acceptance figure is the plan's W6 gate, the empty pipeline (the "v5 empty" arm: a version-5 field whose
+    /// pipeline is empty, ≤ +0.02 µs mean), printed last. The other arms are the composed path's fixed costs, which every
+    /// field with a feature pays (the thread's context, the stage checks, the terms' calls; the general path for substrate
+    /// terms, site sets and replaced legacy terms). The main session's ruling of 2026-12-12 books those under wave 1's
+    /// allowance, so the bench prints them after the acceptance line as the baseline wave-1 units budget against
+    /// (<c>tests/variety/cost-ledger.txt</c>, [W6]).
     /// Pin it to one core (<c>taskset -c 4</c>, a performance core with an idle sibling) on a quiet machine and run it under
     /// .NET and Mono, more than once: a process's code layout moves today's time by about ±0.01 µs.
     /// <para>Usage: <c>GoldenCheck --bench-pipeline [--directions N] [--rounds N] [--every K] [--arms 0,2,...]</c> (defaults 1,000,
@@ -33,7 +36,14 @@ namespace ProceduralGalaxies.GoldenCheck
 
         private static readonly string[] Arms = { "v4 today", "v5 empty", "v5 one term", "v5 identity terms", "v5 site sets", "v5 all stubs" };
 
-        private const int OneTerm = 2; // the acceptance arm
+        private const int Empty = 1; // the acceptance arm: the plan's W6 gate, the empty pipeline
+
+        /// <summary>What each arm's difference to v4 stands for in the acceptance and baseline lines.</summary>
+        private static readonly string[] Meaning =
+        {
+            "", "the empty pipeline", "one identity height term, lean height path", "identity terms at every hook, general path for the substrate term",
+            "province and unit site sets, general path", "the term stubs together, which replace today's craters and can read below v4",
+        };
 
         private static readonly int[] All =
             { TermStubs.NoOp, TermStubs.Dome, TermStubs.FillPlain, TermStubs.Plateau, TermStubs.Provinces, TermStubs.CraterSwap, TermStubs.PaletteSwap };
@@ -97,7 +107,7 @@ namespace ProceduralGalaxies.GoldenCheck
                     }
 
             string[] calls = { "Sample", "Height", "Sample+material" };
-            var fixedCost = new double[3];
+            var delta = new double[Arms.Length, 3];
             for (int call = 0; call < 3; call++)
             {
                 Console.WriteLine();
@@ -114,7 +124,7 @@ namespace ProceduralGalaxies.GoldenCheck
                     }
                     Array.Sort(own);
                     Array.Sort(diff);
-                    if (a == OneTerm) fixedCost[call] = Median(diff);
+                    delta[a, call] = Median(diff);
                     Console.WriteLine("  " + Arms[a].PadRight(18) + " " + F(Median(own)) + "  min " + F(own[0]) +
                                       (a == 0 ? "" : "   Δ " + Signed(Median(diff)) + "  (" + Signed(diff[0]) + " .. " + Signed(diff[rounds - 1]) + ")"));
                 }
@@ -122,9 +132,7 @@ namespace ProceduralGalaxies.GoldenCheck
 
             if (some)
             {
-                Console.WriteLine();
-                Console.WriteLine("acceptance (W6 row: the composed path's fixed cost, the one-term arm, ≤ +0.02 µs mean): Sample " + Signed(fixedCost[0]) +
-                                  ", Height " + Signed(fixedCost[1]) + ", Sample+material " + Signed(fixedCost[2]) + " µs" + (on[OneTerm] ? "" : " (arm not run)"));
+                Verdict(delta, on);
                 Console.WriteLine("sink " + _sink.ToString("G6", Inv));
                 return 0;
             }
@@ -164,12 +172,27 @@ namespace ProceduralGalaxies.GoldenCheck
             }
 
             SiteSets();
-            Console.WriteLine();
-            Console.WriteLine("acceptance (W6 row: the composed path's fixed cost, the one-term arm, ≤ +0.02 µs mean): Sample " + Signed(fixedCost[0]) +
-                              ", Height " + Signed(fixedCost[1]) + ", Sample+material " + Signed(fixedCost[2]) + " µs");
+            Verdict(delta, on);
             Console.WriteLine("sink " + _sink.ToString("G6", Inv));
             return 0;
         }
+
+        /// <summary>
+        /// The acceptance line (the plan's W6 gate: the empty pipeline, ≤ +0.02 µs mean) and, under it, the other arms as the
+        /// baseline wave 1 budgets against (main-session ruling of 2026-12-12; tests/variety/cost-ledger.txt, [W6]).
+        /// </summary>
+        private static void Verdict(double[,] delta, bool[] on)
+        {
+            Console.WriteLine();
+            Console.WriteLine("acceptance (plan, W6 row: " + Meaning[Empty] + " ≤ +0.02 µs mean; the \"" + Arms[Empty] + "\" arm): " +
+                              (on[Empty] ? Deltas(delta, Empty) + (delta[Empty, 0] <= 0.02 ? "  OK" : "  OVER") : "arm not run"));
+            Console.WriteLine("baseline for wave 1 (the composed path's fixed cost a field with features pays, booked under wave 1's allowance):");
+            for (int a = Empty + 1; a < Arms.Length; a++)
+                if (on[a]) Console.WriteLine("  " + Arms[a].PadRight(18) + " " + Deltas(delta, a) + "  (" + Meaning[a] + ")");
+        }
+
+        private static string Deltas(double[,] delta, int arm) =>
+            "Sample " + Signed(delta[arm, 0]) + ", Height " + Signed(delta[arm, 1]) + ", Sample+material " + Signed(delta[arm, 2]) + " µs";
 
         private static TerrainField Field(int arm, SurfaceSpec s)
         {

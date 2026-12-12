@@ -361,8 +361,100 @@ Sizes are code plus tests: S under 300 lines, M 300-800, L 800-1,500, XL over 1,
 | W7 Rules and hooks | F1-F30 and Table A as data with a checker over a 20,000-system sample; cosmetic hook interfaces wired as no-ops into `GroundMap`, `CloudLook`, `ScatterRules`, `PGGlowMod` | `Surface/Rules/` | W6 | the v4 sample reproduces the audit's flags by rule; wiring changes no cosmetic output | L |
 | W8 Wave-0 close | L3-v5 key frozen; version 4 re-baselined under it; rarity ledger; projected shares (regimes, archetypes, cloud and haze looks, hidden surfaces) on 1 M bodies; owner review sheet; `docs/determinism.md` rules for feature streams and registry order | reports under `test-output/` | W7 | golden files unchanged | M |
 
-**Built:** not yet. **In game:** not yet (one round: a vessel parked before the update, saved and loaded after it, on
-the same ground; no exceptions).
+**Built:** 2026-12-10 to 2026-12-12 on `sf-integration`, one unit at a time (integration head dba9d2e, then the wave-0
+close-out), not yet on `main`. Each unit had three adversarial reviews (determinism, physics, cost) and up to four fix
+rounds; each merge re-ran the Core tests, the golden file under .NET and Mono, the plugin compile check (outputs
+redirected, never into GameData) and every earlier unit's checks. At the close: 1,680 Core tests pass;
+`tests/golden/sectors.txt` is unchanged against `main`; `SurfaceGenerator.Version` 4, `KspMapper.Version` 5,
+`GeneratorVersion` 1; the legacy digests of versions 1-4 (v1 7617B673AB109F0B, v2 0908049312A4D31E, v3
+AB860D8B627C3618, v4 D623EC9197E205C0) are equal under .NET and Mono and to the base before W6. Nothing a player sees
+changes. Logs and censuses: `test-output/surface-features/wave0/<unit>/` and `.../wave0/integration/<unit>/`; the owner
+review sheet: `test-output/surface-features/wave0/owner-review.md`.
+- **W1 Measurement** (9b63562, fix ea8c955; merge eb7a005, integration 579cc66). `tools/research/VarietyAudit`;
+  `Surface/Variety/` (frozen L1-L3 v4 keys, plug-in, Miller-Madow and Chao-Shen estimators, descriptor vector 1,
+  deterministic k-means); `tests/variety/scorecard-v4.txt` with [reduced], [audit] and [1m] blocks;
+  `VarietyRegressionTests`. The 2026-12-09 audit reproduces body for body: 835.8 / 292.0 / 1,710.3 / 7.0 %; 1 M bodies
+  880.9 / 290.4 / 1,720.3 / 6.6 %. Descriptors and clusters are bit-identical under .NET and Mono. The 1 M run takes
+  12 minutes and 7.8 GB (9.4 GB with `--v5`). Deviations: the frozen k = 64 cluster metric does not see the grey ball
+  (31.8 % of bodies); orbit-only variants are reported beside it and the headline is an owner choice. The smallest
+  large class counts classes with at least 100 same-look pairs (12.4, Moon/Sulfur).
+- **W2 Cost harness** (7e573f4, 2c9a0f1, fix db20c77; merge 7a242f0). `GoldenCheck --cost-ab`, `--cost-cmd`,
+  `--cost-set`, `--cost-serve`, the cost walk; `tests/variety/cost-v4.txt`. Version 4 under Mono: `Sample` 2.083 µs mean,
+  2.825 p99 (golden bodies), 2.035 / 2.704 (the 200-body set); constructor 35.4 µs mean, 145 µs max; `Generate`
+  8.81 ms mean; worst cost-walk segment 4.14 µs; globe 245.7 ms. With `--restarts 3` the harness resolves about
+  0.01 µs, not the 0.005 µs first claimed, so a +0.02 µs check needs `--restarts 5` or more. Deviation: the set is
+  stratified by the L1-v4 class (kind × style), not by regime; `CostSet.StratumOf` was never switched (below).
+- **W3 Mapper pin** (e4892ee, fix ff36e83; merge ceeede9, integration ff7ea52). `mapperVersion` beside
+  `surfaceVersion` in `PARKED/SYSTEM` and `MATERIALIZED` (records without it read as 5; a newer build's numbers are kept
+  raw and only generation falls back to today's); `KspMapper` takes the version; `tests/pins/mapper-v5.txt`, 144 blocks
+  (three pool limits, surface versions 1-4), bit-identical under .NET and Mono. Today's mapper file must cover every
+  supported surface version (MAPPER PINS INCOMPLETE otherwise; see Versioning). The plugin's save code is
+  compile-checked only.
+- **W4 State layer** (c3edd1e, fixes d5298dd, b039455, 41fc796, 15a56c4; merge 31f2868). `Surface/State/` (PS-01 to
+  PS-28, SF-168 partner tides, Table A rows, the system pass), the context into `Generate` (versions 1-4 ignore it),
+  `GoldenCheck --state-census`. 102 rules are census assertions with 0 breaks on the reduced, audit and 1 M samples
+  under both runtimes; 8 cannot be expressed yet (F8, F11, F13, F23, F29, F30, 5.2.4, 5.2.5). The probe bodies land as
+  the row asks (Io, Enceladus and Titan at median rolls). Shares on 1 M bodies: DL 34.9 % (fails 40-60 %: owner
+  decision), SL 15.0 %, ML 2.0 %, EP+SQ+SG 9.1 %, HP 1.6 %, IA 9.0 % of icy bodies. System pass under Mono 0.041 ms
+  mean, 0.24 ms p99 per system. Life tiers per system on 1 M: L1 1 in 484, L2 1 in 2,812, L3 1 in 1,004, L4 1 in
+  6,883, L5 1 in 24,619. Physics fixes in review: Mars got plates 17 % of the time (now 0.4 %, the dry draw's 1 %
+  slice), a size-free dead lid, a habitable-zone gate on past water, water past the runaway, dust only in its rows.
+- **W5 Registry and selection** (3214500, fixes 66fb4e3, be066b8, 8bf98fa, 3bb5d9b, 76616ae; merge 09392b8).
+  `Surface/Features/`: `[Feature]`, `FeatureDef`, the registry sorted by stage and SF number, `FeatureSet` and its codec
+  node, the body character, eligibility, tiers, budgets, exclusions, signatures, themes and palettes by §6.1;
+  `FeatureContract<T>`; `GoldenCheck --features-manifest`, `--feature-census`, `--feature-dump`; 35 stub features in
+  GoldenCheck; TerrainPreview `--feature`; `tests/golden/features.txt` (0 Core features). Feature census on the audit
+  sample: every check 0 except 3 look repeats in 2 young systems (stub coverage only). Selection under Mono 0.040 ms
+  per system; a stored set 475 bytes per body on average. Table A A3 brine seeps are not a sea (Mars keeps its
+  dichotomy and craters).
+- **W6 Composition pipeline** (e347225, ed4e900, db0eac5, 6f0b523, 579dd4b, ba308e0, fix c24706f; merge c6eac5d,
+  integration a95b3cb). `TerrainField` partial files: version-gated stages, `FieldContext`, `FeatureMarks` (12 slots),
+  the `SiteSet` cube map (checked against brute force over 100,000 directions per golden body), legacy replacement
+  switches, declared change bounds, levels from bounds (notes below), the lean height path. Composition census: 0 breaks
+  on every rule (audit: 973,490 sample outputs; lean against general path 337,270 cases). The empty pipeline costs
+  -0.002 µs under Mono (gate +0.02): accepted on that gate by the main session's ruling of 2026-12-12. The composed
+  path's fixed costs (one height term +0.012-0.024 µs, one colour term +0.027-0.034, the general path +0.094, site sets
+  +0.176, Mono) are the baseline wave 1 budgets against (`tests/variety/cost-ledger.txt`, [W6.baseline]); the bench
+  prints them under its acceptance line. Carried into version 5 as frozen "today" cases, with no owner unit yet:
+  TableA.lava-ponds 30,928, F1.lava-basin 861, S5.6.crater-floor 26, S5.2.lava-breach-sea 6, S5.2.lava-under-sea 3.
+- **W7 Rules and hooks** (c67fe58, 8345409, 8ceb290, fix e102c80; merge 448ea39, integration e190dbc).
+  `Surface/Rules/`: F1-F30 and Table A as data, `GoldenCheck --rule-check`; cosmetic hooks (`CosmeticHooks`, cached on
+  the spec) wired as no-ops into `GroundMap`, `CloudLook`, `ScatterRules` and `PGGlowMod` (`GlowLook.For`). On the v4
+  sample the checker reproduces the audit's flags by rule: 10,469 bodies (15.52 %), every flag explained; 46.0 % of
+  bodies break at least one look rule. Cosmetic digests unchanged. Rule check 13.4 s (.NET) and 39.3 s (Mono) for
+  20,000 systems, digest 0xBD11218AD884BBA9 on both. Deviations: F1.ocean keeps 109 breaks until W33's ice lid; water
+  ice on a sublimation lag is an owner reading (1,888 bodies); the scaled lava glow (`Pool/ScaledLooks.cs`), the rock
+  glow (`Pool/PGRockMod.cs`) and the sky (`AtmosphereLook`) do not go through the hooks yet.
+- **W8 Wave-0 close** (906c5a1, fix 62f6e1b; merge 555bcde, integration dba9d2e). The frozen L3-v5 key (`LookKeyV5`,
+  equal to L3-v4 at versions 1-4), `ProjectedAir` (frozen visibility thresholds, haze optical depth 0.05), the rarity
+  ledger (`GoldenCheck --rarity-ledger`), VarietyAudit `--v5`, the contract's ledger, rules and visibility parts,
+  `docs/determinism.md` rules for feature streams and registry order. Measurements on 1 M bodies: in "Row 0 in detail"
+  under Test strategy, and on the owner sheet.
+- **Close-out** (the commit after dba9d2e): `tests/variety/scorecard-v4.txt` gains the `keys5.*` and `base.*` lines of
+  W8's 1 M run (the reduced check passes with and without `--v5`); the cost ledger applies the 2026-12-12 ruling (W6
+  holds the plan's +0.02 µs, W10-W14 keep +0.10, the arms recorded as [W6.baseline]); `--bench-pipeline` names the
+  plan's gate; research 30 §8.6 carries the measured cluster, sibling, twin and constructor rows; Test strategy says
+  where Mono parity is checked.
+
+**Before wave 1 fans out** (the wave-1 head, W9, with the integrator):
+1. SFD2 is not built: `Generate` does not yet write the state into `SurfaceSpec` (regime, unit ages and resurfacing
+   type, liquid, climate, life) or call selection, so no `FeatureSet` exists at any version, and `LookFactsV5.Of` reads
+   regime, age, liquid and cloud as empty. W9 adds the fields with the bump to 5 (codec, `IsValid`, `Scaled`, digest);
+   W10 the ages.
+2. `FeatureContract<T>` lacks the 20 m continuity and slope walk through a term's probes and a "same spec, same
+   output" check on the composed field (it checks record draws only). Add both before units use the base.
+3. `CostSet.StratumOf` must return the regime, and the [set] blocks of `tests/variety/cost-v4.txt` be re-selected and
+   re-measured (`CostHarnessTests` pins the set), since the wave budgets are proven on the regime-stratified set.
+4. Owners for W6's frozen cases (proposed): the legacy lava lakes on rows that forbid ponds and the lakes above their
+   basin or under the sea to W18 (SF-41 replaces the B6 lava lakes at version 6; W9 may gate them by Table A at 5);
+   rayed-crater floors above their rims to W11; a liquid flag on fill terms, so dunes never stand on a stage-4 lake
+   (F9), to W9, checked by W17 and W32; `FeatureMarks.Set` on a slot no term reserved to a contract check in W9.
+5. Cosmetic hooks: the scaled lava glow and the rock glow through `GlowLook.For` (W41); the sky hook (W28).
+6. Cost: the empty pipeline measured -0.002 µs, so the head may return its +0.02 reservation to W10-W14; letting the
+   lean path cover colour-only legacy replacements (StylePalette, PolarCaps) saves about +0.026 µs per palette swap.
+
+**In game:** not yet (run by the main session; one round: a vessel parked before the update, saved and loaded after
+it, on the same ground; no exceptions).
 
 #### W6 notes: absolute levels follow declared bounds
 
@@ -526,9 +618,12 @@ particles under the moving root, UNVERIFIED; a dust-storm season).
 SF-165 to SF-167 are out of this plan.
 
 ## Test strategy
-- **Core tests** (`dotnet test`, under .NET and Mono): the feature contract tests and each unit's own tests; the state
-  layer's probe bodies and census shares; the registry, codec and selection tests; the pipeline's pin test for
-  versions 1-4 and every shipped version.
+- **Core tests** (`dotnet test`): the feature contract tests and each unit's own tests; the state layer's probe bodies
+  and census shares; the registry, codec and selection tests; the pipeline's pin test for versions 1-4 and every
+  shipped version. The Core test project targets net8.0 only, so the tests run under .NET; Mono parity is checked by
+  `GoldenCheck` built for net48 and run under Mono beside its .NET build: the golden file, the mapper pins, the
+  legacy digests of versions 1-4, the feature manifest, and the state, feature and rule-check censuses and the rarity
+  ledger, whose digests must match between the runtimes (wave 0 ran all of these on every merge).
 - **Consistency:** F1-F30 and the Table A coverage test over a 20,000-system sector sample on every merge; the probe
   bodies land in their intended rows; partial-pressure unit tests per species.
 - **Determinism:** the golden check under .NET and Mono (`dotnet run --project tools/ProceduralGalaxies.GoldenCheck -f
@@ -549,7 +644,8 @@ SF-165 to SF-167 are out of this plan.
 | 4 | ≤ 80 | ≥ 6,200 | ≥ 90 | ≤ 0.7 % | visible liquids ≥ 2 % |
 | 5 | ≤ 50 | ≥ 10,000 | ≥ 100 | < 0.5 % | every target of research 30 §8.6 |
 
-Row 0 in detail (W8). The L3-v5 baseline equals L3-v4 (version 4 re-baselined under L3-v5; `LookKeyV5Tests` pins it):
+Row 0 in detail (W8). The L3-v5 baseline equals L3-v4 (version 4 re-baselined under L3-v5; `LookKeyV5Tests` pins it
+on the reduced sample, and `tests/variety/scorecard-v4.txt` holds the `keys5.*` and `base.*` lines of every block):
 - audit: 292.0 collision-effective looks, 1,710.3 same-look pairs per 1,000, 835.8 entropy-effective looks (plug-in;
   861.5 Miller-Madow), 7.0 % of systems repeating a look;
 - 1 M: 290.4 / 1,720.3 / 880.9 plug-in (884.1 Miller-Madow) / 6.6 %.

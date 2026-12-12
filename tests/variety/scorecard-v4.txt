@@ -166,6 +166,121 @@ nmi.archetype.b3Flags 0.156
 nmi.archetype.b6Flags 0.235
 nmi.archetype.craterRegime 0.454
 nmi.archetype.mountains 0.035
+keys5.systems 1000
+keys5.systemsWithBodies 760
+keys5.bodies 3444
+keys5.l3.digest 0xA454AA7B632E88C7
+keys5.l1.distinct 6
+keys5.l1.entropyBits 2.0338
+keys5.l1.collisionEffective 3.9
+keys5.l2.distinct 106
+keys5.l2.entropyBits 5.3121
+keys5.l2.collisionEffective 23.3
+keys5.l3.distinct 1117
+keys5.l3.singletons 628
+keys5.l3.doubletons 183
+keys5.l3.samePairs 20264
+keys5.l3.entropyBits 9.1247
+keys5.l3.millerMadowBits 9.3585
+keys5.l3.chaoShenBits 9.4426
+keys5.l3.effective 558.2
+keys5.l3.effectiveMillerMadow 656.4
+keys5.l3.effectiveChaoShen 695.8
+keys5.l3.chao1 2194.6
+keys5.l3.coverage 0.817654
+keys5.l3.collisionEffective 292.6
+keys5.l3.renyi2Bits 8.1927
+keys5.l3.pairsPer1000 1707.2
+keys5.l3.topShare 0.019454
+keys5.l3.top20Share 0.206156
+keys5.l3.covering50 118
+keys5.l3.covering90 773
+keys5.l3.top1 0.019454 Moon/Classic ocean=0 caps=0 cloud=None glow=0 mtn=0 craters=heavy feat=-B- land=---Y--
+keys5.l3.top2 0.016551 Moon/Classic ocean=0 caps=0 cloud=None glow=0 mtn=0 craters=heavy feat=--- land=---Y--
+keys5.l3.top3 0.013357 IcyMoon/Classic ocean=0 caps=0 cloud=None glow=0 mtn=0 craters=heavy feat=--- land=------
+keys5.l3.top4 0.011905 IcyMoon/Classic ocean=0 caps=0 cloud=None glow=0 mtn=1 craters=heavy feat=--- land=------
+keys5.l3.top5 0.011614 Rocky/Classic ocean=0 caps=0 cloud=None glow=0 mtn=1 craters=heavy feat=--- land=------
+keys5.system.multiBody 625
+keys5.system.withRepeat 54
+keys5.system.repeatShare 0.071053
+keys5.system.repeatShareOfMulti 0.086400
+keys5.system.siblingPairs 11428
+keys5.system.sameLookPairs 67
+keys5.system.sameLookPairShare 0.005863
+keys5.class.count 6
+keys5.class.weightedEntropyBits 7.0910
+keys5.class.weightedMillerMadowBits 7.3237
+keys5.class.weightedChaoShenBits 7.4672
+keys5.class.smallestLarge Moon/- 48.8
+keys5.class.Rocky/- 1075 0.3121 178.6 318.3 8.3140 406.8 481.8 3233
+keys5.class.Moon/- 991 0.2877 48.8 79.1 6.3055 86.2 90.3 10055
+keys5.class.IcyMoon/- 828 0.2404 58.6 103.3 6.6911 117.5 128.1 5838
+keys5.class.Ice/- 507 0.1472 119.8 133.4 7.0597 160.3 173.2 1071
+keys5.l3DiffersFromV4 0
+base.stateBodies 3444 of 3444
+base.regime.MO 23 0.006678
+base.regime.HP 50 0.014518
+base.regime.ML 70 0.020325
+base.regime.EP 97 0.028165
+base.regime.SQ 131 0.038037
+base.regime.SG 84 0.024390
+base.regime.SL 506 0.146922
+base.regime.DL 1148 0.333333
+base.regime.IAt 53 0.015389
+base.regime.IAc 82 0.023810
+base.regime.ID 1200 0.348432
+base.kindRegime.l1.distinct 29
+base.kindRegime.l1.entropyBits 3.0752
+base.kindRegime.l1.collisionEffective 5.9
+base.kindRegime.class.count 29
+base.kindRegime.class.weightedEntropyBits 6.5110
+base.kindRegime.class.weightedMillerMadowBits 6.8157
+base.kindRegime.class.weightedChaoShenBits 7.2525
+base.kindRegime.class.smallestLarge Moon/DL 47.7
+base.kindRegime.class.Moon/DL 943 0.2738 47.7 76.8 6.2632 83.8 88.2 9316
+base.kindRegime.class.IcyMoon/ID 803 0.2332 58.2 102.3 6.6760 116.5 127.5 5531
+base.kindRegime.class.Rocky/SL 478 0.1388 183.9 231.9 7.8575 321.8 475.7 620
+base.kindRegime.class.Ice/ID 397 0.1153 121.1 122.7 6.9385 150.8 166.4 649
+base.kindRegime.class.Rocky/DL 204 0.0592 165.6 115.5 6.8512 161.5 234.4 125
+base.kindRegime.class.Rocky/SQ 123 0.0357 89.3 70.5 6.1395 99.6 158.6 84
+base.kindRegime.class.Rocky/EP 91 0.0264 70.6 49.7 5.6365 68.4 97.7 58
+base.kindRegime.class.Ice/IAc 81 0.0235 95.3 51.3 5.6808 72.9 116.3 34
+base.kindRegime.class.Rocky/SG 77 0.0224 487.7 69.1 6.1109 108.9 467.9 6
+base.cell.count 37 cells hold 0.8136 of bodies
+base.cell.smallest Moon/DL/150K 19.9
+base.cell.median 70.1
+base.cell.below30 8
+base.dl.bodies 1148 0.333333
+base.dl.collisionEffective 69.7
+base.dl.bareLightnessSd n 1148 mean 0.0786 median 0.0650 sd 0.0456
+base.dl.albedoLowDegreeShare n 1148 mean 0.3712 median 0.3448 sd 0.2133
+base.dl.albedoLowDegreePower n 1148 mean 0.0977351 median 0.0089127 sd 0.2034855
+base.air.visibleShare 0.269454
+base.air.looks 31
+base.air.topLookShare 0.115563 cs=N2 cf=Low
+base.air.looksAbove3pct 1
+base.air.hiddenShare 0.010743
+base.air.tholinUnderFloorShare 0.154472 of bodies; tholin held 0.194251
+base.air.closeCalls A10 0.000871 A5 0.002904
+base.air.covered.collisionEffectiveV4 333.0
+base.air.covered.collisionEffectiveProjected 333.0
+base.archetype.namedShare 0.885889
+base.archetype.top 0.248548 DeadLidRock
+base.age.young 0.149826
+base.age.mid 0.187863
+base.age.old 0.165215
+base.age.sat 0.497096
+base.liquid.visibleShare 0.101336
+base.projL3.collisionEffective 767.8
+base.projL3.pairsPer1000 650.6
+base.projL3.effectiveMillerMadow 1820.7
+base.projL3.topShare 0.012195
+base.projL3.system.repeatShare 0.056579
+base.vendi.all 21.48
+base.vendi.Ice 12.81 n 507
+base.vendi.IcyMoon 17.00 n 828
+base.vendi.Moon 15.27 n 991
+base.vendi.Rocky 14.37 n 1075
 
 [audit]
 # 4 seeds x 5,000 systems (20,000), surface version 4; descriptors on every body (10,000 directions)
@@ -319,6 +434,123 @@ nmi.archetype.b3Flags 0.159
 nmi.archetype.b6Flags 0.221
 nmi.archetype.craterRegime 0.456
 nmi.archetype.mountains 0.026
+keys5.systems 20000
+keys5.systemsWithBodies 15279
+keys5.bodies 67454
+keys5.l3.digest 0x166BD69405AA9508
+keys5.l1.distinct 6
+keys5.l1.entropyBits 2.0350
+keys5.l1.collisionEffective 3.8
+keys5.l2.distinct 125
+keys5.l2.entropyBits 5.3714
+keys5.l2.collisionEffective 24.1
+keys5.l3.distinct 4084
+keys5.l3.singletons 1255
+keys5.l3.doubletons 561
+keys5.l3.samePairs 7789790
+keys5.l3.entropyBits 9.7070
+keys5.l3.millerMadowBits 9.7507
+keys5.l3.chaoShenBits 9.7877
+keys5.l3.effective 835.8
+keys5.l3.effectiveMillerMadow 861.5
+keys5.l3.effectiveChaoShen 883.8
+keys5.l3.chao1 5487.8
+keys5.l3.coverage 0.981395
+keys5.l3.collisionEffective 292.0
+keys5.l3.renyi2Bits 8.1901
+keys5.l3.pairsPer1000 1710.3
+keys5.l3.topShare 0.019539
+keys5.l3.top20Share 0.198950
+keys5.l3.covering50 129
+keys5.l3.covering90 1262
+keys5.l3.top1 0.019539 Moon/Classic ocean=0 caps=0 cloud=None glow=0 mtn=0 craters=heavy feat=--- land=---Y--
+keys5.l3.top2 0.019347 Moon/Classic ocean=0 caps=0 cloud=None glow=0 mtn=0 craters=heavy feat=-B- land=---Y--
+keys5.l3.top3 0.013283 IcyMoon/Classic ocean=0 caps=0 cloud=None glow=0 mtn=0 craters=heavy feat=--- land=------
+keys5.l3.top4 0.012053 IcyMoon/Classic ocean=0 caps=0 cloud=None glow=0 mtn=1 craters=heavy feat=--- land=------
+keys5.l3.top5 0.010422 Rocky/Classic ocean=0 caps=0 cloud=None glow=0 mtn=1 craters=heavy feat=--- land=------
+keys5.system.multiBody 12158
+keys5.system.withRepeat 1070
+keys5.system.repeatShare 0.070031
+keys5.system.repeatShareOfMulti 0.088008
+keys5.system.siblingPairs 219011
+keys5.system.sameLookPairs 1299
+keys5.system.sameLookPairShare 0.005931
+keys5.class.count 6
+keys5.class.weightedEntropyBits 7.6720
+keys5.class.weightedMillerMadowBits 7.7156
+keys5.class.weightedChaoShenBits 7.7467
+keys5.class.smallestLarge Moon/- 46.0
+keys5.class.Rocky/- 22263 0.3300 191.3 657.6 9.3612 696.7 727.4 1295072
+keys5.class.Moon/- 19154 0.2840 46.0 91.9 6.5216 93.0 94.2 3985543
+keys5.class.IcyMoon/- 15604 0.2313 58.7 131.9 7.0436 134.2 135.7 2072518
+keys5.class.Ice/- 9416 0.1396 112.6 186.3 7.5417 191.1 192.6 393614
+keys5.l3DiffersFromV4 0
+base.stateBodies 67454 of 67454
+base.regime.MO 423 0.006271
+base.regime.HP 1091 0.016174
+base.regime.ML 1448 0.021466
+base.regime.EP 2218 0.032882
+base.regime.SQ 2592 0.038426
+base.regime.SG 1642 0.024343
+base.regime.SL 10436 0.154713
+base.regime.DL 22584 0.334806
+base.regime.IAt 818 0.012127
+base.regime.IAc 1508 0.022356
+base.regime.ID 22694 0.336437
+base.kindRegime.l1.distinct 33
+base.kindRegime.l1.entropyBits 3.1057
+base.kindRegime.l1.collisionEffective 6.1
+base.kindRegime.class.count 33
+base.kindRegime.class.weightedEntropyBits 7.4583
+base.kindRegime.class.weightedMillerMadowBits 7.5511
+base.kindRegime.class.weightedChaoShenBits 7.6163
+base.kindRegime.class.smallestLarge Moon/DL 45.4
+base.kindRegime.class.Moon/DL 18195 0.2697 45.4 90.1 6.4933 91.2 92.4 3643833
+base.kindRegime.class.IcyMoon/ID 15187 0.2251 58.5 131.2 7.0354 133.5 135.0 1971102
+base.kindRegime.class.Rocky/SL 9780 0.1450 217.6 682.9 9.4156 754.0 801.9 219791
+base.kindRegime.class.Ice/ID 7507 0.1113 115.3 188.2 7.5562 194.1 195.7 244427
+base.kindRegime.class.Rocky/DL 4360 0.0646 155.6 386.1 8.5930 434.8 471.5 61055
+base.kindRegime.class.Rocky/SQ 2395 0.0355 100.7 292.7 8.1934 345.1 400.4 28456
+base.kindRegime.class.Rocky/EP 2076 0.0308 75.9 219.1 7.7754 256.0 299.9 28365
+base.kindRegime.class.Rocky/SG 1539 0.0228 221.4 432.1 8.7551 547.7 631.6 5346
+base.kindRegime.class.Ice/IAc 1471 0.0218 102.7 150.2 7.2308 164.8 169.4 10523
+base.cell.count 33 cells hold 0.7867 of bodies
+base.cell.smallest Moon/DL/200K 20.9
+base.cell.median 74.6
+base.cell.below30 8
+base.dl.bodies 22584 0.334806
+base.dl.collisionEffective 68.8
+base.dl.bareLightnessSd n 22584 mean 0.0773 median 0.0609 sd 0.0473
+base.dl.albedoLowDegreeShare n 22584 mean 0.3672 median 0.3304 sd 0.2186
+base.dl.albedoLowDegreePower n 22584 mean 0.1020422 median 0.0075130 sd 0.2112639
+base.air.visibleShare 0.256041
+base.air.looks 38
+base.air.topLookShare 0.101684 cs=N2 cf=Low
+base.air.looksAbove3pct 1
+base.air.hiddenShare 0.014158
+base.air.tholinUnderFloorShare 0.138257 of bodies; tholin held 0.177766
+base.air.closeCalls A10 0.000771 A5 0.003024
+base.air.covered.collisionEffectiveV4 362.7
+base.air.covered.collisionEffectiveProjected 511.8
+base.archetype.namedShare 0.877012
+base.archetype.top 0.248036 DeadLidRock
+base.age.young 0.151244
+base.age.mid 0.211240
+base.age.old 0.147938
+base.age.sat 0.489578
+base.liquid.visibleShare 0.100809
+base.projL3.collisionEffective 828.9
+base.projL3.pairsPer1000 602.6
+base.projL3.effectiveMillerMadow 4972.3
+base.projL3.topShare 0.012053
+base.projL3.system.repeatShare 0.051378
+base.vendi.all 21.57
+base.vendi.Ice 12.68 n 9416
+base.vendi.IcyMoon 17.13 n 15604
+base.vendi.Lava 4.21 n 503
+base.vendi.Moon 15.27 n 19154
+base.vendi.Ocean 1.81 n 514
+base.vendi.Rocky 14.84 n 22263
 
 [1m]
 # 4 seeds x 74,250 systems (297,000), surface version 4; no desc.* lines (descriptors cover only the audit prefix)
@@ -459,3 +691,113 @@ nmi.archetype.b3Flags 0.158
 nmi.archetype.b6Flags 0.220
 nmi.archetype.craterRegime 0.457
 nmi.archetype.mountains 0.026
+keys5.systems 297000
+keys5.systemsWithBodies 227554
+keys5.bodies 1008559
+keys5.l3.digest 0x946AC5B869189A81
+keys5.l1.distinct 6
+keys5.l1.entropyBits 2.0358
+keys5.l1.collisionEffective 3.8
+keys5.l2.distinct 129
+keys5.l2.entropyBits 5.3821
+keys5.l2.collisionEffective 24.1
+keys5.l3.distinct 7185
+keys5.l3.singletons 1034
+keys5.l3.doubletons 552
+keys5.l3.samePairs 1751583848
+keys5.l3.entropyBits 9.7829
+keys5.l3.millerMadowBits 9.7880
+keys5.l3.chaoShenBits 9.7913
+keys5.l3.effective 880.9
+keys5.l3.effectiveMillerMadow 884.1
+keys5.l3.effectiveChaoShen 886.1
+keys5.l3.chao1 8153.4
+keys5.l3.coverage 0.998975
+keys5.l3.collisionEffective 290.4
+keys5.l3.renyi2Bits 8.1817
+keys5.l3.pairsPer1000 1720.3
+keys5.l3.topShare 0.020223
+keys5.l3.top20Share 0.198834
+keys5.l3.covering50 132
+keys5.l3.covering90 1337
+keys5.l3.top1 0.020223 Moon/Classic ocean=0 caps=0 cloud=None glow=0 mtn=0 craters=heavy feat=-B- land=---Y--
+keys5.l3.top2 0.019803 Moon/Classic ocean=0 caps=0 cloud=None glow=0 mtn=0 craters=heavy feat=--- land=---Y--
+keys5.l3.top3 0.013009 IcyMoon/Classic ocean=0 caps=0 cloud=None glow=0 mtn=1 craters=heavy feat=--- land=------
+keys5.l3.top4 0.012928 IcyMoon/Classic ocean=0 caps=0 cloud=None glow=0 mtn=0 craters=heavy feat=--- land=------
+keys5.l3.top5 0.010104 Rocky/Classic ocean=0 caps=0 cloud=None glow=0 mtn=1 craters=heavy feat=--- land=---Y--
+keys5.system.multiBody 181659
+keys5.system.withRepeat 15049
+keys5.system.repeatShare 0.066134
+keys5.system.repeatShareOfMulti 0.082842
+keys5.system.siblingPairs 3297924
+keys5.system.sameLookPairs 18532
+keys5.system.sameLookPairShare 0.005619
+keys5.class.count 6
+keys5.class.weightedEntropyBits 7.7471
+keys5.class.weightedMillerMadowBits 7.7523
+keys5.class.weightedChaoShenBits 7.7550
+keys5.class.smallestLarge Moon/- 45.2
+keys5.class.Rocky/- 335034 0.3322 197.0 737.2 9.5260 742.6 745.5 284884069
+keys5.class.Moon/- 286739 0.2843 45.2 93.0 6.5390 93.1 93.3 909845717
+keys5.class.IcyMoon/- 230494 0.2285 57.8 133.8 7.0641 134.0 134.0 459572064
+keys5.class.Ice/- 140637 0.1394 113.3 193.1 7.5935 193.6 193.8 87297623
+keys5.l3DiffersFromV4 0
+base.stateBodies 1008559 of 1008559
+base.regime.MO 5969 0.005918
+base.regime.HP 15951 0.015816
+base.regime.ML 21376 0.021195
+base.regime.EP 33441 0.033157
+base.regime.SQ 38613 0.038285
+base.regime.SG 24270 0.024064
+base.regime.SL 158602 0.157256
+base.regime.DL 339206 0.336327
+base.regime.IAt 11531 0.011433
+base.regime.IAc 22795 0.022602
+base.regime.ID 336805 0.333947
+base.kindRegime.l1.distinct 33
+base.kindRegime.l1.entropyBits 3.1077
+base.kindRegime.l1.collisionEffective 6.1
+base.kindRegime.class.count 33
+base.kindRegime.class.weightedEntropyBits 7.6583
+base.kindRegime.class.weightedMillerMadowBits 7.6758
+base.kindRegime.class.weightedChaoShenBits 7.6895
+base.kindRegime.class.smallestLarge Moon/DL 44.6
+base.kindRegime.class.Moon/DL 272085 0.2698 44.6 91.3 6.5130 91.5 91.6 829333209
+base.kindRegime.class.IcyMoon/ID 224781 0.2229 57.5 133.0 7.0556 133.2 133.3 439479944
+base.kindRegime.class.Rocky/SL 148340 0.1471 227.9 846.1 9.7247 858.7 866.0 48280571
+base.kindRegime.class.Ice/ID 112024 0.1111 115.4 196.8 7.6202 197.4 197.6 54359285
+base.kindRegime.class.Rocky/DL 66670 0.0661 149.0 468.5 8.8718 477.7 485.1 14915553
+base.kindRegime.class.Rocky/SQ 35566 0.0353 110.0 466.5 8.8656 485.6 508.7 5749180
+base.kindRegime.class.Rocky/EP 31015 0.0308 76.4 330.2 8.3672 343.9 364.7 6297186
+base.kindRegime.class.Rocky/SG 22844 0.0227 241.0 816.1 9.6726 868.0 904.2 1082820
+base.kindRegime.class.Ice/IAc 22299 0.0221 102.3 170.4 7.4124 172.3 173.0 2430561
+base.cell.count 34 cells hold 0.7920 of bodies
+base.cell.smallest Moon/DL/450K 21.3
+base.cell.median 73.6
+base.cell.below30 8
+base.dl.bodies 339206 0.336327
+base.dl.collisionEffective 68.1
+base.dl.bareLightnessSd n 22584 mean 0.0773 median 0.0609 sd 0.0473
+base.dl.albedoLowDegreeShare n 22584 mean 0.3672 median 0.3304 sd 0.2186
+base.dl.albedoLowDegreePower n 22584 mean 0.1020422 median 0.0075130 sd 0.2112639
+base.air.visibleShare 0.257489
+base.air.looks 43
+base.air.topLookShare 0.103703 cs=N2 cf=Low
+base.air.looksAbove3pct 1
+base.air.hiddenShare 0.014971
+base.air.tholinUnderFloorShare 0.139918 of bodies; tholin held 0.177826
+base.air.closeCalls A10 0.000961 A5 0.002756
+base.air.covered.collisionEffectiveV4 371.1
+base.air.covered.collisionEffectiveProjected 537.3
+base.archetype.namedShare 0.875244
+base.archetype.top 0.248596 DeadLidRock
+base.age.young 0.150367
+base.age.mid 0.216041
+base.age.old 0.144770
+base.age.sat 0.488822
+base.liquid.visibleShare 0.100018
+base.projL3.collisionEffective 827.4
+base.projL3.pairsPer1000 603.7
+base.projL3.effectiveMillerMadow 6636.9
+base.projL3.topShare 0.012188
+base.projL3.system.repeatShare 0.049663
