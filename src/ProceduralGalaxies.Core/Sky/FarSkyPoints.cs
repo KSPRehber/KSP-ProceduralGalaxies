@@ -168,22 +168,43 @@ namespace ProceduralGalaxies.Core.Sky
             }
 
             var ctx = new Context(request, dust);
-            var results = new List<FarSkyPoint>?[items.Count];
+            var results = new PointChunks?[items.Count];
             var counts = new long[items.Count];
             Parallel.For(0, items.Count, options, i =>
             {
-                var list = new List<FarSkyPoint>();
+                var chunks = new PointChunks();
                 Pass pass = passes[items[i].pass];
                 counts[i] = Run(pass, items[i].iy, items[i].iz, request, model, ctx, x0, y0, z0, reachLimit[pass.PopIndex], reachSprite[pass.PopIndex],
-                    list, out _);
-                results[i] = list.Count > 0 ? list : null;
+                    chunks, out _);
+                results[i] = chunks.Lists.Count > 0 ? chunks : null;
             });
             for (int i = 0; i < results.Length; i++)
             {
-                if (results[i] != null) all.Add(results[i]!);
+                if (results[i] != null) all.AddRange(results[i]!.Lists);
                 candidates += counts[i];
             }
             return all;
+        }
+
+        /// <summary>
+        /// One row of cubes' points, in lists of at most <see cref="ChunkPoints"/> in the order they are added (P4-1: one
+        /// list per row grew to arrays of 8 MB and more, and KSP's conservative collector often keeps such dropped arrays
+        /// for good). The lists follow each other in order, so the points' order is the same.
+        /// </summary>
+        internal sealed class PointChunks
+        {
+            /// <summary>Points per list (512 KB of points).</summary>
+            public const int ChunkPoints = 16384;
+
+            public readonly List<List<FarSkyPoint>> Lists = new List<List<FarSkyPoint>>();
+            private List<FarSkyPoint>? current;
+
+            public void Add(FarSkyPoint p)
+            {
+                if (current == null || current.Count == ChunkPoints)
+                    Lists.Add(current = Lists.Count == 0 ? new List<FarSkyPoint>() : new List<FarSkyPoint>(ChunkPoints));
+                current.Add(p);
+            }
         }
 
         private static double Reach2(double limit, double absMag)
@@ -198,7 +219,7 @@ namespace ProceduralGalaxies.Core.Sky
         /// count into <paramref name="expected"/>). Returns the candidates tested.
         /// </summary>
         private static long Run(in Pass pass, long iy, long iz, FarSkyRequest request, FarSkyModel model, Context? ctx, double x0, double y0, double z0,
-            double[]? reachLimit2, double[]? reachSprite2, List<FarSkyPoint>? output, out double expected)
+            double[]? reachLimit2, double[]? reachSprite2, PointChunks? output, out double expected)
         {
             double resolve2 = request.ResolveRadiusLy * request.ResolveRadiusLy;
             double reach = pass.Reach, c = pass.Cell, reach2 = reach * reach;

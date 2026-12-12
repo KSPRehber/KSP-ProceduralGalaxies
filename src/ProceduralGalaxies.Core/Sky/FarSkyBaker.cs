@@ -87,7 +87,8 @@ namespace ProceduralGalaxies.Core.Sky
     /// Output is deterministic for a request on one runtime and independent of the thread count. Transient memory at the
     /// defaults (2048² faces, about 3 million points from home) is roughly 90 MB of points, 55 MB of texel deposits and
     /// 25 MB per face being encoded (RGBA, mips, BC1); lower <see cref="FarSkySettings.PointLimitMagnitude"/> or
-    /// <see cref="FarSkySettings.MaxDegreeOfParallelism"/> to reduce it. The output is 2.8 MB per face.
+    /// <see cref="FarSkySettings.MaxDegreeOfParallelism"/> to reduce it. The output is 2.8 MB per face. The RGBA and mips
+    /// are <see cref="Buffers"/> scratch, and the points and deposits are kept in pieces of 1 MB or less (P4-1).
     /// </summary>
     public static class FarSkyBaker
     {
@@ -105,18 +106,24 @@ namespace ProceduralGalaxies.Core.Sky
             long composeTicks = 0, encodeTicks = 0;
             Parallel.For(0, FarSkyFaces.Count, p.Options, f =>
             {
-                var rgba = new byte[n * n * 4];
-                var row = new float[n * 3];
-                var watch = Stopwatch.StartNew();
-                for (int j = 0; j < n; j++)
+                // Scratch from Buffers (P4-1): a 2048² face is 16 MB, six per bake, once per system. Every byte is written
+                // below (EncodeRow fills each row).
+                byte[] rgba = Buffers.Bytes(n * n * 4);
+                try
                 {
-                    p.ComposeRow(f, j, row);
-                    EncodeRow(row, rgba, f, j, n, request.Settings.Dither);
+                    var row = new float[n * 3];
+                    var watch = Stopwatch.StartNew();
+                    for (int j = 0; j < n; j++)
+                    {
+                        p.ComposeRow(f, j, row);
+                        EncodeRow(row, rgba, f, j, n, request.Settings.Dither);
+                    }
+                    Interlocked.Add(ref composeTicks, watch.Elapsed.Ticks);
+                    watch.Restart();
+                    faces[f] = Dxt.EncodeWithMips(rgba, n, n, false);
+                    Interlocked.Add(ref encodeTicks, watch.Elapsed.Ticks);
                 }
-                Interlocked.Add(ref composeTicks, watch.Elapsed.Ticks);
-                watch.Restart();
-                faces[f] = Dxt.EncodeWithMips(rgba, n, n, false);
-                Interlocked.Add(ref encodeTicks, watch.Elapsed.Ticks);
+                finally { Buffers.Return(rgba); }
             });
             p.Stats.ComposeMs = sw.Elapsed.TotalMilliseconds;
             p.Stats.ComposeCpuMs = composeTicks / (double)TimeSpan.TicksPerMillisecond;
@@ -223,7 +230,7 @@ namespace ProceduralGalaxies.Core.Sky
             stats.VisiblePoints = visible;
             stats.PointsMs = sw.Elapsed.TotalMilliseconds;
             sw.Restart();
-            Parallel.For(0, FarSkyFaces.Count, options, f => deposits[f] = Deposits.Build(points, f, pointCount / 5, settings.FaceResolution));
+            Parallel.For(0, FarSkyFaces.Count, options, f => deposits[f] = Deposits.Build(points, f, settings.FaceResolution));
             stats.SplatMs = sw.Elapsed.TotalMilliseconds;
             return new Prepared(settings, diffuse, deposits, options, stats);
         }
@@ -234,7 +241,7 @@ namespace ProceduralGalaxies.Core.Sky
         /// stay sharp. Brighter ones cover a square the size of their sprite (at least the area that keeps a texel at or
         /// below 1), weighted by overlap.
         /// </summary>
-        internal static void Splat(in FarSkyPoint p, int n, DepositBuffer output)
+        internal static void Splat<TSink>(in FarSkyPoint p, int n, ref TSink output) where TSink : struct, IDepositSink
         {
             double px = p.S * n, py = p.T * n;
             double sc = 2.0 * p.S - 1, tc = 2.0 * p.T - 1;
@@ -264,63 +271,83 @@ namespace ProceduralGalaxies.Core.Sky
             }
         }
 
-        /// <summary>Texel deposits (texel index and linear RGB), appended in order.</summary>
-        internal sealed class DepositBuffer
+        /// <summary>Where <see cref="Splat"/> puts a point's texel deposits (texel index and linear RGB), in order.</summary>
+        internal interface IDepositSink
         {
-            public int[] Index;
-            public float[] Rgb;
-            public int Count;
-
-            public DepositBuffer(int capacity)
-            {
-                Index = new int[Math.Max(16, capacity)];
-                Rgb = new float[Index.Length * 3];
-            }
-
-            public void Add(int texel, float r, float g, float b)
-            {
-                if (Count == Index.Length)
-                {
-                    Array.Resize(ref Index, Index.Length * 2);
-                    Array.Resize(ref Rgb, Rgb.Length * 2);
-                }
-                Index[Count] = texel;
-                int o = 3 * Count++;
-                Rgb[o] = r;
-                Rgb[o + 1] = g;
-                Rgb[o + 2] = b;
-            }
+            void Add(int texel, float r, float g, float b);
         }
 
-        /// <summary>Point deposits of one face, grouped by row (counting sort; order within a row is the points' order).</summary>
+        /// <summary>
+        /// Point deposits of one face, grouped by row (order within a row is the points' order), kept in bands of
+        /// <see cref="BandRows"/> rows.
+        /// <para>Built in two passes over the points, counting each row's deposits and then writing them in place (P4-1):
+        /// one growing buffer per face, sorted into a second pair of arrays, allocated and dropped about 150 MB per face
+        /// for every system's sky. In KSP's conservative collector such large dropped arrays are often kept for good by
+        /// stray words that happen to point into them, so the bands keep every array small (about 1 MB at most); the
+        /// values and their order are the same.</para>
+        /// </summary>
         private sealed class Deposits
         {
-            public int[] RowStart = Array.Empty<int>();
-            public int[] Column = Array.Empty<int>();
-            public float[] Rgb = Array.Empty<float>();
+            /// <summary>Rows per band.</summary>
+            public const int BandRows = 16;
 
-            public static Deposits Build(List<List<FarSkyPoint>> points, int face, int capacity, int n)
+            /// <summary>Row r's deposits are numbers RowStart[r] to RowStart[r + 1] - 1, counted over the whole face.</summary>
+            public int[] RowStart = Array.Empty<int>();
+
+            /// <summary>Per band: each deposit's column, and its linear RGB (three per deposit), from the band's first deposit.</summary>
+            public int[][] Column = Array.Empty<int[]>();
+            public float[][] Rgb = Array.Empty<float[]>();
+
+            public static Deposits Build(List<List<FarSkyPoint>> points, int face, int n)
             {
-                var buf = new DepositBuffer(capacity);
+                var d = new Deposits { RowStart = new int[n + 1] };
+                var count = new RowCounter { Counts = d.RowStart, N = n };
                 foreach (List<FarSkyPoint> chunk in points)
                     for (int k = 0; k < chunk.Count; k++)
-                        if (chunk[k].Face == face) Splat(chunk[k], n, buf);
-                int count = buf.Count;
-                var d = new Deposits { RowStart = new int[n + 1], Column = new int[count], Rgb = new float[count * 3] };
-                int[] index = buf.Index;
-                float[] rgb = buf.Rgb;
-                for (int k = 0; k < count; k++) d.RowStart[index[k] / n + 1]++;
+                        if (chunk[k].Face == face) Splat(chunk[k], n, ref count);
                 for (int r = 0; r < n; r++) d.RowStart[r + 1] += d.RowStart[r];
-                var fill = new int[n];
-                for (int k = 0; k < count; k++)
+                int bands = (n + BandRows - 1) / BandRows;
+                d.Column = new int[bands][];
+                d.Rgb = new float[bands][];
+                for (int b = 0; b < bands; b++)
                 {
-                    int t = index[k], r = t / n, o = d.RowStart[r] + fill[r]++;
-                    d.Column[o] = t - r * n;
-                    d.Rgb[3 * o] = rgb[3 * k];
-                    d.Rgb[3 * o + 1] = rgb[3 * k + 1];
-                    d.Rgb[3 * o + 2] = rgb[3 * k + 2];
+                    int size = d.RowStart[Math.Min(n, (b + 1) * BandRows)] - d.RowStart[b * BandRows];
+                    d.Column[b] = new int[size];
+                    d.Rgb[b] = new float[size * 3];
                 }
+                var write = new RowWriter { D = d, N = n, Fill = new int[n] };
+                foreach (List<FarSkyPoint> chunk in points)
+                    for (int k = 0; k < chunk.Count; k++)
+                        if (chunk[k].Face == face) Splat(chunk[k], n, ref write);
                 return d;
+            }
+
+            /// <summary>Pass 1: deposits per row, into RowStart[r + 1].</summary>
+            private struct RowCounter : IDepositSink
+            {
+                public int[] Counts;
+                public int N;
+
+                public void Add(int texel, float r, float g, float b) => Counts[texel / N + 1]++;
+            }
+
+            /// <summary>Pass 2: each deposit at its row's next place, in the order they come (the points' order).</summary>
+            private struct RowWriter : IDepositSink
+            {
+                public Deposits D;
+                public int N;
+                public int[] Fill;
+
+                public void Add(int texel, float r, float g, float b)
+                {
+                    int row = texel / N, band = row / BandRows;
+                    int o = D.RowStart[row] + Fill[row]++ - D.RowStart[band * BandRows];
+                    D.Column[band][o] = texel - row * N;
+                    float[] rgb = D.Rgb[band];
+                    rgb[3 * o] = r;
+                    rgb[3 * o + 1] = g;
+                    rgb[3 * o + 2] = b;
+                }
             }
         }
 
@@ -374,12 +401,15 @@ namespace ProceduralGalaxies.Core.Sky
                     row[o + 2] = g[pa + 2] * w00 + g[pa + 5] * w10 + g[pb + 2] * w01 + g[pb + 5] * w11;
                 }
                 Deposits dep = _deposits[face];
-                for (int k = dep.RowStart[j]; k < dep.RowStart[j + 1]; k++)
+                int band = j / Deposits.BandRows, first = dep.RowStart[band * Deposits.BandRows];
+                int[] column = dep.Column[band];
+                float[] rgb = dep.Rgb[band];
+                for (int k = dep.RowStart[j] - first, end = dep.RowStart[j + 1] - first; k < end; k++)
                 {
-                    int o = 3 * dep.Column[k];
-                    row[o] += dep.Rgb[3 * k];
-                    row[o + 1] += dep.Rgb[3 * k + 1];
-                    row[o + 2] += dep.Rgb[3 * k + 2];
+                    int o = 3 * column[k];
+                    row[o] += rgb[3 * k];
+                    row[o + 1] += rgb[3 * k + 1];
+                    row[o + 2] += rgb[3 * k + 2];
                 }
             }
         }

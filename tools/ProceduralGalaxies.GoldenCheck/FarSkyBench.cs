@@ -48,6 +48,13 @@ namespace ProceduralGalaxies.GoldenCheck
             long bytes = 0;
             foreach (byte[] f in bake.Faces) bytes += f.Length;
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "output: 6 × {0} mips, {1:0.0} MB", bake.MipCount, bytes / 1e6));
+            // A digest of the six chains, to check that a change to the baker's memory handling leaves its output alone.
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                foreach (byte[] f in bake.Faces) sha.TransformBlock(f, 0, f.Length, null, 0);
+                sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                Console.WriteLine("faces sha256: " + BitConverter.ToString(sha.Hash!).Replace("-", "").ToLowerInvariant());
+            }
             if (dir != null) WritePreviews(bake, request, dir);
             return 0;
         }

@@ -511,7 +511,11 @@ namespace ProceduralGalaxies.Diagnostics
             tracked.Clear();
         }
 
-        private void Update() => LeakWatch.RunPending();
+        private void Update()
+        {
+            LeakWatch.RunPending();
+            HeapCensus.RunPending();
+        }
 
         private void OnVesselCreated(Vessel v) => TrackVessel(v);
 
