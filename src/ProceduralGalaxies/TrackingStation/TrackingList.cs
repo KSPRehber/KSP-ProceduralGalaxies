@@ -165,6 +165,7 @@ namespace ProceduralGalaxies.TrackingStation
             UpdateFly();
 
             if (source.PollNames()) sourceDirty = true;
+            if (Flight.Drifters.Poll()) sourceDirty = true; // a drifter's nearest star found (flying plan step 4)
             if (sourceDirty || Time.unscaledTime >= nextRefresh) RefreshSource();
             if (viewDirty) RebuildView();
             UpdateRect();
@@ -468,14 +469,17 @@ namespace ProceduralGalaxies.TrackingStation
         /// null when none would: <see cref="SystemLoader.GroupFor"/> picks the slot group (never the one the map looks at), and
         /// an empty group means nothing leaves.
         /// </summary>
-        private static void Leaving(Vbid system, out string name, out int vessels)
+        private static void Leaving(Vbid system, out string name, out int vessels) => Leaving(system, out name, out vessels, out _);
+
+        private static void Leaving(Vbid system, out string name, out int vessels, out Vbid goes)
         {
             name = null;
             vessels = 0;
+            goes = null;
             GalaxyScenario sc = GalaxyScenario.Instance;
             if (sc == null || sc.IsLoaded(system)) return;
             int group = SystemLoader.GroupFor(system, out _);
-            Vbid goes = group >= 0 ? sc.SystemIn(group) : null;
+            goes = group >= 0 ? sc.SystemIn(group) : null;
             if (goes == null) return;
             name = SystemLoader.NameOf(goes);
             vessels = SystemLoader.VesselsToPark(group).Count;

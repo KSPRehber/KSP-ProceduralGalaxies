@@ -84,6 +84,18 @@ namespace ProceduralGalaxies.Core.Travel
         public double DestinationDistanceLy { get; set; } = double.NaN;
 
         /// <summary>
+        /// The warp drive fitted to the vessel ("Blueshift warp engine"), or null for none: the "Warp drive off" row is present
+        /// only when one is fitted (docs/flying-plan.md FD13).
+        /// </summary>
+        public string? WarpDriveName { get; set; }
+
+        /// <summary>The fitted warp drive is moving the ship (or about to: throttle up), so a trip must wait for it to stop.</summary>
+        public bool WarpDriveEngaged { get; set; }
+
+        /// <summary>The drive's course is locked (it cruises through time warp); for the row's detail only.</summary>
+        public bool WarpDriveCourseLocked { get; set; }
+
+        /// <summary>
         /// Copies the <see cref="ExitDetector"/> result
         /// (the vessel's state about the current star) into <see cref="DistanceFromStarM"/>, <see cref="IsEscaping"/> and
         /// <see cref="TimeToExitS"/>.
@@ -111,6 +123,11 @@ namespace ProceduralGalaxies.Core.Travel
         /// present when that value is known.
         /// </summary>
         AboveRotatingFrame = 6,
+        /// <summary>
+        /// The vessel's warp drive is not engaged (flying plan FD13); only present when a drive is fitted
+        /// (<see cref="TravelGateInput.WarpDriveName"/>).
+        /// </summary>
+        WarpDriveOff = 7,
     }
 
     /// <summary>One "Before you go" row: label, pass/fail, muted detail line and an optional fix button.</summary>
@@ -190,6 +207,9 @@ namespace ProceduralGalaxies.Core.Travel
         /// <summary>The cruise row's fix when the orbit reaches the exit radius later: stock's warp to that moment.</summary>
         public const string WarpToExitLabel = "Warp to the exit radius";
 
+        /// <summary>The "Warp drive off" row's fix: stops the drive (flying plan FD13).</summary>
+        public const string DisengageLabel = "Disengage";
+
         public const string ReviewCaption = "Review trip";
         public const string ChooseDestinationCaption = "Choose a destination first";
         public const string ResolveChecksCaption = "Resolve the checks above";
@@ -253,6 +273,17 @@ namespace ProceduralGalaxies.Core.Travel
             bool warpOk = input.WarpRate <= 1.0 + 1e-9;
             Add(checks, blocking, new TravelCheck(TravelCheckId.WarpAtOne, "Time warp at 1×", warpOk,
                 warpOk ? "No time warp." : "Time warp is at " + input.WarpRate.ToString("#,0.##", inv) + "×.", warpOk ? null : "Set 1×"));
+
+            // Flying plan FD13: a trip reloads flight and moves the ship; a warp drive must not be moving it then.
+            if (!string.IsNullOrEmpty(input.WarpDriveName))
+            {
+                bool off = !input.WarpDriveEngaged;
+                string drive = input.WarpDriveName!;
+                string detail = off
+                    ? "The " + drive + " is not engaged."
+                    : "The " + drive + " is engaged" + (input.WarpDriveCourseLocked ? " with its course locked" : "") + ". Disengage it first.";
+                Add(checks, blocking, new TravelCheck(TravelCheckId.WarpDriveOff, "Warp drive off", off, detail, off ? null : DisengageLabel));
+            }
 
             int nodes = Math.Max(0, input.ManeuverNodeCount);
             Add(checks, blocking, new TravelCheck(TravelCheckId.NoManeuverNodes, "No maneuver nodes", nodes == 0,

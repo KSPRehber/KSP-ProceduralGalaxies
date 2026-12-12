@@ -1,0 +1,161 @@
+ship = PG Blueshift Test
+version = 1.12.5
+description = Flying plan step 5a test craft: an RC-001S probe core, a Z-1k battery, a Blueshift S1 warp core and two S1 warp coils. Fly with Blueshift's resources filled or with infinite propellant.
+type = VAB
+size = 1.25,8,1.25
+steamPublishedFileId = 0
+persistentId = 1561000001
+rot = 0,0,0,1
+missionFlag = Squad/Flags/default
+vesselType = Probe
+OverrideDefault = False,False,False,False
+OverrideActionControl = 0,0,0,0
+OverrideAxisControl = 0,0,0,0
+OverrideGroupNames = ,,,
+PART
+{
+	part = probeStackSmall_4294100001
+	partName = Part
+	persistentId = 1561000100
+	pos = 0,10,0
+	attPos = 0,0,0
+	attPos0 = 0,10,0
+	rot = 0,0,0,1
+	attRot = 0,0,0,1
+	attRot0 = 0,0,0,1
+	mir = 1,1,1
+	symMethod = Radial
+	autostrutMode = Off
+	rigidAttachment = False
+	istg = -1
+	resPri = 0
+	dstg = 0
+	sidx = -1
+	sqor = -1
+	sepI = -1
+	attm = 0
+	sameVesselCollision = False
+	modCost = 0
+	modMass = 0
+	modSize = 0,0,0
+	link = batteryBank_4294100002
+	attN = bottom,batteryBank_4294100002_0|-0.1|0_0|-1|0_0|-0.1|0_0|-1|0
+}
+PART
+{
+	part = batteryBank_4294100002
+	partName = Part
+	persistentId = 1561000101
+	pos = 0,9.7891447,0
+	attPos = 0,0,0
+	attPos0 = 0,-0.2108553,0
+	rot = 0,0,0,1
+	attRot = 0,0,0,1
+	attRot0 = 0,0,0,1
+	mir = 1,1,1
+	symMethod = Radial
+	autostrutMode = Off
+	rigidAttachment = False
+	istg = -1
+	resPri = 0
+	dstg = 0
+	sidx = -1
+	sqor = -1
+	sepI = -1
+	attm = 0
+	sameVesselCollision = False
+	modCost = 0
+	modMass = 0
+	modSize = 0,0,0
+	link = wbiS1WarpCore_4294100003
+	attN = top,probeStackSmall_4294100001_0|0.1108553|0_0|1|0_0|0.1108553|0_0|1|0
+	attN = bottom,wbiS1WarpCore_4294100003_0|-0.1108553|0_0|-1|0_0|-0.1108553|0_0|-1|0
+}
+PART
+{
+	part = wbiS1WarpCore_4294100003
+	partName = Part
+	persistentId = 1561000102
+	pos = 0,8.7407894,0
+	attPos = 0,0,0
+	attPos0 = 0,-1.0483553,0
+	rot = 0,0,0,1
+	attRot = 0,0,0,1
+	attRot0 = 0,0,0,1
+	mir = 1,1,1
+	symMethod = Radial
+	autostrutMode = Off
+	rigidAttachment = False
+	istg = 0
+	resPri = 0
+	dstg = 0
+	sidx = 0
+	sqor = 0
+	sepI = -1
+	attm = 0
+	sameVesselCollision = False
+	modCost = 0
+	modMass = 0
+	modSize = 0,0,0
+	link = wbiS1WarpCoil2_4294100004
+	attN = top,batteryBank_4294100002_0|0.9375|0_0|1|0_0|0.9375|0_0|1|0
+	attN = bottom,wbiS1WarpCoil2_4294100004_0|-0.9375|0_0|-1|0_0|-0.9375|0_0|-1|0
+}
+PART
+{
+	part = wbiS1WarpCoil2_4294100004
+	partName = Part
+	persistentId = 1561000103
+	pos = 0,6.8657894,0
+	attPos = 0,0,0
+	attPos0 = 0,-1.875,0
+	rot = 0,0,0,1
+	attRot = 0,0,0,1
+	attRot0 = 0,0,0,1
+	mir = 1,1,1
+	symMethod = Radial
+	autostrutMode = Off
+	rigidAttachment = False
+	istg = -1
+	resPri = 0
+	dstg = 0
+	sidx = -1
+	sqor = -1
+	sepI = -1
+	attm = 0
+	sameVesselCollision = False
+	modCost = 0
+	modMass = 0
+	modSize = 0,0,0
+	link = wbiS1WarpCoil2_4294100005
+	attN = top,wbiS1WarpCore_4294100003_0|0.9375|0_0|1|0_0|0.9375|0_0|1|0
+	attN = bottom,wbiS1WarpCoil2_4294100005_0|-0.9375|0_0|-1|0_0|-0.9375|0_0|-1|0
+}
+PART
+{
+	part = wbiS1WarpCoil2_4294100005
+	partName = Part
+	persistentId = 1561000104
+	pos = 0,4.9907894,0
+	attPos = 0,0,0
+	attPos0 = 0,-1.875,0
+	rot = 0,0,0,1
+	attRot = 0,0,0,1
+	attRot0 = 0,0,0,1
+	mir = 1,1,1
+	symMethod = Radial
+	autostrutMode = Off
+	rigidAttachment = False
+	istg = -1
+	resPri = 0
+	dstg = 0
+	sidx = -1
+	sqor = -1
+	sepI = -1
+	attm = 0
+	sameVesselCollision = False
+	modCost = 0
+	modMass = 0
+	modSize = 0,0,0
+	attN = top,wbiS1WarpCoil2_4294100004_0|0.9375|0_0|1|0_0|0.9375|0_0|1|0
+}

@@ -35,13 +35,17 @@ namespace ProceduralGalaxies.Core.Tracking
 
         private static string Whole(double x) => Math.Floor(x).ToString("0", Inv);
 
-        /// <summary>A star bar's tag: "home", "in KSP", or "parked, left KSP 2 h ago" ("parked" when the time is unknown).</summary>
+        /// <summary>
+        /// A star bar's tag: "home", "in KSP", "not in KSP" (a star ships in deep space are near), or "parked, left KSP 2 h ago"
+        /// ("parked" when the time is unknown).
+        /// </summary>
         public static string StarTag(StarPlace place, double leftUt, double nowUt, double daySeconds, double yearSeconds)
         {
             switch (place)
             {
                 case StarPlace.Home: return "home";
                 case StarPlace.Loaded: return "in KSP";
+                case StarPlace.Space: return "not in KSP";
                 default:
                     return double.IsNaN(leftUt) || double.IsNaN(nowUt) ? "parked" : "parked, left KSP " + Ago(nowUt - leftUt, daySeconds, yearSeconds);
             }

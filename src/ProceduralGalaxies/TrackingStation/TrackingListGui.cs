@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Tracking;
 using ProceduralGalaxies.UI;
 using UnityEngine;
@@ -43,6 +44,9 @@ namespace ProceduralGalaxies.TrackingStation
         private int selectedRow = -1;
         private string starPickerText = "All stars", bodyPickerText = "All planets and moons", emptyText = "";
         private string infoName, infoStatus, infoNote;
+
+        /// <summary>The note under the list (what Fly does for a parked selection), for the dev routes.</summary>
+        internal string InfoNoteForDev => infoNote;
         private readonly GUIContent measure = new GUIContent();
 
         // The "Systems in KSP" box: Kerbol and the loaded generated systems.
@@ -121,8 +125,11 @@ namespace ProceduralGalaxies.TrackingStation
                 if (LoadedSystems.Find(p.System) != null) infoNote = "Its body is not in KSP, so it stays parked.";
                 else
                 {
-                    Leaving(p.System, out string leaving, out int count);
+                    Leaving(p.System, out string leaving, out int count, out Vbid goes);
                     infoNote = TrackingText.FlyNote(source.SystemName(p.System), leaving, count);
+                    // Flying plan FD8: ships flying to the system that would leave are named (a warning, not a refusal).
+                    string kept = goes != null ? Flight.FlightRecords.KeptWarning(goes) : null;
+                    if (kept != null) infoNote += " " + kept;
                 }
             }
         }

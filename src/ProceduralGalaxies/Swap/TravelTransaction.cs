@@ -424,6 +424,8 @@ namespace ProceduralGalaxies.Swap
         {
             // Verified in M1: SetRate(0, instant) drops out of rails warp before a save. The gate already requires 1×.
             TimeWarp.SetRate(0, true);
+            // Flying plan FD13: the gate requires the warp drive off ("Warp drive off"); stopped again here, before the save.
+            Flight.WarpDrives.DisengageAll(traveller, "the trip (FD13)");
             // D7 / research 25 §3.5. SaveGame(string, ...) runs CurrentGame.Updated(), so the flight state now holds fresh protos.
             string file = GamePersistence.SaveGame(BackupSave, HighLogic.SaveFolder, SaveMode.OVERWRITE);
             int index = HighLogic.CurrentGame.flightState.protoVessels.FindIndex(p => p.vesselID == pid);
