@@ -259,6 +259,8 @@ Every session's KSP.log (copies in `logs/`):
 | S6-3 | Moving root | The velocity between two stars changes when the root moves (every star moves on a slow circle about the root, 0.16 m/s at 4 ly, 10 m/s at the anchor place), so a gap ship kept relative to its own star moved 0.178 m/s relative to the next star 8 ly away when the root was at the far star. Places hold. | `jumpcruise` gapCarried fails | Open (limit); test: compare a gap ship with the star its record names |
 | S6-4 | Moving root | A packed ship near the active one drifts by about 2.3e-5 of their common speed at UT 8.6e9 s (0.24 m/s at 10.9 km/s, 230 m): UT gains 0.0200005 s per 0.02 s physics step and packed ships follow UT. Grows with UT (2e-4 at 1e11 s, 1e-3 at 1e12 s). Unpacked pairs hold (4e-7 m in 20 s). | `packeddrift`, `deepspace/flyexit-run2-200m.json` | Open (limit); felt only when closing on a ship from 200 m–2.5 km |
 
+In `docs/STATUS.md` these are R44 (S6-1), R45 (S6-2), R46 (S6-3) and R47 (S6-4).
+
 ## The KSP exit in session 1
 
 At 15:32:58 KSP closed by itself about 2 s after `deepspace`'s first stop. No Unity crash folder, no exception, no
@@ -282,8 +284,32 @@ What the routes could not show:
 
 ## Regressions
 
-PLACEHOLDER: P4's regression scripts (`p4exit.py`, `p4step2.py trips`, `dpool.py load map`, `dsstep4.py`) are run by
-the regression agent; results to be added here.
+Run 2026-12-12 by a second agent on main 8a2edff's code, on `Warp-BTW` (BetterTimeWarp 2.3.13 at Standard Warp,
+Blueshift, ModuleManager; its build's `src` is identical to 8a2edff) and, for Singularity and a control without
+Blueshift, on `Looks-Singularity` with a build of 8a2edff. Output: `test-output/flying/step6-2026-12-12/regress/`.
+
+| Script | Result | Notes |
+|---|---|---|
+| `p4step2.py trips` | 75 pass | Trips 1.9-3.8 s |
+| `dpool.py load map` | 82 pass without Blueshift (`Looks-Singularity`); 77 of 82 with it | The 5 fails: Blueshift's tetrahedon spawned anomaly `UNK-BOT-353` about a generated body three times (R24, by design); the product parked and restored all 6 vessels, the script expected its 4 |
+| `p4exit.py` | 1,607 of 1,617 (latest result per check) | Below |
+| `dsstep4.py` | 61 of 62 (`Looks-Singularity`); `flight` rerun 7 pass; `nosing`, `gee`, `thrust` under BetterTimeWarp 16 pass | `flight.orbit` failed once: R43 |
+
+`p4exit.py`'s 10 fails:
+- **Memory, 2 (R42, product):** repeat 77.2 MB per trip, repeatscene 121.6 MB per re-skin. A holder scan found every
+  stale Vessel held through `FreeFallGeeLag.PerVessel` (a `ConditionalWeakTable` keyed on Vessel; Unity's Mono holds
+  its keys strongly), in three sessions including one without Blueshift or BetterTimeWarp. Fix on its own branch
+  (`fix-r42-vessel-leak`); `repeat` (case 8 above) and these two checks are rerun with it.
+- **Parked counts, 5 (Blueshift install):** the extra vessel is always `UNK-BOT-353`, spawned about the destination
+  after arrival (R24).
+- **budgets.wholeTrip, 1:** 9.7-9.8 s after the leak grew Mono past 5 GB; 4.1 s on a fresh KSP (load 2.5 s).
+- **budgets.mainThread, 1 (P4-3):** 1.19-1.88 s on a fresh KSP, of which the saves take 0.58-1.18 s.
+- **m1swap.noExceptions, 1 (stock):** `ApplicationLauncherButton.GetAnchorUR` after a career game, as in
+  `docs/p4-results.md` "M1 swap"; 4 of 4 on a fresh KSP without career first.
+
+`p4exit.py gap` was stale for the moving root (outside a star's sphere a ship orbits `PGOrigin`, and a ship placed
+1.3e18 m from the root lands billions of metres off): fixed in this branch (646ac2b), the probe goes into L's star's
+sphere first so the root anchors on L; then 10 pass. Nothing differed because of BetterTimeWarp.
 
 ## Environment
 
