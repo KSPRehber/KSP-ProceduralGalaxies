@@ -27,6 +27,7 @@ Design lives in the plan docs; results live in the results docs; this file only 
 | Step 5a follow-ups: no-target course guard (R19), Blueshift anomalies (R24), cruise give-back (R25), Blueshift zones = our SOI (R26) | `docs/flying-plan.md` step 5 "Fixes (2026-12-10)" | Merged 2026-12-10 (PR #24, da1d671) |
 | Moving-root fixes: SOI check in each body's frame (R22), gap ships near far point anchors and PR #22's regression (R23), point-record velocity per FD17 (R28) | STATUS R22, R23, R28 | Merged 2026-12-10 (PR #25, 4d072c0); R27 open for the owner |
 | Flying steps 5b and 5c: KSPIE and USI warp drives, one drive watch, R30-R34, R36 navball north and course line, anomaly host check | PR #26, d787f22 (2026-12-10) | fly5 Blueshift 101/0, KSPIE 93/0, USI 77/0; fly4 66/0; fly2 81/0; Core 936 |
+| BetterTimeWarp compatibility: the approach guard and course check under every warp set (Five, Hyper, switching, physics sets), R32 for Blueshift | `docs/flying-plan.md` step 5, "BetterTimeWarp"; PR #27, 8a2edff (2026-12-12) | fly4 66/0, fly5 Blueshift 100/0, fly2 81/0; Core 946; open R40, R41 |
 
 ## Active workstreams
 | Workstream | Branch | Plan or research | KSP install | State |
@@ -35,17 +36,17 @@ Design lives in the plan docs; results live in the results docs; this file only 
 | Surface features investigation (research 30 and a plan for a later ultracode build) | `surface-features-plan` (docs only) | `docs/research/30-surface-features.md`, `docs/surface-features-plan.md` | none (offline) | Done 2026-12-09: baseline 836 effective large-feature looks over 67,454 bodies (seven archetypes 84 %, 15.5 % break physics); catalog of 202 features (SF-01 to SF-202), planet state layer, consistency rules, compatibility matrix; plan of 44 units in 8 waves. Owner 2026-12-09: SQ1-SQ12 as recommended; docs merged; the build is a later ultracode session, starting with wave 0 alone. |
 | Multiple galaxies at real scale (research 31 and a plan) | `multi-galaxy-plan` (docs only) | `docs/research/31-multiple-galaxies.md`, `docs/multi-galaxy-plan.md` | none (offline) | Written 2026-12-09: staged scope (A the home galaxy's satellites, B a Local Group, about 80 galaxies; no endless universe); home stays byte-identical; travel between galaxies by Jump, then wormholes (time is the blocker: UT cap 1e12 s); build after flying steps 4-6. Owner 2026-12-09: MQ1-MQ13 as recommended; docs merged. |
 | Multi-galaxy probe M0.1: Kerbol far from the root | `mg-probe-m01` (aa372f6, pushed; with main 4d57a2c merged; not for merge) | `docs/multi-galaxy-plan.md` step 0 | `Fly-3` (closed) | Done 2026-12-10 (measurement only). All five distances, then day 2: R22 confirmed in the home galaxy from 3e20 m; R23 rerun after PR #22 (and a PR #22 regression in it); 1e24 frame time no slower than home (3.2-3.9 vs 3.8-3.9 ms; day 1's 7.2 ms was host load); memory: far trips leak no more than home (P4-1). Saves `pgm01`, `pgm01b` damaged. Handoff: `test-output/multi-galaxy-2026-12-09/m01/HANDOFF.md`. |
-| Surface features build, wave 0 (foundation, no visible change) | `sf-integration` (09392b8, pushed; unit branches `sf/W<n>-<name>`) | `docs/surface-features-plan.md` wave 0, research 30 | none (offline; one in-game pin check afterwards) | W1 (measurement), W2 (cost harness), W3 (mapper pins), W4 (planet state layer) and W5 (feature registry and selection; final physics round, Mars fixed, 2 physics cases carried to W7) merged 2026-12-10. Resumed 2026-12-12 into W6 (composition), then W7 (rule checker, with the 2 carried cases) and W8 (close); run `wf_82cff3ed-59b`. Unit reports in `test-output/surface-features/wave0/W<n>/report.md`. |
-| BetterTimeWarp compatibility pass (BetterTimeWarpContinued 2.3.13 copied from `FAK1`, owner's OK) | `compat-btw` (cd849d5, PR #27) | `docs/flying-plan.md` steps 4-5 | `Warp-BTW` (new reflink copy of `Root-1`, Blueshift) | Done 2026-12-12, PR #27 waits for the owner's merge. Regressions on the merged build: fly4 66/0, fly5 Blueshift 100/0, fly2 81/0. BTW's Five (top 1e6x) and Hyper (top 1e7x) sets, switching sets mid-flight, and its physics sets are now safe with the guard (687a6c1, 04744a9, 043b413): Hyper to 1x in 10.2 s, worst step 0.098 of the distance left, stops 1.6-1.7e9 m outside the SOI; Blueshift's 100 ly leg 25.4 s real time (1,069 s at stock). Core 946 after the main merge. Proposed R40, R41. |
+| Surface features build, wave 0 (foundation, no visible change) | `sf-integration` (09392b8, pushed; unit branches `sf/W<n>-<name>`) | `docs/surface-features-plan.md` wave 0, research 30 | none (offline; one in-game pin check afterwards) | W1 (measurement), W2 (cost harness), W3 (mapper pins), W4 (planet state layer) and W5 (feature registry and selection; final physics round, Mars fixed, 2 physics cases carried to W7) merged 2026-12-10. Resumed 2026-12-12 into W6 (composition; an accidental stop during fix round 4 was resumed, the cut-off edits kept in `W6/interrupted-fix4-2026-12-12/`), then W7 (rule checker, with the 2 carried cases) and W8 (close); run `wf_82cff3ed-59b`. Unit reports in `test-output/surface-features/wave0/W<n>/report.md`. |
+| Flying step 6: exit tests (`flyexit.py`, `docs/flying-results.md`) and P4 regressions on the new code | `flying-step6` (exit tests), `flying-step6-regress` (script fixes, if any) | `docs/flying-plan.md` step 6 and the Exit list | `Root-1` (exit tests, Blueshift), `Warp-BTW` (regressions) | Started 2026-12-12 from main 8a2edff: two agents, one KSP each. |
 | Finished experiments | `exp-root`, `exp-far-precision` (fa90ddf) | research 29 | — | Both done; `exp-root` became the moving root on main (PR #12). Kept for reference. |
 
-## Next (2026-12-10)
-1. Flying step 5 is merged (5a, its fixes, 5b and 5c with R36: PR #23-#26). BetterTimeWarp compatibility pass running.
-   Then step 6 (exit tests).
-2. Surface features wave 0 finishes (W5-W8), then the owner's wave 0 review (SQ1) and the in-game mapper-pin round trip.
+## Next (2026-12-12)
+1. Flying step 5 and the BetterTimeWarp pass are merged (PR #23-#27). Step 6 (exit tests) running: `flying-step6`.
+2. Surface features wave 0 finishes (W6-W8), then the owner's wave 0 review (SQ1) and the in-game mapper-pin round trip.
 3. Move tests, tools and CI from .NET 8 (out of support since 2026-11-10) to .NET 10, after wave 0 (it touches the same
    project files). Local .NET 10 is 10.0.14; Microsoft's December update is 10.0.16 (NuGet client fix), waiting for Arch.
-4. Open for the owner: R27 (centimetre drift of gap ships flown in physics).
+4. Open for the owner: R27 (centimetre drift of gap ships flown in physics); R36's look (label wording, line length,
+   label placement).
 
 ## Open fixes
 | # | Area | Problem | Found | State |
@@ -124,7 +125,7 @@ may run at once (owner 2026-12-09, counting the owner's own game): near stock, w
 | `Almost-Stock` | the main checkout's `GameData` (symlink) | Normal tests and the owner's play. Window 1920×1080, Terrain Detail 3, fps 120, vsync on: put back after any test. |
 | `Looks-Singularity` | `central-bh-plugin` worktree (merged; save `pgcentre` for a preview) | Central black hole (deep-sky step 8) and owner previews, with Singularity 0.994 |
 | `Sky-2` | `flying-sky-frame` worktree | Flying step 3 (sky frame) |
-| `Root-1` | whichever worktree is being tested (now `flying-step5-fixes`) | Moving-root experiments; has Blueshift 1.19.1, FireflyAPI and ModuleManager for warp-drive tests (flying plan step 5) |
+| `Root-1` | whichever worktree is being tested (now `flying-step6`) | Moving-root experiments; has Blueshift 1.19.1, FireflyAPI and ModuleManager for warp-drive tests (flying plan step 5) |
 | `Fly-2` | `flying-step4` worktree (merged) | Flying step 4; next: step 5 tests if no Blueshift is needed |
 | `Map-1` | `deep-sky-volumetric-map` worktree | Volumetric galaxy map |
 | `Looks-EVE`, `Looks-Scatterer`, `Looks-Volumetric` | the main checkout | Visual mod checks (looks phase) |
