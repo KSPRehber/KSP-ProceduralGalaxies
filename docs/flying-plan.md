@@ -1215,7 +1215,7 @@ New since round 1: `switch` (R34) for KSPIE, and, from the step 5 fixes, `notarg
   4.00148e12 m, steps under a tenth, the formation held 0.0085 m across the rails cycle); `fly2.py scenes trips` 81/0;
   `p4step2.py trips` 75/0.
 
-**BetterTimeWarp (2026-12-10; branch `compat-btw`; results in `test-output/flying/btw-2026-12-10/`).**
+**BetterTimeWarp (2026-12-10, regressions 2026-12-12; branch `compat-btw`; results in `test-output/flying/btw-2026-12-10/`).**
 BetterTimeWarpContinued 2.3.13 (GPL; behaviour read from its code, reached by reflection in the dev routes, nothing
 copied) replaces stock's warp rate arrays with named sets, chosen in its window at any time:
 - Rails sets have 8 rates, physics sets 4, the first always 1×. Its config ships Standard Warp (stock's, to 100,000×),
@@ -1299,10 +1299,14 @@ copied) replaces stock's warp rate arrays with named sets, chosen in its window 
     10.8 s (6.3 s), worst 0.098, loaded at 4.0018e13 m; the SOI stop 1.63e10 m outside (8.4e9 m), worst 0.099, the
     drive dropping out at 1× (R18). `far` (100 ly): 25.4 s (1,069 s), 10.1 s, worst 0.09995, stopped 1.73e10 m
     outside. `notarget` (R19, 5.2 ly, no target): found at once, 1e7× to 1× in about 10 s, stopped 1.76e10 m outside.
-- **Regressions with the final build** (Warp-BTW, BetterTimeWarp at Standard Warp): not finished (work in progress).
-  `fly4.py` all twelve cases: 44/0 through `arrive` when stopped for the day (`glide`, `overshoot`, `deepspace`,
-  `formation` not run). `fly5.py --drive=blueshift` (all cases) and `fly2.py scenes trips`: not run. Core tests
-  943/0.
+- **Regressions with the final build** (447f972: this branch with `main` d787f22 merged; Warp-BTW, BetterTimeWarp at
+  Standard Warp, KSP relaunched before each; `final-*` in the results folder; Core tests 946/0):
+  - `fly4.py`, all twelve cases: 66/0. `arrive` stopped 4.0017e12 m out (SOI 4e12 m), `glide` 4.00164e12 m, steps under
+    a tenth (0.092, 0.092); the formation held 0.0061 m across the rails cycle.
+  - `fly5.py --drive=blueshift`, all cases: 100/0. `near`: 1e5× to 1× in 6.3 s, worst 0.098, stopped 8.9e9 m outside
+    the SOI; `far` (100 ly, 1,062 s): 6.1 s, worst 0.0997, 8.2e9 m outside; `notarget` 8.8e9 m outside; `anomalies`
+    with `main`'s host check included.
+  - `fly2.py scenes trips`: 81/0.
 - **Proposed:**
   - **R40 (R32 between physics steps):** a speed raised between two physics steps (in Update, as a button's handler
     may) still makes one step at the new speed under the rate the guard chose for the old one: `r32` ×30 at 1e7×, from
