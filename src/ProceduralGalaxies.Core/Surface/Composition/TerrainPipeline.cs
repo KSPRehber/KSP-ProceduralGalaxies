@@ -73,6 +73,12 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         /// <summary>The raw bounds through every stage (set once by the field that composed the pipeline).</summary>
         internal double RawMinM, RawMaxM;
 
+        /// <summary>
+        /// Per height term, the raw bounds of the heights it can meet (the stages before it): what its declared change is
+        /// asked for (<see cref="HeightTerm.Change"/>). Set once by the field that composed the pipeline.
+        /// </summary>
+        internal readonly double[] HeightLow, HeightHigh;
+
         private readonly List<(double X, double Y, double Z)> _probes = new List<(double, double, double)>();
         private readonly List<string> _problems;
         private readonly int _biomeCategories;
@@ -130,6 +136,8 @@ namespace ProceduralGalaxies.Core.Surface.Composition
             }
             Substrate = substrate.ToArray();
             Heights = Flatten(heights, out HeightStart);
+            HeightLow = new double[Heights.Length];
+            HeightHigh = new double[Heights.Length];
             Colours = Flatten(colours, out ColourStart);
             // Highest rank first; a stable insertion sort keeps composition order among equal ranks.
             for (int i = 1; i < biomes.Count; i++)
@@ -188,6 +196,8 @@ namespace ProceduralGalaxies.Core.Surface.Composition
             Substrate = composed ? p.Substrate : Array.Empty<SubstrateTerm>();
             Heights = p.Heights;
             HeightStart = p.HeightStart;
+            HeightLow = p.HeightLow;
+            HeightHigh = p.HeightHigh;
             HeightStages = composed ? p.HeightStages : 0;
             Colours = Array.Empty<ColourTerm>();
             ColourStart = new int[StageCount + 1];
@@ -267,6 +277,12 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         {
             RawMinM = lo;
             RawMaxM = hi;
+        }
+
+        /// <summary>Lists a problem found after composition (a term's declaration the field cannot use).</summary>
+        internal void Problem(string why)
+        {
+            if (!_problems.Contains(why)) _problems.Add(why);
         }
 
         /// <summary>Caldera lava lakes sit in the volcanoes' calderas: replacing the volcanoes replaces them too.</summary>

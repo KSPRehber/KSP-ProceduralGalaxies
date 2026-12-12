@@ -18,7 +18,7 @@ namespace ProceduralGalaxies.Core.Surface.Composition
     /// </summary>
     public abstract class Term
     {
-        private double _cx, _cy, _cz, _minDot = -2;
+        private double _cx, _cy, _cz, _minDot = -2, _capAngle = Math.PI;
 
         protected Term(Stage stage) => Stage = stage;
 
@@ -42,6 +42,7 @@ namespace ProceduralGalaxies.Core.Surface.Composition
             _cy = y;
             _cz = z;
             _minDot = minDot;
+            _capAngle = Determinism.DetMath.Atan2(Determinism.DetMath.Sqrt(Math.Max(0, 1 - minDot * minDot)), minDot);
         }
 
         /// <summary>Whether direction (x, y, z) lies in the term's cap (always true without one). Inlined by the pipeline.</summary>
@@ -53,6 +54,9 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         internal double CapY => _cy;
         internal double CapZ => _cz;
         internal double CapMinDot => _minDot;
+
+        /// <summary>The cap's angular radius (radians; π without a cap).</summary>
+        internal double CapAngle => _capAngle;
     }
 
     /// <summary>
@@ -136,6 +140,107 @@ namespace ProceduralGalaxies.Core.Surface.Composition
     }
 
     /// <summary>
+    /// A region of the unit sphere a term declares its change over (<see cref="HeightTerm.Change"/>,
+    /// <see cref="SubstrateTerm.MaxShift"/>): the directions between <see cref="Inner"/> and <see cref="Outer"/> radians from
+    /// a unit centre. A circle when the two are equal (a lava lake's rim ring), a cap when <see cref="Inner"/> is 0 (a caldera
+    /// with its rim), an annulus between.
+    /// </summary>
+    public readonly struct TermRegion
+    {
+        public TermRegion(double x, double y, double z, double inner, double outer)
+        {
+            double n = x * x + y * y + z * z;
+            if (double.IsNaN(n) || Math.Abs(n - 1) > 1e-9) throw new ArgumentException("the centre must be a unit vector");
+            if (!(inner >= 0 && outer >= inner && outer <= Math.PI)) throw new ArgumentOutOfRangeException(nameof(outer), "0 ≤ inner ≤ outer ≤ π");
+            X = x;
+            Y = y;
+            Z = z;
+            Inner = inner;
+            Outer = outer;
+        }
+
+        /// <summary>The centre (a unit vector).</summary>
+        public double X { get; }
+        public double Y { get; }
+        public double Z { get; }
+
+        /// <summary>The least and greatest angle from the centre, in radians.</summary>
+        public double Inner { get; }
+        public double Outer { get; }
+
+        /// <summary>The angle between unit vectors a and b, 0 to π (DetMath: the same bits on every runtime).</summary>
+        public static double Angle(double ax, double ay, double az, double bx, double by, double bz)
+        {
+            double cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+            return Determinism.DetMath.Atan2(Determinism.DetMath.Sqrt(cx * cx + cy * cy + cz * cz), ax * bx + ay * by + az * bz);
+        }
+
+        /// <summary>
+        /// The least angle (radians) from unit direction (x, y, z) to any direction of the region (0 inside it): a term placed
+        /// at (x, y, z) with a reach of r radians touches the region only when this is at most r.
+        /// </summary>
+        public double Nearest(double x, double y, double z)
+        {
+            double d = Angle(X, Y, Z, x, y, z);
+            return d < Inner ? Inner - d : d > Outer ? d - Outer : 0;
+        }
+
+        /// <summary>The greatest angle (radians) from unit direction (x, y, z) to the region, or more (never less): its far side.</summary>
+        public double Farthest(double x, double y, double z) => Math.Min(Math.PI, Angle(X, Y, Z, x, y, z) + Outer);
+
+        /// <summary>The chord (unit-sphere straight-line distance) of an angle: terms that measure by chord compare with it.</summary>
+        public static double Chord(double angle) => 2 * Determinism.DetMath.Sin(0.5 * Math.Min(Math.PI, Math.Max(0, angle)));
+
+        /// <summary>
+        /// How much nearer than the true chord a term's own chord can come out: a chord computed as sqrt(2 - 2 p · c) loses
+        /// all but about 4e-8 of its precision near the centre (2 - 2 p · c carries some 1e-15 of rounding). Subtract it before
+        /// comparing a declared distance with a term's.
+        /// </summary>
+        public const double ChordSlack = 1e-7;
+
+        /// <summary>
+        /// The least chord from unit direction (x, y, z) to any direction of the region, less <see cref="ChordSlack"/> (never
+        /// below 0): a term placed at (x, y, z) that measures its distance as sqrt(2 - 2 p · c) never finds a point of the
+        /// region nearer than this, rounding included.
+        /// </summary>
+        public double NearestChord(double x, double y, double z) => Math.Max(0, Chord(Nearest(x, y, z)) - ChordSlack);
+
+        public override string ToString() => "(" + X.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ", " +
+                                             Y.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ", " +
+                                             Z.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ") " +
+                                             Inner.ToString("G6", System.Globalization.CultureInfo.InvariantCulture) + "-" +
+                                             Outer.ToString("G6", System.Globalization.CultureInfo.InvariantCulture) + " rad";
+    }
+
+    /// <summary>
+    /// A height term's declared change over a region (<see cref="HeightTerm.Change"/>), in metres: the term changes the height
+    /// by at least <see cref="Min"/> and at most <see cref="Max"/> everywhere in it.
+    /// </summary>
+    public readonly struct HeightChange
+    {
+        public HeightChange(double min, double max)
+        {
+            Min = min;
+            Max = max;
+        }
+
+        /// <summary>No change at all (an identity term, or one that does not reach the region).</summary>
+        public static readonly HeightChange None = new HeightChange(0, 0);
+
+        public double Min { get; }
+        public double Max { get; }
+
+        /// <summary>True for a usable declaration: finite, Min ≤ Max.</summary>
+        public bool IsValid => !double.IsNaN(Min) && !double.IsNaN(Max) && !double.IsInfinity(Min) && !double.IsInfinity(Max) && Min <= Max;
+
+        /// <summary>True when the term changes nothing in the region.</summary>
+        public bool IsNone => Min == 0 && Max == 0;
+
+        public override string ToString() => "[" + Min.ToString("G6", System.Globalization.CultureInfo.InvariantCulture) + ", " +
+                                             Max.ToString("G6", System.Globalization.CultureInfo.InvariantCulture) + "]";
+    }
+
+    /// <summary>
     /// Stage 0: a shared field other terms read (research 30 §4.1): it writes into the <see cref="FieldContext"/> (the
     /// continent value, site lookups at a warped position, climate coefficients), never the height. Runs before every other
     /// term, after the pipeline's own site lookups. Must keep <see cref="FieldContext.C"/> in [-1, 1] (the pipeline clamps it).
@@ -145,6 +250,15 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         protected SubstrateTerm() : base(Stage.Substrate) { }
 
         public abstract void Apply(ref FieldContext c);
+
+        /// <summary>
+        /// The most the term moves the continent value <see cref="FieldContext.C"/> at any direction of
+        /// <paramref name="region"/> (≥ 0, any context): 0 for a term that only looks up sites or writes other context fields
+        /// there. The field turns it into a bound on the heights (continents, ranges, the plains that flatten them) for the
+        /// levels it keeps (<see cref="HeightTerm.Change"/>). Same rules: cheap, deterministic, never NaN; the pipeline calls it
+        /// only when the term's cap reaches the region.
+        /// </summary>
+        public abstract double MaxShift(in TermRegion region);
     }
 
     /// <summary>
@@ -168,38 +282,69 @@ namespace ProceduralGalaxies.Core.Surface.Composition
 
         /// <summary>
         /// Directions where the term reaches its extremes (a summit, a floor, a narrow trough's axis), for the generator's
-        /// height bounds and biome list (a 2,048-point sample misses narrow features), for the levels the field reads (see
-        /// <see cref="FeatureWidth"/>), and for tests and previews. Called once, at construction.
+        /// height bounds and biome list (a 2,048-point sample misses narrow features), and for tests and previews. Called once,
+        /// at construction.
         /// </summary>
         public virtual void Probes(System.Collections.Generic.ICollection<(double X, double Y, double Z)> into) { }
 
         /// <summary>
-        /// The narrowest feature the term makes, as an angle on the unit sphere (radians): a trough's or pit's floor, a crater's
-        /// rim. The field reads some levels on rings: a lava lake spills where its caldera rim is lowest, so the composed rim is
-        /// read on the caldera's ring (one caldera radius out) at the turn nearest the term's cap centre, at least twice per this
-        /// width along the arc of the ring the term's cap covers, at the turns of the term's probes near the ring
-        /// (<see cref="ProbesNear"/>), at 96 turns all round, and the lowest of those are refined along the ring. So a breach
-        /// in the rim (a pit, a crater, a graben crossing it anywhere, off its centre or between any fixed points) is found
-        /// if it is at least this wide or probed. 0, the default: the term's features are about as wide as its cap's radius
-        /// (a term without a cap: no narrower than a 96th of the ring). A term with narrower features declares this width, or
-        /// probes on them (a pit's floor; points along a trough's axis no further apart than its floor is wide). Read once,
-        /// at construction.
+        /// The declared change (surface features W6, "declared bounds"): the least and greatest the term changes the height,
+        /// <c>Apply(c, h) - h</c>, at every direction of <paramref name="region"/> (with any context) and for every height so
+        /// far <c>h</c> in [<paramref name="low"/>, <paramref name="high"/>] (the field's raw bounds at the term's place in the
+        /// stages: every height the term can meet anywhere). A true bound, never inside the real range: 0 for an identity term,
+        /// [0, +] for a term that only raises (a dome, a plateau combined by max), [-depth, rim] where a crater's bowl reaches
+        /// the region, [0, rim] where only its raised rim does, (0, 0) where none of its instances reach it. A term whose change
+        /// depends on the height so far (combined by min, max or fill, a scale) bounds it with [low, high], which is wide: a
+        /// trough, fill or relaxation that reaches a lava lake's rim then lowers the lake far, usually draining it, unless the
+        /// term knows better (a fill whose weight is 0 over the region). <see cref="ChangeFromBounds"/> gives the answer
+        /// <see cref="Bounds"/> implies, which is always true but ignores the region.
+        /// <para>Why: absolute levels on a composed field follow these bounds, not readings of the composed ground (no reading
+        /// finds a notch narrower than its spacing). A lava lake stays no higher over the lowest point of its caldera rim than
+        /// today's lake stood over today's: every channel out crosses the rim's ring, the ground there moved by at least the
+        /// sum of the terms' least changes over that ring, and the lake drops by that much (<c>TerrainComposed.cs</c>,
+        /// <c>FollowLevels</c>). A bound too low drains a lake that could have stayed; a bound too high leaves lava above a
+        /// breach. The feature contract checks every term's declaration against its real change over sampled regions.</para>
+        /// <para>Rules: cheap (no field reads, no allocation; called at construction, a few times per lava lake, hot
+        /// caldera and rayed crater), deterministic (+ - * /, Math.Sqrt, DetMath; the same answer on .NET and Mono), never NaN.
+        /// The pipeline calls it only when the term's cap reaches the region, and widens the answer to 0 when the region
+        /// leaves the cap; a term without a cap that places instances culls them itself (<see cref="TermRegion.Nearest"/>).</para>
         /// </summary>
-        public virtual double FeatureWidth => 0;
+        public abstract HeightChange Change(in TermRegion region, double low, double high);
 
         /// <summary>
-        /// The term's probes within <paramref name="reach"/> radians of unit direction (x, y, z), for reading a level there
-        /// (a lava lake's caldera rim, see <see cref="FeatureWidth"/>). The default lists <see cref="Probes"/> and keeps those
-        /// within reach; a term with very many instances (a crater population) overrides it with its own cull and may list
-        /// only some of them in <see cref="Probes"/>. Called at construction only.
+        /// The change <see cref="Bounds"/> implies for heights so far in [<paramref name="low"/>, <paramref name="high"/>],
+        /// anywhere: add [Low, High]; max: up to the top above <paramref name="low"/>; min: down to the floor below
+        /// <paramref name="high"/>; fill: both; scale: (k - 1) h at the corners. 0 is always inside (where the term does not
+        /// reach). True for any term whose bounds hold, but blind to where the term acts: a term placed on part of the body
+        /// does better by testing the region.
         /// </summary>
-        public virtual void ProbesNear(double x, double y, double z, double reach, System.Collections.Generic.ICollection<(double X, double Y, double Z)> into)
+        protected HeightChange ChangeFromBounds(double low, double high)
         {
-            var all = new System.Collections.Generic.List<(double X, double Y, double Z)>();
-            Probes(all);
-            double minDot = Determinism.DetMath.Cos(Math.Min(Math.PI, reach)); // DetMath: the cull decides which probes are read
-            foreach (var p in all)
-                if (p.X * x + p.Y * y + p.Z * z >= minDot - 1e-12) into.Add(p);
+            HeightBounds b = Bounds;
+            double down = 0, up = 0;
+            switch (b.Blend)
+            {
+                case HeightBlend.Add:
+                    down = b.Low;
+                    up = b.High;
+                    break;
+                case HeightBlend.Max:
+                    up = b.High - low;
+                    break;
+                case HeightBlend.Min:
+                    down = b.Low - high;
+                    break;
+                case HeightBlend.Fill:
+                    down = b.Low - high;
+                    up = b.High - low;
+                    break;
+                case HeightBlend.Scale:
+                    double a = (b.Low - 1) * low, c = (b.Low - 1) * high, d = (b.High - 1) * low, e = (b.High - 1) * high;
+                    down = Math.Min(Math.Min(a, c), Math.Min(d, e));
+                    up = Math.Max(Math.Max(a, c), Math.Max(d, e));
+                    break;
+            }
+            return new HeightChange(Math.Min(0, down), Math.Max(0, up));
         }
     }
 

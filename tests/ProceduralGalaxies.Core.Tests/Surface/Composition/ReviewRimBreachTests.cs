@@ -116,6 +116,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 double v = _floor + _rise * (1 - TermStubs.Smooth(3 * (1 - s)));
                 return v < h ? v : h;
             }
+            public override HeightChange Change(in TermRegion region, double low, double high) => ChangeFromBounds(low, high);
         }
     }
 }

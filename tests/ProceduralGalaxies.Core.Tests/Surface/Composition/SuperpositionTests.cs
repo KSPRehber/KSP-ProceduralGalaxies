@@ -244,8 +244,13 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             // (a bowl with a raised rim) on the ring, grabens crossing the rim off the centre (declared by probes along the
             // axis, or by their width alone), and crater populations across the rim (one term, no cap). On the independent
             // dense ring (DenseRing), the lava must stand no higher above the rim's lowest point than today's lake did (1 m),
-            // and never above every point of the rings at 1 and 1.5 radii.
-            int cases = 0, held = 0, drained = 0, reads = 0, rims = 0, mostReads = 0;
+            // and never above every point of the rings at 1 and 1.5 radii. Review round 4: single narrow bowls (0.005-0.05
+            // caldera radii) of a population term with no probes, centred on the rim at turns between any fixed readings (gaps
+            // of 1.5 to 500.5 768ths of a turn), as deep as a fresh crater (0.2 of its diameter) or half way down the lava,
+            // left lava up to 461 m above the breach when the field read the rim at fixed turns. The levels follow declared
+            // bounds now (TerrainComposed.FollowLevels): every one of these breaches reaches the rim's ring, so every lake must
+            // be lowered or drained.
+            int cases = 0, held = 0, drained = 0, reads = 0, fields = 0, mostReads = 0, narrow = 0;
             double worst = double.NegativeInfinity;
             var fail = new List<string>();
             var lakes = new List<(int, LandformInfo)>(Placed(LandformKinds.LavaLakes));
@@ -284,8 +289,22 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 if (craters.Count > 0)
                 {
                     probes.Add(("crater population (probes)", CensusProbes.Population(CensusProbes.PopulationProbed, craters)));
-                    probes.Add(("crater population (width)", CensusProbes.Population(CensusProbes.PopulationWide, craters)));
+                    probes.Add(("crater population (no probes)", CensusProbes.Population(CensusProbes.PopulationWide, craters)));
                 }
+                int g = 0;
+                foreach (double gap in new[] { 1.5, 10.5, 25.5, 100.5, 301.5, 500.5 })
+                    foreach (double share in new[] { 0.005, 0.01, 0.02, 0.05 })
+                    {
+                        // Review round 4's narrow bowl, centred on the rim between any fixed turns.
+                        double turn = 2 * Math.PI * gap / 768, r = share * rc;
+                        var (x, y, z) = Around(i, rc, turn);
+                        bool realistic = (g++ & 1) == 0;
+                        double d = realistic ? 0.2 * 2 * r * s.RadiusM : v4.RawHeightM(x, y, z) - (surface4 - 0.5 * depth4);
+                        if (d <= 1) continue;
+                        var one = new List<(double X, double Y, double Z, double R, double D)> { (x, y, z, 2 * Math.Sin(0.5 * 1.3 * r), d) };
+                        probes.Add(("narrow bowl " + share.ToString("F3") + " Rc at gap " + gap.ToString("F1") + "/768, " + d.ToString("F0") + " m deep",
+                                    CensusProbes.Population(CensusProbes.PopulationWide, one)));
+                    }
                 foreach (var (name, record) in probes)
                 {
                     TerrainField f = CensusProbes.Field(s, record);
@@ -300,27 +319,27 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                         why = "lava " + over.ToString("F2") + " m higher over its rim's lowest point (" + low.ToString("F1") + ") than today's";
                     else if (depth > 0 && surface > high + 1e-9 * Math.Max(1, Math.Abs(high)))
                         why = "lava surface " + surface.ToString("F1") + " above every point of both rings";
+                    if (why == null && depth > 0 && !(surface < surface4))
+                        why = "a breach across the rim left the lava at " + surface.ToString("F1") + " (today's " + surface4.ToString("F1") + ")";
                     lock (fail)
                     {
-                        foreach (TerrainField.LakeRim r in f.LakeRims)
-                        {
-                            rims++;
-                            reads += r.NowReads;
-                            mostReads = Math.Max(mostReads, r.NowReads);
-                        }
+                        fields++;
+                        reads += f.LevelReads;
+                        mostReads = Math.Max(mostReads, f.LevelReads);
                         cases++;
+                        if (name.StartsWith("narrow", StringComparison.Ordinal)) narrow++;
                         if (depth <= 0) drained++;
-                        else if (surface < surface4 - 1) held++;
+                        else held++;
                         if (depth > 0) worst = Math.Max(worst, over);
                         if (why != null) fail.Add(label + ": " + why);
                     }
                 }
             });
-            _out.WriteLine(lakes.Count + " lakes, " + cases + " breaches: " + held + " lowered the lava to the breach, " + drained + " drained it; worst " +
-                           worst.ToString("F3") + " m over the rim's lowest point beyond today's; the field read each rim's composed ground " +
-                           (rims > 0 ? (reads / (double)rims).ToString("F0") : "0") + " times on average, at most " + mostReads);
+            _out.WriteLine(lakes.Count + " lakes, " + cases + " breaches (" + narrow + " narrow bowls): " + held + " lowered the lava, " + drained +
+                           " drained it; worst " + worst.ToString("F3") + " m over the rim's lowest point beyond today's; the levels read the ground " +
+                           (fields > 0 ? (reads / (double)fields).ToString("F0") : "0") + " times per field on average, at most " + mostReads);
             Assert.True(fail.Count == 0, fail.Count + " failures, first: " + (fail.Count > 0 ? fail[0] : ""));
-            Assert.True(lakes.Count > 40 && cases > 400 && held > cases / 4, cases + " breaches, " + held + " held");
+            Assert.True(lakes.Count > 40 && cases > 1500 && narrow > 1000, cases + " breaches, " + narrow + " narrow bowls");
         }
 
         [Fact]
@@ -516,6 +535,9 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 double d = 2 - 2 * (c.X * X + c.Y * Y + c.Z * Z);
                 return Math.Sqrt(d > 0 ? d : 0) / R;
             }
+
+            /// <summary>What the declared bounds imply (the pipeline culls by the cap).</summary>
+            public override HeightChange Change(in TermRegion region, double low, double high) => ChangeFromBounds(low, high);
         }
 
         /// <summary>A table flat at its top within two thirds of the cap, below every height at its edge (as SF-963), combined by max.</summary>

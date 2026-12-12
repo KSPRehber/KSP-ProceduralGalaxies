@@ -16,9 +16,9 @@ namespace ProceduralGalaxies.Core.Surface
     /// bit for bit (one flag test each). A version-5 field with nothing composed runs today's code too, and one whose
     /// features only colour runs today's <see cref="Raw"/>; with identity terms at every hook the composed path evaluates
     /// exactly as version 4 (tests). Today's younger landforms (dunes, vents, rayed craters, lava lakes) are the youngest
-    /// units on a body and run after every feature height term, on the composed ground; their absolute levels (lava lakes,
-    /// rayed craters' pre-impact level) are read from it (<see cref="FollowLevels"/>), and their colours are painted over the
-    /// features' stage 2-4 colours.
+    /// units on a body and run after every feature height term, on the composed ground; their absolute levels follow it (lava
+    /// lakes by the terms' declared bounds, rayed craters' pre-impact levels read again where those bounds say the ground
+    /// moved: <see cref="FollowLevels"/>), and their colours are painted over the features' stage 2-4 colours.
     /// </summary>
     public sealed partial class TerrainField
     {
@@ -111,15 +111,14 @@ namespace ProceduralGalaxies.Core.Surface
             raw = p.MovesHeights;
             eval = p.Active;
             DropReplacedLakes(p);
-            if (p.MovesGround) FollowLevels(p);
             // _pipe is still null here, so RawMinM and RawMaxM are today's bounds: kept, bit for bit, when no height term was
             // added and no legacy height term replaced (substrate terms keep the continent value in [-1, 1], which they assume).
-            if (!p.HasHeights && (p.Replaced & TerrainPipeline.HeightTerms) == 0) p.SetRawBounds(RawMinM, RawMaxM);
-            else
-            {
-                ComposedBounds(p, out double lo, out double hi);
-                p.SetRawBounds(lo, hi);
-            }
+            // The composed bounds come first: they give each height term the range it declares its change over.
+            double lo = RawMinM, hi = RawMaxM;
+            if (p.HasHeights || (p.Replaced & TerrainPipeline.HeightTerms) != 0) ComposedBounds(p, out lo, out hi);
+            // The levels follow whatever can move the ground under them: terms, replaced legacy terms, replaced landforms.
+            if (p.MovesGround || (p.Replaced & TerrainPipeline.Landforms & ~Legacy.LavaLakes) != 0) FollowLevels(p, lo, hi);
+            p.SetRawBounds(lo, hi);
             return p;
         }
 
@@ -135,11 +134,11 @@ namespace ProceduralGalaxies.Core.Surface
         /// </summary>
         private const double DrainedM = 0.001;
 
-        /// <summary>
-        /// Fixed points on a caldera's rim (one caldera radius out): the calderas' share left is read at them, and so is a lake's
-        /// rim, with the points where the terms reach the ring and its refined lows (<see cref="RimRing"/>).
-        /// </summary>
+        /// <summary>Fixed points on a caldera's rim (one caldera radius out), where a hot caldera's share left is read.</summary>
         private const int RimPoints = 16;
+
+        /// <summary>A cap that misses a region by less than this (radians) counts as reaching it: rounding never hides a term.</summary>
+        private const double ReachSlack = 1e-9;
 
         /// <summary>
         /// Per volcano, the share of its caldera left on the composed ground (0-1; <see cref="FollowLevels"/>), or null when
@@ -149,9 +148,26 @@ namespace ProceduralGalaxies.Core.Surface
         private double[]? _calderaLeft;
 
         /// <summary>
+        /// What <see cref="FollowLevels"/> worked from, kept for tests and the census (<see cref="GroundChangeAt"/>): the composed
+        /// and today's raw bounds, each rayed crater's move of its pre-impact level, and today's levels. Null when it did not run.
+        /// </summary>
+        private sealed class LevelState
+        {
+            public double ComposedLow, ComposedHigh, TodayLow, TodayHigh;
+            /// <summary>Per rayed crater, its pre-impact level on the composed ground less today's (null: none moved).</summary>
+            public double[]? CraterShift;
+            /// <summary>Today's pre-impact levels (null: none moved), so today's ground can be read again.</summary>
+            public double[]? TodayCraterLevels;
+            public int Reads;
+            public List<LakeLevel>? Lakes;
+        }
+
+        private LevelState? _levels;
+
+        /// <summary>
         /// One caldera read on one ground: its floor (the mean of its centre and six points halfway to the wall, as placed), the
-        /// lowest of those, its rim (<see cref="RimPoints"/> points one caldera radius out: lowest, highest, mean; a lake's
-        /// lowest and highest then also over its <see cref="RimRing"/>), and its relief (highest less lowest of the fixed points).
+        /// lowest of those, its rim (<see cref="RimPoints"/> points one caldera radius out: lowest, highest, mean), and its
+        /// relief (highest less lowest of all the points). A lake's floor reads only the seven floor points.
         /// </summary>
         private struct CalderaGround
         {
@@ -162,7 +178,7 @@ namespace ProceduralGalaxies.Core.Surface
         /// How much of a caldera is left, 0-1: its depth (the rim's mean over the floor's) now against today's, where today's is
         /// a depression, and its relief against today's. 1 where both are at least today's (identity terms, a constant shift), 0
         /// where the ground across it is flat (buried to its rim, by a plateau, a fill or a flood; within <see cref="DrainedM"/>,
-        /// so the rounding of a fill to its level leaves nothing).
+        /// so the rounding of a fill to its level leaves nothing). Cosmetic: it only scales a hot caldera's glow and tone.
         /// </summary>
         private static double DepthLeft(in CalderaGround now, in CalderaGround today)
         {
@@ -173,19 +189,8 @@ namespace ProceduralGalaxies.Core.Surface
             return left;
         }
 
-        /// <summary>
-        /// <see cref="DepthLeft"/>, and how much of today's rim relief is left (the highest less the lowest rim point against
-        /// today's): a rim cut flat (a trough or graben across the caldera, a plain lapping over it) keeps none.
-        /// </summary>
-        private static double RimLeft(in CalderaGround now, in CalderaGround today)
-        {
-            double left = DepthLeft(now, today), spread = now.RimHigh - now.RimLow, spreadToday = today.RimHigh - today.RimLow;
-            if (spread < spreadToday) left = spread <= DrainedM ? 0 : Math.Min(left, spread / spreadToday);
-            return left;
-        }
-
         /// <summary>Points read per caldera: seven on its floor, then <see cref="RimPoints"/> on its rim.</summary>
-        private const int CalderaPointCount = 7 + RimPoints;
+        private const int CalderaPointCount = 7 + RimPoints, FloorPointCount = 7;
 
         /// <summary>
         /// Volcano <paramref name="v"/>'s caldera points into <paramref name="into"/> from <paramref name="at"/>: its centre and
@@ -210,21 +215,28 @@ namespace ProceduralGalaxies.Core.Surface
             }
         }
 
+        /// <summary>One reading of ground <paramref name="g"/> for the levels (counted: tests check that identity terms make none).</summary>
+        private double ReadLevel(TerrainPipeline g, double x, double y, double z)
+        {
+            _levels!.Reads++;
+            return RawFresh(g, x, y, z, out _);
+        }
+
         /// <summary>
-        /// The caldera whose points start at <paramref name="at"/> (<see cref="CalderaPoints"/>) read on ground <paramref name="g"/>;
-        /// the heights of its <see cref="RimPoints"/> rim points into <paramref name="rim"/> from <paramref name="rimAt"/> when given.
+        /// The caldera whose points start at <paramref name="at"/> (<see cref="CalderaPoints"/>) read on ground
+        /// <paramref name="g"/>: its <paramref name="count"/> first points (the floor's seven, or all).
         /// </summary>
-        private CalderaGround ReadCaldera(TerrainPipeline g, double[] pts, int at, double[]? rim = null, int rimAt = 0)
+        private CalderaGround ReadCaldera(TerrainPipeline g, double[] pts, int at, int count)
         {
             var r = new CalderaGround();
-            r.Floor = r.Lowest = r.Top = r.Bottom = RawFresh(g, pts[at], pts[at + 1], pts[at + 2], out _);
+            r.Floor = r.Lowest = r.Top = r.Bottom = ReadLevel(g, pts[at], pts[at + 1], pts[at + 2]);
             r.RimLow = double.PositiveInfinity;
             r.RimHigh = double.NegativeInfinity;
             double sum = 0;
-            for (int j = 1; j < CalderaPointCount; j++)
+            for (int j = 1; j < count; j++)
             {
                 int o = at + 3 * j;
-                double h = RawFresh(g, pts[o], pts[o + 1], pts[o + 2], out _);
+                double h = ReadLevel(g, pts[o], pts[o + 1], pts[o + 2]);
                 Span(h, ref r.Bottom, ref r.Top);
                 if (j < 7)
                 {
@@ -235,7 +247,6 @@ namespace ProceduralGalaxies.Core.Surface
                 {
                     Span(h, ref r.RimLow, ref r.RimHigh);
                     sum += h;
-                    if (rim != null) rim[rimAt + j - 7] = h;
                 }
             }
             r.Floor /= 7;
@@ -243,380 +254,353 @@ namespace ProceduralGalaxies.Core.Surface
             return r;
         }
 
-        /// <summary>
-        /// Turns all round a lake's caldera ring at which the composed ground is read to seed the search for its lowest point
-        /// (a multiple of <see cref="RimPoints"/>: the fixed rim points are among them).
-        /// </summary>
-        private const int RimSeeds = 96;
+        // ---- declared bounds of the composed ground against today's ----
 
-        /// <summary>
-        /// How many of the lowest valleys along the ring are refined; how many readings (and at least how many seed spacings)
-        /// either side bracket each; the points and levels of the uniform scans that start each refinement, and the
-        /// golden-section steps that end it (the bracket, about a quarter of a caldera radius of arc, narrows to a few
-        /// millionths of one).
-        /// </summary>
-        private const int RimRefined = 4, RimBracket = 2, RimScan = 7, RimScanLevels = 2, RimSteps = 18;
+        /// <summary>True when term <paramref name="t"/>'s cap reaches region <paramref name="r"/> (always, without a cap).</summary>
+        private static bool Reaches(Term t, in TermRegion r) => !t.HasCap || r.Nearest(t.CapX, t.CapY, t.CapZ) <= t.CapAngle + ReachSlack;
 
-        /// <summary>At most this many turns per term on one ring (its arc at half its feature width), so no term can stall a load.</summary>
-        private const int RimTurnsPerTerm = 256;
-
-        /// <summary>
-        /// A lava lake's caldera rim, read where the lava would spill (surface features W6; review: a narrow pit or graben across
-        /// the rim between the sixteen fixed rim points left lava standing up to 4.7 km above the gap). Every channel out of the
-        /// caldera crosses the ring one caldera radius out, so the lowest point of that ring bounds the spill level from below:
-        /// a lake held under it never stands above a breach. The ring is read where the composed ground can differ from
-        /// today's in ways the fixed points miss, from the height terms themselves (plan: "bounds and probes from terms"):
-        /// <list type="bullet">
-        /// <item>the turn nearest each term's cap centre (a radially symmetric pit, crater or dome is lowest or highest along
-        /// the ring there), and the arc of the ring its cap covers at half the term's <see cref="HeightTerm.FeatureWidth"/>
-        /// (by default its cap's radius; a term without a cap declares a width or is left to the seeds);</item>
-        /// <item>the turns of its probes within two caldera radii (<see cref="HeightTerm.ProbesNear"/>: a pit's floor, points
-        /// along a graben's axis);</item>
-        /// <item>the same for each of today's rayed craters on the ring, whose pre-impact levels follow the composed ground.</item>
-        /// </list>
-        /// Those turns are read on both grounds (today's and the composed one). The composed ground is also read at
-        /// <see cref="RimSeeds"/> turns all round; the <see cref="RimRefined"/> lowest valleys of everything read on it (a flat
-        /// floor read at many turns is one valley) are refined between the second readings either side, at least two seed
-        /// spacings: two uniform scans, then a golden-section search (so a valley beside the seed's, the foot of a pit's wall
-        /// and a notch narrower than the spacing are found to within centimetres); today's ground is read at each refined turn
-        /// too. The lake's rim low and high on each ground are then taken over the fixed points, the term turns and the refined
-        /// turns, the same directions on both: with identity terms every reading is today's, bit for bit, and so is every
-        /// level. The turns depend on the terms only; every reading is a pure function of direction, so the result is the same
-        /// on every runtime and thread. About 240 readings per lake (up to about 500 where terms crowd the ring), at
-        /// construction only, and only when something composed moves the ground (<see cref="TerrainPipeline.MovesGround"/>).
-        /// A lake that already stood above its rim's highest point read today keeps that excess only where the rim did not
-        /// move (<see cref="MostMoved"/>).
-        /// </summary>
-        private sealed class RimRing
+        /// <summary>True when the cap round unit vector (x, y, z) of least dot <paramref name="minDot"/> reaches region <paramref name="r"/>.</summary>
+        private static bool CapReaches(double x, double y, double z, double minDot, in TermRegion r)
         {
-            private readonly TerrainField _f;
-            private readonly double _x, _y, _z, _e1x, _e1y, _e1z, _e2x, _e2y, _e2z, _cr, _sr;
-            /// <summary>Turns read on both grounds (sorted): where the terms reach the ring.</summary>
-            private readonly double[] _turns;
-            private readonly double[] _today, _now;
-            private readonly List<double> _refined = new List<double>(), _refinedNow = new List<double>(), _refinedToday = new List<double>();
+            if (!(minDot > -1)) return true;
+            if (minDot >= 1) minDot = 1;
+            double angle = DetMath.Atan2(DetMath.Sqrt(Math.Max(0, 1 - minDot * minDot)), minDot);
+            return r.Nearest(x, y, z) <= angle + ReachSlack;
+        }
 
-            /// <summary>Turns at which the composed ground was read (tests, the census).</summary>
-            public int NowReads { get; private set; }
+        /// <summary>
+        /// True when a band |p · N| &lt; <paramref name="reach"/> (a rift's, along a great circle of normal N) can reach region
+        /// <paramref name="r"/>: every direction of the region lies within a chord of its outer angle of the centre, so p · N
+        /// differs from the centre's by no more than that chord (the band's ends are not tested: a bound, never a miss).
+        /// </summary>
+        private static bool BandReaches(double nx, double ny, double nz, double reach, in TermRegion r)
+        {
+            double q = r.X * nx + r.Y * ny + r.Z * nz;
+            if (q < 0) q = -q;
+            return q - TermRegion.Chord(r.Outer) < reach + 1e-12;
+        }
 
-            public int TermTurns => _turns.Length;
+        /// <summary>The plains of mesa fields and rift floors (each flattens part of the relief) reach region <paramref name="r"/>.</summary>
+        private static bool FlattensIn(Placed lf, Legacy skip, in TermRegion r)
+        {
+            if ((skip & Legacy.Mesas) == 0)
+                foreach (MesaField f in lf.Mesas)
+                    if (CapReaches(f.X, f.Y, f.Z, f.MinDot, r)) return true;
+            if ((skip & Legacy.RiftValleys) == 0)
+                foreach (Rift t in lf.Rifts)
+                    if (BandReaches(t.Nx, t.Ny, t.Nz, t.Reach, r)) return true;
+            return false;
+        }
 
-            /// <summary>The refined turns (radians from the caldera's tangent, as <see cref="LandformInfo.Tx"/>).</summary>
-            public double[] RefinedTurns => _refined.ToArray();
-
-            public RimRing(TerrainField f, TerrainPipeline p, in Dome v)
+        /// <summary>True when any landform of kind <paramref name="kind"/> (a landform legacy switch) reaches region <paramref name="r"/>.</summary>
+        private static bool LandformIn(Placed lf, Legacy kind, in TermRegion r)
+        {
+            switch (kind)
             {
-                _f = f;
-                _x = v.X;
-                _y = v.Y;
-                _z = v.Z;
-                Perpendicular(v.X, v.Y, v.Z, 0.31, 0.83, 0.47, out _e1x, out _e1y, out _e1z); // as the fixed points (CalderaPoints)
-                _e2x = v.Y * _e1z - v.Z * _e1y;
-                _e2y = v.Z * _e1x - v.X * _e1z;
-                _e2z = v.X * _e1y - v.Y * _e1x;
-                _cr = DetMath.Cos(v.Rc);
-                _sr = DetMath.Sin(v.Rc);
-                var turns = new List<double>();
-                var probes = new List<(double X, double Y, double Z)>();
-                foreach (HeightTerm t in p.Heights)
-                {
-                    if (t.HasCap && !Reaches(t.CapX, t.CapY, t.CapZ, t.CapMinDot, 2 * v.Rc)) continue;
-                    ArcTurns(t.HasCap, t.CapX, t.CapY, t.CapZ, t.CapMinDot, t.FeatureWidth, turns);
-                    probes.Clear();
-                    t.ProbesNear(v.X, v.Y, v.Z, 2 * v.Rc, probes);
-                    foreach (var q in probes)
-                    {
-                        double d = Angle(v.X, v.Y, v.Z, q.X, q.Y, q.Z);
-                        if (!(d >= 0.25 * v.Rc && d <= 2 * v.Rc)) continue; // near the centre a probe has no turn
-                        turns.Add(DetMath.Atan2(q.X * _e2x + q.Y * _e2y + q.Z * _e2z, q.X * _e1x + q.Y * _e1y + q.Z * _e1z));
-                    }
-                }
-                // Today's rayed craters: their pre-impact levels follow the composed ground (FollowLevels), so the ground inside
-                // one on the ring can drop where nothing composed reaches it (review: a graben under a rayed crater's rim lowered
-                // the crater's floor on the caldera ring 5 m below the graben's). Inside the rim the old surface is pulled to the
-                // level (out to 1.15 crater radii, fully within 0.8), so the crater is read there like a term of that cap and width.
-                Placed? lf = f._lf;
-                if (lf != null && (p.Replaced & Legacy.RayedCraters) == 0)
-                    foreach (RayCrater k in lf.Craters)
-                    {
-                        double c = RayLevelReach * k.Rc, m = 1 - 0.5 * c * c; // the cap of the level's reach (chord c)
-                        if (Reaches(k.X, k.Y, k.Z, m, v.Rc)) ArcTurns(true, k.X, k.Y, k.Z, m, 0.8 * k.Rc, turns);
-                    }
-                _turns = Sorted(turns);
-                _today = new double[_turns.Length];
-                _now = new double[_turns.Length];
-            }
-
-            /// <summary>How far, in crater radii (chord), a rayed crater pulls the ground to its pre-impact level (<c>RayCraters</c>: 0.8 + 0.35).</summary>
-            private const double RayLevelReach = 1.15;
-
-            /// <summary>Angle between two unit vectors (radians, 0-π).</summary>
-            private static double Angle(double ax, double ay, double az, double bx, double by, double bz)
-            {
-                double cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
-                return DetMath.Atan2(DetMath.Sqrt(cx * cx + cy * cy + cz * cz), ax * bx + ay * by + az * bz);
-            }
-
-            /// <summary>
-            /// Whether the cap round (cx, cy, cz) of least dot <paramref name="minDot"/> reaches within <paramref name="reach"/>
-            /// radians of the caldera's centre.
-            /// </summary>
-            private bool Reaches(double cx, double cy, double cz, double minDot, double reach)
-            {
-                double rho = DetMath.Atan2(DetMath.Sqrt(Math.Max(0, 1 - minDot * minDot)), minDot);
-                return Angle(_x, _y, _z, cx, cy, cz) <= rho + reach;
-            }
-
-            /// <summary>
-            /// The turns where a cap (centre (cx, cy, cz), least dot <paramref name="minDot"/>; the whole sphere without one)
-            /// meets the ring: nearest its centre, and along its arc at half <paramref name="width"/> (by default the cap's radius;
-            /// without a cap and without a width, none: the seeds all round read it).
-            /// </summary>
-            private void ArcTurns(bool hasCap, double cx, double cy, double cz, double minDot, double width, List<double> into)
-            {
-                double w = width;
-                if (!(w > 0) || double.IsInfinity(w)) w = 0;
-                double from, to;
-                if (hasCap)
-                {
-                    double m = minDot;
-                    double b1 = cx * _e1x + cy * _e1y + cz * _e1z, b2 = cx * _e2x + cy * _e2y + cz * _e2z;
-                    // Along the ring P(φ) · C = A + B cos(φ - φc): the cap covers the turns where that is at least m.
-                    double a = _cr * (cx * _x + cy * _y + cz * _z), b = _sr * DetMath.Sqrt(b1 * b1 + b2 * b2);
-                    if (a + b < m) return; // the cap misses the ring
-                    double centre = b > 1e-15 ? DetMath.Atan2(b2, b1) : 0;
-                    into.Add(centre);
-                    if (w == 0) w = DetMath.Atan2(DetMath.Sqrt(Math.Max(0, 1 - m * m)), m); // the cap's radius
-                    if (a - b >= m)
-                    {
-                        from = centre - DetMath.Pi;
-                        to = centre + DetMath.Pi;
-                    }
-                    else
-                    {
-                        double q = (m - a) / b, half = DetMath.Atan2(DetMath.Sqrt(Math.Max(0, 1 - q * q)), q);
-                        from = centre - half;
-                        to = centre + half;
-                    }
-                }
-                else
-                {
-                    if (w == 0) return; // no width declared: the seeds all round read it
-                    from = 0;
-                    to = DetMath.TwoPi;
-                }
-                double step = 0.5 * w / _sr, count = Math.Ceiling((to - from) / step);
-                int n = !(count < RimTurnsPerTerm) ? RimTurnsPerTerm : count < 1 ? 1 : (int)count;
-                for (int k = 0; k <= n; k++) into.Add(from + (to - from) * k / n);
-            }
-
-            /// <summary>The turns in [0, 2π), sorted, without repeats.</summary>
-            private static double[] Sorted(List<double> turns)
-            {
-                var a = new double[turns.Count];
-                for (int i = 0; i < a.Length; i++)
-                {
-                    double t = turns[i];
-                    a[i] = t - DetMath.TwoPi * DetMath.Floor(t / DetMath.TwoPi);
-                    if (!(a[i] >= 0 && a[i] < DetMath.TwoPi)) a[i] = 0; // NaN, or rounding at 2π
-                }
-                Array.Sort(a);
-                int n = 0;
-                for (int i = 0; i < a.Length; i++)
-                    if (n == 0 || a[i] - a[n - 1] > 1e-12) a[n++] = a[i];
-                Array.Resize(ref a, n);
-                return a;
-            }
-
-            private double Read(TerrainPipeline g, double turn)
-            {
-                double ca = DetMath.Cos(turn), sa = DetMath.Sin(turn);
-                return _f.RawFresh(g, _cr * _x + _sr * (ca * _e1x + sa * _e2x), _cr * _y + _sr * (ca * _e1y + sa * _e2y),
-                    _cr * _z + _sr * (ca * _e1z + sa * _e2z), out _);
-            }
-
-            /// <summary>Today's ground at the term turns (read it before the rayed craters' levels move).</summary>
-            public void ReadToday(TerrainPipeline today)
-            {
-                for (int i = 0; i < _turns.Length; i++) _today[i] = Read(today, _turns[i]);
-            }
-
-            /// <summary>
-            /// The composed ground at the term turns, the seeds all round (<paramref name="fixedRim"/>: its readings at the
-            /// fixed rim points, the seeds every <see cref="RimSeeds"/> / <see cref="RimPoints"/>), then the refinements.
-            /// </summary>
-            public void ReadNow(TerrainPipeline ground, double[] fixedRim)
-            {
-                var seeds = new List<(double Turn, double H)>(RimSeeds + _turns.Length);
-                const int Every = RimSeeds / RimPoints;
-                for (int k = 0; k < RimSeeds; k++)
-                {
-                    double turn = k * DetMath.TwoPi / RimSeeds;
-                    seeds.Add((turn, k % Every == 0 ? fixedRim[k / Every] : Read(ground, turn)));
-                }
-                for (int i = 0; i < _turns.Length; i++)
-                {
-                    _now[i] = Read(ground, _turns[i]);
-                    seeds.Add((_turns[i], _now[i]));
-                }
-                NowReads = RimSeeds - RimPoints + _turns.Length;
-                seeds.Sort((a, b) => a.Turn != b.Turn ? a.Turn.CompareTo(b.Turn) : a.H.CompareTo(b.H));
-                int n = 0;
-                for (int i = 0; i < seeds.Count; i++)
-                    if (n == 0 || seeds[i].Turn - seeds[n - 1].Turn > 1e-12) seeds[n++] = seeds[i];
-                seeds.RemoveRange(n, seeds.Count - n);
-                // The lowest valleys along the ring: runs of equal readings (a flat floor read at many turns is one valley) lower
-                // than the readings either side, ordered by height (ties by turn), each refined once between the second
-                // readings either side.
-                var valleys = new List<(int First, int Steps)>();
-                for (int i = 0; i < n; i++)
-                {
-                    double h = seeds[i].H;
-                    if (!(seeds[(i + n - 1) % n].H > h)) continue; // not where a run going down starts
-                    int steps = 0;
-                    while (steps < n - 1 && seeds[(i + steps + 1) % n].H == h) steps++;
-                    if (seeds[(i + steps + 1) % n].H > h) valleys.Add((i, steps));
-                }
-                valleys.Sort((a, b) => seeds[a.First].H != seeds[b.First].H ? seeds[a.First].H.CompareTo(seeds[b.First].H) : a.First.CompareTo(b.First));
-                for (int m = 0; m < valleys.Count && m < RimRefined; m++)
-                {
-                    // Bracketed by the second readings either side, and at least two seed spacings either side (where the terms
-                    // read the ring densely): a valley just past the neighbouring seed is inside too.
-                    int i = valleys[m].First, last = i + valleys[m].Steps, before = i - RimBracket, after = last + RimBracket;
-                    double lo = before >= 0 ? seeds[before].Turn : seeds[before + n].Turn - DetMath.TwoPi;
-                    double hi = after < n ? seeds[after].Turn : seeds[after - n].Turn + DetMath.TwoPi;
-                    double first = seeds[i].Turn, end = last < n ? seeds[last].Turn : seeds[last - n].Turn + DetMath.TwoPi;
-                    lo = Math.Min(lo, first - RimBracket * DetMath.TwoPi / RimSeeds);
-                    hi = Math.Max(hi, end + RimBracket * DetMath.TwoPi / RimSeeds);
-                    double best = seeds[i].Turn, bestH = seeds[i].H;
-                    if (hi > lo) Refine(ground, lo, hi, ref best, ref bestH);
-                    _refined.Add(best);
-                    _refinedNow.Add(bestH);
-                }
-            }
-
-            /// <summary>
-            /// The lowest point between turns <paramref name="a"/> and <paramref name="b"/>, keeping the best reading: first
-            /// <see cref="RimScanLevels"/> uniform scans of <see cref="RimScan"/> points, each narrowed to the best reading's
-            /// neighbours (a scan, unlike a bisection, is not fooled by a cliff or a second valley inside the bracket: review,
-            /// the foot of a pit's wall, and a valley beside the seed's), then a golden-section search.
-            /// </summary>
-            private void Refine(TerrainPipeline ground, double a, double b, ref double best, ref double bestH)
-            {
-                for (int level = 0; level < RimScanLevels; level++)
-                {
-                    double step = (b - a) / (RimScan + 1);
-                    for (int k = 1; k <= RimScan; k++)
-                    {
-                        double t = a + k * step;
-                        Keep(t, Read(ground, t), ref best, ref bestH);
-                    }
-                    NowReads += RimScan;
-                    a = best - step;
-                    b = best + step;
-                }
-                const double G = 0.61803398874989485;
-                double x1 = b - G * (b - a), x2 = a + G * (b - a);
-                double f1 = Read(ground, x1), f2 = Read(ground, x2);
-                NowReads += 2;
-                Keep(x1, f1, ref best, ref bestH);
-                Keep(x2, f2, ref best, ref bestH);
-                for (int s = 0; s < RimSteps; s++)
-                {
-                    if (f1 < f2)
-                    {
-                        b = x2;
-                        x2 = x1;
-                        f2 = f1;
-                        x1 = b - G * (b - a);
-                        f1 = Read(ground, x1);
-                        Keep(x1, f1, ref best, ref bestH);
-                    }
-                    else
-                    {
-                        a = x1;
-                        x1 = x2;
-                        f1 = f2;
-                        x2 = a + G * (b - a);
-                        f2 = Read(ground, x2);
-                        Keep(x2, f2, ref best, ref bestH);
-                    }
-                    NowReads++;
-                }
-            }
-
-            private static void Keep(double turn, double h, ref double best, ref double bestH)
-            {
-                if (h < bestH)
-                {
-                    best = turn;
-                    bestH = h;
-                }
-            }
-
-            /// <summary>Today's ground at the refined turns (with today's rayed craters' levels).</summary>
-            public void ReadTodayRefined(TerrainPipeline today)
-            {
-                foreach (double turn in _refined) _refinedToday.Add(Read(today, turn));
-            }
-
-            /// <summary>The most the ground moved at any term or refined turn (0 when nothing moved there).</summary>
-            public double MostMoved()
-            {
-                double m = 0;
-                for (int i = 0; i < _turns.Length; i++) m = Math.Max(m, Math.Abs(_now[i] - _today[i]));
-                for (int i = 0; i < _refined.Count; i++) m = Math.Max(m, Math.Abs(_refinedNow[i] - _refinedToday[i]));
-                return m;
-            }
-
-            /// <summary>The rim's lowest and highest points on both grounds over the term and refined turns too.</summary>
-            public void Extend(ref CalderaGround now, ref CalderaGround then)
-            {
-                for (int i = 0; i < _turns.Length; i++)
-                {
-                    Span(_now[i], ref now.RimLow, ref now.RimHigh);
-                    Span(_today[i], ref then.RimLow, ref then.RimHigh);
-                }
-                for (int i = 0; i < _refined.Count; i++)
-                {
-                    Span(_refinedNow[i], ref now.RimLow, ref now.RimHigh);
-                    Span(_refinedToday[i], ref then.RimLow, ref then.RimHigh);
-                }
+                case Legacy.DuneSeas:
+                    foreach (Erg g in lf.Ergs) if (CapReaches(g.X, g.Y, g.Z, g.MinDot, r)) return true;
+                    return false;
+                case Legacy.Mesas:
+                    foreach (MesaField f in lf.Mesas) if (CapReaches(f.X, f.Y, f.Z, f.MinDot, r)) return true;
+                    return false;
+                case Legacy.RiftValleys:
+                    foreach (Rift t in lf.Rifts) if (BandReaches(t.Nx, t.Ny, t.Nz, t.Reach, r)) return true;
+                    return false;
+                case Legacy.FrostVents:
+                    foreach (VentField f in lf.Vents) if (CapReaches(f.X, f.Y, f.Z, f.MinDot, r)) return true;
+                    return false;
+                case Legacy.RayedCraters:
+                    foreach (RayCrater k in lf.Craters) if (CapReaches(k.X, k.Y, k.Z, k.MinDot, r)) return true;
+                    return false;
+                default:
+                    return true;
             }
         }
 
         /// <summary>
-        /// One lake's rim as <see cref="FollowLevels"/> read it (tests and the census): its lowest and highest points on both
-        /// grounds, and the reads.
+        /// The change height term <paramref name="i"/> of <paramref name="p"/> declares over region <paramref name="r"/>, as the
+        /// levels use it (<see cref="HeightTerm.Change"/>, for the heights it can meet): <see cref="HeightChange.None"/> where
+        /// its cap misses the region, widened to 0 where the region leaves its cap (the term is the identity there). Null for a
+        /// declaration the field cannot use (NaN, infinite, min above max, or one that throws): a problem is listed and the
+        /// levels take the change as unbounded. Tests check every term's against its real change through this.
         /// </summary>
-        internal readonly struct LakeRim
+        internal static HeightChange? DeclaredChange(TerrainPipeline p, int i, in TermRegion r)
         {
-            public LakeRim(int volcano, double nowLow, double todayLow, double nowHigh, double todayHigh, int termTurns, int nowReads, double[] refined)
+            HeightTerm t = p.Heights[i];
+            if (!Reaches(t, r)) return HeightChange.None;
+            HeightChange c;
+            try
+            {
+                c = t.Change(r, p.HeightLow[i], p.HeightHigh[i]);
+            }
+            catch (Exception e) when (!(e is OutOfMemoryException))
+            {
+                p.Problem(t.GetType().FullName + " failed to declare its change: " + e.GetType().Name + ": " + e.Message);
+                return null;
+            }
+            if (!c.IsValid)
+            {
+                p.Problem(t.GetType().FullName + " declares an unusable change " + c);
+                return null;
+            }
+            if (!t.HasCap || r.Farthest(t.CapX, t.CapY, t.CapZ) < t.CapAngle - ReachSlack) return c;
+            return new HeightChange(Math.Min(0, c.Min), Math.Max(0, c.Max)); // part of the region lies outside the cap
+        }
+
+        /// <summary>The height terms of stage <paramref name="stage"/>, each adding its declared change (<see cref="DeclaredChange"/>).</summary>
+        private static void AddTerms(TerrainPipeline p, Stage stage, in TermRegion r, ref double lo, ref double hi, ref bool open)
+        {
+            for (int i = p.HeightStart[(int)stage]; i < p.HeightStart[(int)stage + 1]; i++)
+            {
+                HeightChange? c = DeclaredChange(p, i, r);
+                if (c == null)
+                {
+                    open = true;
+                    continue;
+                }
+                lo += c.Value.Min;
+                hi += c.Value.Max;
+            }
+        }
+
+        /// <summary>
+        /// Bounds of the composed ground less today's, [Min, Max], at every direction of region <paramref name="r"/>, from
+        /// declarations only (no field is read): the ground the lava lakes lie on (<paramref name="landforms"/>: every
+        /// landform but the lakes), or the ground without landforms (where rayed craters read their pre-impact levels).
+        /// Stage by stage, as <see cref="RawComposed"/> runs:
+        /// <list type="bullet">
+        /// <item>substrate terms move the continent value by at most their <see cref="SubstrateTerm.MaxShift"/>: the continents
+        /// follow by the amplitude times that, the ranges by at most their amplitude times six times that (the mountain mask's
+        /// steepest slope), and the plains of mesa fields and rift floors (which flatten up to 0.9 of that relief) by 0.9 times
+        /// both; dune sand lies up to a cut in the continent value, so a dune sea there leaves the change unbounded;</item>
+        /// <item>a replaced legacy height term changes the ground by at most its own range where it reaches (the continents
+        /// ±amplitude, 2.8 × with plains that flatten them; the ranges down by their amplitude; basins, volcanoes, canyons and
+        /// today's crater scales by their depths and heights; a replaced landform reaching the region: unbounded);</item>
+        /// <item>each height term adds its declared change (stages 1-5);</item>
+        /// <item>today's basins scale everything before them by 0.5-1 (a change of either sign shrinks toward 0, never past
+        /// it); every other legacy term and landform adds a height that does not depend on the height so far, so the change
+        /// passes it unchanged; a rayed crater pulls the ground inside its rim toward its pre-impact level (a weighted mean),
+        /// so there the change lies between the change before and its level's move (<paramref name="craterShift"/>, known:
+        /// <see cref="FollowLevels"/> moves the level first).</item>
+        /// </list>
+        /// Never wider than the raw bounds allow (the composed range less today's). Unbounded: exactly that.
+        /// </summary>
+        private HeightChange GroundChange(TerrainPipeline p, in TermRegion r, bool landforms, double[]? craterShift, LevelState st)
+        {
+            Legacy skip = p.Replaced;
+            Placed? lf = landforms ? _lf : null;
+            double lo = 0, hi = 0, amp = _s.ContinentAmplitudeM, ranges = _s.HasMountains ? _s.MountainAmplitudeM : 0;
+            bool open = false, flatten = lf != null && FlattensIn(lf, skip, r);
+            // Stage 0: the substrate's shift of the continent value (clamped to [-1, 1] after, which only brings it closer).
+            double shift = 0;
+            foreach (SubstrateTerm t in p.Substrate)
+            {
+                if (!Reaches(t, r)) continue;
+                double m;
+                try
+                {
+                    m = t.MaxShift(r);
+                }
+                catch (Exception e) when (!(e is OutOfMemoryException))
+                {
+                    p.Problem(t.GetType().FullName + " failed to declare its shift: " + e.GetType().Name + ": " + e.Message);
+                    open = true;
+                    continue;
+                }
+                if (!(m >= 0) || double.IsInfinity(m))
+                {
+                    p.Problem(t.GetType().FullName + " declares an unusable shift " + m.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+                    open = true;
+                    continue;
+                }
+                shift += m;
+            }
+            if (shift > 0)
+            {
+                shift = Math.Min(2, shift);
+                double k = ((skip & Legacy.Continents) == 0 ? amp * shift : 0) +
+                           ((skip & Legacy.RidgedRanges) == 0 ? ranges * Math.Min(1, 6 * shift) : 0);
+                if (flatten) k *= 1.9;
+                lo -= k;
+                hi += k;
+                if (lf != null && (skip & Legacy.DuneSeas) == 0 && LandformIn(lf, Legacy.DuneSeas, r)) open = true;
+            }
+            // Stage 1: replaced continents (c × amplitude, c in [-1, 1]; the plains flatten (c - its two largest octaves) ×
+            // amplitude, up to 0.9 × 2 × amplitude) and ranges (0 to their amplitude; the plains flatten 0.9 of them).
+            if ((skip & Legacy.Continents) != 0)
+            {
+                double a = flatten ? 2.8 * amp : amp;
+                lo -= a;
+                hi += a;
+            }
+            if ((skip & Legacy.RidgedRanges) != 0)
+            {
+                lo -= ranges;
+                if (flatten) hi += 0.9 * ranges;
+            }
+            AddTerms(p, Stage.Base, r, ref lo, ref hi, ref open);
+            // Stage 2: basins (h × (1 - 0.5 f) + rings - floors), volcanoes, canyons, mesas and rifts.
+            if (_basins.Length > 0)
+            {
+                double depth = 0;
+                bool any = false;
+                foreach (Bowl b in _basins)
+                    if (CapReaches(b.X, b.Y, b.Z, b.MinDot, r))
+                    {
+                        any = true;
+                        depth += b.D;
+                    }
+                if (any)
+                {
+                    if ((skip & Legacy.Basins) == 0)
+                    {
+                        if (lo > 0) lo *= 0.5;
+                        if (hi < 0) hi *= 0.5;
+                    }
+                    else
+                    {
+                        // Gone: today's 0.5 f × h (h today's continents and ranges) less the rings and floors (-0.42 to 1 × depth).
+                        lo -= 0.5 * amp + (BasinRing + BasinInnerRing) * depth;
+                        hi += 0.5 * (amp + ranges) + depth;
+                    }
+                }
+            }
+            if ((skip & Legacy.Volcanoes) != 0)
+                foreach (Dome v in _volcanoes)
+                    if (CapReaches(v.X, v.Y, v.Z, v.MinDot, r))
+                    {
+                        lo -= v.H;
+                        hi += v.Dc;
+                    }
+            if ((skip & Legacy.Canyons) != 0)
+                foreach (Trough t in _troughs)
+                    if (BandReaches(t.Nx, t.Ny, t.Nz, 1.6 * t.W, r)) hi += t.D;
+            if (lf != null && (((skip & Legacy.Mesas) != 0 && LandformIn(lf, Legacy.Mesas, r)) ||
+                               ((skip & Legacy.RiftValleys) != 0 && LandformIn(lf, Legacy.RiftValleys, r)))) open = true;
+            AddTerms(p, Stage.Constructs, r, ref lo, ref hi, ref open);
+            // Stage 3: today's crater scales (gone: their rims and floors; the sand that buried them goes with them).
+            if ((skip & Legacy.Craters) != 0)
+                foreach (CraterField c in _craters)
+                {
+                    lo -= CraterField.RimHeight * c.MaxDepth * _radius;
+                    hi += CraterField.FloorDepth * c.MaxDepth * _radius;
+                }
+            AddTerms(p, Stage.Craters, r, ref lo, ref hi, ref open);
+            // Stages 4-5, then the younger landforms on top.
+            if (lf != null && (skip & Legacy.DuneSeas) != 0 && LandformIn(lf, Legacy.DuneSeas, r)) open = true;
+            AddTerms(p, Stage.Fills, r, ref lo, ref hi, ref open);
+            AddTerms(p, Stage.Overprints, r, ref lo, ref hi, ref open);
+            if (lf != null)
+            {
+                if ((skip & Legacy.FrostVents) != 0 && LandformIn(lf, Legacy.FrostVents, r)) open = true;
+                if ((skip & Legacy.RayedCraters) != 0)
+                {
+                    if (LandformIn(lf, Legacy.RayedCraters, r)) open = true;
+                }
+                else
+                    for (int i = 0; i < lf.Craters.Length; i++)
+                    {
+                        RayCrater k = lf.Craters[i];
+                        double reach = RayLevelReach * k.Rc; // chord: inside it the ground is pulled toward the level
+                        if (!CapReaches(k.X, k.Y, k.Z, 1 - 0.5 * reach * reach, r)) continue;
+                        double d = craterShift != null ? craterShift[i] : 0;
+                        if (d < lo) lo = d;
+                        if (d > hi) hi = d;
+                    }
+            }
+            double least = st.ComposedLow - st.TodayHigh, most = st.ComposedHigh - st.TodayLow;
+            if (open || double.IsNaN(lo) || double.IsNaN(hi)) return new HeightChange(least, most);
+            if (lo < least) lo = least;
+            if (hi > most) hi = most;
+            return lo <= hi ? new HeightChange(lo, hi) : new HeightChange(least, most);
+        }
+
+        /// <summary>How far, in crater radii (chord), a rayed crater pulls the ground to its pre-impact level (<c>RayCraters</c>: 0.8 + 0.35).</summary>
+        private const double RayLevelReach = 1.15;
+
+        /// <summary>
+        /// The bounds of the composed ground less today's over region <paramref name="r"/> as the levels were worked out (tests and
+        /// the census check them against both grounds read densely): <see cref="HeightChange.None"/> when the levels were not
+        /// read again (nothing composed moves the ground).
+        /// </summary>
+        internal HeightChange GroundChangeAt(in TermRegion r, bool landforms = true)
+        {
+            if (_pipe == null || _levels == null) return HeightChange.None;
+            return GroundChange(_pipe, r, landforms, _levels.CraterShift, _levels);
+        }
+
+        private readonly object _todayLock = new object();
+
+        /// <summary>
+        /// The raw height of the ground the lava lakes lie on (every landform but the lakes; tests and the census): the composed
+        /// one, or today's (today's legacy terms, with today's rayed craters' levels). A composed field only.
+        /// </summary>
+        internal double LakeGroundAt(double x, double y, double z, bool today)
+        {
+            TerrainPipeline p = _pipe ?? throw new InvalidOperationException("a composed field only");
+            if (!today) return RawFresh(p.WithoutLakes(), x, y, z, out _);
+            double[]? levels = _levels?.TodayCraterLevels;
+            if (levels == null || _lf == null) return RawFresh(p.TodayWithoutLakes(), x, y, z, out _);
+            lock (_todayLock)
+            {
+                // Tests only: today's levels in for one reading (the field is not sampled elsewhere meanwhile).
+                SwapCraterLevels(_lf, levels);
+                try
+                {
+                    return RawFresh(p.TodayWithoutLakes(), x, y, z, out _);
+                }
+                finally
+                {
+                    SwapCraterLevels(_lf, levels);
+                }
+            }
+        }
+
+        /// <summary>What happened to a lava lake when the levels followed the composed ground.</summary>
+        internal enum LakeFate : byte
+        {
+            /// <summary>Nothing composed moves its caldera or its level: today's lake, bit for bit, nothing read.</summary>
+            Unchanged,
+            /// <summary>Its level kept (the ground under it moved, its rim did not drop).</summary>
+            Kept,
+            /// <summary>Raised with its caldera and rim (a constant shift, an uplift).</summary>
+            Raised,
+            /// <summary>Lowered by the most its rim can have dropped.</summary>
+            Lowered,
+            /// <summary>No lava left: held under its floor, or a floor raised above it (buried).</summary>
+            Dry,
+            /// <summary>On an ocean body, under the sea, or a rim the composition can lower to it: the sea may flood in, so the lava is quenched.</summary>
+            Flooded,
+        }
+
+        /// <summary>One lake's level as <see cref="FollowLevels"/> worked it out (tests and the census).</summary>
+        internal readonly struct LakeLevel
+        {
+            public LakeLevel(int volcano, HeightChange ring, HeightChange outer, HeightChange disc, double rise, LakeFate fate)
             {
                 Volcano = volcano;
-                NowLow = nowLow;
-                TodayLow = todayLow;
-                NowHigh = nowHigh;
-                TodayHigh = todayHigh;
-                TermTurns = termTurns;
-                NowReads = nowReads;
-                Refined = refined;
+                Ring = ring;
+                Outer = outer;
+                Disc = disc;
+                Rise = rise;
+                Fate = fate;
             }
 
             public int Volcano { get; }
-            public double NowLow { get; }
-            public double TodayLow { get; }
-            public double NowHigh { get; }
-            public double TodayHigh { get; }
-            public int TermTurns { get; }
-            public int NowReads { get; }
-            public double[] Refined { get; }
+            /// <summary>The bounds of the ground's change on the rim's ring (one caldera radius out), the ring at 1.5 radii, and the caldera.</summary>
+            public HeightChange Ring { get; }
+            public HeightChange Outer { get; }
+            public HeightChange Disc { get; }
+            /// <summary>The level's move (metres; up from today's).</summary>
+            public double Rise { get; }
+            public LakeFate Fate { get; }
         }
 
-        private List<LakeRim>? _lakeRims;
+        /// <summary>Each lake's level as worked out on a composed field, in placement order (empty when the levels were not read again).</summary>
+        internal IReadOnlyList<LakeLevel> LakeLevels => _levels?.Lakes ?? (IReadOnlyList<LakeLevel>)Array.Empty<LakeLevel>();
 
-        /// <summary>Each lake's rim as read when the levels followed the composed ground, in placement order (empty when they did not).</summary>
-        internal IReadOnlyList<LakeRim> LakeRims => _lakeRims ?? (IReadOnlyList<LakeRim>)Array.Empty<LakeRim>();
+        /// <summary>Field readings the levels took at construction (0 when nothing composed reaches a landform's level).</summary>
+        internal int LevelReads => _levels?.Reads ?? 0;
 
         /// <summary>Swaps the rayed craters' pre-impact levels with <paramref name="levels"/> (today's, while today's ground is read).</summary>
         private static void SwapCraterLevels(Placed lf, double[] levels)
@@ -630,169 +614,179 @@ namespace ProceduralGalaxies.Core.Surface
         }
 
         /// <summary>
-        /// The landforms' absolute levels on a composed field, and the share of each hot caldera left. A lava lake fills its
-        /// caldera to a level, and a fresh rayed crater pulls the old surface inside its rim to the pre-impact level; both are
-        /// heights read at placement from today's field without landforms (the caldera floor's mean plus the fill; the mean
-        /// around the rim). When something composed moves that ground (<see cref="TerrainPipeline.MovesGround"/>), they follow
-        /// it, every feature height term included (the younger landforms run after them), so a lake stays in its caldera and a
-        /// crater floor stays below the plain however the ground under them moved (a constant shift moves both by exactly that
-        /// much), and a crater lands on a fill, not under it. A crater's level is read again at the same points by the same
-        /// formula from the composed ground without landforms. A lake's moves with its caldera's floor (the mean of the same
-        /// points) on the ground the lava lies on: everything but the lakes (<see cref="TerrainPipeline.WithoutLakes"/>; the
-        /// rifts that cross calderas, the rayed craters' ejecta and pits on their rims; today's lakes were placed without them,
-        /// so each keeps today's level over that floor).
-        /// <para>A lake also stays below the lowest point of its caldera rim (the ring one caldera radius out, which every
-        /// channel out of the caldera crosses), read at the <see cref="RimPoints"/> fixed points, wherever the terms reach the
-        /// ring, and at its refined lows (<see cref="RimRing"/>), on both grounds at the same directions: a pit, crater or
-        /// graben breaching the rim anywhere lowers the lake to it.
-        /// Today's lake may stand above a notch in today's rim (about one golden lake in four, by up to about 600 m where today's
-        /// caldera sits on a slope; more where a rift crosses it): it keeps that much only in proportion to the caldera left
-        /// (<see cref="RimLeft"/>: its depth, its relief and its rim's relief against today's). A caldera buried flat (a
-        /// plateau, a fill, a flood) or with its rim cut flat (a trough, a graben, a plain lapping over it) keeps none: its lava
-        /// stands at most brim-full. Nor does a lake stand above its rim's highest point read (a tilt that raises the notch and
-        /// lowers the far side leaves no dome of lava above its whole rim), except by as much of today's excess there as the rim
-        /// did not move.
-        /// A lake left less than <see cref="DrainedM"/> over the lowest point of its floor (held under
-        /// its rim, or on ground that rose under it more than under today's lake) is removed: no lava, no lava biome, no lake
-        /// glow, not listed in <see cref="LavaLakes"/>. So is a lake the composed ground puts under the sea of an ocean body (its
-        /// level, its floor's lowest point or its rim's below the sea, where today's are not; KSP's sea covers every point below
-        /// it, inside a rim or not): the sea floods the caldera and quenches the lava.</para>
-        /// <para>On lava and sulfur worlds every summit caldera glows (<see cref="_hotCalderas"/>): a caldera the composed ground
-        /// buries glows, and darkens its floor and walls, only in proportion to the caldera left (<see cref="DepthLeft"/>,
-        /// <see cref="_calderaLeft"/>), read on the same ground.</para>
-        /// <para>With nothing that moves the ground under them (identity terms) the levels are today's, bit for bit, and every
-        /// caldera is whole. Placement draws nothing here; only the levels and the calderas' share change.</para>
+        /// The landforms' absolute levels on a composed field, and the share of each hot caldera left (surface features W6,
+        /// "declared bounds"). A lava lake fills its caldera to a level, and a fresh rayed crater pulls the old surface inside its
+        /// rim to its pre-impact level; both are heights read at placement from today's field.
+        /// <para><b>Lava lakes follow bounds, not readings.</b> Every channel out of a caldera crosses the ring one caldera radius
+        /// out, so a lake spills no higher than the lowest point of that ring. No reading of the composed ground can find that
+        /// point (a notch narrower than the spacing between readings is missed, however dense: five reviews found one each time),
+        /// so the level follows what the terms declare instead: <see cref="GroundChange"/> bounds the composed ground less
+        /// today's at every direction of a region from each term's <see cref="HeightTerm.Change"/>, the substrate's
+        /// <see cref="SubstrateTerm.MaxShift"/>, the replaced legacy terms' ranges and the rayed craters' moved levels. With m the
+        /// least change over the rim's ring and over the ring at 1.5 radii (the lake must stay in a basin), the composed rim's
+        /// lowest point is at least today's plus m, so a lake at today's level plus m stands no higher over it than today's lake
+        /// stood over today's: <c>level - composed rim low ≤ today's level - today's rim low</c>, by construction, at every
+        /// point of the ring, read or not. Where both rings and the whole caldera rose (m and the caldera's least change above
+        /// 0: a constant shift, an uplift) the lake rises by the smaller; otherwise it never rises. A bound too low only lowers
+        /// or drains a lake (a trough or fill that reaches a rim drains it: its change is bounded by the whole range of
+        /// heights); none can leave lava above a breach.</para>
+        /// <para>The floor is read (seven points, on both grounds) only to tell what is left: a lake left less than
+        /// <see cref="DrainedM"/> over the lowest point of its floor (held under it, or a floor raised above its level, buried)
+        /// is removed: no lava, no lava biome, no lake glow, not listed in <see cref="LavaLakes"/>. A level below every height the
+        /// composed ground can have is dry without reading. On an ocean body KSP's sea covers every point below it, inside a
+        /// rim or not, so a lake is quenched when its level drops under the sea (where today's is not) or when its rim's ring
+        /// can drop at all and today's lowest ground less that drop lies under the sea: no bound shows the breach stays above
+        /// it (today's rim can only be read, and readings miss notches). The floor alone going under the sea quenches nothing
+        /// (the lava above it is still above the sea).</para>
+        /// <para>Rayed craters (read first: a crater on a lake's rim pulls it): a crater whose rim ring the composition can move
+        /// reads its pre-impact level again at the same eight points by the same formula from the composed ground without
+        /// landforms, so it lands on a fill, not under it, and a constant shift moves it by exactly that much.</para>
+        /// <para>Hot calderas: on lava and sulfur worlds every summit caldera glows; one the composition can move is read on
+        /// both grounds and glows, darkens and walls in proportion to what is left (<see cref="DepthLeft"/>, cosmetic).</para>
+        /// <para>Where the bounds say nothing moved (identity terms, terms elsewhere) nothing is read and the levels are today's,
+        /// bit for bit. Placement draws nothing here; only the levels and the calderas' share change. Deterministic: the bounds
+        /// are pure functions of the spec; every reading is a pure function of direction.</para>
         /// </summary>
-        private void FollowLevels(TerrainPipeline p)
+        private void FollowLevels(TerrainPipeline p, double composedLow, double composedHigh)
         {
             Placed? lf = _lf;
             bool craters = lf != null && lf.Craters.Length > 0 && (p.Replaced & Legacy.RayedCraters) == 0;
             bool lakes = lf != null && lf.Lakes.Length > 0 && (p.Replaced & Legacy.LavaLakes) == 0;
             bool calderas = _hotCalderas && _volcanoes.Length > 0 && (p.Replaced & Legacy.Volcanoes) == 0;
             if (!craters && !lakes && !calderas) return;
-            // Today's calderas first: the ground the lava lies on holds today's rayed craters, whose levels move next.
-            int n = _volcanoes.Length;
-            bool[]? read = null;
-            double[]? pts = null;
-            CalderaGround[]? todays = null;
-            TerrainPipeline? today = null;
-            RimRing[]? rims = null;
-            double[]? todayRim = null; // today's fixed rim points, per volcano
-            if (lakes || calderas)
-            {
-                read = new bool[n];
-                for (int i = 0; i < n; i++) read[i] = calderas;
-                if (lakes)
-                    foreach (Lake k in lf!.Lakes) read[k.Volcano] = true;
-                pts = new double[n * CalderaPointCount * 3];
-                todays = new CalderaGround[n];
-                todayRim = new double[n * RimPoints];
-                today = p.TodayWithoutLakes();
-                for (int i = 0; i < n; i++)
-                {
-                    if (!read[i]) continue;
-                    CalderaPoints(_volcanoes[i], pts, i * CalderaPointCount * 3);
-                    todays[i] = ReadCaldera(today, pts, i * CalderaPointCount * 3, todayRim, i * RimPoints);
-                }
-                if (lakes)
-                {
-                    // Each lake's rim where the terms reach it, on today's ground before the craters move.
-                    rims = new RimRing[lf!.Lakes.Length];
-                    for (int i = 0; i < rims.Length; i++)
-                    {
-                        rims[i] = new RimRing(this, p, _volcanoes[lf.Lakes[i].Volcano]);
-                        rims[i].ReadToday(today);
-                    }
-                }
-            }
-            double[]? levelsToday = null; // today's rayed craters' levels, while they are moved
+            // _pipe is still null here, so RawMinM and RawMaxM are today's bounds.
+            var st = _levels = new LevelState { ComposedLow = composedLow, ComposedHigh = composedHigh, TodayLow = RawMinM, TodayHigh = RawMaxM };
+
+            // Rayed craters' pre-impact levels, where the ground without landforms around their rims can have moved.
             if (craters)
             {
-                TerrainPipeline now = p.WithoutLandforms();
-                levelsToday = new double[lf!.Craters.Length];
-                for (int i = 0; i < lf.Craters.Length; i++)
+                TerrainPipeline? bare = null;
+                for (int i = 0; i < lf!.Craters.Length; i++)
                 {
+                    RayCrater k = lf.Craters[i];
+                    var rim = new TermRegion(k.X, k.Y, k.Z, 0.95 * k.Rc, 0.95 * k.Rc); // where its eight rim points lie
+                    if (GroundChange(p, rim, false, null, st).IsNone) continue;
+                    bare ??= p.WithoutLandforms();
                     double sum = 0;
                     for (int j = 0; j < 8; j++)
                     {
                         var (x, y, z) = lf.CraterRims[8 * i + j];
-                        sum += RawFresh(now, x, y, z, out _);
+                        sum += ReadLevel(bare, x, y, z);
                     }
-                    levelsToday[i] = lf.Craters[i].H0;
+                    st.TodayCraterLevels ??= TodayLevels(lf);
+                    st.CraterShift ??= new double[lf.Craters.Length];
                     lf.Craters[i].H0 = sum / 8;
+                    st.CraterShift[i] = lf.Craters[i].H0 - st.TodayCraterLevels[i];
                 }
             }
-            if (read == null) return;
-            TerrainPipeline ground = p.WithoutLakes();
+            if (!lakes && !calderas) return;
+
+            // Per lake, the bounds and what they decide; per volcano, how much of it must be read (0, its floor, or all of it).
+            int n = _volcanoes.Length;
+            var need = new int[n];
+            var lakeRing = lakes ? new HeightChange[lf!.Lakes.Length] : Array.Empty<HeightChange>();
+            var lakeOuter = new HeightChange[lakeRing.Length];
+            var lakeDisc = new HeightChange[lakeRing.Length];
+            var fate = new LakeFate[lakeRing.Length];
+            var rise = new double[lakeRing.Length];
+            double sea = -_s.SeaLevelOffsetM; // the sea's raw height
+            for (int i = 0; i < lakeRing.Length; i++)
+            {
+                Lake k = lf!.Lakes[i];
+                Dome v = _volcanoes[k.Volcano];
+                lakeRing[i] = GroundChange(p, new TermRegion(v.X, v.Y, v.Z, v.Rc, v.Rc), true, st.CraterShift, st);
+                lakeOuter[i] = GroundChange(p, new TermRegion(v.X, v.Y, v.Z, 1.5 * v.Rc, 1.5 * v.Rc), true, st.CraterShift, st);
+                lakeDisc[i] = GroundChange(p, new TermRegion(v.X, v.Y, v.Z, 0, v.Rc), true, st.CraterShift, st);
+                if (lakeRing[i].IsNone && lakeOuter[i].IsNone && lakeDisc[i].IsNone)
+                {
+                    fate[i] = LakeFate.Unchanged;
+                    continue;
+                }
+                double m = Math.Min(lakeRing[i].Min, lakeOuter[i].Min);
+                rise[i] = m <= 0 ? m : lakeDisc[i].Min > 0 ? Math.Min(m, lakeDisc[i].Min) : 0;
+                double level = k.Level + rise[i];
+                // Flooded (ocean bodies): a level the composition puts under the sea where today's is not, or a rim it can lower
+                // under the sea (no bound shows today's rim, less the most it can drop, stays above it: today's rim can only be
+                // read, and readings miss notches). Lakes the sea already reaches today keep today's rule (the census freezes them).
+                if (_s.HasOcean && ((level < sea && !(k.Level < sea)) || (lakeRing[i].Min < 0 && st.TodayLow + lakeRing[i].Min < sea)))
+                    fate[i] = LakeFate.Flooded;
+                else if (rise[i] < 0 && level < composedLow + DrainedM) fate[i] = LakeFate.Dry; // below every height the ground can have
+                else if (rise[i] == 0 && lakeDisc[i].IsNone) fate[i] = LakeFate.Unchanged; // caldera and level as today's (the moves lie beyond its rim)
+                else
+                {
+                    fate[i] = rise[i] < 0 ? LakeFate.Lowered : rise[i] > 0 ? LakeFate.Raised : LakeFate.Kept;
+                    need[k.Volcano] = Math.Max(need[k.Volcano], FloorPointCount);
+                }
+            }
+            var hot = new HeightChange[calderas ? n : 0];
+            for (int i = 0; i < hot.Length; i++)
+            {
+                Dome v = _volcanoes[i];
+                hot[i] = GroundChange(p, new TermRegion(v.X, v.Y, v.Z, 0, v.Rc), true, st.CraterShift, st);
+                if (!hot[i].IsNone) need[i] = CalderaPointCount;
+            }
+
+            // The readings: today's ground (with today's rayed craters' levels), then the composed one, the same points.
+            double[]? pts = null;
+            var todays = new CalderaGround[n];
             var nows = new CalderaGround[n];
-            var nowRim = new double[n * RimPoints];
-            var fixedRim = new double[RimPoints];
             for (int i = 0; i < n; i++)
             {
-                if (!read[i]) continue;
-                nows[i] = ReadCaldera(ground, pts!, i * CalderaPointCount * 3, nowRim, i * RimPoints);
-                if (rims == null) continue;
-                Array.Copy(nowRim, i * RimPoints, fixedRim, 0, RimPoints);
-                for (int j = 0; j < rims.Length; j++)
-                    if (lf!.Lakes[j].Volcano == i) rims[j].ReadNow(ground, fixedRim);
+                if (need[i] == 0) continue;
+                pts ??= new double[n * CalderaPointCount * 3];
+                CalderaPoints(_volcanoes[i], pts, i * CalderaPointCount * 3);
             }
+            if (pts != null)
+            {
+                TerrainPipeline today = p.TodayWithoutLakes(), ground = p.WithoutLakes();
+                if (st.TodayCraterLevels != null) SwapCraterLevels(lf!, st.TodayCraterLevels);
+                try
+                {
+                    for (int i = 0; i < n; i++)
+                        if (need[i] > 0) todays[i] = ReadCaldera(today, pts, i * CalderaPointCount * 3, need[i]);
+                }
+                finally
+                {
+                    if (st.TodayCraterLevels != null) SwapCraterLevels(lf!, st.TodayCraterLevels);
+                }
+                for (int i = 0; i < n; i++)
+                    if (need[i] > 0) nows[i] = ReadCaldera(ground, pts, i * CalderaPointCount * 3, need[i]);
+            }
+
             if (lakes)
             {
-                // Today's ground at the refined turns, with today's craters' levels.
-                if (levelsToday != null) SwapCraterLevels(lf!, levelsToday);
-                foreach (RimRing rim in rims!) rim.ReadTodayRefined(today!);
-                if (levelsToday != null) SwapCraterLevels(lf!, levelsToday);
                 var kept = new List<Lake>(lf!.Lakes.Length);
-                double sea = -_s.SeaLevelOffsetM; // the sea's raw height
+                st.Lakes = new List<LakeLevel>(lf.Lakes.Length);
                 for (int i = 0; i < lf.Lakes.Length; i++)
                 {
                     Lake k = lf.Lakes[i];
                     double rc = _volcanoes[k.Volcano].Rc;
-                    CalderaGround r = nows[k.Volcano], t = todays![k.Volcano];
-                    rims[i].Extend(ref r, ref t); // the rim's lows and highs over the term and refined turns too
-                    (_lakeRims ??= new List<LakeRim>()).Add(new LakeRim(k.Volcano, r.RimLow, t.RimLow, r.RimHigh, t.RimHigh, rims[i].TermTurns,
-                                                                        rims[i].NowReads, rims[i].RefinedTurns));
-                    double level = k.Level + (r.Floor - t.Floor); // today's level over the floor's mean, kept
-                    double allowance = Math.Max(0, k.Level - t.RimLow) * RimLeft(r, t);
-                    bool held = level - r.RimLow > allowance;
-                    if (held) level = r.RimLow + allowance;
-                    // In a basin: never above the rim's highest point read (a notch lake keeps its allowance over the rim's lowest
-                    // point, but a tilt that lowers the far side of the rim must not leave it a dome of lava above all of its rim:
-                    // census, tilt up toward the notch). A lake today's ground already holds above its highest point read (or
-                    // seems to: the readings miss the peaks between them) keeps that excess less the most its rim moved at any
-                    // point read: all of it on a rim nothing moved (today's level, bit for bit), none where the rim moved more.
-                    double moved = rims[i].MostMoved();
-                    for (int j = 0; j < RimPoints; j++)
-                        moved = Math.Max(moved, Math.Abs(nowRim[k.Volcano * RimPoints + j] - todayRim![k.Volcano * RimPoints + j]));
-                    double excess = Math.Max(0, (k.Level - t.RimHigh) - moved);
-                    if (level - r.RimHigh > excess)
+                    if (fate[i] == LakeFate.Lowered || fate[i] == LakeFate.Raised || fate[i] == LakeFate.Kept)
                     {
-                        level = r.RimHigh + excess;
-                        held = true;
+                        // What is left: the level over the floor's lowest point, against today's (today's lakes on uneven floors can
+                        // stand below all seven points, with lava between them).
+                        CalderaGround r = nows[k.Volcano], t = todays[k.Volcano];
+                        double level = k.Level + rise[i], margin = level - r.Lowest;
+                        if (margin < DrainedM && (rise[i] < 0 || margin < k.Level - t.Lowest - DrainedM)) fate[i] = LakeFate.Dry;
+                        else
+                        {
+                            // Today's lowest floor point (placed without the landforms), moved as the ground there moved; the lowest on
+                            // the ground as it is where the level is under that.
+                            k.Floor += r.Lowest - t.Lowest;
+                            if (!(level > k.Floor)) k.Floor = r.Lowest;
+                            k.Level = level;
+                        }
                     }
-                    // Dry: held under its rim to (almost) its floor's lowest point, or on ground that rose under it: the level less
-                    // than that over the point, and lower against it than today's by more than that (today's lakes on uneven floors
-                    // can stand below all seven points, with lava between them).
-                    double margin = level - r.Lowest;
-                    bool dry = margin < DrainedM && (held || margin < k.Level - t.Lowest - DrainedM);
-                    // KSP's sea covers every point below it, inside a rim or not: a caldera whose level, floor or rim the composed
-                    // ground puts under the sea (where today's are not) is flooded, its lava quenched.
-                    bool flooded = _s.HasOcean && ((level < sea && !(k.Level < sea)) || (r.Lowest < sea && !(t.Lowest < sea)) ||
-                                                   (r.RimLow < sea && !(t.RimLow < sea)));
-                    if (dry || flooded)
+                    st.Lakes.Add(new LakeLevel(k.Volcano, lakeRing[i], lakeOuter[i], lakeDisc[i], rise[i], fate[i]));
+                    if (fate[i] == LakeFate.Dry || fate[i] == LakeFate.Flooded)
                     {
                         SetLakeDetail(lf, i, k.Volcano, rc, 0); // buried, dry or flooded: the dev readout keeps the placement, 0 m deep
                         continue;
                     }
-                    // Today's lowest floor point (placed without the landforms), moved as the ground there moved; the lowest on the
-                    // ground as it is where the level is held under that.
-                    k.Floor += r.Lowest - t.Lowest;
-                    if (!(level > k.Floor)) k.Floor = r.Lowest;
-                    k.Level = level;
                     kept.Add(k);
-                    SetLakeDetail(lf, i, k.Volcano, rc, level - k.Floor);
+                    if (fate[i] != LakeFate.Unchanged) SetLakeDetail(lf, i, k.Volcano, rc, k.Level - k.Floor);
                 }
-                // The levels moved; a buried lake is gone. LakeInfo stays in placement order: nothing reads it by lake after this
+                // The levels moved; a dry lake is gone. LakeInfo stays in placement order: nothing reads it by lake after this
                 // (the constructor calls this once).
                 lf.Lakes = kept.ToArray();
             }
@@ -800,7 +794,8 @@ namespace ProceduralGalaxies.Core.Surface
             double[]? left = null;
             for (int i = 0; i < n; i++)
             {
-                double l = DepthLeft(nows[i], todays![i]);
+                if (hot[i].IsNone) continue;
+                double l = DepthLeft(nows[i], todays[i]);
                 if (l >= 1 - 1e-9) continue; // whole (a constant shift moves the readings by rounding only)
                 if (left == null)
                 {
@@ -810,6 +805,14 @@ namespace ProceduralGalaxies.Core.Surface
                 left[i] = l;
             }
             _calderaLeft = left;
+        }
+
+        /// <summary>Today's rayed craters' pre-impact levels (before any moves).</summary>
+        private static double[] TodayLevels(Placed lf)
+        {
+            var a = new double[lf.Craters.Length];
+            for (int i = 0; i < a.Length; i++) a[i] = lf.Craters[i].H0;
+            return a;
         }
 
         /// <summary>
@@ -944,9 +947,15 @@ namespace ProceduralGalaxies.Core.Surface
                    (lf.Vents.Length > 0 && (skip & Legacy.FrostVents) == 0) || (lf.Lakes.Length > 0 && (skip & Legacy.LavaLakes) == 0);
         }
 
+        /// <summary>Each height term of <paramref name="stage"/> in turn: the range it meets kept (its declared change is asked over it), then its bounds applied.</summary>
         private static void ApplyBounds(TerrainPipeline p, Stage stage, ref double lo, ref double hi)
         {
-            for (int i = p.HeightStart[(int)stage]; i < p.HeightStart[(int)stage + 1]; i++) p.Heights[i].Bounds.Apply(ref lo, ref hi);
+            for (int i = p.HeightStart[(int)stage]; i < p.HeightStart[(int)stage + 1]; i++)
+            {
+                p.HeightLow[i] = lo;
+                p.HeightHigh[i] = hi;
+                p.Heights[i].Bounds.Apply(ref lo, ref hi);
+            }
         }
 
         private static bool NonAdditive(TerrainPipeline p, Stage from, Stage to)

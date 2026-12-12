@@ -113,6 +113,8 @@ namespace ProceduralGalaxies.GoldenCheck.Terms
         private sealed class NoSubstrate : SubstrateTerm
         {
             public override void Apply(ref FieldContext c) { }
+
+            public override double MaxShift(in TermRegion region) => 0;
         }
 
         private sealed class NoHeight : HeightTerm
@@ -120,6 +122,8 @@ namespace ProceduralGalaxies.GoldenCheck.Terms
             public NoHeight(Stage s) : base(s, HeightBounds.Add(0, 0)) { }
 
             public override double Apply(ref FieldContext c, double h) => h;
+
+            public override HeightChange Change(in TermRegion region, double low, double high) => HeightChange.None;
         }
 
         private sealed class NoColour : ColourTerm
@@ -163,6 +167,8 @@ namespace ProceduralGalaxies.GoldenCheck.Terms
             public Same() : base(Stage.Base, HeightBounds.Add(0, 0)) { }
 
             public override double Apply(ref FieldContext c, double h) => h;
+
+            public override HeightChange Change(in TermRegion region, double low, double high) => HeightChange.None;
         }
     }
 
@@ -243,6 +249,9 @@ namespace ProceduralGalaxies.GoldenCheck.Terms
                 c.Marks.Max(_slot, w);
                 return h + _h * w;
             }
+
+            /// <summary>Up by at most the height (the pipeline tests the cap).</summary>
+            public override HeightChange Change(in TermRegion region, double low, double high) => ChangeFromBounds(low, high);
 
             public override void Probes(ICollection<(double X, double Y, double Z)> into)
             {
@@ -355,6 +364,9 @@ namespace ProceduralGalaxies.GoldenCheck.Terms
                 return h + w * (_level - h);
             }
 
+            /// <summary>Toward the level by a weight 0-1: down to it from the highest height, up to it from the lowest.</summary>
+            public override HeightChange Change(in TermRegion region, double low, double high) => ChangeFromBounds(low, high);
+
             public override void Probes(ICollection<(double X, double Y, double Z)> into) => into.Add((_c.X, _c.Y, _c.Z));
         }
 
@@ -429,6 +441,9 @@ namespace ProceduralGalaxies.GoldenCheck.Terms
                 return v > h ? v : h;
             }
 
+            /// <summary>Combined by max: never down, up to the top from the lowest height.</summary>
+            public override HeightChange Change(in TermRegion region, double low, double high) => ChangeFromBounds(low, high);
+
             public override void Probes(ICollection<(double X, double Y, double Z)> into) => into.Add((_c.X, _c.Y, _c.Z));
         }
     }
@@ -483,6 +498,14 @@ namespace ProceduralGalaxies.GoldenCheck.Terms
             }
 
             public override void Apply(ref FieldContext c) => c.C += _contrast * c.Provinces.Blend(_value);
+
+            /// <summary>The blend is a weighted mean of the values (a partition of unity), so it moves C by at most the contrast times the largest.</summary>
+            public override double MaxShift(in TermRegion region)
+            {
+                double most = 0;
+                foreach (double v in _value) most = Math.Max(most, Math.Abs(v));
+                return _contrast * most;
+            }
         }
 
         private sealed class Tone : ColourTerm
@@ -566,6 +589,24 @@ namespace ProceduralGalaxies.GoldenCheck.Terms
                 }
                 c.Marks.Max(_slot, bowl);
                 return h + _d * (low + high);
+            }
+
+            /// <summary>
+            /// Per bowl the region reaches: down to s² - 1 of the depth at its nearest point (s the chord over the radius), up to
+            /// the rim where it reaches the ring (s below 1.3). Bowls it does not reach add nothing.
+            /// </summary>
+            public override HeightChange Change(in TermRegion region, double low, double high)
+            {
+                double least = 0, most = 0;
+                foreach (StubCap b in _b)
+                {
+                    double s = region.NearestChord(b.X, b.Y, b.Z) / b.R; // rounding included
+                    if (s >= 1 + RimWidth) continue;
+                    if (s < 1) least = Math.Min(least, s <= 0 ? -1 : s * s - 1);
+                    most = Rim;
+                }
+                double a = _d * least, b2 = _d * most;
+                return new HeightChange(Math.Min(a, b2), Math.Max(a, b2));
             }
 
             public override void Probes(ICollection<(double X, double Y, double Z)> into)

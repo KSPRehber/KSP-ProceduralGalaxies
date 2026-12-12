@@ -73,12 +73,12 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             new Rule("F1.lava-spill", "F1, §5.2 rule 4, §5.3 lakes", "a lava lake stands no higher (by 1 m) above the lowest point of its rim, the ring one caldera radius out at 1,440 points (every channel out crosses it), than today's lake did above today's"),
             new Rule("F20.lava-trace", "F20, §5.6", "a drained or buried lava lake leaves no trace: no lava, no LavaLake biome, no listing, every output as with the lakes replaced; LavaLake only on lava; a listed lake holds lava"),
             new Rule("F20.caldera-glow", "F20, §5.6", "a buried hot caldera does not glow: the glow over it is the glow with the volcanoes replaced"),
-            new Rule("F27.lava-sea", "F27, §5.2 rules 2 and 4", "no lava below the sea on an ocean body (a submerged lake quenches)"),
+            new Rule("S5.2.lava-under-sea", "§5.2 rule 4 (where a liquid is drawn: KSP's sea covers every point below it), §5.5", "no lava below the sea on an ocean body (a submerged lake quenches; not F27, one dominant liquid per body, which is the state's selection rule)"),
             new Rule("F9.dunes-sea", "F9, §5.3 dunes", "no dune sea below the sea (dunes need dry ground)"),
             new Rule("S5.3.rays-on-top", "§5.3 overprint order, §5.6", "a rayed crater lies on top of a fill: its floor cut into it and below its rim, never buried flat while reading Rays"),
             new Rule("S5.3.dunes-on-top", "§5.3 overprint order", "dunes stand on a fill, never below it"),
             new Rule("S5.6.crater-floor", "§5.3 overprint order, §5.6", "a rayed crater's floor stays below its rim (the mean of 16 points at 0.95 radii)"),
-            new Rule("F27.lava-breach-sea", "F27, §5.2 rules 2 and 4", "on an ocean body no lava stays in a caldera whose rim (1,440 points) is breached below the sea where today's is not (the sea floods in)"),
+            new Rule("S5.2.lava-breach-sea", "§5.2 rule 4 (where a liquid is drawn), §5.5", "on an ocean body no lava stays in a caldera whose rim (1,440 points) is breached below the sea where today's is not (the sea floods in)"),
             new Rule("S5.4.clamp", "§5.4 rule 1 (the existing clamps), plan \"the global Bound stays as today\"", "every composed sample height lies inside the spec's height clamps"),
             new Rule("F20.no-new-glow", "F20, §5.5 rule 1", "a body that never glows today (not a lava world, not sulfur, no hot calderas, no lava lakes) gets no glow from a composition without glow terms"),
             new Rule("TableA.lava-ponds", "Table A (surface liquids), §5.2 rule 6", "lava lakes a composition keeps lie only on bodies whose Table A row allows lava or sulfur ponds (A14, A1, A12, A13), or where today's lie (frozen)"),
@@ -469,6 +469,13 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             public void General(TerrainField f, string what, TerrainField? twinOfLakes = null)
             {
                 _t.Add("fields");
+                // How the levels followed the composition (declared bounds, TerrainComposed.FollowLevels), and what they read.
+                foreach (TerrainField.LakeLevel l in f.LakeLevels) _t.Add("levels." + l.Fate.ToString().ToLowerInvariant());
+                if (f.LakeLevels.Count > 0)
+                {
+                    _t.Add("levels.fields");
+                    _t.Add("levels.reads", f.LevelReads);
+                }
                 _t.Apply(Problems);
                 if (f.CompositionProblems.Count > 0) _t.Break(Problems, Label(what) + ": " + f.CompositionProblems[0]);
                 double lo = f.RawMinM, hi = f.RawMaxM;
@@ -718,9 +725,11 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             /// Breaches of the rim off the caldera's axis and between any fixed rim points (review: a pit between two of the
             /// sixteen rim points left lava standing up to 4.7 km above the gap): narrow pits on the ring at turns between the
             /// fixed points and at arbitrary turns, a pit just outside the ring, a crater (a bowl with a raised rim) on the ring,
-            /// and grabens crossing the ring off the centre, declared by probes along their axis or by their width alone (no
-            /// probe term declares a probe at the breach). Floors 50 m below today's lake floor, or half way down the lava
-            /// (the lake must drop to the breach, not drain). None of them is centred on the lake.
+            /// and grabens crossing the ring off the centre, with probes along their axis or none (no probe term declares a probe
+            /// at the breach). Floors 50 m below today's lake floor, or half way down the lava. None of them is centred on the
+            /// lake. Review round 4: single narrow bowls (0.005-0.05 caldera radii, one population term with no probes and no cap)
+            /// centred on the rim at turns between any fixed readings, as deep as a fresh crater (0.2 of its diameter) or half
+            /// way down the lava.
             /// </summary>
             private void Breaches(LakeToday l)
             {
@@ -747,7 +756,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 {
                     _t.Add("probes.graben");
                     General(Graben(i, number, offset * rc, turn, 2.5 * rc, half * rc, below),
-                        "graben " + (number == CensusProbes.GrabenProbed ? "(probes)" : "(width)") + " crossing the rim off the centre at " + Dir(i));
+                        "graben " + (number == CensusProbes.GrabenProbed ? "(probes)" : "(no probes)") + " crossing the rim off the centre at " + Dir(i));
                 }
                 // Tilts toward the rim's lowest point (today's, on the dense ring), down by the lake's depth and up by half
                 // of it: wherever today's notch is (between any points the field reads), the lake follows it.
@@ -758,8 +767,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                         "tilt " + (k < 0 ? "down" : "up") + " toward the rim's lowest point at " + Dir(i));
                 }
                 // Crater populations (one term each, no cap, stage 3): twelve craters across the rim at scattered turns and
-                // radii (0.03-0.09 caldera radii), each cut to half the lake's depth below its surface, declared by probes or by
-                // their narrowest width.
+                // radii (0.03-0.09 caldera radii), each cut to half the lake's depth below its surface, with probes or none.
                 var craters = new List<(double X, double Y, double Z, double R, double D)>();
                 for (int k = 0; k < 12; k++)
                 {
@@ -773,8 +781,23 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                     {
                         _t.Add("probes.population");
                         General(CensusProbes.Field(_s, CensusProbes.Population(number, craters)),
-                            "crater population " + (number == CensusProbes.PopulationProbed ? "(probes)" : "(width)") + " across the rim at " + Dir(i));
+                            "crater population " + (number == CensusProbes.PopulationProbed ? "(probes)" : "(no probes)") + " across the rim at " + Dir(i));
                     }
+                // Review round 4: one narrow bowl on the rim between any fixed turns (gaps of 1.5-500.5 768ths of a turn).
+                int g = 0;
+                foreach (var (gap, share) in new[] { (1.5, 0.005), (25.5, 0.01), (301.5, 0.02), (500.5, 0.05) })
+                {
+                    double turn = 2 * Math.PI * gap / 768, r = share * rc;
+                    var (x, y, z) = Around(i, rc, turn);
+                    bool fresh = (g++ & 1) == 0;
+                    double d = fresh ? 0.2 * 2 * r * _s.RadiusM : _v4.RawHeightM(x, y, z) - (l.Surface - 0.5 * l.Depth);
+                    if (d <= 1) continue;
+                    _t.Add("probes.narrowBowl");
+                    var one = new List<(double X, double Y, double Z, double R, double D)> { (x, y, z, Chord(1.3 * r), d) };
+                    General(CensusProbes.Field(_s, CensusProbes.Population(CensusProbes.PopulationWide, one)),
+                        "narrow bowl " + share.ToString("0.###", CultureInfo.InvariantCulture) + " Rc, " + d.ToString("F0", CultureInfo.InvariantCulture) +
+                        " m deep, on the rim at gap " + gap.ToString("F1", CultureInfo.InvariantCulture) + "/768 at " + Dir(i));
+                }
             }
 
             /// <summary>
@@ -1022,6 +1045,12 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             }
 
             public override void Probes(ICollection<(double X, double Y, double Z)> into) => into.Add((X, Y, Z));
+
+            /// <summary>What the declared bounds imply (the pipeline culls by the cap): the census terms that can say more say it.</summary>
+            public override HeightChange Change(in TermRegion region, double low, double high) => ChangeFromBounds(low, high);
+
+            /// <summary>The least chord share of the cap from its centre over a region (a little less, for rounding).</summary>
+            protected double NearestS(in TermRegion region) => region.NearestChord(X, Y, Z) / R;
         }
 
         /// <summary>min(h, v): flat at the floor within two thirds of the cap, rising above every height at its edge (a graben, a chasma).</summary>
@@ -1039,6 +1068,13 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             {
                 double v = _floor + _rise * (1 - TermStubs.Smooth(3 * (1 - S(c))));
                 return v < h ? v : h;
+            }
+
+            /// <summary>Down to its wall's height at the region's nearest point (the wall rises outward), from the highest height.</summary>
+            public override HeightChange Change(in TermRegion region, double low, double high)
+            {
+                double v = _floor + _rise * (1 - TermStubs.Smooth(3 * (1 - NearestS(region))));
+                return new HeightChange(Math.Min(0, v - high), 0);
             }
         }
 
@@ -1146,6 +1182,9 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             public ShiftTerm(double v) : base(Stage.Base, HeightBounds.Add(v, v)) => _v = v;
 
             public override double Apply(ref FieldContext c, double h) => h + _v;
+
+            /// <summary>Exactly v everywhere.</summary>
+            public override HeightChange Change(in TermRegion region, double low, double high) => new HeightChange(_v, _v);
         }
 
         /// <summary>
@@ -1172,6 +1211,14 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 double d = 2 - 2 * (c.X * _x + c.Y * _y + c.Z * _z);
                 double v = _floor + _rise * (1 - TermStubs.Smooth(3 * (1 - Math.Sqrt(d > 0 ? d : 0) / _r)));
                 return v < h ? v : h;
+            }
+
+            /// <summary>Down to its wall's height at the region's nearest point, from the highest height.</summary>
+            public override HeightChange Change(in TermRegion region, double low, double high)
+            {
+                double s = region.NearestChord(_x, _y, _z) / _r;
+                double v = _floor + _rise * (1 - TermStubs.Smooth(3 * (1 - s)));
+                return new HeightChange(Math.Min(0, v - high), 0);
             }
         }
 
@@ -1200,13 +1247,21 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 double u = (s - 1) / 0.3;
                 return u < 1 ? h + 0.25 * _d * (1 - u * u) * (1 - u * u) : h;
             }
+
+            /// <summary>Its bowl down to s² - 1 at the region's nearest point where the region reaches inside the rim; its rim up to a quarter of the depth.</summary>
+            public override HeightChange Change(in TermRegion region, double low, double high)
+            {
+                double s = region.NearestChord(_x, _y, _z) / _r;
+                if (s >= 1.3) return HeightChange.None;
+                return new HeightChange(s < 1 ? _d * (s <= 0 ? -1 : s * s - 1) : 0, 0.25 * _d);
+            }
         }
 
         /// <summary>
         /// min(h, v) along a great circle (a graben, a chasma): flat at the floor within the half-width of the axis (value 8),
         /// walls rising above every height at twice it, ending within two thirds of the cap. The axis runs through the cap's
-        /// centre Q along the tangent U (values 5-7). Declared by probes along the axis every half-width (<paramref name="probed"/>),
-        /// or by its width alone (<see cref="HeightTerm.FeatureWidth"/>).
+        /// centre Q along the tangent U (values 5-7). With probes along the axis every half-width (<paramref name="probed"/>), or
+        /// none: the levels follow its declared change either way.
         /// </summary>
         private sealed class GrabenTerm : HeightTerm
         {
@@ -1232,8 +1287,6 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 SetCap(_qx, _qy, _qz, 1 - 0.5 * _r * _r);
             }
 
-            public override double FeatureWidth => _probed ? 0 : 2 * _half;
-
             public override double Apply(ref FieldContext c, double h)
             {
                 double across = c.X * _nx + c.Y * _ny + c.Z * _nz;
@@ -1242,6 +1295,18 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 double wall = Math.Max(TermStubs.Smooth(across / _half - 1), TermStubs.Smooth(3 * s - 2));
                 double v = _floor + _rise * wall;
                 return v < h ? v : h;
+            }
+
+            /// <summary>
+            /// Down to its walls' least height over the region, from the highest height: the region's nearest point to the cap's
+            /// centre, and its least distance from the axis's great circle (the centre's, less the region's outer chord).
+            /// </summary>
+            public override HeightChange Change(in TermRegion region, double low, double high)
+            {
+                double s = region.NearestChord(_qx, _qy, _qz) / _r;
+                double across = Math.Abs(region.X * _nx + region.Y * _ny + region.Z * _nz) - TermRegion.Chord(region.Outer) - 1e-9;
+                double wall = Math.Max(TermStubs.Smooth(Math.Max(0, across) / _half - 1), TermStubs.Smooth(3 * s - 2));
+                return new HeightChange(Math.Min(0, _floor + _rise * wall - high), 0);
             }
 
             public override void Probes(ICollection<(double X, double Y, double Z)> into)
@@ -1284,8 +1349,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
 
         /// <summary>
         /// A stage-3 crater population: no cap, craters (value 0 the count, then a centre, a radius as a chord and a depth
-        /// each) of the <see cref="CraterTerm"/> profile. Declared by probes at the crater centres (<paramref name="probed"/>),
-        /// or by its narrowest crater's width alone (<see cref="HeightTerm.FeatureWidth"/>).
+        /// each) of the <see cref="CraterTerm"/> profile. With probes at the crater centres (<paramref name="probed"/>), or none:
+        /// the levels follow its declared change either way.
         /// </summary>
         private sealed class PopulationTerm : HeightTerm
         {
@@ -1318,15 +1383,21 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 return HeightBounds.Add(-d, 0.25 * d);
             }
 
-            public override double FeatureWidth
+            /// <summary>
+            /// Per crater the region reaches (culled by its nearest point, so a narrow bowl between any readings counts): its bowl
+            /// down to s² - 1 of its depth there, its rim up to a quarter of it. The deepest bowl and the highest rim add.
+            /// </summary>
+            public override HeightChange Change(in TermRegion region, double low, double high)
             {
-                get
+                double deepest = 0, highest = 0;
+                for (int k = 0; k < _x.Length; k++)
                 {
-                    if (_probed) return 0;
-                    double w = double.PositiveInfinity;
-                    foreach (double r in _r) w = Math.Min(w, 2 * r / 1.3); // a bowl's diameter
-                    return w;
+                    double s = region.NearestChord(_x[k], _y[k], _z[k]) / (_r[k] / 1.3);
+                    if (s >= 1.3) continue;
+                    if (s < 1) deepest = Math.Min(deepest, _d[k] * (s <= 0 ? -1 : s * s - 1));
+                    highest = Math.Max(highest, 0.25 * _d[k]);
                 }
+                return new HeightChange(deepest, highest);
             }
 
             public override double Apply(ref FieldContext c, double h)
@@ -1368,7 +1439,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             public override void Compose(FeatureRecord record, ComposeContext context) => context.Add(new PopulationTerm(record, probed: true));
         }
 
-        [Feature(990, "Census crater population (width)", Stage = Stage.Craters)]
+        [Feature(990, "Census crater population (no probes)", Stage = Stage.Craters)]
         private sealed class PopulationWide990 : Probe
         {
             public override void Compose(FeatureRecord record, ComposeContext context) => context.Add(new PopulationTerm(record, probed: false));
@@ -1393,7 +1464,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 context.Add(new GrabenTerm(record, context.LegacyRawMaxM - record[4] + 1, probed: true));
         }
 
-        [Feature(987, "Census graben (its width declared)", Stage = Stage.Constructs)]
+        [Feature(987, "Census graben (no probes)", Stage = Stage.Constructs)]
         private sealed class GrabenWide987 : Probe
         {
             public override void Compose(FeatureRecord record, ComposeContext context) =>

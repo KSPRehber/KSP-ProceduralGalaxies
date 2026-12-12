@@ -139,6 +139,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 }
 
                 public override void Apply(ref FieldContext c) => _set.Find(c.X, c.Y, c.Z, ref c.Provinces);
+
+                public override double MaxShift(in TermRegion region) => 0; // looks up sites only
             }
 
             private sealed class ByProvince : HeightTerm
@@ -146,6 +148,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 public ByProvince() : base(Stage.Base, HeightBounds.Add(0, 1000)) { }
 
                 public override double Apply(ref FieldContext c, double h) => h + 100 * c.Provinces.Count + 50 * c.Provinces.Weight0;
+
+                public override HeightChange Change(in TermRegion region, double low, double high) => ChangeFromBounds(low, high);
             }
 
             private sealed class Tint : ColourTerm
@@ -197,6 +201,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                     c.Bowl = c.BigBowl = 0.25;
                     return h;
                 }
+
+                public override HeightChange Change(in TermRegion region, double low, double high) => HeightChange.None;
             }
 
             private sealed class Read : HeightTerm
@@ -207,6 +213,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
 
                 public override double Apply(ref FieldContext c, double h) =>
                     h + 10 * c.Marks.Get(_slot) + c.Plates.Count + 3 * c.Units.Count + 0.001 * (c.Height + c.Band + c.Noise + c.Pattern + c.Cap);
+
+                public override HeightChange Change(in TermRegion region, double low, double high) => ChangeFromBounds(low, high);
             }
 
             private sealed class Paint : ColourTerm

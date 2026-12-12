@@ -15,8 +15,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
     /// The landforms' absolute levels follow the composed field (surface features W6; review finding: lava lakes and rayed
     /// craters kept the levels read from today's field, so features that move the ground before stage 4 left lakes standing
     /// above their rims, drained others, and lifted crater floors above the plain). A constant shift moves every lake and
-    /// rayed crater by exactly that much; lava never stands above its caldera rim; levels are today's, bit for bit, when
-    /// nothing composed moves the ground under them.
+    /// rayed crater by exactly that much (where nothing else composed reaches it); lava never stands above its caldera rim;
+    /// levels are today's, bit for bit and without a reading, when nothing composed moves the ground under them.
     /// </summary>
     public class LevelsTests
     {
@@ -51,12 +51,33 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 if (Golden[b].Landforms.LavaLakeCount > 0 || Golden[b].Landforms.RayCraterCount > 0) yield return b;
         }
 
+        /// <summary>
+        /// How the levels treated the lake <paramref name="lake"/> (a placed lava lake) on field <paramref name="f"/>, or null when
+        /// they were not worked out again (nothing composed moves the ground, or the lakes are replaced).
+        /// </summary>
+        internal static TerrainField.LakeLevel? LevelOf(TerrainField f, in LandformInfo lake)
+        {
+            int volcano = 0;
+            foreach (var c in f.Calderas())
+            {
+                if (c.X == lake.X && c.Y == lake.Y && c.Z == lake.Z)
+                    foreach (TerrainField.LakeLevel l in f.LakeLevels)
+                        if (l.Volcano == volcano) return l;
+                volcano++;
+            }
+            return null;
+        }
+
         [Fact]
         public void ConstantShift_MovesEveryLakeAndRayedCraterByExactlyThatMuch()
         {
             // Basins scale the old relief (half buried under their floors), so every field here replaces them: then a constant
-            // base term moves every height of stages 1-3 by exactly the shift, and the lakes and craters must follow.
-            int lakes = 0, craters = 0, points = 0;
+            // base term moves every height of stages 1-3 by exactly the shift, and the lakes and craters must follow. The term
+            // declares its change exactly (+u everywhere), so a lake's caldera and rims all rise by u and so does the lake.
+            // Lakes where the replaced basins reach the caldera or the rings at 1 and 1.5 radii are lowered by the most the
+            // basin's removal can drop them in the reference already (declared bounds: the removal's range, not a reading);
+            // they are left out (counted).
+            int lakes = 0, craters = 0, points = 0, nearBasins = 0;
             var fail = new List<string>();
             Parallel.ForEach(LandformBodies(), b =>
             {
@@ -67,10 +88,20 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 var sunk = new TerrainField(LocalSpec(s, 984), Local);
                 Assert.Empty(raised.CompositionProblems);
                 int l = 0, c = 0, p = 0;
+                int nb = 0;
                 foreach (LandformInfo i in reference.PlacedLandforms)
                 {
                     if (i.Kind != LandformKinds.LavaLakes && i.Kind != LandformKinds.RayedCraters) continue;
-                    if (i.Kind == LandformKinds.LavaLakes) l++;
+                    if (i.Kind == LandformKinds.LavaLakes)
+                    {
+                        TerrainField.LakeLevel? kept = LevelOf(reference, i);
+                        if (kept != null && kept.Value.Fate != TerrainField.LakeFate.Unchanged)
+                        {
+                            nb++;
+                            continue;
+                        }
+                        l++;
+                    }
                     else c++;
                     double r = i.ScaleM / s.RadiusM; // caldera or crater radius, radians
                     var dirs = new List<(double, double, double)> { (i.X, i.Y, i.Z) };
@@ -97,11 +128,13 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                     lakes += l;
                     craters += c;
                     points += p;
+                    nearBasins += nb;
                 }
             });
             Assert.True(fail.Count == 0, fail.Count + " failures, first: " + (fail.Count > 0 ? fail[0] : ""));
-            _out.WriteLine(lakes + " lava lakes, " + craters + " rayed craters, " + points + " directions, each shifted by ±U exactly");
-            Assert.True(lakes > 40 && craters > 400, lakes + " lakes, " + craters + " rayed craters");
+            _out.WriteLine(lakes + " lava lakes, " + craters + " rayed craters, " + points + " directions, each shifted by ±U exactly; " + nearBasins +
+                           " lakes the replaced basins reach left out");
+            Assert.True(lakes > 30 && craters > 400, lakes + " lakes, " + craters + " rayed craters");
         }
 
         /// <summary>
@@ -152,12 +185,15 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                     var v4 = new TerrainField(s);
                     TerrainField f = make(s);
                     Assert.Empty(f.CompositionProblems);
+                    // The shifts replace the basins: lakes they reach are lowered by the removal's range (left out of the counts).
+                    TerrainField? reference = name == "raised" || name == "sunk" ? new TerrainField(LocalSpec(s, 982), Local) : null;
                     int l = 0, lv = 0, ar = 0, ar4 = 0, mv = 0, dr = 0, c = 0, inv = 0;
                     double w = double.NegativeInfinity;
                     foreach (LandformInfo i in v4.PlacedLandforms)
                     {
                         if (i.Kind == LandformKinds.LavaLakes)
                         {
+                            if (reference != null && LevelOf(reference, i) is TerrainField.LakeLevel kept && kept.Fate != TerrainField.LakeFate.Unchanged) continue;
                             l++;
                             double centre = f.RawHeightM(i.X, i.Y, i.Z);
                             // The review's measure: the centre against the mean of a ring at 1.1 caldera radii (10 of today's 61
@@ -221,6 +257,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 var v4 = new TerrainField(s);
                 var v5 = new TerrainField(TermStubs.Spec(s, TermStubs.NoOp), TermStubs.Registry);
                 Assert.True(v5.Pipeline!.MovesGround);
+                Assert.Equal(0, v5.LevelReads); // every term declares no change: nothing is read
+                foreach (TerrainField.LakeLevel l in v5.LakeLevels) Assert.Equal(TerrainField.LakeFate.Unchanged, l.Fate);
                 Assert.Equal(v4.LavaLakes.Count, v5.LavaLakes.Count);
                 for (int k = 0; k < v4.LavaLakes.Count; k++)
                 {
@@ -229,6 +267,36 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 }
                 for (int k = 0; k < v4.PlacedLandforms.Count; k++) Assert.Equal(v4.PlacedLandforms[k].Detail, v5.PlacedLandforms[k].Detail);
             }
+        }
+
+        [Fact]
+        public void IdentityAndOneTermArms_ReadNothing()
+        {
+            // The constructor budget (review round 5): the levels follow declared bounds, so identity terms (SF-960 at every
+            // hook, SF-967's one term) make no field read on any golden body. The provinces' substrate shift moves the ground
+            // everywhere: its reads are reported (seven floor points per lake on both grounds, 23 per hot caldera, 8 per
+            // rayed crater).
+            int bodies = 0, provinceReads = 0, most = 0;
+            string slowest = "";
+            for (int b = 0; b < Golden.Count; b++)
+            {
+                SurfaceSpec s = Golden[b];
+                foreach (int n in new[] { TermStubs.NoOp, TermStubs.OneTerm })
+                {
+                    var f = new TerrainField(TermStubs.Spec(s, n), TermStubs.Registry);
+                    Assert.True(f.LevelReads == 0, "SF-" + n + " on golden body " + b + ": " + f.LevelReads + " reads");
+                }
+                var p = new TerrainField(TermStubs.Spec(s, TermStubs.Provinces), TermStubs.Registry);
+                provinceReads += p.LevelReads;
+                if (p.LevelReads > most)
+                {
+                    most = p.LevelReads;
+                    slowest = "golden body " + b + " (" + s.Landforms.LavaLakeCount + " lakes, " + s.Features.VolcanoCount + " volcanoes, " +
+                              s.Landforms.RayCraterCount + " rayed craters, " + s.Kind + "/" + s.Style + ")";
+                }
+                bodies++;
+            }
+            _out.WriteLine(bodies + " golden bodies: identity terms read nothing; the provinces read " + provinceReads + " points in all, at most " + most + " on " + slowest);
         }
 
         // The test's features (SF 982-985: stubs, never eligible; tests put their records on specs). Each replaces today's
@@ -248,6 +316,9 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             public Plus(double v) : base(Stage.Base, HeightBounds.Add(v, v)) => _v = v;
 
             public override double Apply(ref FieldContext c, double h) => h + _v;
+
+            /// <summary>Exactly v everywhere: the levels move with it.</summary>
+            public override HeightChange Change(in TermRegion region, double low, double high) => new HeightChange(_v, _v);
         }
 
         [Feature(982, "Test reference", Stage = Stage.Base, Replaces = Legacy.Basins)]

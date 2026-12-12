@@ -60,6 +60,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 // A capped term: the identity outside its cap, as Term.SetCap requires.
                 public Look(SiteSet set) { _set = set; SetCap(1, 0, 0, 0.9); }
                 public override void Apply(ref FieldContext c) => _set.Find(c.X, c.Y, c.Z, ref c.Provinces);
+                public override double MaxShift(in TermRegion region) => 0; // looks up sites only
             }
 
             private sealed class ByProvince : HeightTerm
@@ -67,6 +68,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 public ByProvince() : base(Stage.Base, HeightBounds.Add(0, 1000)) { }
                 // Outside the lookup's cap the hits are "not yet filled" and read 0 (FieldContext's contract).
                 public override double Apply(ref FieldContext c, double h) => h + 1000 * c.Provinces.Count;
+                public override HeightChange Change(in TermRegion region, double low, double high) => ChangeFromBounds(low, high);
             }
         }
     }

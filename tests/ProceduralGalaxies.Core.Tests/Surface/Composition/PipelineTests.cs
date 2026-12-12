@@ -425,6 +425,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             public Times(Stage s, double k) : base(s, HeightBounds.Scale(k, k)) => _k = k;
 
             public override double Apply(ref FieldContext c, double h) => h * _k;
+
+            public override HeightChange Change(in TermRegion region, double low, double high) => ChangeFromBounds(low, high);
         }
 
         private sealed class Plus : HeightTerm
@@ -434,6 +436,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             public Plus(Stage s, double v) : base(s, HeightBounds.Add(v, v)) => _v = v;
 
             public override double Apply(ref FieldContext c, double h) => h + _v;
+
+            public override HeightChange Change(in TermRegion region, double low, double high) => new HeightChange(_v, _v); // exactly v everywhere
         }
 
         [Feature(970, "Test order late", Stage = Stage.Fills, Replaces = AllHeights)]

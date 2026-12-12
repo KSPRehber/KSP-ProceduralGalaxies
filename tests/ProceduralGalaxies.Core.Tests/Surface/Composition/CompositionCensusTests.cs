@@ -47,10 +47,14 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             // The breaches of the rim off its centre and between any fixed rim points (review round 3), on every lake.
             Assert.True(c["probes.rimPit"] == 5 * c["lakes"] && c["probes.rimCrater"] == c["lakes"] && c["probes.graben"] == 2 * c["lakes"] && c["probes.seaBreach"] > 100,
                 "rim pits " + c["probes.rimPit"] + ", craters " + c["probes.rimCrater"] + ", grabens " + c["probes.graben"] + ", sea breaches " + c["probes.seaBreach"]);
-            // Tilts toward each rim's lowest point (down and up), and crater populations across every rim (declared by probes,
-            // and by width), on (almost) every lake.
-            Assert.True(c["probes.tiltToward"] == 2 * c["lakes"] && c["probes.population"] > c["lakes"],
-                "tilts " + c["probes.tiltToward"] + ", populations " + c["probes.population"]);
+            // Tilts toward each rim's lowest point (down and up), crater populations across every rim (with probes and
+            // without), on (almost) every lake, and review round 4's narrow bowls on the rim between any fixed turns.
+            Assert.True(c["probes.tiltToward"] == 2 * c["lakes"] && c["probes.population"] > c["lakes"] && c["probes.narrowBowl"] > 2 * c["lakes"],
+                "tilts " + c["probes.tiltToward"] + ", populations " + c["probes.population"] + ", narrow bowls " + c["probes.narrowBowl"]);
+            // The levels followed declared bounds: identity compositions read nothing (SF-960 on every body with lakes keeps
+            // them unchanged), and the breaches lowered or drained lakes.
+            Assert.True(c["levels.unchanged"] > 0 && c["levels.lowered"] + c["levels.dry"] > c["probes.narrowBowl"],
+                "unchanged " + c["levels.unchanged"] + ", lowered " + c["levels.lowered"] + ", dry " + c["levels.dry"]);
             // The worst lava over its rim's lowest point beyond today's, on the dense ring: within the tolerance.
             Assert.True(c.Worst("F1.lava-spill.overM") <= LevelsTests.RingToleranceM, "worst " + c.Worst("F1.lava-spill.overM"));
         }
