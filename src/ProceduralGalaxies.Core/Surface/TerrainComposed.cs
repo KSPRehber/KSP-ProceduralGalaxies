@@ -32,8 +32,11 @@ namespace ProceduralGalaxies.Core.Surface
         private readonly bool _pipeRaw;
 
         /// <summary>
-        /// Samples go through the pipeline: anything at all was composed or replaced. A version-5 field with nothing composed
-        /// runs today's code everywhere, so an empty pipeline costs one test per call.
+        /// Samples go through the composed evaluation: something composed acts on colour, biomes, glow or material
+        /// (<see cref="TerrainPipeline.ColourSide"/>). Otherwise today's <see cref="Evaluate"/> runs, its heights through the
+        /// pipeline when <see cref="_pipeRaw"/>: a field whose features only move heights pays the height path's cost and
+        /// nothing more per sample. A version-5 field with nothing composed runs today's code everywhere, so an empty pipeline
+        /// costs one test per call.
         /// </summary>
         private readonly bool _pipeEval;
 
@@ -64,10 +67,14 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>The raw height through a fresh, zeroed context instead of the thread's (tests: the slot reads as a zeroed context).</summary>
         internal double RawHeightFresh(double x, double y, double z) => _pipeRaw ? RawFresh(_pipe!, x, y, z, out _) : Raw(x, y, z, out _);
 
-        /// <summary>A sample through a fresh, zeroed context instead of the thread's (tests).</summary>
+        /// <summary>
+        /// A sample through a fresh, zeroed context instead of the thread's (tests). Always the composed evaluation when anything
+        /// was composed: on a field whose features only move heights, <see cref="Sample(double, double, double)"/> takes today's
+        /// evaluation over the composed heights instead, and the tests compare the two bit for bit.
+        /// </summary>
         internal SurfaceSample SampleFresh(double x, double y, double z, out GroundMaterial material)
         {
-            SurfaceSample r = _pipeEval ? EvaluateFresh(x, y, z, out BiomeCategory cat, true, out material) : Evaluate(x, y, z, out cat, true, out material);
+            SurfaceSample r = _pipeEval || _pipeRaw ? EvaluateFresh(x, y, z, out BiomeCategory cat, true, out material) : Evaluate(x, y, z, out cat, true, out material);
             r.Biome = BiomeIndex(cat, r.A);
             return r;
         }
@@ -109,7 +116,7 @@ namespace ProceduralGalaxies.Core.Surface
             if (spec.Version < FeatureSet.FirstVersion) return null;
             TerrainPipeline p = TerrainPipeline.Compose(this, spec, registry ?? FeatureRegistry.Default);
             raw = p.MovesHeights;
-            eval = p.Active;
+            eval = p.ColourSide;
             DropReplacedLakes(p);
             // _pipe is still null here, so RawMinM and RawMaxM are today's bounds: kept, bit for bit, when no height term was
             // added and no legacy height term replaced (substrate terms keep the continent value in [-1, 1], which they assume).
@@ -971,9 +978,16 @@ namespace ProceduralGalaxies.Core.Surface
         /// The per-thread context a composed evaluation works in. A fresh <see cref="FieldContext"/> on the stack is about 720
         /// bytes that Mono zeroes in the prologue of every method declaring one, most of the composed path's fixed cost, so each
         /// thread keeps one and clears only what can hold an earlier vertex's value. The invariant is structural: every field
-        /// is cleared except the direction and <see cref="FieldContext.C"/>, which <see cref="RawComposed"/> sets before any
-        /// term runs, and the site hits the pipeline looks up, which <see cref="SiteSet.Find"/> rewrites whole before any term
-        /// runs. Other site hits are cleared when a term wrote them (their Count is then above 0; untouched hits are the
+        /// is cleared except these:
+        /// <list type="bullet">
+        /// <item>the direction and <see cref="FieldContext.C"/>, which <see cref="RawComposed"/> sets before any term runs
+        /// (the lean path in <see cref="Hook"/> at the first stage with terms, or in <see cref="EvaluateComposed"/> before the
+        /// colour terms);</item>
+        /// <item>the marks on a pipeline that reserved no slot, since no term can write one;</item>
+        /// <item>the site hits the pipeline looks up, which <see cref="SiteSet.Find"/> rewrites whole before any term
+        /// runs.</item>
+        /// </list>
+        /// Other site hits are cleared when a term wrote them (their Count is then above 0; untouched hits are the
         /// default value, <see cref="SiteHits"/>). Everything is cleared when the slot moves to another pipeline. A context
         /// therefore reads exactly as a zeroed one would (tests compare every output against <see cref="RawFresh"/> and
         /// <see cref="EvaluateFresh"/> in shuffled orders).
@@ -1003,11 +1017,22 @@ namespace ProceduralGalaxies.Core.Surface
                 return s;
             }
             c.Ridge = c.Bowl = c.BigBowl = c.Height = c.Band = c.Noise = c.Pattern = c.Cap = 0;
-            c.Marks = default;
+            c.Filled = 0;
+            if (p.HasMarks) c.Marks.Clear(); // no slot reserved: no term writes one
+            if ((c.Provinces.Count | c.Units.Count | c.Plates.Count) != 0) ClearSites(p, ref c); // one test: hits are rarely written
+            return s;
+        }
+
+        /// <summary>
+        /// Clears the site hits a term wrote at the last vertex (<see cref="SiteHits"/> with Count above 0), except those the
+        /// pipeline looks up itself, which <see cref="SiteSet.Find"/> rewrites whole before any term runs.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ClearSites(TerrainPipeline p, ref FieldContext c)
+        {
             if (c.Provinces.Count != 0 && !p.LookUpProvinces) c.Provinces = default;
             if (c.Units.Count != 0 && !p.LookUpUnits) c.Units = default;
             if (c.Plates.Count != 0 && !p.LookUpPlates) c.Plates = default;
-            return s;
         }
 
         /// <summary><see cref="Raw"/> for a composed field: its own frame, so today's path never touches a context.</summary>
@@ -1035,10 +1060,148 @@ namespace ProceduralGalaxies.Core.Surface
 
         /// <summary>
         /// Today's <see cref="Raw"/>, stage by stage, with the legacy terms <paramref name="p"/> replaces skipped and its
-        /// height terms after each stage's legacy terms. With no terms and nothing replaced, every operation is today's, in
-        /// today's order.
+        /// height terms after each stage's legacy terms: <see cref="RawHooked"/> when nothing is replaced and nothing reshapes
+        /// the substrate (<see cref="TerrainPipeline.Lean"/>), else <see cref="RawGeneral"/>. Both give the same heights and
+        /// marks bit for bit on a lean pipeline (tests).
         /// </summary>
-        private double RawComposed(TerrainPipeline p, double x, double y, double z, out Marks mk, ref FieldContext ctx)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private double RawComposed(TerrainPipeline p, double x, double y, double z, out Marks mk, ref FieldContext ctx) =>
+            p.Lean ? RawHooked(p, x, y, z, out mk, ref ctx) : RawGeneral(p, x, y, z, out mk, ref ctx);
+
+        /// <summary>
+        /// <see cref="RawComposed"/> for a lean pipeline (nothing replaced, no substrate term or site lookup): today's
+        /// <see cref="Raw"/> statement for statement, with each height stage's terms after its legacy terms (<see cref="Hook"/>).
+        /// Kept this close to today's so the composed path's fixed cost stays a few tests and the terms' calls (surface features
+        /// plan, W6 row: "empty pipeline ≤ +0.02 µs mean"): it writes the context only at a stage with terms, and anything rarer
+        /// is out of line. A change here must match <see cref="RawGeneral"/> (the tests compare the two bit for bit).
+        /// </summary>
+        private double RawHooked(TerrainPipeline p, double x, double y, double z, out Marks mk, ref FieldContext ctx)
+        {
+            int hs = p.HeightStages; // bit s: stage s has height terms
+            mk = default;
+            double cf = _s.ContinentFrequency;
+            double c = _continents.Fbm(x * cf, y * cf, z * cf, _s.ContinentOctaves, Lacunarity, _s.ContinentGain);
+            mk.C = c;
+            double h = c * _s.ContinentAmplitudeM;
+            double ridge = 0;
+            if (_s.HasMountains)
+            {
+                double m = (c - _s.MountainThreshold) * 4;
+                if (m > 0)
+                {
+                    if (m > 1) m = 1;
+                    m = m * m * (3 - 2 * m);
+                    double mf = _s.MountainFrequency;
+                    ridge = m * _mountains.Ridged(x * mf, y * mf, z * mf, _s.MountainOctaves, Lacunarity, MountainGain);
+                    h += ridge * _s.MountainAmplitudeM;
+                }
+            }
+            mk.Ridge = ridge;
+            if ((hs & (1 << (int)Stage.Base)) != 0) h = Hook(p, (int)Stage.Base, ref ctx, ref mk, x, y, z, h);
+            if (_basins.Length > 0) h = Basins(x, y, z, h, ref mk);
+            if (_volcanoes.Length > 0)
+            {
+                h += Volcanoes(x, y, z, ref mk);
+                if (_calderaLeft != null) mk.Caldera = CalderaMark(x, y, z); // a buried caldera leaves no glow
+            }
+            if (_troughs.Length > 0) h -= Canyons(x, y, z, ref mk);
+            if (_lf != null) h = LandformsBeforeCraters(x, y, z, h, ref mk);
+            if ((hs & (1 << (int)Stage.Constructs)) != 0) h = Hook(p, (int)Stage.Constructs, ref ctx, ref mk, x, y, z, h);
+            double bowl = 0, bigBowl = 0, craters = 0;
+            for (int i = 0; i < _craters.Length; i++)
+            {
+                double ch = _craters[i].Evaluate(x, y, z, out double b) * _radius;
+                h += ch;
+                craters += ch;
+                if (b > bowl) bowl = b;
+                if (i < BiomeCraterScales && b > bigBowl) bigBowl = b;
+            }
+            mk.Bowl = bowl;
+            mk.BigBowl = bigBowl;
+            if ((hs & (1 << (int)Stage.Craters)) != 0) h = Hook(p, (int)Stage.Craters, ref ctx, ref mk, x, y, z, h);
+            if (_lf == null)
+            {
+                if ((hs & (1 << (int)Stage.Fills)) != 0) h = Hook(p, (int)Stage.Fills, ref ctx, ref mk, x, y, z, h);
+                if ((hs & (1 << (int)Stage.Overprints)) != 0) h = Hook(p, (int)Stage.Overprints, ref ctx, ref mk, x, y, z, h);
+                return h;
+            }
+            // Today's younger landforms on top; with fill or overprint terms the dunes' sand buries the craters before them
+            // and the dunes rise after them (RawGeneral's order), out of line.
+            return (hs & FillsOrOverprints) == 0
+                ? LandformsAfterCraters(x, y, z, h, craters, ref mk)
+                : YoungerOverTerms(p, x, y, z, h, craters, ref mk, ref ctx);
+        }
+
+        private const int FillsOrOverprints = (1 << (int)Stage.Fills) | (1 << (int)Stage.Overprints);
+
+        /// <summary>
+        /// One stage's height terms on the lean path. Fills the context as <see cref="RawGeneral"/> has it at that stage, the
+        /// first time this vertex, from the marks so far (<paramref name="mk"/>: the lean path sets the continent value and the
+        /// ranges before the base stage and the bowls before the crater stage, and nothing changes them before the younger
+        /// landforms): the direction, the continent value and the ranges before any term (<see cref="FieldContext.Filled"/> 1),
+        /// and from the crater stage on the bowls today's craters left (2; earlier the bowls read 0, as the thread's context and
+        /// a fresh one hold them). A term's own writes to those then stand, as there. Out of line: the lean path's own frame
+        /// stays today's.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static double Hook(TerrainPipeline p, int stage, ref FieldContext ctx, ref Marks mk, double x, double y, double z, double h)
+        {
+            if (ctx.Filled == 0)
+            {
+                ctx.X = x;
+                ctx.Y = y;
+                ctx.Z = z;
+                ctx.C = mk.C;
+                ctx.Ridge = mk.Ridge;
+                ctx.Filled = 1;
+            }
+            if (stage >= (int)Stage.Craters && ctx.Filled == 1)
+            {
+                ctx.Bowl = mk.Bowl;
+                ctx.BigBowl = mk.BigBowl;
+                ctx.Filled = 2;
+            }
+            HeightTerm[] t = p.StageHeights[stage];
+            for (int i = 0; i < t.Length; i++)
+            {
+                HeightTerm term = t[i];
+                if (term.Covers(x, y, z)) h = term.Apply(ref ctx, h);
+            }
+            return h;
+        }
+
+        /// <summary>
+        /// <see cref="RawHooked"/> after the crater terms, on a body with today's landforms and fill or overprint terms: the
+        /// dunes' sand buries the small craters, the fills and overprints run, then the dunes and the younger landforms
+        /// (<see cref="RawGeneral"/>'s order, nothing replaced); then the bowls as the fresh rayed craters left them.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private double YoungerOverTerms(TerrainPipeline p, double x, double y, double z, double h, double craters, ref Marks mk, ref FieldContext ctx)
+        {
+            Placed lf = _lf!;
+            int hs = p.HeightStages;
+            double dunes = 0;
+            bool sand = false;
+            if (lf.Ergs.Length > 0)
+            {
+                double cover = SandAt(lf, x, y, z, ref mk, out dunes);
+                if (cover > 0)
+                {
+                    h = h - 0.7 * cover * craters;
+                    sand = true;
+                }
+            }
+            if ((hs & (1 << (int)Stage.Fills)) != 0) h = Hook(p, (int)Stage.Fills, ref ctx, ref mk, x, y, z, h);
+            if ((hs & (1 << (int)Stage.Overprints)) != 0) h = Hook(p, (int)Stage.Overprints, ref ctx, ref mk, x, y, z, h);
+            if (sand) h += dunes;
+            return YoungerLandforms(x, y, z, h, ref mk, Legacy.None);
+        }
+
+        /// <summary>
+        /// <see cref="RawComposed"/> in general: replaced legacy terms skipped, the substrate (site lookups, substrate terms)
+        /// reshaping the continent value. With no terms and nothing replaced, every operation is today's, in today's order.
+        /// </summary>
+        private double RawGeneral(TerrainPipeline p, double x, double y, double z, out Marks mk, ref FieldContext ctx)
         {
             Legacy skip = p.Replaced;
             int hs = p.HeightStages; // bit s: stage s has height terms
@@ -1211,6 +1374,23 @@ namespace ProceduralGalaxies.Core.Surface
             int cs = p.ColourStages; // bit s: stage s has colour terms
             double h = Bound(RawComposed(p, x, y, z, out Marks mk, ref ctx) + _s.SeaLevelOffsetM);
             double c = mk.C, ridge = mk.Ridge, bowl = mk.Bowl, bigBowl = mk.BigBowl;
+            if (p.Lean)
+            {
+                // The lean height path fills the context only at stages with terms: the rest as RawGeneral leaves it.
+                if (ctx.Filled == 0)
+                {
+                    ctx.X = x;
+                    ctx.Y = y;
+                    ctx.Z = z;
+                    ctx.C = c;
+                    ctx.Ridge = ridge;
+                }
+                if (ctx.Filled < 2 || _lf != null)
+                {
+                    ctx.Bowl = bowl;
+                    ctx.BigBowl = bigBowl;
+                }
+            }
             double band = (h - _s.BandLowM) * _bandScale;
             if (band < 0) band = 0;
             else if (band > 1) band = 1;

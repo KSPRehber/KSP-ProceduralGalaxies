@@ -48,19 +48,45 @@ namespace ProceduralGalaxies.Core.Surface.Composition
 
         /// <summary>The features' marks (12 slots, assigned at composition).</summary>
         public FeatureMarks Marks;
+
+        /// <summary>
+        /// How far the field's lean height path has filled the context for this vertex (<c>TerrainComposed.cs</c>,
+        /// <c>RawHooked</c>): 0 nothing yet, 1 the direction, <see cref="C"/> and <see cref="Ridge"/>, 2 also the bowls. That
+        /// path fills it only at the first stage with terms, so a vertex no term reads writes no context.
+        /// </summary>
+        internal int Filled;
     }
 
     /// <summary>
     /// Twelve values a feature's height terms leave for its colour, biome, material and glow terms (plan: "a fixed-slot
     /// FeatureMarks struct (12 slots, assigned per body at compile time; the budget caps optional features at 12) replaces
     /// per-feature fields in Marks"). A slot is reserved with <see cref="ComposeContext.Mark"/>; slot -1 (none left) reads 0
-    /// and ignores writes, and the field lists it among its composition problems. All slots start at 0 for every vertex.
+    /// and ignores writes, and the field lists it among its composition problems. All slots start at 0 for every vertex. A term
+    /// writes only the slots its own feature reserved: the field clears the marks only on bodies where a slot is reserved.
     /// </summary>
     public struct FeatureMarks
     {
         public const int Slots = 12;
 
         private double _0, _1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11;
+
+        /// <summary>Every slot to 0 (one store each: a whole-struct assignment costs a memset call under Mono).</summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal void Clear()
+        {
+            _0 = 0;
+            _1 = 0;
+            _2 = 0;
+            _3 = 0;
+            _4 = 0;
+            _5 = 0;
+            _6 = 0;
+            _7 = 0;
+            _8 = 0;
+            _9 = 0;
+            _10 = 0;
+            _11 = 0;
+        }
 
         public double Get(int slot)
         {

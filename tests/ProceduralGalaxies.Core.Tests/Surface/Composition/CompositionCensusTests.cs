@@ -40,6 +40,10 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 if (r == CompositionCensus.DunesSea) Assert.Equal(0, c.Applies(r));
                 else Assert.True(c.Applies(r) > 0, id + " applies to no case");
             }
+            // Both identity compositions (SF-960, SF-967) on every body, and every lean composition (the dome, the fill plain,
+            // the plateau, one term, and the four together) against the general path on every body.
+            Assert.Equal(2 * c.Bodies, c.Applies(CompositionCensus.Identity));
+            Assert.Equal(5 * c.Bodies, c.Applies(CompositionCensus.Lean));
             // Every probe ran, on enough landforms to mean something.
             Assert.True(c["lakes"] > 100 && c["rayedCraters"] > 1000 && c["duneSeas"] > 300,
                 "lakes " + c["lakes"] + ", rayed craters " + c["rayedCraters"] + ", dune seas " + c["duneSeas"]);

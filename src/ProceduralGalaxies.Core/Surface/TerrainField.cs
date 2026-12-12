@@ -246,7 +246,8 @@ namespace ProceduralGalaxies.Core.Surface
 
         private SurfaceSample Evaluate(double x, double y, double z, out BiomeCategory cat, bool wantMaterial, out GroundMaterial material)
         {
-            double h = Bound(Raw(x, y, z, out Marks mk) + _s.SeaLevelOffsetM);
+            // Surface features W6: a field whose features only move heights evaluates here, over the composed heights.
+            double h = Bound((_pipeRaw ? RawPipe(x, y, z, out Marks mk) : Raw(x, y, z, out mk)) + _s.SeaLevelOffsetM);
             double c = mk.C, ridge = mk.Ridge, bowl = mk.Bowl, bigBowl = mk.BigBowl;
             double band = (h - _s.BandLowM) * _bandScale;
             if (band < 0) band = 0;

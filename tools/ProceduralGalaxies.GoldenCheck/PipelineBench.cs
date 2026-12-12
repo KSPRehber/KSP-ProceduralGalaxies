@@ -24,7 +24,8 @@ namespace ProceduralGalaxies.GoldenCheck
     /// fixed cost (the thread's context, the stage checks, one term's call) is what every field with a feature pays.
     /// Pin it to one core (<c>taskset -c 4</c>, a performance core with an idle sibling) on a quiet machine and run it under
     /// .NET and Mono, more than once: a process's code layout moves today's time by about ±0.01 µs.
-    /// <para>Usage: <c>GoldenCheck --bench-pipeline [--directions N] [--rounds N] [--every K]</c> (defaults 1,000, 15, 5).</para>
+    /// <para>Usage: <c>GoldenCheck --bench-pipeline [--directions N] [--rounds N] [--every K] [--arms 0,2,...]</c> (defaults 1,000,
+    /// 15, 5, every arm; arm 0, today's version 4, always runs, and <c>--arms</c> skips the constructor and cube-map timings).</para>
     /// </summary>
     public static class PipelineBench
     {
@@ -42,11 +43,20 @@ namespace ProceduralGalaxies.GoldenCheck
         public static int Run(string[] args)
         {
             int directions = 1000, rounds = 15, every = 5;
+            var on = new bool[Arms.Length];
+            for (int a = 0; a < on.Length; a++) on[a] = true;
+            bool some = false;
             for (int a = 1; a < args.Length; a++)
             {
                 if (args[a] == "--directions") directions = int.Parse(args[++a], Inv);
                 else if (args[a] == "--rounds") rounds = int.Parse(args[++a], Inv);
                 else if (args[a] == "--every") every = int.Parse(args[++a], Inv);
+                else if (args[a] == "--arms")
+                {
+                    some = true;
+                    for (int k = 0; k < on.Length; k++) on[k] = k == 0;
+                    foreach (string t in args[++a].Split(',')) on[int.Parse(t, Inv)] = true;
+                }
                 else throw new ArgumentException("unknown argument " + args[a]);
             }
             Console.WriteLine("runtime: " + Program.RuntimeName());
@@ -60,15 +70,18 @@ namespace ProceduralGalaxies.GoldenCheck
 
             var dirs = new double[3 * directions];
             for (int i = 0; i < directions; i++) SurfaceGenerator.FibonacciDirection(i, directions, out dirs[3 * i], out dirs[3 * i + 1], out dirs[3 * i + 2]);
+            // Built body by body, the arms' fields of one body next to each other on the heap, so no arm has a heap region of
+            // its own. Layout still moves an arm's time: under .NET the v5-empty arm (today's code on version-5 specs) reads
+            // up to about 0.02 µs below v4 on Sample, so read an arm's cost against the run-to-run spread of that arm.
             var fields = new TerrainField[Arms.Length][];
-            for (int a = 0; a < Arms.Length; a++)
-            {
-                fields[a] = new TerrainField[specs.Count];
-                for (int b = 0; b < specs.Count; b++) fields[a][b] = Field(a, specs[b]);
-            }
+            for (int a = 0; a < Arms.Length; a++) fields[a] = new TerrainField[specs.Count];
+            for (int b = 0; b < specs.Count; b++)
+                for (int a = 0; a < Arms.Length; a++)
+                    if (on[a]) fields[a][b] = Field(a, specs[b]);
 
             // Warm up every loop on every field.
             for (int a = 0; a < Arms.Length; a++)
+                if (on[a])
                 for (int b = 0; b < specs.Count; b++)
                     for (int call = 0; call < 3; call++) Time(fields[a][b], call, dirs, Math.Min(64, directions));
 
@@ -79,6 +92,7 @@ namespace ProceduralGalaxies.GoldenCheck
                     for (int k = 0; k < Arms.Length; k++)
                     {
                         int a = (k + r + b) % Arms.Length;
+                        if (!on[a]) continue;
                         for (int call = 0; call < 3; call++) us[r, a, call] += Time(fields[a][b], call, dirs, directions) / specs.Count;
                     }
 
@@ -90,6 +104,7 @@ namespace ProceduralGalaxies.GoldenCheck
                 Console.WriteLine(calls[call] + " (µs per point: median over rounds, min; difference to v4 per round: median, min, max)");
                 for (int a = 0; a < Arms.Length; a++)
                 {
+                    if (!on[a]) continue;
                     var own = new double[rounds];
                     var diff = new double[rounds];
                     for (int r = 0; r < rounds; r++)
@@ -103,6 +118,15 @@ namespace ProceduralGalaxies.GoldenCheck
                     Console.WriteLine("  " + Arms[a].PadRight(18) + " " + F(Median(own)) + "  min " + F(own[0]) +
                                       (a == 0 ? "" : "   Δ " + Signed(Median(diff)) + "  (" + Signed(diff[0]) + " .. " + Signed(diff[rounds - 1]) + ")"));
                 }
+            }
+
+            if (some)
+            {
+                Console.WriteLine();
+                Console.WriteLine("acceptance (W6 row: the composed path's fixed cost, the one-term arm, ≤ +0.02 µs mean): Sample " + Signed(fixedCost[0]) +
+                                  ", Height " + Signed(fixedCost[1]) + ", Sample+material " + Signed(fixedCost[2]) + " µs" + (on[OneTerm] ? "" : " (arm not run)"));
+                Console.WriteLine("sink " + _sink.ToString("G6", Inv));
+                return 0;
             }
 
             // Constructors: ms per body, the best of three passes.

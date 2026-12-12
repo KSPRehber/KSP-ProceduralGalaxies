@@ -36,6 +36,8 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         internal readonly HeightTerm[] Heights;
         /// <summary>Heights[HeightStart[s] .. HeightStart[s + 1]) run at stage s.</summary>
         internal readonly int[] HeightStart;
+        /// <summary>The height terms of each stage (the same terms as <see cref="Heights"/>, one array per stage).</summary>
+        internal readonly HeightTerm[][] StageHeights;
         internal readonly ColourTerm[] Colours;
         internal readonly int[] ColourStart;
         /// <summary>Biome claims, highest rank first (ties in composition order).</summary>
@@ -53,11 +55,28 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         internal readonly bool MovesHeights;
         /// <summary>Anything was composed or replaced: the field's samples go through the pipeline (else today's code runs).</summary>
         internal readonly bool Active;
+        /// <summary>
+        /// Nothing replaced and no substrate (no substrate term, no site lookup): the field's heights take the lean path, today's
+        /// code with the height stages' hooks (<c>TerrainComposed.cs</c>, <c>RawHooked</c>). Set once at construction; only
+        /// tests clear it (<see cref="UseGeneralPath"/>).
+        /// </summary>
+        internal bool Lean;
+        /// <summary>
+        /// Something composed acts on colour, biomes, glow or material (a term of those kinds, or the palette or polar caps
+        /// replaced): samples go through the composed evaluation. Otherwise today's evaluation runs, with composed heights
+        /// when <see cref="MovesHeights"/>, which then gives the same samples.
+        /// </summary>
+        internal readonly bool ColourSide;
+        /// <summary>A feature reserved a mark slot: the field clears the marks for each vertex (a term writes only its own slots).</summary>
+        internal readonly bool HasMarks;
 
         /// <summary>The legacy terms that make heights (the rest, the palette and the polar caps, only colour).</summary>
         internal const Legacy HeightTerms = Legacy.Continents | Legacy.RidgedRanges | Legacy.Craters | Legacy.Volcanoes | Legacy.Basins |
                                             Legacy.Canyons | Legacy.DuneSeas | Legacy.Mesas | Legacy.RiftValleys | Legacy.RayedCraters |
                                             Legacy.FrostVents | Legacy.LavaLakes;
+        /// <summary>The legacy terms that only colour: the palette and the polar caps.</summary>
+        internal const Legacy ColourTerms = Legacy.StylePalette | Legacy.PolarCaps;
+
         /// <summary>
         /// The legacy landforms (looks phase B6): mesas and rifts at stage 2 after today's constructs, the others after every
         /// feature height term (the dune seas' sand at stage 4, before the fills).
@@ -136,6 +155,8 @@ namespace ProceduralGalaxies.Core.Surface.Composition
             }
             Substrate = substrate.ToArray();
             Heights = Flatten(heights, out HeightStart);
+            StageHeights = new HeightTerm[StageCount][];
+            for (int st = 0; st < StageCount; st++) StageHeights[st] = heights[st].ToArray();
             HeightLow = new double[Heights.Length];
             HeightHigh = new double[Heights.Length];
             Colours = Flatten(colours, out ColourStart);
@@ -172,6 +193,9 @@ namespace ProceduralGalaxies.Core.Surface.Composition
             MovesHeights = HasSubstrate || HasHeights || (replaced & HeightTerms) != 0;
             MovesGround = HasSubstrate || HasHeights || (replaced & HeightTerms & ~Landforms) != 0;
             Active = MovesHeights || HasColours || Biomes.Length > 0 || Materials.Length > 0 || Glows.Length > 0 || replaced != Legacy.None;
+            Lean = replaced == Legacy.None && !HasSubstrate;
+            ColourSide = HasColours || Biomes.Length > 0 || Materials.Length > 0 || Glows.Length > 0 || (replaced & ColourTerms) != 0;
+            HasMarks = marks > 0;
             foreach (HeightTerm t in Heights) t.Probes(_probes);
             foreach (var p in _probes)
             {
@@ -196,6 +220,7 @@ namespace ProceduralGalaxies.Core.Surface.Composition
             Substrate = composed ? p.Substrate : Array.Empty<SubstrateTerm>();
             Heights = p.Heights;
             HeightStart = p.HeightStart;
+            StageHeights = p.StageHeights;
             HeightLow = p.HeightLow;
             HeightHigh = p.HeightHigh;
             HeightStages = composed ? p.HeightStages : 0;
@@ -217,10 +242,18 @@ namespace ProceduralGalaxies.Core.Surface.Composition
             HasHeights = HeightStages != 0;
             MovesHeights = MovesGround = HasSubstrate || HasHeights || (Replaced & HeightTerms & ~Landforms) != 0;
             Active = true;
+            Lean = Replaced == Legacy.None && !HasSubstrate;
+            HasMarks = p.HasMarks;
             _problems = new List<string>();
             _features = p._features;
             _marks = p._marks;
         }
+
+        /// <summary>
+        /// Tests: the field's heights take the general path (<c>RawGeneral</c>) even where they could take the lean one, so the
+        /// two can be compared bit for bit. Call it before the field is sampled; nothing else changes.
+        /// </summary>
+        internal void UseGeneralPath() => Lean = false;
 
         /// <summary>The composed ground without landforms (<see cref="TerrainPipeline(TerrainPipeline, bool, Legacy)"/>).</summary>
         internal TerrainPipeline WithoutLandforms() => new TerrainPipeline(this, true, Landforms);
@@ -351,9 +384,12 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         /// <summary>The height terms of stage <paramref name="stage"/>.</summary>
         internal double RunHeights(int stage, ref FieldContext c, double h)
         {
-            HeightTerm[] t = Heights;
-            for (int i = HeightStart[stage], end = HeightStart[stage + 1]; i < end; i++)
-                if (t[i].Covers(c.X, c.Y, c.Z)) h = t[i].Apply(ref c, h);
+            HeightTerm[] t = StageHeights[stage];
+            for (int i = 0; i < t.Length; i++)
+            {
+                HeightTerm term = t[i];
+                if (term.Covers(c.X, c.Y, c.Z)) h = term.Apply(ref c, h);
+            }
             return h;
         }
 

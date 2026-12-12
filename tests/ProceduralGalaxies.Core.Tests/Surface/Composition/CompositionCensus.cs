@@ -20,7 +20,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
     /// §5.3-5.6 rules the composed field carries) that the composition pipeline's state can express, checked on every solid
     /// body of a sample of the variety audit (<see cref="VarietySampler"/>), on the compositions that can break it:
     /// <list type="bullet">
-    /// <item>every term stub alone (SF 960-967) and all together, and the body's selection with W5's stubs (their legacy
+    /// <item>every term stub alone (SF 960-967), all together, the stubs that take the lean height path together (each lean
+    /// composition also against the general path), and the body's selection with W5's stubs (their legacy
     /// replacements);</item>
     /// <item>around each of today's lava lakes: a flat trough across the caldera (floors at 0.5, 0.75 and 0.999 of the way
     /// from its floor to its lowest rim point), a plateau over it (1 km over the lake, at the raw maximum), a fill over it
@@ -61,12 +62,12 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
         }
 
         public const int Identity = 0, Pure = 1, Bounds = 2, Problems = 3, LavaBasin = 4, LavaSpill = 5, LavaTrace = 6, CalderaGlow = 7, LavaSea = 8,
-            DunesSea = 9, RaysOnTop = 10, DunesOnTop = 11, CraterFloor = 12, LavaBreachSea = 13, Clamp = 14, NoNewGlow = 15, LavaPonds = 16;
+            DunesSea = 9, RaysOnTop = 10, DunesOnTop = 11, CraterFloor = 12, LavaBreachSea = 13, Clamp = 14, NoNewGlow = 15, LavaPonds = 16, Lean = 17;
 
         public static readonly IReadOnlyList<Rule> Rules = Array.AsReadOnly(new[]
         {
-            new Rule("W6.identity", "plan W6 row; §3.1", "identity terms at every hook (SF-960) evaluate exactly as version 4 (every output, bounds, probes, biomes)"),
-            new Rule("F30.pure", "F30", "composed heights are pure functions of direction: the same bits in any evaluation order, with the thread's context or a fresh one"),
+            new Rule("W6.identity", "plan W6 row; §3.1", "identity terms at every hook (SF-960) and one term that changes nothing (SF-967, the lean path) evaluate exactly as version 4 (every output, bounds, probes, biomes)"),
+            new Rule("F30.pure", "F30", "composed fields are pure functions of direction: the same raw height in any evaluation order, and every sample output the same bits with the thread's context or a fresh one (on a field whose features only move heights, today's evaluation over the composed heights against the composed evaluation)"),
             new Rule("S5.4.bounds", "§5.4 (clamps), plan contract", "every composed raw height lies inside RawMinM-RawMaxM (sampled directions, every probe, the landforms' rings)"),
             new Rule("W6.problems", "plan W6 row", "every composition composes without problems"),
             new Rule("F1.lava-basin", "F1, §5.2 rule 4 (painted liquids), §5.3 lakes", "a lava lake's surface never stands above every point of the rings at 1 and 1.5 caldera radii (1,440 points each)"),
@@ -82,6 +83,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             new Rule("S5.4.clamp", "§5.4 rule 1 (the existing clamps), plan \"the global Bound stays as today\"", "every composed sample height lies inside the spec's height clamps"),
             new Rule("F20.no-new-glow", "F20, §5.5 rule 1", "a body that never glows today (not a lava world, not sulfur, no hot calderas, no lava lakes) gets no glow from a composition without glow terms"),
             new Rule("TableA.lava-ponds", "Table A (surface liquids), §5.2 rule 6", "lava lakes a composition keeps lie only on bodies whose Table A row allows lava or sulfur ponds (A14, A1, A12, A13), or where today's lie (frozen)"),
+            new Rule("W6.lean", "plan W6 row (the composed path's fixed cost), F30", "a composition that replaces nothing and has no substrate (the lean height path) evaluates exactly as the general path on the same composition (every output, bounds, probes, biomes)"),
         });
 
         /// <summary>Per rule: cases it applies to, breaks, breaks version 4 shares (frozen), and the first examples.</summary>
@@ -262,18 +264,25 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             for (int n = 0; n < TermStubs.Numbers.Count; n++)
             {
                 int number = TermStubs.Numbers[n];
-                TerrainField f = new TerrainField(TermStubs.Spec(s, number), TermStubs.Registry);
+                SurfaceSpec spec = TermStubs.Spec(s, number);
+                TerrainField f = new TerrainField(spec, TermStubs.Registry);
                 ctx.General(f, "stub SF-" + number);
-                if (number == TermStubs.NoOp)
+                if (number == TermStubs.NoOp || number == TermStubs.OneTerm)
                 {
                     t.Apply(Identity);
                     string? d = GoldenSurfaces.Difference(f, v4, 48, exactBounds: false);
-                    if (d != null) t.Break(Identity, id + ": " + d);
+                    if (d != null) t.Break(Identity, id + ": stub SF-" + number + ": " + d);
                 }
+                LeanAgainstGeneral(t, f, spec, TermStubs.Registry, id + ": stub SF-" + number);
             }
             var all = new int[TermStubs.Numbers.Count];
             for (int n = 0; n < all.Length; n++) all[n] = TermStubs.Numbers[n];
             ctx.General(new TerrainField(TermStubs.Spec(s, all), TermStubs.Registry), "all term stubs");
+            // The stubs that take the lean path, together (the dome, the fill plain, the plateau, one term).
+            SurfaceSpec leanSpec = TermStubs.Spec(s, TermStubs.Dome, TermStubs.FillPlain, TermStubs.Plateau, TermStubs.OneTerm);
+            TerrainField lean = new TerrainField(leanSpec, TermStubs.Registry);
+            ctx.General(lean, "lean term stubs");
+            LeanAgainstGeneral(t, lean, leanSpec, TermStubs.Registry, id + ": lean term stubs");
             if (selection != null)
             {
                 t.Add("selections");
@@ -303,6 +312,20 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 var hot = new List<(double X, double Y, double Z, double Rc, double Dc)>(v4.Calderas());
                 foreach (var v in hot) ctx.OverCaldera(v.X, v.Y, v.Z, v.Rc, v.Dc, hot);
             }
+        }
+
+        /// <summary>
+        /// W6.lean: a field on the lean height path against the same composition forced onto the general path, every output
+        /// over 48 directions and the probes. Fields on the general path are not cases.
+        /// </summary>
+        private static void LeanAgainstGeneral(Tally t, TerrainField f, SurfaceSpec spec, FeatureRegistry registry, string label)
+        {
+            if (f.Pipeline == null || !f.Pipeline.Lean) return;
+            t.Apply(Lean);
+            var general = new TerrainField(spec, registry);
+            general.Pipeline!.UseGeneralPath();
+            string? d = GoldenSurfaces.Difference(f, general, 48);
+            if (d != null) t.Break(Lean, label + ": " + d);
         }
 
         /// <summary><paramref name="s"/> with a sea at its sea level (the census's ocean twins of lake bodies).</summary>
@@ -539,10 +562,27 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 for (int k = 15; k >= 0; k--)
                 {
                     var (x, y, z) = dirs[k * 4];
+                    string? differs = null;
                     if (GoldenSurfaces.Bits(f.RawHeightM(x, y, z)) != GoldenSurfaces.Bits(forward[k]) ||
                         GoldenSurfaces.Bits(f.RawHeightFresh(x, y, z)) != GoldenSurfaces.Bits(forward[k]))
+                        differs = "raw height";
+                    else
                     {
-                        _t.Break(Pure, Label(what) + ": direction " + (k * 4) + " differs between evaluations");
+                        // Every sample output, the thread's context (and on a field whose features only move heights today's
+                        // evaluation) against a fresh context through the composed evaluation.
+                        SurfaceSample a = f.Sample(x, y, z, out GroundMaterial ma), b = f.SampleFresh(x, y, z, out GroundMaterial mb);
+                        if (GoldenSurfaces.Bits(a.Height) != GoldenSurfaces.Bits(b.Height)) differs = "height";
+                        else if (GoldenSurfaces.Bits(a.R) != GoldenSurfaces.Bits(b.R) || GoldenSurfaces.Bits(a.G) != GoldenSurfaces.Bits(b.G) ||
+                                 GoldenSurfaces.Bits(a.B) != GoldenSurfaces.Bits(b.B) || GoldenSurfaces.Bits(a.A) != GoldenSurfaces.Bits(b.A)) differs = "colour";
+                        else if (a.Biome != b.Biome) differs = "biome";
+                        else if (GoldenSurfaces.Bits(a.Glow) != GoldenSurfaces.Bits(b.Glow)) differs = "glow";
+                        else if (GoldenSurfaces.Bits(ma.Rock) != GoldenSurfaces.Bits(mb.Rock) || GoldenSurfaces.Bits(ma.Fines) != GoldenSurfaces.Bits(mb.Fines) ||
+                                 GoldenSurfaces.Bits(ma.Crust) != GoldenSurfaces.Bits(mb.Crust) || GoldenSurfaces.Bits(ma.Frost) != GoldenSurfaces.Bits(mb.Frost) ||
+                                 GoldenSurfaces.Bits(ma.StrataM) != GoldenSurfaces.Bits(mb.StrataM)) differs = "material";
+                    }
+                    if (differs != null)
+                    {
+                        _t.Break(Pure, Label(what) + ": direction " + (k * 4) + ": the " + differs + " differs between evaluations");
                         break;
                     }
                 }

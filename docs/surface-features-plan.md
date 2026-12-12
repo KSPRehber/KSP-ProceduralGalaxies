@@ -411,6 +411,26 @@ constructor. So the levels no longer depend on readings. They follow bounds that
   and one-term arms read nothing: their max is 0.055 ms, the same as version 4 (0.052 ms). The sampled search before
   this design cost 0.75 ms here, and 0.21 ms with no level search at all. The site-sets arm max is 0.74 ms, the same
   as before any level search (0.74 ms); the site-set build is what costs.
+- **Per-sample cost: the lean path.** A pipeline that replaces nothing and has no substrate (no substrate term, no site
+  lookup) takes its heights on the lean path. That path is today's `Raw` statement for statement, with each stage's
+  height terms called out of line, and it fills the context only at the first stage with terms. A field whose
+  features only move heights samples through today's evaluation over those heights.
+  - Tests (`LeanPathTests`) and the census rule W6.lean check that the lean path gives the general path's output bit
+    for bit.
+  - The one-term arm of `GoldenCheck --bench-pipeline` (core 15, quiet machine), Sample / Height / Sample with
+    material, in µs:
+
+    | Run | Mono | .NET |
+    |---|---|---|
+    | Empty and one-term arms only (`--arms 1,2`) | +0.012-0.015 / +0.014 / +0.014-0.017 | +0.001-0.003 / +0.004-0.005 / +0.009-0.011 |
+    | All six arms, 1,000 directions | +0.021-0.024 / +0.014-0.017 / +0.019-0.026 | +0.004 / +0.012 / +0.014 |
+    | All six arms, 4,000 directions | +0.013 / +0.018 / +0.017 | (not run) |
+
+  - With all six arms interleaved, the lean path's own code goes cold between calls, and longer calls amortise that.
+  - The thread's context costs about 0.003 µs; the rest is the stage tests, the frame and the term's call.
+  - Substrate terms, site sets and replaced legacy terms take the general path. The identity arm, which has a
+    substrate term, costs +0.09 µs on Mono; the site-sets arm costs +0.18 µs, part of it the terrain the substrate
+    moves.
 
 ### Wave 1: every solid body (`SurfaceGenerator.Version` 5)
 | Unit | SF | Needs | Unit-specific tests | Preview | Size |
