@@ -1,0 +1,48 @@
+# Cost ledger of the surface features plan (docs/surface-features-plan.md, Budgets: "The cost ledger"). Integrator-owned:
+# only the integrator edits it, when it merges a unit that spends per-vertex allowance or moves allowance between pools.
+# Each entry lists one FIELD or CAP item, its measured cost, the work it removed and the allowance it holds. The
+# measurements behind an entry are in the unit's folder and the integrator's folder under
+# test-output/surface-features/<wave>/.
+#
+# Per-vertex cost is Mono TerrainField.Sample, the b - a delta against version 4 in one interleaved run (GoldenCheck
+# --cost-ab, or --bench-pipeline while no build maps version 5), in µs per point. .NET figures are for reference only.
+# Pools (the plan's Budgets table, mean / p99): wave 1 +0.12 / +0.30, wave 2 +0.04 / +0.12, wave 4 +0.06 / +0.12,
+# wave 5 +0.03 / +0.06, waves 0, 3, 6 and 7 0 / 0; total +0.25 / +0.60. A unit over its allowance is rejected unless
+# this ledger has room; unspent allowance returns to its pool.
+# If a wave does not close, items drop in this order: the extra warp (SF-03), a 4th crater scale, derivative damping
+# (SF-02), then province border width. The province map itself stays and pays through the cube map.
+#
+# Lines: name value. Allowances and pools in µs per point, mean then p99 where both are set.
+
+[pools]
+# The plan's pools; *.held is what the entries below hold, *.left what the wave's other units may still spend.
+wave1.mean +0.12
+wave1.p99 +0.30
+wave1.held.mean +0.025 (W6)
+wave1.left.mean +0.095 (W10-W14)
+wave1.left.p99 +0.30
+wave2.mean +0.04
+wave2.p99 +0.12
+wave4.mean +0.06
+wave4.p99 +0.12
+wave5.mean +0.03
+wave5.p99 +0.06
+total.mean +0.25
+total.p99 +0.60
+# The plan's table counts the empty pipeline's +0.02 inside wave 1's +0.12, so before the move W10-W14 had +0.10. W6's
+# request read the move as wave 1 keeping +0.115; that holds only if the +0.02 lay outside the pool, which it does not.
+
+[W6]
+# Merged into sf-integration 2026-12-12 (sf/W6-composition c24706f).
+item W6 composed path fixed cost: one-term arm SF-967 (one identity height term), lean height path
+pool wave 1 (the plan's "empty pipeline (≤ +0.02 µs, from wave 0)" line)
+allowance.mean +0.025
+allowance.p99 not set (--bench-pipeline gives means over bodies only)
+moved +0.005 mean inside the wave-1 pool, from what W10-W14 may spend (+0.10 -> +0.095) to W6 (+0.02 -> +0.025)
+moved.why the bench's default run (six arms, 1,000 directions on Mono) reads just over the plan's +0.02; less than the 0.03 the review finding's fallback allowed
+measured.mono.sample two arms (--arms 1,2) +0.012-0.015; six arms, 1,000 directions +0.021-0.024; six arms, 4,000 directions +0.013 (unit)
+measured.mono.sample.integrator six arms, 1,000 directions +0.0210; two arms +0.0124 (CPU 4, load average 1.3-1.7)
+measured.mono.note the spread follows how the arms interleave: with six arms the lean path's code goes cold between calls
+measured.net.sample +0.001-0.004 (unit); +0.0032 six arms (integrator)
+measured.v4 version 4 path unchanged: --cost-ab against 09392b8, Sample -0.0016 golden / -0.0005 set; 3 fresh starts -0.0038 / -0.0023; 1170 of 1170 surfaces identical
+removed nothing (plumbing: the composed path every field with a feature takes)
