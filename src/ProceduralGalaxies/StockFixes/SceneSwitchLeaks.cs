@@ -41,6 +41,9 @@ namespace ProceduralGalaxies.StockFixes
     /// and nothing clears, so after a flight it holds the last active vessel and, through its CommNet node as above, that
     /// scene's network. Stock never reads it. Fix: null it at scene unload once its integrator is destroyed. KSP Community
     /// Fixes does the same from FlightIntegrator.OnDestroy.</item>
+    /// <item><b>AlarmTypeManeuver subscriptions</b> (P4-1): every scene's alarm clock makes one, which subscribes to
+    /// <c>onManeuverAdded</c> and <c>onManeuverRemoved</c> for good and keeps the last maneuver node's vessel, one old
+    /// traveller per trip. Fix: <see cref="AlarmManeuverLeak.Sweep"/> at scene unload.</item>
     /// </list>
     /// </summary>
     internal static class SceneSwitchLeaks
@@ -84,6 +87,7 @@ namespace ProceduralGalaxies.StockFixes
             // loading "loadingBuffer" first (HighLogic.bufferedLoad), which leaves a gap in any case.
             if (SweepPartSets) Sweep("unloaded " + s);
             if (ClearActiveVesselFI) ClearDeadFlightIntegrator();
+            AlarmManeuverLeak.Sweep("unloaded " + s);
             if (SweepDeadHandlers)
             {
                 (int ev, int tm) = DeadHandlerSweep.Run();
