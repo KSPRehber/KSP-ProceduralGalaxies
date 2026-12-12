@@ -208,6 +208,14 @@ namespace ProceduralGalaxies.Core.Surface
         /// </summary>
         public Features.FeatureSet FeatureSet { get; }
 
+        /// <summary>
+        /// The body's resolved cosmetic hooks (surface features W7), set once by <see cref="Hooks.CosmeticHooks.For"/> when they
+        /// are not empty (the first resolution is kept; every resolution of a spec is equal). A cache, not part of the spec: it
+        /// lives exactly as long as the spec, stays out of the codec, <see cref="IsValid"/> and the golden digest, and a copy
+        /// made with the constructor (a scaled or re-versioned spec) starts empty.
+        /// </summary>
+        internal Hooks.CosmeticHooks? CosmeticHooksCache;
+
         /// <summary>True when <see cref="SurfaceSample.Glow"/> can be above zero: lava worlds, sulfur calderas and lava lakes.</summary>
         public bool Glows => Kind == BodyKind.Lava || Style == SurfaceStyle.Sulfur || Landforms.LavaLakeCount > 0;
 
