@@ -490,31 +490,31 @@ namespace ProceduralGalaxies.Pool
             GroundMaterials.FarChanged(slot);
         }
 
-        /// <summary>Seconds without texture work after which the builders' reusable scratch is let go (Core <c>Buffers</c>).</summary>
+        /// <summary>Seconds without texture work after which the scratch kept for the next load is logged.</summary>
         private const float ScratchIdleSeconds = 15f;
 
         private static float lastTextureWork;
+        private static bool scratchLogged = true;
 
         /// <summary>
         /// The texture builders keep their large scratch arrays for the next job (Core <c>Buffers</c>, double pool step 7: they
-        /// allocated several hundred MB per system, faster than KSP's collector works). Once no texture job has run for
-        /// <see cref="ScratchIdleSeconds"/>, the arrays are dropped, so the memory is not held between loads.
+        /// allocated several hundred MB per system, faster than KSP's collector works). Since P4-1 they are kept for good:
+        /// dropping them once the jobs had been idle a while let KSP's conservative collector keep many of them anyway, and
+        /// every system's jobs allocated new ones (Buffers' notes). Once idle, the amount kept is logged.
         /// </summary>
-        private static void TrimScratchWhenIdle()
+        private static void LogScratchWhenIdle()
         {
             bool busy;
             lock (Gate) busy = running > 0 || Waiting.Count > 0 || Finished.Count > 0;
             if (busy || holdDepth > 0)
             {
                 lastTextureWork = Time.unscaledTime;
+                scratchLogged = false;
                 return;
             }
-            if (Time.unscaledTime - lastTextureWork < ScratchIdleSeconds) return;
-            lastTextureWork = Time.unscaledTime;
-            long held = Core.Imaging.Buffers.HeldBytes;
-            if (held <= 0) return;
-            Core.Imaging.Buffers.Trim();
-            Log.Info("Looks: texture scratch let go after " + ScratchIdleSeconds + " s idle (" + (held >> 20) + " MB; reused " +
+            if (scratchLogged || Time.unscaledTime - lastTextureWork < ScratchIdleSeconds) return;
+            scratchLogged = true;
+            Log.Info("Looks: texture scratch kept for the next load: " + (Core.Imaging.Buffers.HeldBytes >> 20) + " MB (reused " +
                      Core.Imaging.Buffers.Reused + ", made " + Core.Imaging.Buffers.Made + " since start)");
         }
 
@@ -523,7 +523,7 @@ namespace ProceduralGalaxies.Pool
             PGBiomeMap.Pump();
             try { CheckCloseUp(); }
             catch (Exception e) { Log.Error("Looks: close-up check failed: " + e.Message); }
-            TrimScratchWhenIdle();
+            LogScratchWhenIdle();
             // One piece a frame (AppliesPerFrame): a job's maps, then in the next frame its cloud layer (a deck's two shells
             // passed 50 ms). 0 applies everything that finished, clouds with their maps, as before.
             for (int done = 0; AppliesPerFrame <= 0 || done < AppliesPerFrame; done++)
