@@ -17,7 +17,7 @@ internal static class Program
     private const string Usage =
         "usage: VarietyAudit <outDir> [--sample reduced|audit|1m | --systems-per-seed N] [--surface-version V]\n" +
         "         [--descriptors-below K] [--directions N] [--no-descriptors] [--csv | --no-csv] [--sheets] [--threads N]\n" +
-        "         [--scorecard <file>] [--check <file>]";
+        "         [--scorecard <file>] [--check <file>] [--v5 [--v5-report <file>]]";
 
     private static int Main(string[] args)
     {
@@ -36,7 +36,8 @@ internal static class Program
         bool? csv = null;
         bool sheets = false;
         int threads = 0;
-        string? scorecard = null, check = null;
+        string? scorecard = null, check = null, v5Report = null;
+        bool v5 = false;
         for (int i = 1; i < args.Length; i++)
         {
             string a = args[i];
@@ -59,6 +60,8 @@ internal static class Program
                 case "--threads": threads = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                 case "--scorecard": scorecard = Next(); break;
                 case "--check": check = Next(); break;
+                case "--v5": v5 = true; break;
+                case "--v5-report": v5Report = Next(); break;
                 default:
                     Console.Error.WriteLine("unknown option " + a + "\n" + Usage);
                     return 2;
@@ -73,7 +76,8 @@ internal static class Program
         var watch = Stopwatch.StartNew();
         var sampler = new VarietySampler();
         Console.WriteLine($"column table: {sampler.ExpectedStars:N0} expected stars (Q16 total {sampler.TotalQ16}), {watch.Elapsed.TotalSeconds:0.0} s");
-        List<Body> bodies = Sampler.Run(sampler, perSeed, version, descriptorsBelow, directions, threads, out int withSolid);
+        if (v5) V5.SelfTest();
+        List<Body> bodies = Sampler.Run(sampler, perSeed, version, descriptorsBelow, directions, threads, out int withSolid, v5);
         int systems = VarietySampler.Seeds.Count * perSeed;
         Console.WriteLine($"sampled {systems:N0} systems ({withSolid:N0} with solid bodies), {bodies.Count:N0} solid bodies in {watch.Elapsed.TotalSeconds:0} s");
 
@@ -142,7 +146,8 @@ internal static class Program
         }
 
         var results = new List<Scorecard.BlockResult>();
-        if (scorecard != null || check != null)
+        var v5Text = v5 ? new StringBuilder("W8 projection: planet state at surface version " + V5.StateVersion + " on surfaces sampled at version " + version + "\n" + versions + "\n") : null;
+        if (scorecard != null || check != null || v5)
         {
             foreach (var (name, k) in blocks)
             {
@@ -150,8 +155,10 @@ internal static class Program
                 int subSystems = VarietySampler.Seeds.Count * k;
                 string comment = $"{VarietySampler.Seeds.Count} seeds x {k:N0} systems ({subSystems:N0}), surface version {version}; " +
                                  (clusterOf.ContainsKey(name) ? $"descriptors on every body ({directions:N0} directions)" : "no desc.* lines (descriptors cover only the audit prefix)");
-                results.Add(Scorecard.Block(name, comment, sub, subSystems, clusterOf.TryGetValue(name, out var c) ? c : null,
-                    orbitClusterOf.TryGetValue(name, out var o) ? o : null, orbitK8Of.TryGetValue(name, out var o8) ? o8 : null));
+                Scorecard.BlockResult block = Scorecard.Block(name, comment, sub, subSystems, clusterOf.TryGetValue(name, out var c) ? c : null,
+                    orbitClusterOf.TryGetValue(name, out var o) ? o : null, orbitK8Of.TryGetValue(name, out var o8) ? o8 : null);
+                if (v5) block.Lines.AddRange(V5.Lines(sub, subSystems, v5Text, name));
+                results.Add(block);
                 Console.WriteLine($"scorecard block [{name}]: {sub.Count:N0} bodies, {watch.Elapsed.TotalSeconds:0} s");
             }
         }
@@ -177,6 +184,12 @@ internal static class Program
             Console.WriteLine("wrote " + scorecard);
         }
         int diffs = check != null ? Scorecard.Check(check, results) : 0;
+        if (v5Text != null)
+        {
+            string path = v5Report ?? Path.Combine(outDir, "v5-projection.txt");
+            File.WriteAllText(path, v5Text.ToString());
+            Console.WriteLine("wrote " + path);
+        }
 
         if (sheets) Sheets.Write(outDir, bodies, described, version);
         Console.WriteLine("done in " + watch.Elapsed.TotalSeconds.ToString("0") + " s");

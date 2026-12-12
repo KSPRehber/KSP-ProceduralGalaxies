@@ -64,6 +64,10 @@ internal sealed class Body
     public SurfaceDescriptor? Descriptor;
     public int Cluster = -1, OrbitCluster = -1;
 
+    // --v5 (W8): the frozen L3-v5 key and class, and the planet state at version 5 projected (V5.cs); null without --v5,
+    // so a run without it carries one reference per body, not the fields.
+    public V5Body? V5Data;
+
     private const int MeasureDirs = 384;
     private static readonly double[] WaterTint = { 0.09, 0.22, 0.42 };
 

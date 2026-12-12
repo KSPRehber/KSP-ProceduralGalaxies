@@ -195,6 +195,9 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
         /// <summary>Favoured on most eligible bodies and doubled by its theme: 6 % keeps the share inside the uncommon band.</summary>
         public override double Chance(PlanetState s) => 0.06;
 
+        /// <summary>The rarity ledger's expected share (W8): about 10 % of solid bodies (the census at 5,000 systems per seed: 10.3 %).</summary>
+        public override ShareRange ExpectedShare => new ShareRange(0.07, 0.15);
+
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
             Place(ref r, w, 2e4, 4e5);
@@ -291,6 +294,9 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
         public override Eligibility Needs(PlanetState s) =>
             When(s.HasSolidSurface && !s.IsIcy && s.Regime != TectonicRegime.MagmaSurface && s.Regime != TectonicRegime.HeatPipe);
 
+        /// <summary>The rarity ledger's expected share (W8): a default on every eligible body, about 60 % of solid bodies.</summary>
+        public override ShareRange ExpectedShare => new ShareRange(0.5, 0.7);
+
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w) => w.RadialHeight(r.Range(1, 20));
     }
 
@@ -365,6 +371,9 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
     {
         /// <summary>F22: chaos is a tidal-flexing feature (IA-tidal only).</summary>
         public override Eligibility Needs(PlanetState s) => When(In(s, TectonicRegime.IceShellTidal) && ActiveIceGround(s));
+
+        /// <summary>The rarity ledger's expected share (W8): rare on about 1 % of solid bodies, so 1 in 5,000 to 50,000 (census: 1 in 5,900).</summary>
+        public override ShareRange ExpectedShare => new ShareRange(0.00002, 0.0002);
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {
@@ -512,6 +521,9 @@ namespace ProceduralGalaxies.GoldenCheck.Stubs
 
         /// <summary>Favoured on the stagnant lids, two thirds of its eligible bodies, and doubled by its theme: 0.1 % keeps the share inside the very rare band.</summary>
         public override double Chance(PlanetState s) => 0.001;
+
+        /// <summary>The rarity ledger's expected share (W8): very rare on a fifth of solid bodies, so 1 in 1,000 to 10,000 (census: 1 in 2,600).</summary>
+        public override ShareRange ExpectedShare => ShareRange.OneIn(3000, 3);
 
         public override void Draw(PlanetState s, BodyCharacter c, ref FeatureStream r, FeatureWriter w)
         {

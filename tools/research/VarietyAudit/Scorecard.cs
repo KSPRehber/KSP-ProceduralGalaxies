@@ -275,8 +275,12 @@ internal static class Scorecard
                 diffs++;
                 continue;
             }
+            // The opt-in families (--v5: keys5.*, base.*) are compared only where the committed block has them.
+            bool Has(string family) => lines.Any(l => l.Key.StartsWith(family, StringComparison.Ordinal));
+            bool hasKeys5 = Has("keys5."), hasBase = Has("base.");
             foreach (var kv in b.Lines)
             {
+                if (!hasKeys5 && kv.Key.StartsWith("keys5.", StringComparison.Ordinal) || !hasBase && kv.Key.StartsWith("base.", StringComparison.Ordinal)) continue;
                 string? v = VarietyScorecard.Value(lines, kv.Key);
                 if (v == kv.Value) continue;
                 Console.WriteLine($"check [{b.Name}] {kv.Key}: committed {v ?? "(missing)"}, now {kv.Value}");

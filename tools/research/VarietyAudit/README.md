@@ -21,7 +21,7 @@ seed never depends on how many draws are made, so the samples nest:
 |-----------|------------------|----------|--------------|--------------------|
 | `reduced` | 250              | 1,000    | 3,444        | 3 s; 25 s with descriptors |
 | `audit`   | 5,000            | 20,000   | 67,454       | 30 s; descriptors add about 73 ms per body per thread |
-| `1m`      | 74,250           | 297,000  | 1,008,559    | 7 min; 12 min with descriptors on the audit prefix; 8 GB peak |
+| `1m`      | 74,250           | 297,000  | 1,008,559    | 7 min; 12 min with descriptors on the audit prefix; 8 GB peak (9.4 GB with `--v5`) |
 
 `reduced` is the first 250 draws of every seed, `audit` the first 5,000 (the 2026-12-09 audit itself: the same bodies,
 `bodies.csv` equal line for line after sorting), `1m` the first 74,250. A run writes one scorecard block per sample it
@@ -38,8 +38,11 @@ multi-body systems) is the same.
 Memory: the tool keeps every body in memory and runs with server GC. Peak resident memory on 32 threads: `reduced`
 0.2 GB; `audit` 0.8 GB without descriptors (0.5 GB with `DOTNET_gcServer=0`, about 1.5 times slower;
 `DOTNET_GCConserveMemory=7` saves about 10 %) and 1.4 GB with them; `1m` 7.8 GB with descriptors on the audit prefix
-(8.2 GB measured without them). On a machine with less than 16 GB, try `1m` with `DOTNET_gcServer=0` (measured on
-`audit` only).
+(8.2 GB measured without them). `--v5` (W8) adds the planet state's projection per body: `1m --v5` peaks at about
+9.4 GB (9.30 and 9.42 GB in two runs on 32 threads, 501-514 s), about 1.5 GB above `1m` without it. Its per-body fields
+live in a side object made only under `--v5`, with the small vocabulary strings interned; that did not lower the peak
+measurably. On a machine with less than 16 GB, try `1m` with `DOTNET_gcServer=0` (measured on `audit` only), and run
+`--v5` on `audit`.
 
 ## Options
 
@@ -52,6 +55,9 @@ Memory: the tool keeps every body in memory and runs with server GC. Peak reside
 - `--threads N`: worker threads (default: all cores).
 - `--scorecard <file>`: write the scorecard. `--check <file>`: compare every line with a committed scorecard; the exit
   code is 1 when a line differs.
+- `--v5` (surface features W8): adds the `keys5.*` and `base.*` families below to every block and writes
+  `v5-projection.txt` (or `--v5-report <file>`). Off by default. `--check` compares these families only where the
+  committed block has them, so `--v5 --check` against a scorecard written without them still checks every other line.
 
 ## Outputs
 
@@ -102,6 +108,24 @@ re-run the tool. `[block]` headers, then `name value` lines; `#` lines are comme
   all-block metric stays as research 30 defines it.
 - `nmi.*`: normalised mutual information, MI / min(H), between what decides a body (kind, class, style, atmosphere,
   archetype) and each downstream choice.
+- `keys5.*` (`--v5` only): the same lines as `keys.*` with the frozen L3-v5 key (Core `LookKeyV5`) and its class (kind
+  × stored regime, "Kind/-" before a surface stores a regime). At versions 1-4 the L3-v5 key is the L3-v4 key,
+  character for character (`keys5.l3DiffersFromV4` counts exceptions: 0), so version 4 re-baselined under L3-v5 is the
+  `keys.*` numbers. The class lines differ: before version 5 the L3-v5 class is the kind.
+- `base.*` (`--v5` only): the rows research 30 §8.6 marks "to measure in wave 0" that need the planet state. The state is
+  computed at surface version 5 (`SystemState.Compute(system, 5)`) on the sampled systems, whatever version the
+  surfaces are sampled at, so these project what the state layer will drive onto today's surfaces: regime shares
+  (`base.regime.*`), kind × regime classes with the version-4 looks inside each (`base.kindRegime.*`, the same columns
+  as `keys.class.*`), the (kind, regime, 50 K band) cells with at least 0.5 % of bodies (`base.cell.*`, floor 30
+  collision-effective looks), dead-lid bodies (`base.dl.*`: share, collision-effective looks, and the albedo-pattern
+  baseline of research 30 §8.6 over the bodies with descriptors: the spread of the bare lightness sd, which counts every
+  scale, and the share and power of the albedo spectrum in degrees 1-4, which count only the large patterns), the cloud
+  and haze looks of Table A (Core `ProjectedAir`: `base.air.*`, the top look's share against the ≤ 3 % target, the
+  hidden share, the covered bodies' looks, the tholin hazes under the visibility floor and the two readings close to a
+  threshold), archetype, main-unit age and liquid shares, the projected L3-v5 key (`base.projL3.*`: the version-4 key plus
+  the state's regime, age, liquid and air components, as if each were visible: a ceiling on what wiring them in buys,
+  not a variety measurement) and the Vendi score per kind (`base.vendi.*`: exp of the entropy of the eigenvalues of
+  K / n, cosine kernel on the standardised descriptor vectors; only in blocks with descriptors).
 
 ## Descriptors (`SurfaceDescriptor`, vector version 1)
 

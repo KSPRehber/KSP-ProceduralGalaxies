@@ -44,6 +44,51 @@ Research background: `docs/research/05-threading-generation.md` and `10-astro-ge
   science subject IDs.
 - Scaled textures built from the field are cosmetic and stay out of the golden check.
 
+## Surface features (surface version 5 and later)
+Plan: `docs/surface-features-plan.md` (SFD1, SFD4, SFD6, Versioning); research 30 §3.1 and §8.4.
+- **The planet state reads generated data only.** `SystemState.Compute` walks `sys.Planets` and each planet's moons in
+  id order, never the mapped or dropped lists, `PoolLimits` or slot assignment, so the pool never changes a body's state.
+  Its rolls come from the tagged bases "PLANST" (`SystemGenerator.BodyHash`) and "SYSST" (`StarRecord.SystemSeed`),
+  one append-only sub-stream per group of variables (`StateStreams`). Nothing new is drawn in `SystemGenerator`, and
+  surface stream 5 keeps its draws: versions 1-4 stay bit-identical.
+- **Feature streams are keyed by SF number.** Every body has the tagged base "FEATSEL" on `SystemGenerator.BodyHash`
+  (`FeatureStreams`). A feature's roll is `Combine(Combine(base, "SF"), n)`, its signature key `Combine(Combine(base,
+  "SFSIG"), n)`, its parameters `Combine(Combine(base, "SFP"), n)` and the seeds it hands out come from "SEED" under
+  that, so a feature's draws depend only on the body and its own number: adding, removing or reordering other features
+  never moves them. Body sub-streams hang directly under the base: the body character is `Combine(base, 1)`, the
+  signature count `Combine(base, 3)`, and character redraw `attempt` (1, 2, ...) is the nested stream
+  `Combine(Combine(base, 2), attempt)`, so redraws never land on sub-streams 3, 4, ... and the next body sub-stream is 4.
+  Tags, sub-stream numbers and SF numbers are append-only: never renumber or reuse one (a retired feature keeps its number).
+  A draw is only appended at the end of its stream, and every draw a feature's `Draw` makes is made in a fixed order
+  whether used or not.
+- **The registry is sorted by stage, then SF number, never by discovery order.** `FeatureRegistry.Build` sorts what
+  reflection finds (whose order the runtime does not promise), and selection, exclusions, budgets, the composition
+  pipeline and every census walk the registry in that order. Ties never fall to a `Dictionary`, a hash set or a sort that
+  is not stable: the feature set itself stores records in SF order (an insertion sort). The registry digest
+  (`FeatureRegistry.Digest`) and `tests/golden/features.txt` (`--features-manifest`, checked under .NET and Mono) pin
+  the order, the declarations and the selection on the golden systems.
+- **The feature set is part of the stored surface.** `SurfaceSpec.FeatureSet` (the character and every record's
+  parameters, bit-exact through `DoubleCodec`) is saved in the `FEATURESET` node and folded into the surface digest of
+  the golden file (`SurfaceDigest`); an empty set (versions 1-4) adds nothing, so their digests never move. Terrain,
+  colours and cosmetic hooks read the stored set, never a fresh selection.
+- **Features are frozen once their wave merges to `main`.** Until then a feature may change freely. After that, a change
+  to a shipped feature's eligibility, chance, parameters or terms is gated on the surface version inside its own file
+  (`if (version >= 7)`), and the old behaviour stays for the versions that shipped it. Every formula of the state layer
+  that a shipped surface version reads is frozen with that version in the same way (there is no separate state version).
+- **The mapper pin.** Parked vessels keep the surface version and the mapper version they were parked with
+  (`SurfacePins`, `mapperVersion` in `PARKED/SYSTEM`; records without it read as mapper 5). `tests/pins/mapper-v<N>.txt`
+  freezes the mapped specs of the golden bodies at every shipped surface version; `--mapper-pins` regenerates them and
+  refuses if a frozen line moved, under .NET and Mono. A mapper change ships with a new pin file and keeps the old path
+  for pinned systems.
+- **Measurement code is outside generation.** The look keys (`LookKeyV4`, `LookKeyV5`, frozen with their vocabularies
+  and thresholds), the variety scorecards, the censuses and the rarity ledger only read generated and stored data; no
+  generation path reads them, and a key is never redefined to meet a target (a later key gets a new name). Core's
+  measurement code keeps its numbers deterministic (fixed sample order, `DetMath`, ordinal string order), so the same
+  sample gives the same lines on every runtime and thread count; the censuses and the ledger are checked under .NET and
+  Mono. The research tool `tools/research/VarietyAudit` runs under .NET only: its own summary statistics (Vendi,
+  clustering, analysis tables) may use `System.Math`, so its lines are reproducible on one runtime, not across runtimes;
+  the lines it takes from Core (`keys.*`, `keys5.*`) follow Core's rules.
+
 ## Verification
 - `tests/golden/sectors.txt` holds digests of generated star fields for fixed seeds and sectors, and of 280
   complete systems (every planet, moon, atmosphere and ring) plus their KSP mapping and the surface of every solid

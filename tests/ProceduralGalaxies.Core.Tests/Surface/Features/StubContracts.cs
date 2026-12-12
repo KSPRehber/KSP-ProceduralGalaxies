@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using ProceduralGalaxies.Core.Surface.Features;
 using ProceduralGalaxies.GoldenCheck.Stubs;
 
@@ -7,6 +9,9 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
     public abstract class StubContract<T> : FeatureContract<T> where T : FeatureDef
     {
         protected override FeatureRegistry Registry => FeatureStubs.Registry;
+
+        /// <summary>The stubs keep their rules in one list (the census reads it too): this stub's own.</summary>
+        protected override IReadOnlyList<FeatureRules.RecordRule> RecordRules => FeatureStubs.Rules.Where(r => r.Number == Def.Number).ToList();
     }
 
     public sealed class StubImpactBasinContract : StubContract<StubImpactBasin> { }
@@ -57,7 +62,11 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
 
     public sealed class StubCrustalDichotomyContract : StubContract<StubCrustalDichotomy> { }
 
-    public sealed class StubMonolithFieldContract : StubContract<StubMonolithField> { }
+    public sealed class StubMonolithFieldContract : StubContract<StubMonolithField>
+    {
+        /// <summary>Far above an anomaly's band on purpose (the census's out-of-budget path).</summary>
+        protected override bool ExpectInsideTierBand => false;
+    }
 
     public sealed class StubCraterChainsContract : StubContract<StubCraterChains> { }
 

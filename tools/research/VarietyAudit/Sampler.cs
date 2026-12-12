@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ProceduralGalaxies.Core.Generation;
 using ProceduralGalaxies.Core.Ksp;
+using ProceduralGalaxies.Core.Surface.State;
 using ProceduralGalaxies.Core.Surface.Variety;
 using ProceduralGalaxies.Core.Systems;
 
@@ -19,7 +20,7 @@ internal static class Sampler
     /// <paramref name="descriptorsBelow"/> also get a <see cref="SurfaceDescriptor"/> of <paramref name="directions"/> points.
     /// </summary>
     public static List<Body> Run(VarietySampler sampler, int systemsPerSeed, int surfaceVersion, int descriptorsBelow, int directions,
-        int threads, out int systemsWithSolid)
+        int threads, out int systemsWithSolid, bool v5 = false)
     {
         var systems = new SystemGenerator(sampler.Parameters);
         var mapper = new KspMapper(ScaleProfile.Stock, PoolLimits.Default, appearance: true, surfaceVersion: surfaceVersion);
@@ -36,7 +37,12 @@ internal static class Sampler
             VarietySystem vs = sampler.Build(seed, k, systems, mapper);
             var list = new Body[vs.Bodies.Count];
             int dirs = k < descriptorsBelow ? directions : 0;
-            for (int b = 0; b < list.Length; b++) list[b] = Body.Measure(vs.Star, vs.System, vs.Bodies[b], dirs);
+            SystemState? state = v5 ? SystemState.Compute(vs.System, V5.StateVersion) : null;
+            for (int b = 0; b < list.Length; b++)
+            {
+                list[b] = Body.Measure(vs.Star, vs.System, vs.Bodies[b], dirs);
+                if (state != null) V5.Fill(list[b], vs.Bodies[b], state.For(vs.Bodies[b].Body.Id));
+            }
             slots[i] = list;
             long d = Interlocked.Increment(ref done);
             if (d % 20_000 == 0) Console.WriteLine($"  {d:N0} of {total:N0} systems, {watch.Elapsed.TotalSeconds:0} s");
