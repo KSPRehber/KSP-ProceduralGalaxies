@@ -45,6 +45,7 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         }
 
         /// <summary>Whether direction (x, y, z) lies in the term's cap (always true without one). Inlined by the pipeline.</summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         internal bool Covers(double x, double y, double z) => _minDot <= -2 || x * _cx + y * _cy + z * _cz >= _minDot;
     }
 

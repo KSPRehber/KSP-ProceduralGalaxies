@@ -18,6 +18,9 @@ namespace ProceduralGalaxies.Core.Surface.Composition
     /// unlisted seed is never within the band of p. Lists are built from 8 × 8-texel block lists by the same rule (a block's
     /// list holds every seed that is within the band anywhere in it, the texel's nearest included), in fixed texel order,
     /// seeds in index order: deterministic, about 6 × N² × (block list) distance tests.</para>
+    /// <para>A lookup keeps the <see cref="SiteHits.Capacity"/> nearest seeds within the band, with weights that taper to 0
+    /// before a seed leaves the list (seam-free where more are within the band; <see cref="MayTruncate"/> says whether any
+    /// direction has more).</para>
     /// <para>Immutable and thread-safe; lookups allocate nothing and use only + − × ÷ and sqrt.</para>
     /// </summary>
     public sealed class SiteSet
@@ -37,6 +40,12 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         /// <summary>Per texel, where its list starts in <see cref="_ids"/>; 6 N² + 1 entries. Null: no map, search every seed.</summary>
         private readonly ushort[]? _start;
         private readonly byte[] _ids;
+        /// <summary>The longest texel list.</summary>
+        private readonly int _most;
+        /// <summary>See <see cref="MayTruncate"/>.</summary>
+        private readonly bool _mayTruncate;
+        /// <summary>Halvings of a texel when deciding <see cref="MayTruncate"/>.</summary>
+        private const int RefineDepth = 6;
 
         /// <summary>
         /// A set of the seeds in <paramref name="xyz"/> (three values per seed, each a unit vector), blended over
@@ -71,7 +80,7 @@ namespace ProceduralGalaxies.Core.Surface.Composition
             }
             _band = band;
             _n = resolution > 0 ? resolution : count <= 4 ? 8 : count <= 16 ? 16 : MaxResolution;
-            _start = Build(out _ids);
+            _start = Build(out _ids, out _most, out _mayTruncate);
         }
 
         public int Count => _x.Length;
@@ -80,6 +89,22 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         public int Resolution => _n;
         /// <summary>True when the cube map exists (false only when its lists would not fit: every lookup then searches every seed).</summary>
         public bool HasMap => _start != null;
+
+        /// <summary>
+        /// The longest texel list (every seed without a map). Every seed within the band anywhere in a texel is on its list, so
+        /// no direction has more seeds within the band than this.
+        /// </summary>
+        public int MostCandidates => _start == null ? _x.Length : _most;
+
+        /// <summary>
+        /// Whether some direction may have more than <see cref="SiteHits.Capacity"/> seeds within the band (lookups there taper
+        /// their weights, <see cref="SiteHits.Truncated"/>). False proves it never happens anywhere. Decided at construction:
+        /// a texel listing more than Capacity seeds is split in four, again and again (the lists shrink with the cells), until
+        /// every cell lists at most Capacity, or a cell's centre has more than Capacity seeds within the band (it happens), or
+        /// the cells are 64 times smaller than a texel (true: it happens, or comes within about 1e-3 chord of happening). A
+        /// feature can check it at composition and narrow its band.
+        /// </summary>
+        public bool MayTruncate => _start == null ? _x.Length > SiteHits.Capacity : _mayTruncate;
 
         public double SiteX(int k) => _x[k];
         public double SiteY(int k) => _y[k];
@@ -97,22 +122,23 @@ namespace ProceduralGalaxies.Core.Surface.Composition
                 FindAll(x, y, z, ref hits);
                 return;
             }
-            int t = TexelOf(x, y, z);
-            var best = new Best(double.PositiveInfinity);
+            int t = TexelOf(x, y, z), n = 0;
+            double band = _band, excluded = double.PositiveInfinity;
             for (int i = _start[t], end = _start[t + 1]; i < end; i++)
             {
                 int k = _ids[i];
-                best.Insert(Distance(k, x, y, z), k);
+                hits.Offer(Distance(k, x, y, z), k, band, ref n, ref excluded);
             }
-            best.Finish(_band, ref hits);
+            hits.Finish(band, n, excluded);
         }
 
         /// <summary>The same as <see cref="Find"/> by a search over every seed (the reference the map is tested against).</summary>
         public void FindAll(double x, double y, double z, ref SiteHits hits)
         {
-            var best = new Best(double.PositiveInfinity);
-            for (int k = 0; k < _x.Length; k++) best.Insert(Distance(k, x, y, z), k);
-            best.Finish(_band, ref hits);
+            int n = 0;
+            double band = _band, excluded = double.PositiveInfinity;
+            for (int k = 0; k < _x.Length; k++) hits.Offer(Distance(k, x, y, z), k, band, ref n, ref excluded);
+            hits.Finish(band, n, excluded);
         }
 
         /// <summary>The distance from unit direction (x, y, z) to seed <paramref name="k"/>: the chord plus the seed's offset.</summary>
@@ -150,7 +176,7 @@ namespace ProceduralGalaxies.Core.Surface.Composition
                 v = y;
             }
             // A NaN direction lands in some texel after the clamps (the conversion of NaN is clamped either way); its
-            // distances are NaN, so the lookup returns no site.
+            // distances are NaN, so the lookup returns site 0 alone, at a NaN distance (SiteHits.Finish).
             double inv = 1 / m, half = 0.5 * _n;
             int i = (int)((u * inv + 1) * half), j = (int)((v * inv + 1) * half);
             if (i < 0) i = 0;
@@ -168,8 +194,10 @@ namespace ProceduralGalaxies.Core.Surface.Composition
 
         // ---- the map ----
 
-        private ushort[]? Build(out byte[] ids)
+        private ushort[]? Build(out byte[] ids, out int most, out bool mayTruncate)
         {
+            most = 0;
+            mayTruncate = false;
             int n = _n, count = _x.Length;
             int blocks = (n + Block - 1) / Block;
             var scratch = new int[count];
@@ -201,6 +229,14 @@ namespace ProceduralGalaxies.Core.Surface.Composition
                         OnFace(face, ta[q], tb[q], tc[q], out double x, out double y, out double z);
                         int c = Candidates(x, y, z, trho[q], inBlock, inBlock.Length, scratch, dist);
                         for (int k = 0; k < c; k++) list.Add((byte)scratch[k]);
+                        if (c > most) most = c;
+                        if (c > SiteHits.Capacity && !mayTruncate)
+                        {
+                            double h = 2.0 / n;
+                            var cell = new int[c];
+                            Array.Copy(scratch, cell, c);
+                            mayTruncate = !FitsCapacity(face, -1 + i * h, -1 + (i + 1) * h, -1 + j * h, -1 + (j + 1) * h, cell, RefineDepth);
+                        }
                         start[(face * n + i) * n + j + 1] = list.Count;
                     }
             if (list.Count > ushort.MaxValue)
@@ -249,6 +285,42 @@ namespace ProceduralGalaxies.Core.Surface.Composition
                 }
         }
 
+        /// <summary>
+        /// True when no direction in the cell [u0, u1] × [v0, v1] of face <paramref name="face"/> has more than
+        /// <see cref="SiteHits.Capacity"/> of the seeds <paramref name="from"/> (every seed that can be within the band there)
+        /// within the band: the cell's list by the exactness rule fits, or each of its four quarters fits, down to
+        /// <paramref name="depth"/> halvings. False when a cell centre has more within the band, or the depth runs out.
+        /// </summary>
+        private bool FitsCapacity(int face, double u0, double u1, double v0, double v1, int[] from, int depth)
+        {
+            double uc = 0.5 * (u0 + u1), vc = 0.5 * (v0 + v1), l = 1 / DetMath.Sqrt(1 + uc * uc + vc * vc);
+            double a = l, b = uc * l, c = vc * l, rho = 0;
+            for (int corner = 0; corner < 4; corner++)
+            {
+                double u = (corner & 1) == 0 ? u0 : u1, v = (corner & 2) == 0 ? v0 : v1, k = 1 / DetMath.Sqrt(1 + u * u + v * v);
+                double dx = k - a, dy = u * k - b, dz = v * k - c;
+                double d = DetMath.Sqrt(dx * dx + dy * dy + dz * dz);
+                if (d > rho) rho = d;
+            }
+            rho = rho * (1 + 1e-9) + 1e-12;
+            OnFace(face, a, b, c, out double x, out double y, out double z);
+            var into = new int[from.Length];
+            var dist = new double[from.Length];
+            int m = Candidates(x, y, z, rho, from, from.Length, into, dist);
+            if (m <= SiteHits.Capacity) return true;
+            // More than Capacity within the band at the centre itself: it happens.
+            double nearest = double.PositiveInfinity;
+            for (int q = 0; q < from.Length; q++) nearest = Math.Min(nearest, dist[q]);
+            int inside = 0;
+            for (int q = 0; q < from.Length; q++)
+                if (dist[q] - nearest < _band) inside++;
+            if (inside > SiteHits.Capacity || depth == 0) return false;
+            var list = new int[m];
+            Array.Copy(into, list, m);
+            return FitsCapacity(face, u0, uc, v0, vc, list, depth - 1) && FitsCapacity(face, uc, u1, v0, vc, list, depth - 1) &&
+                   FitsCapacity(face, u0, uc, vc, v1, list, depth - 1) && FitsCapacity(face, uc, u1, vc, v1, list, depth - 1);
+        }
+
         /// <summary>Direction (a, b, c) in face 0's frame (a along the face's axis, b and c its u and v) on face <paramref name="face"/>, as <see cref="TexelOf"/> reads it.</summary>
         private static void OnFace(int face, double a, double b, double c, out double x, out double y, out double z)
         {
@@ -283,122 +355,6 @@ namespace ProceduralGalaxies.Core.Surface.Composition
             for (int q = 0; q < count; q++)
                 if (dist[q] < reach) into[c++] = from != null ? from[q] : q;
             return c;
-        }
-
-        // ---- the five nearest ----
-
-        /// <summary>The five nearest of the seeds offered, in offer order on ties (offers come in index order, so ties go by index).</summary>
-        private struct Best
-        {
-            private double _d0, _d1, _d2, _d3, _d4;
-            private int _i0, _i1, _i2, _i3, _i4;
-
-            public Best(double infinity)
-            {
-                _d0 = _d1 = _d2 = _d3 = _d4 = infinity;
-                _i0 = _i1 = _i2 = _i3 = _i4 = -1;
-            }
-
-            public void Insert(double d, int i)
-            {
-                if (!(d < _d4)) return; // also NaN
-                if (d < _d3)
-                {
-                    _d4 = _d3;
-                    _i4 = _i3;
-                    if (d < _d2)
-                    {
-                        _d3 = _d2;
-                        _i3 = _i2;
-                        if (d < _d1)
-                        {
-                            _d2 = _d1;
-                            _i2 = _i1;
-                            if (d < _d0)
-                            {
-                                _d1 = _d0;
-                                _i1 = _i0;
-                                _d0 = d;
-                                _i0 = i;
-                            }
-                            else
-                            {
-                                _d1 = d;
-                                _i1 = i;
-                            }
-                        }
-                        else
-                        {
-                            _d2 = d;
-                            _i2 = i;
-                        }
-                    }
-                    else
-                    {
-                        _d3 = d;
-                        _i3 = i;
-                    }
-                }
-                else
-                {
-                    _d4 = d;
-                    _i4 = i;
-                }
-            }
-
-            /// <summary>Keeps the seeds within <paramref name="band"/> of the nearest (at most four) and their weights.</summary>
-            public void Finish(double band, ref SiteHits h)
-            {
-                if (_i0 < 0)
-                {
-                    // A NaN direction: one site, so readers never index out of range.
-                    h = default;
-                    h.Count = 1;
-                    h.Distance0 = h.Second = double.NaN;
-                    h.Weight0 = 1;
-                    return;
-                }
-                double d0 = _d0;
-                int count = 1;
-                double w1 = 0, w2 = 0, w3 = 0;
-                if (_i1 >= 0 && _d1 - d0 < band)
-                {
-                    count = 2;
-                    w1 = Weight(_d1 - d0, band);
-                    if (_i2 >= 0 && _d2 - d0 < band)
-                    {
-                        count = 3;
-                        w2 = Weight(_d2 - d0, band);
-                        if (_i3 >= 0 && _d3 - d0 < band)
-                        {
-                            count = 4;
-                            w3 = Weight(_d3 - d0, band);
-                        }
-                    }
-                }
-                double sum = 1 + w1 + w2 + w3;
-                h.Count = count;
-                h.Truncated = count == 4 && _i4 >= 0 && _d4 - d0 < band;
-                h.Site0 = _i0;
-                h.Site1 = count > 1 ? _i1 : -1;
-                h.Site2 = count > 2 ? _i2 : -1;
-                h.Site3 = count > 3 ? _i3 : -1;
-                h.Distance0 = d0;
-                h.Distance1 = count > 1 ? _d1 : double.PositiveInfinity;
-                h.Distance2 = count > 2 ? _d2 : double.PositiveInfinity;
-                h.Distance3 = count > 3 ? _d3 : double.PositiveInfinity;
-                h.Weight0 = 1 / sum;
-                h.Weight1 = w1 / sum;
-                h.Weight2 = w2 / sum;
-                h.Weight3 = w3 / sum;
-                h.Second = count > 1 ? _d1 : d0 + band;
-            }
-
-            private static double Weight(double gap, double band)
-            {
-                double w = 1 - gap / band;
-                return w * w;
-            }
         }
     }
 }

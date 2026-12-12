@@ -188,12 +188,16 @@ namespace ProceduralGalaxies.Core.Surface
         }
 
         /// <summary>Height in metres above the body radius at unit direction (x, y, z).</summary>
-        public double Height(double x, double y, double z) => Bound(Raw(x, y, z, out _) + _s.SeaLevelOffsetM);
+        public double Height(double x, double y, double z)
+        {
+            double h = _pipeRaw ? RawPipe(x, y, z, out Marks mk) : Raw(x, y, z, out mk); // surface features W6: version 5+ composes
+            return Bound(h + _s.SeaLevelOffsetM);
+        }
 
         /// <summary>Height, colour, height band and biome at unit direction (x, y, z).</summary>
         public SurfaceSample Sample(double x, double y, double z)
         {
-            SurfaceSample result = Evaluate(x, y, z, out BiomeCategory cat, false, out _);
+            SurfaceSample result = _pipeEval ? EvaluatePipe(x, y, z, out BiomeCategory cat, false, out _) : Evaluate(x, y, z, out cat, false, out _); // W6
             result.Biome = BiomeIndex(cat, result.A);
             return result;
         }
@@ -204,7 +208,7 @@ namespace ProceduralGalaxies.Core.Surface
         /// </summary>
         public SurfaceSample Sample(double x, double y, double z, out GroundMaterial material)
         {
-            SurfaceSample result = Evaluate(x, y, z, out BiomeCategory cat, true, out material);
+            SurfaceSample result = _pipeEval ? EvaluatePipe(x, y, z, out BiomeCategory cat, true, out material) : Evaluate(x, y, z, out cat, true, out material); // W6
             result.Biome = BiomeIndex(cat, result.A);
             return result;
         }
@@ -225,7 +229,7 @@ namespace ProceduralGalaxies.Core.Surface
             for (int i = 0; i < n; i++)
             {
                 SurfaceGenerator.FibonacciDirection(i, n, out double x, out double y, out double z);
-                field.Evaluate(x, y, z, out BiomeCategory cat, false, out _);
+                field.EvaluateAny(x, y, z, out BiomeCategory cat, false, out _);
                 count[(int)cat]++;
             }
             int mask = BandBiomes;
@@ -234,7 +238,7 @@ namespace ProceduralGalaxies.Core.Surface
             // A feature too small for the sample still gets its biome where it is plainly there.
             foreach (var (x, y, z) in field.FeatureProbes())
             {
-                field.Evaluate(x, y, z, out BiomeCategory cat, false, out _);
+                field.EvaluateAny(x, y, z, out BiomeCategory cat, false, out _);
                 if (cat >= BiomeCategory.Canyons) mask |= 1 << (int)cat;
             }
             return mask;
@@ -242,7 +246,6 @@ namespace ProceduralGalaxies.Core.Surface
 
         private SurfaceSample Evaluate(double x, double y, double z, out BiomeCategory cat, bool wantMaterial, out GroundMaterial material)
         {
-            if (_pipeEval) return EvaluatePipe(x, y, z, out cat, wantMaterial, out material); // surface features W6 (version 5+)
             double h = Bound(Raw(x, y, z, out Marks mk) + _s.SeaLevelOffsetM);
             double c = mk.C, ridge = mk.Ridge, bowl = mk.Bowl, bigBowl = mk.BigBowl;
             double band = (h - _s.BandLowM) * _bandScale;
@@ -342,10 +345,12 @@ namespace ProceduralGalaxies.Core.Surface
             public bool HasDetail;
         }
 
-        /// <summary>Raw height (before the sea-level offset), plus what colour and biomes reuse.</summary>
+        /// <summary>
+        /// Raw height (before the sea-level offset), plus what colour and biomes reuse: today's terms. A composed field's heights
+        /// come from <c>RawPipe</c>, and the callers that can meet one test <c>_pipeRaw</c> themselves (surface features W6).
+        /// </summary>
         private double Raw(double x, double y, double z, out Marks mk)
         {
-            if (_pipeRaw) return RawPipe(x, y, z, out mk); // surface features W6 (version 5+)
             mk = default;
             double cf = _s.ContinentFrequency;
             double c = _continents.Fbm(x * cf, y * cf, z * cf, _s.ContinentOctaves, Lacunarity, _s.ContinentGain);

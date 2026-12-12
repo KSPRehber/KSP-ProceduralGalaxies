@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Noise;
 using ProceduralGalaxies.Core.Surface.Composition;
 using ProceduralGalaxies.Core.Surface.Features;
@@ -14,7 +15,8 @@ namespace ProceduralGalaxies.Core.Surface
     /// stage. Versions 1-4 never get a pipeline, so <see cref="Raw"/> and <see cref="Evaluate"/> run today's code for them,
     /// bit for bit (one flag test each). A version-5 field with nothing composed runs today's code too, and one whose
     /// features only colour runs today's <see cref="Raw"/>; with identity terms at every hook the composed path evaluates
-    /// exactly as version 4 (tests).
+    /// exactly as version 4 (tests). The landforms' absolute levels (lava lakes, rayed craters' pre-impact level) follow
+    /// the composed field (<see cref="FollowLevels"/>).
     /// </summary>
     public sealed partial class TerrainField
     {
@@ -40,13 +42,32 @@ namespace ProceduralGalaxies.Core.Surface
         public IReadOnlyList<string> CompositionProblems => _pipe != null ? _pipe.Problems : Array.Empty<string>();
 
         /// <summary>The raw height (before the sea-level offset and the bounds clamp): tests check the raw bounds with it.</summary>
-        internal double RawHeightM(double x, double y, double z) => Raw(x, y, z, out _);
+        internal double RawHeightM(double x, double y, double z) => _pipeRaw ? RawPipe(x, y, z, out _) : Raw(x, y, z, out _);
 
         /// <summary>The biome category at a direction before the name lookup (tests: claims and replacements).</summary>
         internal BiomeCategory CategoryAt(double x, double y, double z)
         {
-            Evaluate(x, y, z, out BiomeCategory cat, false, out _);
+            EvaluateAny(x, y, z, out BiomeCategory cat, false, out _);
             return cat;
+        }
+
+        /// <summary>
+        /// Today's <see cref="Evaluate"/> or the composed one. The hot callers (<see cref="Sample(double, double, double)"/>)
+        /// test the flag themselves, so a composed sample never enters today's frame (Mono zeroes every local of a method in
+        /// its prologue, <see cref="Marks"/> included, before the first test could branch away).
+        /// </summary>
+        private SurfaceSample EvaluateAny(double x, double y, double z, out BiomeCategory cat, bool wantMaterial, out GroundMaterial material) =>
+            _pipeEval ? EvaluatePipe(x, y, z, out cat, wantMaterial, out material) : Evaluate(x, y, z, out cat, wantMaterial, out material);
+
+        /// <summary>The raw height through a fresh, zeroed context instead of the thread's (tests: the slot reads as a zeroed context).</summary>
+        internal double RawHeightFresh(double x, double y, double z) => _pipeRaw ? RawFresh(_pipe!, x, y, z, out _) : Raw(x, y, z, out _);
+
+        /// <summary>A sample through a fresh, zeroed context instead of the thread's (tests).</summary>
+        internal SurfaceSample SampleFresh(double x, double y, double z, out GroundMaterial material)
+        {
+            SurfaceSample r = _pipeEval ? EvaluateFresh(x, y, z, out BiomeCategory cat, true, out material) : Evaluate(x, y, z, out cat, true, out material);
+            r.Biome = BiomeIndex(cat, r.A);
+            return r;
         }
 
         /// <summary>Today's continent value at a direction (composition helpers).</summary>
@@ -78,6 +99,7 @@ namespace ProceduralGalaxies.Core.Surface
             TerrainPipeline p = TerrainPipeline.Compose(this, spec, registry ?? FeatureRegistry.Default);
             raw = p.MovesHeights;
             eval = p.Active;
+            if (p.MovesBeforeFills && _lf != null) FollowLevels(p);
             // _pipe is still null here, so RawMinM and RawMaxM are today's bounds: kept, bit for bit, when no height term was
             // added and no legacy height term replaced (substrate terms keep the continent value in [-1, 1], which they assume).
             if (!p.HasHeights && (p.Replaced & TerrainPipeline.HeightTerms) == 0) p.SetRawBounds(RawMinM, RawMaxM);
@@ -92,6 +114,80 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>Whether category <paramref name="c"/> gets a biome name: today's rule, or a biome term claims it and the sample found it.</summary>
         private bool Listed(SurfaceSpec spec, BiomeCategory c) =>
             Has(spec, c) || (_pipe != null && (spec.BiomeMask & (1 << (int)c)) != 0 && _pipe.Claims(c));
+
+        // ---- levels ----
+
+        /// <summary>
+        /// The landforms' absolute levels on a composed field. A lava lake fills its caldera to a level, and a fresh rayed
+        /// crater pulls the old surface inside its rim to the pre-impact level; both are heights read at placement from today's
+        /// field without landforms (the caldera floor's mean plus the fill; the mean around the rim). When something composed
+        /// moves heights before stage 4 (<see cref="TerrainPipeline.MovesBeforeFills"/>), they are read again at the same
+        /// points by the same formulas from the composed heights of stages 0-3 without landforms, so a lake stays in its
+        /// caldera and a crater floor stays below the plain however the ground under them moved (a constant shift moves both by
+        /// exactly that much). A lake also stays below the lowest point of its caldera rim (eight points one caldera radius
+        /// out), as today's lake stood (a lake above a notch in today's rim keeps that much): where a construct buried the
+        /// caldera, the lava is gone. With nothing that moves the ground under them (identity terms) the levels are today's,
+        /// bit for bit. Placement draws nothing here; only the levels change.
+        /// </summary>
+        private void FollowLevels(TerrainPipeline p)
+        {
+            Placed lf = _lf!;
+            bool craters = lf.Craters.Length > 0 && (p.Replaced & Legacy.RayedCraters) == 0;
+            bool lakes = lf.Lakes.Length > 0 && (p.Replaced & Legacy.LavaLakes) == 0;
+            if (!craters && !lakes) return;
+            TerrainPipeline now = p.BeforeLandforms();
+            if (craters)
+                for (int i = 0; i < lf.Craters.Length; i++)
+                {
+                    double sum = 0;
+                    for (int j = 0; j < 8; j++)
+                    {
+                        var (x, y, z) = lf.CraterRims[8 * i + j];
+                        sum += RawFresh(now, x, y, z, out _);
+                    }
+                    lf.Craters[i].H0 = sum / 8;
+                }
+            if (!lakes) return;
+            TerrainPipeline today = p.TodayBeforeLandforms();
+            for (int i = 0; i < lf.Lakes.Length; i++)
+            {
+                ref Lake k = ref lf.Lakes[i];
+                var (fx, fy, fz) = lf.LakeFloors[7 * i];
+                double floor = RawFresh(now, fx, fy, fz, out _), lowest = floor;
+                for (int j = 1; j < 7; j++)
+                {
+                    (fx, fy, fz) = lf.LakeFloors[7 * i + j];
+                    double hj = RawFresh(now, fx, fy, fz, out _);
+                    floor += hj;
+                    if (hj < lowest) lowest = hj;
+                }
+                floor /= 7;
+                Dome v = _volcanoes[k.Volcano];
+                double level = floor + _s.Landforms.LavaLakeFill * v.Dc;
+                if (level != k.Level)
+                {
+                    // Below the rim's lowest point, or as far above it as today's lake stood.
+                    Perpendicular(v.X, v.Y, v.Z, 0.31, 0.83, 0.47, out double e1x, out double e1y, out double e1z);
+                    double e2x = v.Y * e1z - v.Z * e1y, e2y = v.Z * e1x - v.X * e1z, e2z = v.X * e1y - v.Y * e1x;
+                    double cr = DetMath.Cos(v.Rc), sr = DetMath.Sin(v.Rc), rimNow = double.PositiveInfinity, rimToday = double.PositiveInfinity;
+                    for (int j = 0; j < 8; j++)
+                    {
+                        double a = j * DetMath.TwoPi / 8, ca = DetMath.Cos(a), sa = DetMath.Sin(a);
+                        double x = cr * v.X + sr * (ca * e1x + sa * e2x), y = cr * v.Y + sr * (ca * e1y + sa * e2y), z = cr * v.Z + sr * (ca * e1z + sa * e2z);
+                        rimNow = Math.Min(rimNow, RawFresh(now, x, y, z, out _));
+                        rimToday = Math.Min(rimToday, RawFresh(today, x, y, z, out _));
+                    }
+                    double top = rimNow + Math.Max(0, k.Level - rimToday);
+                    if (level > top) level = top;
+                }
+                k.Level = level;
+                k.Floor = lowest;
+                int info = lf.LakeInfo[i];
+                LandformInfo old = lf.Info[info];
+                lf.Info[info] = new LandformInfo(old.Kind, old.X, old.Y, old.Z, old.Tx, old.Ty, old.Tz, old.RadiusM, old.ScaleM, old.SizeM,
+                    LakeDetail(k.Volcano, v.Rc * Math.Max(1, _s.RadiusM), level - lowest));
+            }
+        }
 
         // ---- bounds ----
 
@@ -182,37 +278,45 @@ namespace ProceduralGalaxies.Core.Surface
         // ---- per vertex ----
 
         /// <summary>
-        /// The per-thread context a composed evaluation works in. Zeroing a fresh 480-byte <see cref="FieldContext"/> on the
-        /// stack costs about 40 ns per sample under Mono (measured: 57 ns against 12 ns for this slot, W6 report), most of
-        /// the composed path's fixed cost, so each thread keeps one and clears only what one vertex sets: the scalars and the
-        /// marks every time, everything when the slot moves to another pipeline. Site hits of a registered role are fully
-        /// rewritten per vertex; those of the others stay zero. A context therefore reads exactly as a zeroed one would.
+        /// The per-thread context a composed evaluation works in. A fresh <see cref="FieldContext"/> on the stack is about 720
+        /// bytes that Mono zeroes in the prologue of every method declaring one, most of the composed path's fixed cost, so each
+        /// thread keeps one and clears only what can hold an earlier vertex's value. The invariant is structural: every field
+        /// is cleared except the direction and <see cref="FieldContext.C"/>, which <see cref="RawComposed"/> sets before any
+        /// term runs, and the site hits the pipeline looks up, which <see cref="SiteSet.Find"/> rewrites whole before any term
+        /// runs. Other site hits are cleared when a term wrote them (their Count is then above 0; untouched hits are the
+        /// default value, <see cref="SiteHits"/>). Everything is cleared when the slot moves to another pipeline. A context
+        /// therefore reads exactly as a zeroed one would (tests compare every output against <see cref="RawFresh"/> and
+        /// <see cref="EvaluateFresh"/> in shuffled orders).
         /// </summary>
         private sealed class ContextSlot
         {
             public FieldContext Ctx;
             public int Owner;
-            /// <summary>In use on this thread (a term that samples a field, or one that threw): the caller then uses a stack context.</summary>
+            /// <summary>In use on this thread (a term that samples a field, or one that threw): the caller then uses a fresh context.</summary>
             public bool Busy;
         }
 
         [ThreadStatic] private static ContextSlot? _slot;
 
         /// <summary>This thread's context, cleared for one vertex of <paramref name="p"/>, or null when it is in use.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ContextSlot? TakeSlot(TerrainPipeline p)
         {
             ContextSlot s = _slot ?? (_slot = new ContextSlot());
             if (s.Busy) return null;
             s.Busy = true;
+            ref FieldContext c = ref s.Ctx;
             if (s.Owner != p.Id)
             {
-                s.Ctx = default;
+                c = default;
                 s.Owner = p.Id;
                 return s;
             }
-            ref FieldContext c = ref s.Ctx;
             c.Ridge = c.Bowl = c.BigBowl = c.Height = c.Band = c.Noise = c.Pattern = c.Cap = 0;
             c.Marks = default;
+            if (c.Provinces.Count != 0 && !p.LookUpProvinces) c.Provinces = default;
+            if (c.Units.Count != 0 && !p.LookUpUnits) c.Units = default;
+            if (c.Plates.Count != 0 && !p.LookUpPlates) c.Plates = default;
             return s;
         }
 
@@ -220,25 +324,32 @@ namespace ProceduralGalaxies.Core.Surface
         [MethodImpl(MethodImplOptions.NoInlining)]
         private double RawPipe(double x, double y, double z, out Marks mk)
         {
-            ContextSlot? s = TakeSlot(_pipe!);
-            if (s == null)
-            {
-                var ctx = default(FieldContext);
-                return RawComposed(x, y, z, out mk, ref ctx);
-            }
-            double h = RawComposed(x, y, z, out mk, ref s.Ctx);
+            TerrainPipeline p = _pipe!;
+            ContextSlot? s = TakeSlot(p);
+            if (s == null) return RawFresh(p, x, y, z, out mk);
+            double h = RawComposed(p, x, y, z, out mk, ref s.Ctx);
             s.Busy = false;
             return h;
         }
 
         /// <summary>
-        /// Today's <see cref="Raw"/>, stage by stage, with the legacy terms a feature replaces skipped and the features'
+        /// <see cref="RawComposed"/> in a fresh context: when the thread's is in use, for the levels and for tests. Its own
+        /// frame, so the callers' prologues never zero a context.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private double RawFresh(TerrainPipeline p, double x, double y, double z, out Marks mk)
+        {
+            var ctx = default(FieldContext);
+            return RawComposed(p, x, y, z, out mk, ref ctx);
+        }
+
+        /// <summary>
+        /// Today's <see cref="Raw"/>, stage by stage, with the legacy terms <paramref name="p"/> replaces skipped and its
         /// height terms after each stage's legacy terms. With no terms and nothing replaced, every operation is today's, in
         /// today's order.
         /// </summary>
-        private double RawComposed(double x, double y, double z, out Marks mk, ref FieldContext ctx)
+        private double RawComposed(TerrainPipeline p, double x, double y, double z, out Marks mk, ref FieldContext ctx)
         {
-            TerrainPipeline p = _pipe!;
             Legacy skip = p.Replaced;
             int hs = p.HeightStages; // bit s: stage s has height terms
             mk = default;
@@ -339,14 +450,18 @@ namespace ProceduralGalaxies.Core.Surface
         private SurfaceSample EvaluatePipe(double x, double y, double z, out BiomeCategory cat, bool wantMaterial, out GroundMaterial material)
         {
             ContextSlot? s = TakeSlot(_pipe!);
-            if (s == null)
-            {
-                var ctx = default(FieldContext);
-                return EvaluateComposed(x, y, z, out cat, wantMaterial, out material, ref ctx);
-            }
+            if (s == null) return EvaluateFresh(x, y, z, out cat, wantMaterial, out material);
             SurfaceSample r = EvaluateComposed(x, y, z, out cat, wantMaterial, out material, ref s.Ctx);
             s.Busy = false;
             return r;
+        }
+
+        /// <summary><see cref="EvaluateComposed"/> in a fresh context (the thread's is in use; tests): its own frame.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private SurfaceSample EvaluateFresh(double x, double y, double z, out BiomeCategory cat, bool wantMaterial, out GroundMaterial material)
+        {
+            var ctx = default(FieldContext);
+            return EvaluateComposed(x, y, z, out cat, wantMaterial, out material, ref ctx);
         }
 
         private SurfaceSample EvaluateComposed(double x, double y, double z, out BiomeCategory cat, bool wantMaterial, out GroundMaterial material,
@@ -355,7 +470,7 @@ namespace ProceduralGalaxies.Core.Surface
             TerrainPipeline p = _pipe!;
             Legacy skip = p.Replaced;
             int cs = p.ColourStages; // bit s: stage s has colour terms
-            double h = Bound(RawComposed(x, y, z, out Marks mk, ref ctx) + _s.SeaLevelOffsetM);
+            double h = Bound(RawComposed(p, x, y, z, out Marks mk, ref ctx) + _s.SeaLevelOffsetM);
             double c = mk.C, ridge = mk.Ridge, bowl = mk.Bowl, bigBowl = mk.BigBowl;
             double band = (h - _s.BandLowM) * _bandScale;
             if (band < 0) band = 0;

@@ -19,7 +19,11 @@ namespace ProceduralGalaxies.GoldenCheck
     /// and the sample with the ground material; per body: the constructor; and the site sets' cube map (build, lookup
     /// through the map, search over every seed). Arms rotate per body and round; the result per arm is the median over
     /// rounds of the mean over bodies, and each difference to version 4 is the median of the per-round differences.
-    /// Pin it to one core (<c>taskset -c 2</c>) and run it under .NET and Mono.
+    /// The acceptance figure for the row's "empty pipeline" is the one-term arm, printed last: a version-5 field whose
+    /// pipeline is empty runs today's code (the "v5 empty" arm only shows the version gate is free), so the composed path's
+    /// fixed cost (the thread's context, the stage checks, one term's call) is what every field with a feature pays.
+    /// Pin it to one core (<c>taskset -c 4</c>, a performance core with an idle sibling) on a quiet machine and run it under
+    /// .NET and Mono, more than once: a process's code layout moves today's time by about ±0.01 µs.
     /// <para>Usage: <c>GoldenCheck --bench-pipeline [--directions N] [--rounds N] [--every K]</c> (defaults 1,000, 15, 5).</para>
     /// </summary>
     public static class PipelineBench
@@ -27,6 +31,8 @@ namespace ProceduralGalaxies.GoldenCheck
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         private static readonly string[] Arms = { "v4 today", "v5 empty", "v5 one term", "v5 identity terms", "v5 site sets", "v5 all stubs" };
+
+        private const int OneTerm = 2; // the acceptance arm
 
         private static readonly int[] All =
             { TermStubs.NoOp, TermStubs.Dome, TermStubs.FillPlain, TermStubs.Plateau, TermStubs.Provinces, TermStubs.CraterSwap, TermStubs.PaletteSwap };
@@ -77,6 +83,7 @@ namespace ProceduralGalaxies.GoldenCheck
                     }
 
             string[] calls = { "Sample", "Height", "Sample+material" };
+            var fixedCost = new double[3];
             for (int call = 0; call < 3; call++)
             {
                 Console.WriteLine();
@@ -92,6 +99,7 @@ namespace ProceduralGalaxies.GoldenCheck
                     }
                     Array.Sort(own);
                     Array.Sort(diff);
+                    if (a == OneTerm) fixedCost[call] = Median(diff);
                     Console.WriteLine("  " + Arms[a].PadRight(18) + " " + F(Median(own)) + "  min " + F(own[0]) +
                                       (a == 0 ? "" : "   Δ " + Signed(Median(diff)) + "  (" + Signed(diff[0]) + " .. " + Signed(diff[rounds - 1]) + ")"));
                 }
@@ -114,6 +122,8 @@ namespace ProceduralGalaxies.GoldenCheck
 
             SiteSets();
             Console.WriteLine();
+            Console.WriteLine("acceptance (W6 row: the composed path's fixed cost, the one-term arm, ≤ +0.02 µs mean): Sample " + Signed(fixedCost[0]) +
+                              ", Height " + Signed(fixedCost[1]) + ", Sample+material " + Signed(fixedCost[2]) + " µs");
             Console.WriteLine("sink " + _sink.ToString("G6", Inv));
             return 0;
         }

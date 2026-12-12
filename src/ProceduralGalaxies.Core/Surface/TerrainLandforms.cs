@@ -114,6 +114,14 @@ namespace ProceduralGalaxies.Core.Surface
                 if (inside) Inside.Add((kind, p.X, p.Y, p.Z));
             }
             public readonly List<LandformInfo> Info = new List<LandformInfo>();
+            /// <summary>
+            /// Where the absolute levels were read (surface features W6: version 5 reads them again from the composed field,
+            /// <c>TerrainComposed.cs</c>): eight rim points per rayed crater, in crater order; seven floor points per lava lake,
+            /// in lake order; and each lake's entry in <see cref="Info"/>.
+            /// </summary>
+            public readonly List<(double X, double Y, double Z)> CraterRims = new List<(double, double, double)>();
+            public readonly List<(double X, double Y, double Z)> LakeFloors = new List<(double, double, double)>();
+            public readonly List<int> LakeInfo = new List<int>();
         }
 
         /// <summary>A dune sea: centre, downwind W and crosswind X tangents, cap radius, wavelength (rad), crest height, sand line.</summary>
@@ -216,7 +224,9 @@ namespace ProceduralGalaxies.Core.Surface
         public double LavaDepthAt(double x, double y, double z)
         {
             if (_lf == null || _lf.Lakes.Length == 0) return 0;
-            Raw(x, y, z, out Marks mk);
+            Marks mk;
+            if (_pipeRaw) RawPipe(x, y, z, out mk); // surface features W6: version 5+ composes
+            else Raw(x, y, z, out mk);
             return mk.LakeDepth;
         }
 
@@ -1173,7 +1183,9 @@ namespace ProceduralGalaxies.Core.Surface
                         double a = j * DetMath.TwoPi / 8, ca = DetMath.Cos(a), sa = DetMath.Sin(a);
                         double ox = ca * e1x + sa * e2x, oy = ca * e1y + sa * e2y, oz = ca * e1z + sa * e2z;
                         double cr = DetMath.Cos(0.95 * rc), sr = DetMath.Sin(0.95 * rc);
-                        sum += Raw(cr * cx + sr * ox, cr * cy + sr * oy, cr * cz + sr * oz, out _);
+                        double px = cr * cx + sr * ox, py = cr * cy + sr * oy, pz = cr * cz + sr * oz;
+                        p.CraterRims.Add((px, py, pz));
+                        sum += Raw(px, py, pz, out _);
                     }
                     k.H0 = sum / 8;
                     p.Craters[i] = k;
@@ -1207,11 +1219,14 @@ namespace ProceduralGalaxies.Core.Surface
                     Perpendicular(v.X, v.Y, v.Z, 0.31, 0.83, 0.47, out double e1x, out double e1y, out double e1z);
                     double e2x = v.Y * e1z - v.Z * e1y, e2y = v.Z * e1x - v.X * e1z, e2z = v.X * e1y - v.Y * e1x;
                     double floor = Raw(v.X, v.Y, v.Z, out _), lowest = floor;
+                    p.LakeFloors.Add((v.X, v.Y, v.Z));
                     for (int j = 0; j < 6; j++)
                     {
                         double a = j * DetMath.TwoPi / 6, ca = DetMath.Cos(a), sa = DetMath.Sin(a), r = 0.5 * v.Rc;
                         double cr = DetMath.Cos(r), sr = DetMath.Sin(r);
-                        double hj = Raw(cr * v.X + sr * (ca * e1x + sa * e2x), cr * v.Y + sr * (ca * e1y + sa * e2y), cr * v.Z + sr * (ca * e1z + sa * e2z), out _);
+                        double px = cr * v.X + sr * (ca * e1x + sa * e2x), py = cr * v.Y + sr * (ca * e1y + sa * e2y), pz = cr * v.Z + sr * (ca * e1z + sa * e2z);
+                        p.LakeFloors.Add((px, py, pz));
+                        double hj = Raw(px, py, pz, out _);
                         floor += hj;
                         if (hj < lowest) lowest = hj;
                     }
@@ -1223,12 +1238,17 @@ namespace ProceduralGalaxies.Core.Surface
                     };
                     p.Lakes[i] = k;
                     p.Probe(LandformKinds.LavaLakes, (v.X, v.Y, v.Z), true);
+                    p.LakeInfo.Add(p.Info.Count);
                     p.Info.Add(new LandformInfo(LandformKinds.LavaLakes, v.X, v.Y, v.Z, e1x, e1y, e1z, v.Rc * R, v.Rc * R, l.LavaLakeFill * v.Dc,
-                        FormattableString.Invariant($"lava lake in volcano {vi + 1}, caldera r {v.Rc * R / 1000:0.0} km, lava {k.Level - lowest:0} m deep")));
+                        LakeDetail(vi, v.Rc * R, k.Level - lowest)));
                 }
             }
             return p;
         }
+
+        /// <summary>A lava lake's dev readout (its <see cref="LandformInfo.Detail"/>).</summary>
+        private static string LakeDetail(int volcano, double calderaRadiusM, double depthM) =>
+            FormattableString.Invariant($"lava lake in volcano {volcano + 1}, caldera r {calderaRadiusM / 1000:0.0} km, lava {depthM:0} m deep");
 
         /// <summary>
         /// Of eight random directions (all drawn, a fixed draw order), the one off the polar caps with the lowest continent

@@ -70,6 +70,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                     if (!Check(set, x, y, z, ref hm, ref hb, out string? why)) fail[b] = why;
                     local++;
                     if (hm.Truncated) localTrunc++;
+                    if (hm.Truncated && !set.MayTruncate) fail[b] = "truncated where the map says it cannot be";
                     if (hm.Count > 1) localMulti++;
                 }
                 // The map's own seams: every texel corner and edge midpoint on every face, and a hair to either side.
@@ -153,31 +154,177 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
         [Fact]
         public void Hits_ArePartitionOfUnity_NearestFirst()
         {
-            SiteSet set = SetFor(12345, 3);
-            var h = default(SiteHits);
-            for (int i = 0; i < 20000; i++)
+            // Tight and wide sets: the wide ones put more than Capacity sites inside the band, so the taper is tested too.
+            int truncated = 0;
+            var values = new double[SiteSet.MaxSites];
+            for (int k = 0; k < values.Length; k++) values[k] = k;
+            foreach (SiteSet set in new[] { SetFor(12345, 3), SetFor(777, 8), WideSet(60, 0.6) })
             {
-                SurfaceGenerator.FibonacciDirection(i, 20000, out double x, out double y, out double z);
-                set.Find(x, y, z, ref h);
-                Assert.InRange(h.Count, 1, SiteHits.Capacity);
-                double sum = 0;
-                for (int k = 0; k < h.Count; k++)
+                var h = default(SiteHits);
+                for (int i = 0; i < 20000; i++)
                 {
-                    sum += h.Weight(k);
-                    Assert.True(h.Weight(k) > 0 && h.Weight(k) <= 1);
-                    Assert.Equal(set.Distance(h.Site(k), x, y, z), h.Distance(k));
-                    if (k > 0)
+                    SurfaceGenerator.FibonacciDirection(i, 20000, out double x, out double y, out double z);
+                    set.Find(x, y, z, ref h);
+                    Assert.InRange(h.Count, 1, SiteHits.Capacity);
+                    if (h.Truncated) truncated++;
+                    double sum = 0, blend = 0;
+                    for (int k = 0; k < h.Count; k++)
                     {
-                        Assert.True(h.Distance(k) >= h.Distance(k - 1));
-                        Assert.True(h.Distance(k) - h.Distance0 < set.Band);
-                        Assert.True(h.Weight(k) <= h.Weight(k - 1));
+                        sum += h.Weight(k);
+                        blend += h.Weight(k) * values[h.Site(k)];
+                        Assert.True(h.Weight(k) >= 0 && h.Weight(k) <= 1);
+                        Assert.True(h.Weight(k) > 0 || h.Truncated, "a zero weight without the taper");
+                        Assert.Equal(set.Distance(h.Site(k), x, y, z), h.Distance(k));
+                        if (k > 0)
+                        {
+                            Assert.True(h.Distance(k) >= h.Distance(k - 1));
+                            Assert.True(h.Distance(k) - h.Distance0 < set.Band);
+                            Assert.True(h.Weight(k) <= h.Weight(k - 1));
+                        }
+                    }
+                    for (int k = h.Count; k < SiteHits.Capacity; k++)
+                    {
+                        Assert.Equal(-1, h.Site(k));
+                        Assert.Equal(double.PositiveInfinity, h.Distance(k));
+                        Assert.Equal(0.0, h.Weight(k));
+                    }
+                    Assert.Equal(1, sum, 12);
+                    Assert.Equal(blend, h.Blend(values));
+                    Assert.Equal(h.Count == SiteHits.Capacity && h.Truncated, h.Truncated);
+                    Assert.True(h.Second - h.Distance0 <= set.Band * (1 + 1e-12));
+                    if (h.Count == 1) Assert.Equal(h.Distance0 + set.Band, h.Second);
+                    for (int k = 0; k < set.Count; k++) Assert.True(set.Distance(k, x, y, z) >= h.Distance0);
+                    // Within the band: exactly the sites a search over every seed finds there, up to Capacity of them.
+                    int inside = 0;
+                    for (int k = 0; k < set.Count; k++)
+                        if (set.Distance(k, x, y, z) - h.Distance0 < set.Band) inside++;
+                    Assert.Equal(Math.Min(inside, SiteHits.Capacity), h.Count);
+                    Assert.Equal(inside > SiteHits.Capacity, h.Truncated);
+                    if (h.Truncated) Assert.True(set.MayTruncate);
+                }
+            }
+            Assert.True(truncated > 100, truncated + " tapered lookups");
+        }
+
+        /// <summary><paramref name="count"/> seeds spread at random, blended over <paramref name="band"/>.</summary>
+        private static SiteSet WideSet(int count, double band)
+        {
+            var r = new FeatureStream((ulong)count * 7919);
+            var xyz = new double[3 * count];
+            for (int k = 0; k < count; k++) r.UnitVector(out xyz[3 * k], out xyz[3 * k + 1], out xyz[3 * k + 2]);
+            return new SiteSet(xyz, band);
+        }
+
+        /// <summary><paramref name="n"/> seeds on a small circle <paramref name="degrees"/> from +y, evenly spaced: all n tie at +y.</summary>
+        private static SiteSet Ring(int n, double degrees, double band)
+        {
+            double th = degrees * Math.PI / 180;
+            var xyz = new double[3 * n];
+            for (int k = 0; k < n; k++)
+            {
+                double a = 2 * Math.PI * k / n;
+                xyz[3 * k] = Math.Sin(th) * Math.Cos(a);
+                xyz[3 * k + 1] = Math.Cos(th);
+                xyz[3 * k + 2] = Math.Sin(th) * Math.Sin(a);
+            }
+            return new SiteSet(xyz, band);
+        }
+
+        /// <summary>
+        /// The largest change of a per-site value blended with the weights between neighbouring points along a line through
+        /// (or <paramref name="miss"/> beside) +y, <paramref name="step"/> radians apart over ±0.02 rad.
+        /// </summary>
+        private static double LargestStep(SiteSet set, double step, double miss, out int truncated)
+        {
+            var values = new double[set.Count];
+            for (int k = 0; k < set.Count; k++) values[k] = k;
+            var h = default(SiteHits);
+            double prev = double.NaN, worst = 0;
+            truncated = 0;
+            int n = (int)Math.Round(0.02 / step);
+            for (int i = -n; i <= n; i++)
+            {
+                double e = i * step, x = e, y = 1, z = 0.3 * e + miss, m = Math.Sqrt(x * x + y * y + z * z);
+                set.Find(x / m, y / m, z / m, ref h);
+                if (h.Truncated) truncated++;
+                double v = h.Blend(values);
+                if (!double.IsNaN(prev)) worst = Math.Max(worst, Math.Abs(v - prev));
+                prev = v;
+            }
+            return worst;
+        }
+
+        [Fact]
+        public void CocircularSeeds_BlendWithoutSeams()
+        {
+            // Five seeds on a regular pentagon 20 degrees from +y (pairwise chord 0.40, eight bands): all five are within the
+            // band at the centre. Every one is kept (no truncation), and a blended per-site value changes smoothly: a tenth of
+            // the step gives about a tenth of the largest change (a seam would not shrink).
+            SiteSet pentagon = Ring(5, 20, 0.05);
+            Assert.False(pentagon.MayTruncate);
+            double coarse = LargestStep(pentagon, 1e-5, 0, out int t1), fine = LargestStep(pentagon, 1e-6, 0, out int t2);
+            Assert.Equal(0, t1 + t2);
+            Assert.True(coarse < 0.01, "largest change " + coarse + " per 1e-5 rad");
+            Assert.True(fine < 0.2 * coarse, "largest change " + fine + " per 1e-6 rad against " + coarse + " per 1e-5 rad: a seam");
+            // Capacity + 4 on a ring: more than Capacity inside the band near the centre, so the weights are tapered there, and
+            // still continuous (a line passing just beside the many-fold point, which is the one place they cannot be).
+            SiteSet ring = Ring(SiteHits.Capacity + 4, 20, 0.05);
+            Assert.True(ring.MayTruncate);
+            coarse = LargestStep(ring, 1e-5, 1e-3, out t1);
+            fine = LargestStep(ring, 1e-6, 1e-3, out t2);
+            Assert.True(t1 > 0 && t2 > 0, "the taper is on near the centre");
+            Assert.True(coarse < 0.05, "largest change " + coarse + " per 1e-5 rad");
+            Assert.True(fine < 0.2 * coarse, "largest change " + fine + " per 1e-6 rad against " + coarse + " per 1e-5 rad: a seam");
+            // At the many-fold point itself (ties up to rounding; exact ties share equally, see the ties test) the weights still
+            // sum to 1.
+            var h = default(SiteHits);
+            ring.Find(0, 1, 0, ref h);
+            Assert.Equal(SiteHits.Capacity, h.Count);
+            Assert.True(h.Truncated);
+            double sum = 0;
+            for (int k = 0; k < h.Count; k++) sum += h.Weight(k);
+            Assert.Equal(1, sum, 12);
+        }
+
+        [Fact]
+        public void InSpecSets_NeverTruncate()
+        {
+            // The parameters the site features use (research 30: provinces up to about 40 with border bands to 0.1 chord;
+            // surface-age units 2-5; plates 6-60 with narrow bands): the map proves no direction has more than Capacity sites
+            // inside the band (every site within the band anywhere in a texel is on its list), so the weights are research 30's
+            // partition of unity everywhere, never tapered. Checked on a set of each kind per golden body, and by lookups.
+            IReadOnlyList<SurfaceSpec> specs = GoldenSurfaces.Specs;
+            var fail = new string?[specs.Count];
+            int most = 0;
+            Parallel.For(0, specs.Count, b =>
+            {
+                var r = new FeatureStream(AddressHash.Combine(specs[b].Seed, 0x494E_5350_4543_0000UL)); // "INSPEC"
+                foreach (var (count, band) in new[] { (r.Int(3, 40), r.Range(0.03, 0.1)), (r.Int(2, 5), r.Range(0.1, 0.4)), (r.Int(6, 60), r.Range(0.02, 0.08)) })
+                {
+                    var xyz = new double[3 * count];
+                    for (int k = 0; k < count; k++) r.UnitVector(out xyz[3 * k], out xyz[3 * k + 1], out xyz[3 * k + 2]);
+                    var set = new SiteSet(xyz, band);
+                    lock (fail) most = Math.Max(most, set.MostCandidates);
+                    if (set.MayTruncate)
+                    {
+                        fail[b] = count + " seeds, band " + band + ": a texel lists " + set.MostCandidates + " seeds";
+                        return;
+                    }
+                    var h = default(SiteHits);
+                    for (int i = 0; i < 4000; i++)
+                    {
+                        SurfaceGenerator.FibonacciDirection(i, 4000, out double x, out double y, out double z);
+                        set.Find(x, y, z, ref h);
+                        if (h.Truncated)
+                        {
+                            fail[b] = count + " seeds, band " + band + ": truncated at direction " + i;
+                            return;
+                        }
                     }
                 }
-                Assert.Equal(1, sum, 12);
-                Assert.True(h.Second - h.Distance0 <= set.Band * (1 + 1e-12));
-                if (h.Count == 1) Assert.Equal(h.Distance0 + set.Band, h.Second);
-                for (int k = 0; k < set.Count; k++) Assert.True(set.Distance(k, x, y, z) >= h.Distance0);
-            }
+            });
+            for (int b = 0; b < fail.Length; b++) Assert.True(fail[b] == null, "golden body " + b + ": " + fail[b]);
+            _out.WriteLine("longest texel list " + most + " (Capacity " + SiteHits.Capacity + ")");
         }
 
         [Fact]
@@ -191,7 +338,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             {
                 double a = Math.PI / 4 * (0.8 + 0.4 * i / 2000.0);
                 set.Find(Math.Cos(a), Math.Sin(a), 0, ref h);
-                double w = h.Site0 == 0 ? h.Weight0 : 1 - h.Weight0;
+                double w = h.Nearest == 0 ? h.Weight0 : 1 - h.Weight0;
                 if (!double.IsNaN(prev)) Assert.True(Math.Abs(w - prev) < 0.01, "jump at step " + i);
                 prev = w;
             }
@@ -203,16 +350,29 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
         [Fact]
         public void Ties_GoByIndex_AndTruncationIsReported()
         {
-            // Six copies of one seed: the five nearest tie; the first four by index are kept and the set says it is truncated.
+            // Capacity + 2 copies of one seed: all tie; the first Capacity by index are kept, the set says it is truncated, and
+            // with every tapered weight 0 they share equally.
             var xyz = new List<double>();
-            for (int k = 0; k < 6; k++) xyz.AddRange(new[] { 0.0, 0, 1 });
+            for (int k = 0; k < SiteHits.Capacity + 2; k++) xyz.AddRange(new[] { 0.0, 0, 1 });
             var set = new SiteSet(xyz, 0.1);
+            Assert.True(set.MayTruncate);
             var h = default(SiteHits);
             set.Find(0, 0.1, Math.Sqrt(0.99), ref h);
-            Assert.Equal(4, h.Count);
+            Assert.Equal(SiteHits.Capacity, h.Count);
             Assert.True(h.Truncated);
-            Assert.Equal(new[] { 0, 1, 2, 3 }, new[] { h.Site0, h.Site1, h.Site2, h.Site3 });
-            Assert.Equal(0.25, h.Weight3, 12);
+            for (int k = 0; k < SiteHits.Capacity; k++)
+            {
+                Assert.Equal(k, h.Site(k));
+                Assert.Equal(1.0 / SiteHits.Capacity, h.Weight(k), 12);
+            }
+            // Six copies: all kept, equal weights, no taper.
+            var six = new SiteSet(xyz.GetRange(0, 18), 0.1);
+            Assert.False(six.MayTruncate);
+            six.Find(0, 0.1, Math.Sqrt(0.99), ref h);
+            Assert.Equal(6, h.Count);
+            Assert.False(h.Truncated);
+            Assert.Equal(1.0 / 6, h.Weight(5), 12);
+            Assert.Equal(-1, h.Site(6));
         }
 
         [Fact]
@@ -224,9 +384,9 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             var h = default(SiteHits);
             double a = Math.PI / 4 + 0.1;
             plain.Find(Math.Cos(a), Math.Sin(a), 0, ref h);
-            Assert.Equal(1, h.Site0);
+            Assert.Equal(1, h.Nearest);
             grown.Find(Math.Cos(a), Math.Sin(a), 0, ref h);
-            Assert.Equal(0, h.Site0);
+            Assert.Equal(0, h.Nearest);
         }
 
         [Fact]
@@ -255,7 +415,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             set.Find(double.NaN, 0, 0, ref h);
             Assert.Equal(1, h.Count);
             Assert.Equal(1, h.Weight0);
-            Assert.InRange(h.Site0, 0, 1);
+            Assert.InRange(h.Nearest, 0, 1);
         }
 
         [Fact]

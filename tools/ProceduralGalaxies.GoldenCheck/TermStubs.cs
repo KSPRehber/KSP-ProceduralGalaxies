@@ -482,15 +482,7 @@ namespace ProceduralGalaxies.GoldenCheck.Terms
                 _contrast = contrast;
             }
 
-            public override void Apply(ref FieldContext c)
-            {
-                ref SiteHits p = ref c.Provinces;
-                double v = p.Weight0 * _value[p.Site0];
-                if (p.Count > 1) v += p.Weight1 * _value[p.Site1];
-                if (p.Count > 2) v += p.Weight2 * _value[p.Site2];
-                if (p.Count > 3) v += p.Weight3 * _value[p.Site3];
-                c.C += _contrast * v;
-            }
+            public override void Apply(ref FieldContext c) => c.C += _contrast * c.Provinces.Blend(_value);
         }
 
         private sealed class Tone : ColourTerm
@@ -503,20 +495,7 @@ namespace ProceduralGalaxies.GoldenCheck.Terms
                 _unit = unit;
             }
 
-            public override SurfaceColor Apply(ref FieldContext c, SurfaceColor col)
-            {
-                ref SiteHits p = ref c.Provinces;
-                double t = p.Weight0 * _tone[p.Site0];
-                if (p.Count > 1) t += p.Weight1 * _tone[p.Site1];
-                if (p.Count > 2) t += p.Weight2 * _tone[p.Site2];
-                if (p.Count > 3) t += p.Weight3 * _tone[p.Site3];
-                ref SiteHits u = ref c.Units;
-                double k = u.Weight0 * _unit[u.Site0];
-                if (u.Count > 1) k += u.Weight1 * _unit[u.Site1];
-                if (u.Count > 2) k += u.Weight2 * _unit[u.Site2];
-                if (u.Count > 3) k += u.Weight3 * _unit[u.Site3];
-                return col.Scaled(t * k);
-            }
+            public override SurfaceColor Apply(ref FieldContext c, SurfaceColor col) => col.Scaled(c.Provinces.Blend(_tone) * c.Units.Blend(_unit));
         }
     }
 
