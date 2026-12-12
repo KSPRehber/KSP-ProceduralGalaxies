@@ -9,7 +9,8 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// <see cref="SystemGenerator"/> or on the surface's stream 5: every body has a tagged base "FEATSEL" on
     /// <see cref="SystemGenerator.BodyHash"/>, and under it
     /// <list type="bullet">
-    /// <item>the body character on <see cref="Character"/>, its redraws on <see cref="Redraw"/> + attempt;</item>
+    /// <item>the body character on <see cref="Character"/>, its redraws on the nested stream
+    /// <c>Combine(Combine(base, Redraw), attempt)</c>;</item>
     /// <item>each feature's roll on <c>Combine(Combine(base, "SF"), number)</c>, its signature key on
     /// <c>Combine(Combine(base, "SFSIG"), number)</c> and its parameters on <c>Combine(Combine(base, "SFP"), number)</c>,</item>
     /// </list>

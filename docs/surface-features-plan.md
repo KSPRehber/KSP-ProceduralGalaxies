@@ -542,12 +542,24 @@ SF-165 to SF-167 are out of this plan.
 
 | After wave | Same-look pairs per 1,000 (L3-v5) | Collision-effective looks | Smallest class ≥ 2 % of bodies | Flagged bodies | Other floors |
 |---|---|---|---|---|---|
-| 0 (baseline) | 1,710 | 292 | 12.4 (Moon/Sulfur) | 15.5 % (measured) | census shares within §3.3 tolerances |
+| 0 (baseline) | 1,710 (L3-v5 = L3-v4) | 292 | 12.4 (Moon/Sulfur); kind × regime 44.6 (Moon/DL) | 15.5 % (measured) | census shares within §3.3 tolerances; wave-0 measurements below the table |
 | 1 | ≤ 600 | ≥ 830 | ≥ 40 | ≤ 8 % | 0 repeated looks inside a system; airless bodies with no feature visible from orbit < 20 % |
 | 2 | ≤ 200 | ≥ 2,500 | ≥ 70 | ≤ 2 % | DL collision-effective ≥ 70 |
 | 3 | ≤ 150 | ≥ 3,300 | ≥ 70 | ≤ 1 % | hidden surfaces < 12 %; no cloud or haze look above 3 %; covered bodies ≥ 50 |
 | 4 | ≤ 80 | ≥ 6,200 | ≥ 90 | ≤ 0.7 % | visible liquids ≥ 2 % |
 | 5 | ≤ 50 | ≥ 10,000 | ≥ 100 | < 0.5 % | every target of research 30 §8.6 |
+
+Row 0 in detail (W8). The L3-v5 baseline equals L3-v4 (version 4 re-baselined under L3-v5; `LookKeyV5Tests` pins it):
+- audit: 292.0 collision-effective looks, 1,710.3 same-look pairs per 1,000, 835.8 entropy-effective looks (plug-in;
+  861.5 Miller-Madow), 7.0 % of systems repeating a look;
+- 1 M: 290.4 / 1,720.3 / 880.9 plug-in (884.1 Miller-Madow) / 6.6 %.
+
+Wave-0 measurements (W8, the planet state projected onto version 4 surfaces, 1 M bodies):
+- smallest kind × regime class: Moon/DL 44.6 collision-effective looks; dead lid 68.1;
+- smallest (kind, regime, 50 K) cell 21.3 (8 of 34 cells under 30);
+- top projected air look 10.4 % (N2 low clouds, A4), the only look above 3 %;
+- projected hidden surfaces 1.5 %;
+- covered bodies 371 collision-effective looks (v4 key) / 537 (projected).
 
 - **Contact sheets for your review** (TerrainPreview): per wave, 64 random bodies per kind at the old and new version,
   the 16 closest pairs, each unit's feature sheet and each anomaly; written to
