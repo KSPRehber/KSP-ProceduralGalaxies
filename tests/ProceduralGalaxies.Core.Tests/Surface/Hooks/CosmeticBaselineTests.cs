@@ -32,9 +32,10 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Hooks
         [Fact]
         public void Glow_UnchangedByTheWiring()
         {
-            ulong v = CosmeticBaseline.Glow();
-            _out.WriteLine("glow 0x" + v.ToString("X16"));
-            Assert.Equal(0xA95BF862054FF7C5UL, v);
+            ulong v = CosmeticBaseline.Glow(out int colouredOrMoved);
+            _out.WriteLine("glow 0x" + v.ToString("X16") + ", wired glow moved or coloured on " + colouredOrMoved + " bodies");
+            Assert.Equal(0xA95BF862054FF7C5UL, v); // the spec's glow before the wiring (a95b3cb), now read through GlowLook.For
+            Assert.Equal(0, colouredOrMoved);      // no colour replaces PGGlowMod's lava colour before version 5
         }
 
         [Fact]

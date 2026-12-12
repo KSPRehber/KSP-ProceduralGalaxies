@@ -53,8 +53,13 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Hooks
             Assert.True(today.Version < FeatureSet.FirstVersion);
             Assert.Same(CosmeticHooks.None, CosmeticHooks.Resolve(today, Reg));
             Assert.Same(CosmeticHooks.None, CosmeticHooks.For(today));
-            // The Core registry holds no stub: a version 5 body with stub records gets none from it.
-            Assert.Same(CosmeticHooks.None, CosmeticHooks.For(WithStubs(today, 997)));
+            // The Core registry holds no stub: a version 5 body with stub records gets none from it, and None is never cached
+            // (a cached spec could outlive its system on a collector that keeps ConditionalWeakTable keys alive).
+            SurfaceSpec v5 = WithStubs(today, 997);
+            Assert.Same(CosmeticHooks.None, CosmeticHooks.For(v5));
+            Assert.Same(CosmeticHooks.None, CosmeticHooks.For(v5));
+            Assert.False(CosmeticHooks.IsCached(v5));
+            Assert.False(CosmeticHooks.IsCached(today));
             Assert.Same(CosmeticHooks.None, CosmeticHooks.Resolve(WithStubs(today), Reg));
             Assert.True(CosmeticHooks.None.IsEmpty);
         }

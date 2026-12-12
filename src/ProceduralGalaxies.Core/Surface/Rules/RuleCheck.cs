@@ -50,7 +50,10 @@ namespace ProceduralGalaxies.Core.Surface.Rules
         {
             // W5 physics review, case 2: the pressure form (Themes, P under 3 kPa) and the row form (FeatureRules, A3) of the seeps agree.
             "check.brineSeepsAgree",
-            // W5 physics review, case 1: the Sulfurous palette is never allowed beside surface water (brine seeps included).
+            // W5 physics review, case 1: the Sulfurous palette is never chosen beside surface water (brine seeps included). Judged
+            // on what the palette dial can pick, not on the gate (SulfurAllowed holds the water clause by construction): the
+            // on-axis family and every allowed family (the off-axis draw, the redraws and the exhaustive step pick from these)
+            // of each solid body with water, and from version 5 each stored character (FeatureRules SF-115.water).
             "check.sulfurBesideWater",
             // Table A coverage: every solid body falls in a row.
             "check.noTableARow",
@@ -73,6 +76,13 @@ namespace ProceduralGalaxies.Core.Surface.Rules
         public int AirDiffers { get; private set; }
         /// <summary>Bodies breaking at least one look rule.</summary>
         public int LookAny { get; private set; }
+        /// <summary>
+        /// Bodies showing water-ice or snow ground that F18.waterIce allows only through a sublimation lag
+        /// (<see cref="LookRules.WaterIceOnLagOnly"/>; owner reading <c>owner.reading.waterIceLag</c>): what a stricter rule would add.
+        /// </summary>
+        public int WaterIceOnLag { get; private set; }
+        /// <summary>Of <see cref="WaterIceOnLag"/>, the bodies that show snow ground.</summary>
+        public int SnowOnLag { get; private set; }
         /// <summary>A digest of every body's broken rules and flags, in sample order.</summary>
         public ulong Digest => _digest;
 
@@ -145,7 +155,8 @@ namespace ProceduralGalaxies.Core.Surface.Rules
                 _rows[(int)s.AirRow]++;
                 if (s.AirRow == AirRow.None) Count("check.noTableARow");
                 if (Themes.BrineSeeps(s) != FeatureRules.BrineSeeps(s)) Count("check.brineSeepsAgree");
-                if (Palettes.SulfurAllowed(s) && s.Liquid == LiquidKind.Water) Count("check.sulfurBesideWater");
+                if (s.Liquid == LiquidKind.Water && (Palettes.OnAxis(s) == PaletteFamily.Sulfurous || Palettes.Allowed(s).Contains(PaletteFamily.Sulfurous)))
+                    Count("check.sulfurBesideWater");
             }
             foreach (VarietyBody b in vs.Bodies)
             {
@@ -161,6 +172,13 @@ namespace ProceduralGalaxies.Core.Surface.Rules
                 }
                 ulong h = AddressHash.Combine(_digest, SystemGenerator.BodyHash(s.Id));
                 BodyCharacter c = f.Character;
+                if (c.IsSet && c.Palette == PaletteFamily.Sulfurous && s.Liquid == LiquidKind.Water) Count("check.sulfurBesideWater");
+                if (LookRules.WaterIceOnLagOnly(f, s))
+                {
+                    // owner.reading.waterIceLag: F18.waterIce holds here only because it reads a lag as ice that can lie.
+                    WaterIceOnLag++;
+                    if (f.Shows(GroundFamily.Snow)) SnowOnLag++;
+                }
                 if (c.IsSet)
                     for (int i = 0; i < FeatureRules.All.Count; i++)
                     {
@@ -293,6 +311,9 @@ namespace ProceduralGalaxies.Core.Surface.Rules
             };
             foreach (string c in Checks) lines.Add(string.Format(ci, "{0} {1}", c, Check(c)));
             lines.Add(string.Format(ci, "info.airDiffers {0} (KSP air and the planet state's air differ; not a rule)", AirDiffers));
+            lines.Add(string.Format(ci, "info.waterIceOnLag {0} snow {1} (water-ice or snow ground F18.waterIce allows only through a sublimation lag; owner.reading.waterIceLag)",
+                WaterIceOnLag, SnowOnLag));
+            foreach (var (id, reason) in LookRules.OwnerReadings) lines.Add(id + " " + reason);
             lines.Add(string.Format(ci, "state.breaks {0} over {1} rules", StateBreaks, StateRules.All.Count));
             for (int i = 0; i < StateRules.All.Count; i++)
                 if (_state[i, 1] > 0)

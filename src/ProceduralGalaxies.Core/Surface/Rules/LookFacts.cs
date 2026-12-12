@@ -40,6 +40,13 @@ namespace ProceduralGalaxies.Core.Surface.Rules
         // ------------------------------------------------------------------ the surface
         /// <summary>A KSP ocean (the stored sea, open water as shown today).</summary>
         public bool Ocean { get; private set; }
+        /// <summary>
+        /// The KSP ocean is shown under an ice lid (research 30 §5.2 rule 3: a cold stored Ocean-kind sea keeps its KSP ocean
+        /// and takes an ice lid, A7). False on every body today: no surface version draws a lid. TODO(W33, SF-85 and SF-86:
+        /// sea ice, shelves and snowball worlds): set it from the stored lid when that wave draws one, so that F1.ocean holds
+        /// on the A7 ocean worlds that show it.
+        /// </summary>
+        public bool OceanIceLid { get; private set; }
         public bool PolarCaps { get; private set; }
         /// <summary>The terrain glows (lava worlds, the Sulfur style, lava lakes: <see cref="SurfaceSpec.Glows"/>).</summary>
         public bool Glows { get; private set; }
@@ -107,6 +114,7 @@ namespace ProceduralGalaxies.Core.Surface.Rules
                 EquilibriumTempK = body.EquilibriumTempK,
                 Oxygen = oxygen,
                 Ocean = surface.HasOcean,
+                OceanIceLid = false, // no surface version draws a lid yet (W33)
                 PolarCaps = surface.HasPolarCaps,
                 Glows = surface.Glows,
                 LavaLakes = surface.Landforms.LavaLakeCount,

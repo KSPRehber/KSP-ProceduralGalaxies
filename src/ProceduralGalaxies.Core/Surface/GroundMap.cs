@@ -221,10 +221,10 @@ namespace ProceduralGalaxies.Core.Surface
         public static GroundMapTile Bake(TerrainField field, GroundMapSettings settings, GroundMapRect rect, GroundMapTile? reuse, CosmeticHooks hooks)
         {
             if (field == null) throw new ArgumentNullException(nameof(field));
-            if (hooks == null) throw new ArgumentNullException(nameof(hooks));
-            IGroundTerm[]? ground = hooks.GroundOrNull;
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             if (rect.Width <= 0 || rect.Height <= 0) throw new ArgumentOutOfRangeException(nameof(rect));
+            if (hooks == null) throw new ArgumentNullException(nameof(hooks));
+            IGroundTerm[]? ground = hooks.GroundOrNull;
             double R = field.Spec.RadiusM;
             double d = TexelFace(settings, R, rect.Level);
             int ss = rect.Level >= settings.SupersampleFromLevel ? 2 : 1;

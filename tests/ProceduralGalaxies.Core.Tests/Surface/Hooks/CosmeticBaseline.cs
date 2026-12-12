@@ -119,11 +119,22 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Hooks
             return d.Value;
         }
 
-        /// <summary>The glow decision of every body (PGGlowMod glows exactly where the spec glows, in the lava colour).</summary>
-        public static ulong Glow()
+        /// <summary>
+        /// The glow decision of every body through the wired path PGGlowMod reads (<see cref="Core.Surface.Hooks.GlowLook.For(SurfaceSpec)"/>):
+        /// its glow, digested as the spec's was before the wiring, so the pinned value is the same. <paramref name="colouredOrMoved"/>
+        /// counts bodies whose wired glow differs from the spec's or carries a colour (PGGlowMod would then leave the lava
+        /// colour): 0 for every body before version 5.
+        /// </summary>
+        public static ulong Glow(out int colouredOrMoved)
         {
             var d = new Digest();
-            foreach (var (_, s) in Bodies()) d.Add(s.Glows);
+            colouredOrMoved = 0;
+            foreach (var (_, s) in Bodies())
+            {
+                Core.Surface.Hooks.GlowLook g = Core.Surface.Hooks.GlowLook.For(s);
+                d.Add(g.Glows);
+                if (g.Glows != s.Glows || g.Color.HasValue) colouredOrMoved++;
+            }
             return d.Value;
         }
 

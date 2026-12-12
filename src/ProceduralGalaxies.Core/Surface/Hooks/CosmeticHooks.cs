@@ -117,6 +117,12 @@ namespace ProceduralGalaxies.Core.Surface.Hooks
     /// </summary>
     public sealed class CosmeticHooks
     {
+        // Holds only non-empty resolutions (For never stores None, the common case: every body before version 5, and every
+        // body while the Core registry holds no feature with cosmetic hooks), so the table stays empty until a feature adds one.
+        // M1-VERIFY: Unity 2019.4's Mono (KSP 1.12) runs the Boehm collector, and stock Mono 6.12 on Boehm keeps
+        // ConditionalWeakTable keys alive (the W7 review measured 20,000 64 KB keys kept, 1,329 MB; sgen kept none). If Unity's
+        // fork does the same, every spec cached here lives for the session: before a feature hands in cosmetic hooks, move this
+        // cache to a lazily set field on SurfaceSpec (shared-file request of surface features W7) or clear it on system switch.
         private static readonly ConditionalWeakTable<SurfaceSpec, CosmeticHooks> DefaultCache = new ConditionalWeakTable<SurfaceSpec, CosmeticHooks>();
 
         /// <summary>No hooks.</summary>
@@ -144,12 +150,21 @@ namespace ProceduralGalaxies.Core.Surface.Hooks
         /// </summary>
         public IReadOnlyList<string> Problems { get; private set; } = System.Array.Empty<string>();
 
-        /// <summary>The hooks of <paramref name="spec"/> with the Core registry (<see cref="FeatureRegistry.Default"/>), cached per spec.</summary>
+        /// <summary>
+        /// The hooks of <paramref name="spec"/> with the Core registry (<see cref="FeatureRegistry.Default"/>): non-empty hooks
+        /// are cached per spec; <see cref="None"/> is never cached (resolving it again walks the registry and stores nothing).
+        /// </summary>
         public static CosmeticHooks For(SurfaceSpec? spec)
         {
             if (spec == null || spec.Version < FeatureSet.FirstVersion || spec.FeatureSet.Records.Count == 0) return None;
-            return DefaultCache.GetValue(spec, s => Resolve(s, FeatureRegistry.Default));
+            if (DefaultCache.TryGetValue(spec, out CosmeticHooks? cached)) return cached;
+            CosmeticHooks hooks = Resolve(spec, FeatureRegistry.Default);
+            if (ReferenceEquals(hooks, None)) return hooks;
+            return DefaultCache.GetValue(spec, _ => hooks); // a racing thread's equal resolution may win; either is the body's
         }
+
+        /// <summary>Whether <see cref="For"/> holds <paramref name="spec"/>'s hooks in its cache (tests).</summary>
+        internal static bool IsCached(SurfaceSpec spec) => DefaultCache.TryGetValue(spec, out _);
 
         /// <summary>The hooks of <paramref name="spec"/> with <paramref name="registry"/> (tests and tools pass stub registries); not cached.</summary>
         public static CosmeticHooks Resolve(SurfaceSpec spec, FeatureRegistry registry)

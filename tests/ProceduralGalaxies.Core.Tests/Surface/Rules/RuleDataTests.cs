@@ -62,6 +62,21 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Rules
         }
 
         [Fact]
+        public void OwnerReadings_AreUniqueAndNamedByTheirRules()
+        {
+            Assert.Equal(LookRules.OwnerReadings.Count, LookRules.OwnerReadings.Select(r => r.Id).Distinct(StringComparer.Ordinal).Count());
+            foreach (var (id, reason) in LookRules.OwnerReadings)
+            {
+                Assert.StartsWith("owner.", id);
+                Assert.False(string.IsNullOrWhiteSpace(reason), id);
+            }
+            // The lag reading is named where it is taken (F18.waterIce), and the F20.glow text points at the sulfur gate's rule.
+            Assert.Contains("owner.reading.waterIceLag", LookRules.Find("F18.waterIce")!.Text);
+            Assert.Contains("F20.sulfurStyle", LookRules.Find("F20.glow")!.Text);
+            Assert.Contains("baseline", LookRules.Find("F1.ocean")!.Text);
+        }
+
+        [Fact]
         public void TheStatesNotExpressedRules_AreCoveredHereOrPending()
         {
             // What StateRules cannot express is either a look rule here or pending with a wave.

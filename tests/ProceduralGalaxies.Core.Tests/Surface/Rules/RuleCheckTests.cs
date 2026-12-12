@@ -104,6 +104,9 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Rules
             }
             Assert.Equal(31_009, c.LookAny);
             Assert.Equal(12, c.AirDiffers);
+            // owner.reading.waterIceLag: what the stricter F18 reading would add (every one of these bodies shows snow ground).
+            Assert.Equal(1_888, c.WaterIceOnLag);
+            Assert.Equal(1_888, c.SnowOnLag);
         }
 
         [Fact]
