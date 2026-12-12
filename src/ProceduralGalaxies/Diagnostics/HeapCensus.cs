@@ -70,8 +70,10 @@ namespace ProceduralGalaxies.Diagnostics
             if (pending == null) return;
             Query q = pending;
             pending = null;
-            try { last = new Walker(q).Run(); }
+            var walker = new Walker(q);
+            try { last = walker.Run(); }
             catch (Exception e) { last = new Dictionary<string, object> { { "ok", false }, { "reason", e.ToString() } }; }
+            finally { walker.Release(); }
             GC.Collect();
         }
 
@@ -245,6 +247,30 @@ namespace ProceduralGalaxies.Diagnostics
             {
                 this.q = q;
                 labels = new string[Math.Max(4, q.PathDepth)];
+            }
+
+            /// <summary>
+            /// Empties the walk's collections. The visited set's arrays hold a reference to every object of the heap and many
+            /// words that read as addresses; dropped as they are, a stray word keeping them would keep the whole heap of that
+            /// moment, old scenes included (seen in P4-1: old vessels 6 → 31 after a census).
+            /// </summary>
+            public void Release()
+            {
+                visited.Clear();
+                visited.TrimExcess();
+                stack.Clear();
+                stack.TrimExcess();
+                foreach (TypeRow r in rows.Values) r.Sample = null;
+                rows.Clear();
+                structSlots.Clear();
+                genericSeen.Clear();
+                genericDone.Clear();
+                big.Clear();
+                reachedAddr.Clear();
+                reachedAddr.TrimExcess();
+                vtables?.Clear();
+                vtableSamples.Clear();
+                Array.Clear(labels, 0, labels.Length);
             }
 
             public Dictionary<string, object> Run()
