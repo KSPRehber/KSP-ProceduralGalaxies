@@ -462,6 +462,9 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 (s, c) => Pal(c, PaletteFamily.Sulfurous), (s, c) => SulfurLies(s) && s.SurfaceTemperatureK <= StateRules.SulfurPoolMaxK),
             new Rule("6.1.hpSet.sulfur", Dial.Palette, "the sulfur palette (heat-pipe set, SF-115) excluded under thick air or with a sea, and needs young ground (Thick X, Liq X, Young R, Old X)",
                 (s, c) => Pal(c, PaletteFamily.Sulfurous), (s, c) => !ThickAir(s) && !Sea(s) && HasYoungUnit(s) && !AllUnitsOld(s)),
+            // Surface features W7 (carried from the W5 physics review): Table A A3's brine seeps are water at the surface too.
+            new Rule("SF-115.water", Dial.Palette, "no S8 yellows beside surface water, brine seeps included (PS-17: SO2 and water make sulfates; Table A A3's seeps, not only §6.1's seas)",
+                (s, c) => Pal(c, PaletteFamily.Sulfurous), (s, c) => s.Liquid != LiquidKind.Water),
             new Rule("F7.tholin", Dial.Palette, "tholin needs methane and no oxygen (redox)",
                 (s, c) => Pal(c, PaletteFamily.Tholin), (s, c) => !s.HasOxygen && s.MixOf(Gas.O2) <= 0 && MethaneSource(s)),
             new Rule("F18.cleanIce", Dial.Palette, "clean water ice only where water ice is stable (airless: under 110 K; 110-160 K is a lag, §5.2)",

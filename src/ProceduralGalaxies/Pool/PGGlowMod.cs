@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using ProceduralGalaxies.Core.Surface;
+using ProceduralGalaxies.Core.Surface.Hooks;
 using ProceduralGalaxies.Core.Systems;
 using ProceduralGalaxies.Rendering;
 using UnityEngine;
@@ -30,15 +31,22 @@ namespace ProceduralGalaxies.Pool
         public int Quads => quads.Count;
         public Material Material => material;
 
-        /// <summary>Glow for this surface (lava worlds only), or none. Called by the re-skinner before the sphere is rebuilt.</summary>
+        /// <summary>
+        /// Glow for this surface (lava worlds only), or none. Called by the re-skinner before the sphere is rebuilt. Whether
+        /// and in what colour come from <see cref="GlowLook.For(SurfaceSpec)"/>: today's rule, then the glow contributions of the body's
+        /// features (surface features W7; none before surface version 5, so lava glows in <see cref="LavaColor"/> as before).
+        /// </summary>
         internal void Configure(TerrainField field, string name)
         {
             Clear();
-            if (field == null || !field.Spec.Glows) return;
+            if (field == null) return;
+            GlowLook glow = GlowLook.For(field.Spec);
+            if (!glow.Glows) return;
             Shader shader = ShaderLibrary.Get(ShaderName);
             if (shader == null) return;
             material = new Material(shader) { name = name + " lava glow" };
-            material.SetColor("_PGColor", LavaColor);
+            SurfaceColor? tint = glow.Color;
+            material.SetColor("_PGColor", tint.HasValue ? new Color((float)tint.Value.R, (float)tint.Value.G, (float)tint.Value.B, 1f) : LavaColor);
             // KSP's _PlanetOpacity is a fade-out amount: 0 on the ground, 1 once the terrain has handed over to scaled
             // space (measured in game, step 9: 0 landed, 0.28 at 80 km, 1 at 250 km). The overlay shows as 1 − it.
             material.SetFloat("_PGInvert", 1);

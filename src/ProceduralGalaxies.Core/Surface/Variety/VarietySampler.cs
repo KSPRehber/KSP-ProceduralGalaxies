@@ -44,7 +44,7 @@ namespace ProceduralGalaxies.Core.Surface.Variety
         public KspBodySpec Ksp { get; }
         public BodyData Body { get; }
         public SurfaceSpec Surface { get; }
-        /// <summary>The body's cloud layer (<see cref="CloudLook.For"/>), or null.</summary>
+        /// <summary>The body's cloud layer (<see cref="CloudLook.For(Ksp.KspBodySpec)"/>), or null.</summary>
         public CloudLook? Cloud { get; }
     }
 

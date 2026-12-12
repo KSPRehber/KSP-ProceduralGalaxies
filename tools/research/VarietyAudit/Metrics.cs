@@ -1,5 +1,6 @@
 // Variety audit: the per-body labels the scorecard and the report share: the audit's seven archetypes, its consistency
-// flags (the 2026-12-09 thresholds, until the F1-F30 checker of unit W7 replaces them), colour cells and buckets.
+// flags (the 2026-12-09 thresholds; Core.Surface.Rules.AuditFlags holds the same flags as data with the F1-F30 rules that
+// remove them, and RuleCheckTests checks both give the scorecard's flagged shares), colour cells and buckets.
 using System;
 using ProceduralGalaxies.Core.Surface.Variety;
 
