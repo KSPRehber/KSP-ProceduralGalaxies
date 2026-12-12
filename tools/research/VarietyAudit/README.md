@@ -52,6 +52,9 @@ Memory: the tool keeps every body in memory and runs with server GC. Peak reside
 - `--threads N`: worker threads (default: all cores).
 - `--scorecard <file>`: write the scorecard. `--check <file>`: compare every line with a committed scorecard; the exit
   code is 1 when a line differs.
+- `--v5` (surface features W8): adds the `keys5.*` and `base.*` families below to every block and writes
+  `v5-projection.txt` (or `--v5-report <file>`). Off by default. `--check` compares these families only where the
+  committed block has them, so `--v5 --check` against a scorecard written without them still checks every other line.
 
 ## Outputs
 
@@ -102,6 +105,22 @@ re-run the tool. `[block]` headers, then `name value` lines; `#` lines are comme
   all-block metric stays as research 30 defines it.
 - `nmi.*`: normalised mutual information, MI / min(H), between what decides a body (kind, class, style, atmosphere,
   archetype) and each downstream choice.
+- `keys5.*` (`--v5` only): the same lines as `keys.*` with the frozen L3-v5 key (Core `LookKeyV5`) and its class (kind
+  × stored regime, "Kind/-" before a surface stores a regime). At versions 1-4 the L3-v5 key is the L3-v4 key,
+  character for character (`keys5.l3DiffersFromV4` counts exceptions: 0), so version 4 re-baselined under L3-v5 is the
+  `keys.*` numbers. The class lines differ: before version 5 the L3-v5 class is the kind.
+- `base.*` (`--v5` only): the rows research 30 §8.6 marks "to measure in wave 0" that need the planet state. The state is
+  computed at surface version 5 (`SystemState.Compute(system, 5)`) on the sampled systems, whatever version the
+  surfaces are sampled at, so these project what the state layer will drive onto today's surfaces: regime shares
+  (`base.regime.*`), kind × regime classes with the version-4 looks inside each (`base.kindRegime.*`, the same columns
+  as `keys.class.*`), the (kind, regime, 50 K band) cells with at least 0.5 % of bodies (`base.cell.*`, floor 30
+  collision-effective looks), dead-lid bodies (`base.dl.*`: share, collision-effective looks, the spread of the
+  descriptor's bare lightness sd as the albedo-pattern baseline), the cloud and haze looks of Table A (Core
+  `ProjectedAir`: `base.air.*`, the top look's share against the ≤ 3 % target, the hidden share, the covered bodies'
+  looks), archetype, main-unit age and liquid shares, the projected L3-v5 key (`base.projL3.*`: the version-4 key plus
+  the state's regime, age, liquid and air components, as if each were visible: a ceiling on what wiring them in buys,
+  not a variety measurement) and the Vendi score per kind (`base.vendi.*`: exp of the entropy of the eigenvalues of
+  K / n, cosine kernel on the standardised descriptor vectors; only in blocks with descriptors).
 
 ## Descriptors (`SurfaceDescriptor`, vector version 1)
 
