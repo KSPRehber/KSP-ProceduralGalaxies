@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.CompilerServices;
 using HarmonyLib;
 using ProceduralGalaxies.Pool;
 
@@ -19,17 +18,14 @@ namespace ProceduralGalaxies.StockFixes
     /// still reads its thrust and still cannot save where stock would refuse. It applies only around pool bodies (stock's
     /// bodies keep stock's numbers) and only once the 20 frames are all from one uninterrupted run, as stock's own buffer
     /// would be.</para>
+    /// <para>The samples live on the vessel, in its <see cref="PGFreeFallGee"/> module, and go with it (R42, 2026-12-12). They
+    /// were in a <c>ConditionalWeakTable</c> keyed on the vessel, but Unity 2019.4's Mono runs the Boehm collector, which has
+    /// no ephemerons: the table held its keys strongly and kept every vessel of the session alive with its parts and proto
+    /// (2302 after a long session; 77 MB per re-skin trip).</para>
     /// </summary>
     [HarmonyPatch(typeof(Vessel), nameof(Vessel.UpdateAcceleration))]
     internal static class FreeFallGeeLag
     {
-        private sealed class Samples
-        {
-            public Vector3d[] Values = new Vector3d[0];
-            public int Count;
-        }
-
-        private static readonly ConditionalWeakTable<Vessel, Samples> PerVessel = new ConditionalWeakTable<Vessel, Samples>();
         private static readonly AccessTools.FieldRef<Vessel, int> Cursor = AccessTools.FieldRefAccess<Vessel, int>("accelSmoothingCursor");
         private static readonly AccessTools.FieldRef<Vessel, Vector3d[]> Buffer = AccessTools.FieldRefAccess<Vessel, Vector3d[]>("accelSmoothing");
         private static bool failed;
@@ -51,7 +47,7 @@ namespace ProceduralGalaxies.StockFixes
             try
             {
                 Vessel v = __instance;
-                Samples s = PerVessel.GetOrCreateValue(v);
+                PGFreeFallGee s = SamplesOf(v);
                 Vector3d[] stock = Buffer(v);
                 int length = stock != null ? stock.Length : 0;
                 if (length == 0) return;
@@ -83,10 +79,36 @@ namespace ProceduralGalaxies.StockFixes
             catch (Exception e) { Fail(e); }
         }
 
+        /// <summary>
+        /// <paramref name="v"/>'s module: a scan of its <c>vesselModules</c> list (managed, about 20 entries). KSP adds one of
+        /// each module type to every vessel in <c>Vessel.Awake</c> (decompile 1.12.5: <c>VesselModuleManager.AddModulesToVessel</c>,
+        /// every type found in the loaded assemblies); a vessel without one (its type switched off in
+        /// <c>VesselModuleManager</c>) gets one on its GameObject, so the samples still die with the vessel.
+        /// </summary>
+        private static PGFreeFallGee SamplesOf(Vessel v)
+        {
+            PGFreeFallGee s = v.FindVesselModuleImplementing<PGFreeFallGee>();
+            if (s != null) return s;
+            s = v.GetComponent<PGFreeFallGee>();
+            return s != null ? s : v.gameObject.AddComponent<PGFreeFallGee>();
+        }
+
         private static void Fail(Exception e)
         {
             failed = true;
             Log.Warn("Free-fall g fix switched off for this session: " + e.Message);
         }
+    }
+
+    /// <summary>
+    /// <see cref="FreeFallGeeLag"/>'s samples for one vessel: the last 20 frames' <c>perturbation_immediate</c>, indexed as
+    /// stock's own buffer, and how many of them belong to the current uninterrupted run. A vessel module so they live
+    /// exactly as long as the vessel. No KSP fields and no callbacks: in saves it is an empty node in VESSELMODULES, which
+    /// stock skips once the mod is gone.
+    /// </summary>
+    internal sealed class PGFreeFallGee : VesselModule
+    {
+        internal Vector3d[] Values = new Vector3d[0];
+        internal int Count;
     }
 }
