@@ -180,7 +180,7 @@ Each entry declares:
 
 | Contribution | Interface | Read by |
 |---|---|---|
-| Height | `IHeightTerm` (stage, blend mode, bounding cap or lattice, `RawMin`/`RawMax`, probes) | `TerrainField.Raw` |
+| Height | `IHeightTerm` (stage, blend mode, bounding cap or lattice, `RawMin`/`RawMax`, probes, its declared change over a region: see the W6 notes) | `TerrainField.Raw` |
 | Colour | `IColourTerm` (stage, mask) | `TerrainField.Evaluate`, so scaled textures, `MapWorker` globes and the ground map get it |
 | Material | `IMaterialTerm` (ground family weights) | `TerrainField` material, ground shader |
 | Biome | a category (existing ones reused, named per kind) and a priority | `TerrainField` biome chain |
@@ -363,6 +363,74 @@ Sizes are code plus tests: S under 300 lines, M 300-800, L 800-1,500, XL over 1,
 
 **Built:** not yet. **In game:** not yet (one round: a vessel parked before the update, saved and loaded after it, on
 the same ground; no exceptions).
+
+#### W6 notes: absolute levels follow declared bounds
+
+Lava lakes and fresh rayed craters carry absolute levels read from today's ground at placement. On a composed field the
+ground under them moves, so the levels must move too. Five review rounds showed that reading the composed ground cannot
+do this safely: a lake must stay no higher above the lowest point of its rim than today's lake did, and a notch
+narrower than the spacing of the readings (a pit, a graben or a small crater on the rim) is never found, however many
+points are read. Round 4 left lava up to 461 m above such notches, and the denser search cost up to 2.5 ms per
+constructor. So the levels no longer depend on readings. They follow bounds that the terms declare.
+
+- **Contract.** Every `HeightTerm` implements `Change(region, low, high)`. It returns the least and greatest
+  `Apply(h) - h` over every direction of a `TermRegion` (a circle, cap or annulus round a unit centre), for every height
+  so far `h` in `[low, high]`, with any context. Every `SubstrateTerm` implements `MaxShift(region)`: the most it moves
+  the continent value there.
+- **The bound must be true.** It may be loose but never tight past the real change. The pipeline widens it to 0 where
+  a region leaves the term's cap. `ChangeFromBounds` gives what the term's `HeightBounds` imply: always true, but blind
+  to place. A term with instances (a crater population, a graben) culls them with `TermRegion.NearestChord`, which
+  allows for the rounding of `sqrt(2 - 2 p·c)`.
+- **The bound must be cheap.** No field reads and no allocation. Results must be deterministic on .NET and Mono.
+- **Test hook.** `DeclaredChangeTests` checks each term type against its real change. It uses random and adversarial
+  regions: rings through narrow bowls, grabens off the centre, twelve-crater populations, and floors at every depth.
+- **Invariant.** The field adds the declared changes stage by stage into a bound of the composed ground less today's
+  over a region (`GroundChange`). The bound covers:
+  - substrate shifts, through the continents, the ranges (slope ≤ 6) and the plains that flatten them;
+  - each replaced legacy term's range;
+  - basins as a 0.5-1 contraction;
+  - rayed craters as a pull toward their moved level.
+- **How a lake moves.** With m the least change over the rim's ring (one caldera radius out) and the ring at 1.5
+  radii, a lake moves by `min(0, m)`. It rises only when both rings and the whole caldera rose, and then by the least of
+  those rises. So at every point of the rim, read or not, `level - composed rim ≤ today's level - today's rim`. The
+  1.5-radius ring keeps the lake in a basin.
+- **What happens after the move:**
+  - The floor (seven points on both grounds) is read only to tell whether lava is left: a lake less than 1 mm over its
+    floor, or under a raised floor, is removed.
+  - On an ocean body a lake whose rim may drop below the sea is quenched.
+  - Rayed craters re-read their pre-impact level (8 points) only where the bound says their rim circle moved.
+  - Hot calderas read their share left (cosmetic) only where their caldera may have moved.
+  - Where every declaration is 0 (identity terms, terms elsewhere), nothing is read and the levels are today's, bit
+    for bit.
+- **Consequences an author should know.** Over-lowering is the price, never lava above a breach:
+  - A min, max, fill or scale term bounds its change by the whole range of heights, so one that reaches a rim drains
+    the lake. Declare a tighter bound where the term can, for example a fill whose weight is 0 over the region.
+  - An additive term that adds exactly `v` everywhere should declare `(v, v)`, so lakes move with it.
+  - Replacing continents, craters or ranges, or a substrate shift, lowers or drains the lakes those ranges reach.
+- **Cost.** These are Mono constructor times over the golden bodies with two lava lakes, on a quiet core. The identity
+  and one-term arms read nothing: their max is 0.055 ms, the same as version 4 (0.052 ms). The sampled search before
+  this design cost 0.75 ms here, and 0.21 ms with no level search at all. The site-sets arm max is 0.74 ms, the same
+  as before any level search (0.74 ms); the site-set build is what costs.
+- **Per-sample cost: the lean path.** A pipeline that replaces nothing and has no substrate (no substrate term, no site
+  lookup) takes its heights on the lean path. That path is today's `Raw` statement for statement, with each stage's
+  height terms called out of line, and it fills the context only at the first stage with terms. A field whose
+  features only move heights samples through today's evaluation over those heights.
+  - Tests (`LeanPathTests`) and the census rule W6.lean check that the lean path gives the general path's output bit
+    for bit.
+  - The one-term arm of `GoldenCheck --bench-pipeline` (core 15, quiet machine), Sample / Height / Sample with
+    material, in µs:
+
+    | Run | Mono | .NET |
+    |---|---|---|
+    | Empty and one-term arms only (`--arms 1,2`) | +0.012-0.015 / +0.014 / +0.014-0.017 | +0.001-0.003 / +0.004-0.005 / +0.009-0.011 |
+    | All six arms, 1,000 directions | +0.021-0.024 / +0.014-0.017 / +0.019-0.026 | +0.004 / +0.012 / +0.014 |
+    | All six arms, 4,000 directions | +0.013 / +0.018 / +0.017 | (not run) |
+
+  - With all six arms interleaved, the lean path's own code goes cold between calls, and longer calls amortise that.
+  - The thread's context costs about 0.003 µs; the rest is the stage tests, the frame and the term's call.
+  - Substrate terms, site sets and replaced legacy terms take the general path. The identity arm, which has a
+    substrate term, costs +0.09 µs on Mono; the site-sets arm costs +0.18 µs, part of it the terrain the substrate
+    moves.
 
 ### Wave 1: every solid body (`SurfaceGenerator.Version` 5)
 | Unit | SF | Needs | Unit-specific tests | Preview | Size |
