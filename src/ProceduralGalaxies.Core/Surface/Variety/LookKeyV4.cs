@@ -10,7 +10,7 @@ namespace ProceduralGalaxies.Core.Surface.Variety
     /// text or its thresholds; add a new key class instead.
     /// <list type="bullet">
     /// <item>L1: body kind × surface style ("Moon/Classic").</item>
-    /// <item>L2: L1 + ocean, polar caps, cloud kind (<see cref="CloudLook.For"/>, "None" without clouds), glow.</item>
+    /// <item>L2: L1 + ocean, polar caps, cloud kind (<see cref="CloudLook.For(Ksp.KspBodySpec)"/>, "None" without clouds), glow.</item>
     /// <item>L3: L2 + mountains, crater regime (none, sparse below 0.15 presence, moderate below 0.4, heavy), the three
     /// B3 feature flags (V volcano, B basin, C canyon) and the six B6 landform flags (D dunes, M mesas, R rifts, Y rayed
     /// craters, N vent fields, L lava lakes).</item>

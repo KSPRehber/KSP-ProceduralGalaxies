@@ -116,7 +116,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Variety
             }
             Assert.True(nowSmallest >= v4Smallest, "a large class has fewer collision-effective looks than v4's smallest (" +
                 Smallest(now) + " against " + Smallest(v4) + ")");
-            // The flagged-bodies floor needs the F1-F30 checker, which a later wave 0 unit adds.
+            // The flagged-bodies floor (the F1-F30 checker of surface features W7): RuleCheckTests.CurrentVersion_FlagsNoMoreThanVersion4.
         }
 
         [Fact]

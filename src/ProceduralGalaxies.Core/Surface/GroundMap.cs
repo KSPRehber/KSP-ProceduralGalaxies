@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Imaging;
+using ProceduralGalaxies.Core.Surface.Hooks;
 
 namespace ProceduralGalaxies.Core.Surface
 {
@@ -209,6 +210,19 @@ namespace ProceduralGalaxies.Core.Surface
         public static GroundMapTile Bake(TerrainField field, GroundMapSettings settings, GroundMapRect rect, GroundMapTile? reuse)
         {
             if (field == null) throw new ArgumentNullException(nameof(field));
+            return Bake(field, settings, rect, reuse, CosmeticHooks.For(field.Spec));
+        }
+
+        /// <summary>
+        /// The same with <paramref name="hooks"/>' ground terms applied to every sample after the field's own colour and
+        /// material (surface features W7; the other overloads use the body's hooks from the Core registry, none before
+        /// surface version 5). Heights never change, so the normals are the field's.
+        /// </summary>
+        public static GroundMapTile Bake(TerrainField field, GroundMapSettings settings, GroundMapRect rect, GroundMapTile? reuse, CosmeticHooks hooks)
+        {
+            if (field == null) throw new ArgumentNullException(nameof(field));
+            if (hooks == null) throw new ArgumentNullException(nameof(hooks));
+            IGroundTerm[]? ground = hooks.GroundOrNull;
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             if (rect.Width <= 0 || rect.Height <= 0) throw new ArgumentOutOfRangeException(nameof(rect));
             double R = field.Spec.RadiusM;
@@ -246,6 +260,15 @@ namespace ProceduralGalaxies.Core.Surface
                                 continue;
                             }
                             SurfaceSample s = field.Sample(x, y, z, out GroundMaterial m);
+                            if (ground != null)
+                            {
+                                // Cosmetic only: the terms may tint and move material, never the height or the biome.
+                                double h0 = s.Height;
+                                int b0 = s.Biome;
+                                for (int g = 0; g < ground.Length; g++) ground[g].Apply(x, y, z, ref s, ref m);
+                                s.Height = h0;
+                                s.Biome = b0;
+                            }
                             sh += s.Height;
                             // Colours average in (about) linear light: squares of the stored values.
                             sr += s.R * s.R;

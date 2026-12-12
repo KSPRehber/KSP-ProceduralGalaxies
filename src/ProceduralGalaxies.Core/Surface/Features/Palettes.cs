@@ -12,7 +12,10 @@ namespace ProceduralGalaxies.Core.Surface.Features
     /// <item>sulfur yellows only on a heat-pipe body or a volcanic stagnant lid with a sulfur supply (SF-115 "HP, or volcanic SL
     /// with sulfur"; the supply already needs tidal heat on a moon, F20), never with oxygen (F7: S8 does not form with O2),
     /// only where sulfur lies at the surface (solid, the A13 pools or the A1 vent-fed ponds, at 700 K or less: §5.2's sulfur
-    /// row) and on the heat-pipe set's ground (§6.1: no thick air or sea, a young unit, not all units old);</item>
+    /// row) and on the heat-pipe set's ground (§6.1: no thick air or sea, a young unit, not all units old), and never beside
+    /// surface water, Table A A3's brine seeps included (PS-17: SO2 and water make sulfates; surface features W7). A heat-pipe
+    /// body the seeps keep from the yellows reads as rust and sulfates (<see cref="PaletteFamily.Oxidised"/>, Mars's jarosite)
+    /// where rust is allowed;</item>
     /// <item>rust only with past water or oxygen (SF-117); salts only where a liquid dried out, never on the Ocean kind's
     /// permanent sea (SF-112, §5.3), and not on airless, heat-pipe or active-ice bodies (§6.1 evaporites row: Air0 X, HP X,
     /// IA X);</item>
@@ -54,6 +57,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
             }
             if (carbonSystem) return PaletteFamily.Carbonaceous; // SF-152: every rocky body of a carbon-rich system
             if (SulfurAllowed(s) && s.Regime == TectonicRegime.HeatPipe) return PaletteFamily.Sulfurous;
+            if (SulfateGround(s)) return PaletteFamily.Oxidised;
             if (s.CarbonFraction > CarbonaceousFraction) return PaletteFamily.Carbonaceous;
             if (s.HasOxygen || (s.PastWet && s.Liquid == LiquidKind.None && s.Kind == BodyKind.Rocky)) return PaletteFamily.Oxidised;
             if ((s.Theme & SystemTheme.IronRich) != 0 || s.CoreMassFraction >= IronRichCoreFraction) return PaletteFamily.IronRich;
@@ -88,7 +92,7 @@ namespace ProceduralGalaxies.Core.Surface.Features
                 list.Add(PaletteFamily.Carbonaceous); // SF-152: graphite and tar on every rocky body
                 return list;
             }
-            bool water = s.HasOxygen || s.PastWet || s.Water == WaterInventory.Wet;
+            bool water = RustWater(s);
             list.Add(PaletteFamily.Basaltic);
             if (s.Kind != BodyKind.Lava) list.Add(PaletteFamily.Anorthositic);
             list.Add(PaletteFamily.IronRich);
@@ -127,7 +131,23 @@ namespace ProceduralGalaxies.Core.Surface.Features
         /// (the pools' top; it boils at 718 K at 1 bar), and the ground is the heat-pipe set's (§6.1: no thick air or sea, a
         /// unit under 1 Gyr and not every unit over 3 Gyr).
         /// </summary>
-        public static bool SulfurAllowed(PlanetState s) =>
+        public static bool SulfurAllowed(PlanetState s) => SulfurGate(s) && s.Liquid != LiquidKind.Water;
+
+        /// <summary>
+        /// Surface features W7 (the W5 physics review's case 1): a heat-pipe body that passes the sulfur gate but has water at
+        /// the surface (Table A A3's brine seeps; seas already fail the gate) where rust is allowed: its sulfur and water make
+        /// sulfates and rust (PS-17, SF-117), so its on-axis family is <see cref="PaletteFamily.Oxidised"/>. Owner reading
+        /// <c>owner.reading.sulfurWithSeeps</c>.
+        /// </summary>
+        public static bool SulfateGround(PlanetState s) =>
+            s.Regime == TectonicRegime.HeatPipe && s.Liquid == LiquidKind.Water && SulfurGate(s) && RustWater(s) && !BodyCharacter.IcyKind(s.Kind) &&
+            (s.Theme & SystemTheme.CarbonRich) == 0;
+
+        /// <summary>SF-117: rust needs water now or before, or oxygen (the rock families' <see cref="PaletteFamily.Oxidised"/> gate).</summary>
+        private static bool RustWater(PlanetState s) => s.HasOxygen || s.PastWet || s.Water == WaterInventory.Wet;
+
+        /// <summary>The sulfur gate of <see cref="SulfurAllowed"/> before its water clause.</summary>
+        private static bool SulfurGate(PlanetState s) =>
             s.SulfurSupply && (s.Regime == TectonicRegime.HeatPipe || s.Regime == TectonicRegime.StagnantLid) && !s.HasOxygen && s.MixOf(Gas.O2) <= 0 &&
             (s.PhaseOf(Volatile.S) == Phase.Ice || s.PhaseOf(Volatile.S) == Phase.Liquid || s.Liquid == LiquidKind.Sulfur) && s.SurfaceTemperatureK <= SulfurMaxK &&
             !Themes.ThickAir(s) && !Themes.Sea(s) && Themes.HasYoungUnit(s); // a unit under 1 Gyr: Young R, and so not every unit old (Old X)
