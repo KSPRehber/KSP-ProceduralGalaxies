@@ -98,7 +98,14 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>Lava and sulfur worlds: every summit caldera glows (B3). Not lava lakes, which glow on their own.</summary>
         private readonly bool _hotCalderas;
 
-        public TerrainField(SurfaceSpec spec)
+        public TerrainField(SurfaceSpec spec) : this(spec, null) { }
+
+        /// <summary>
+        /// The field of <paramref name="spec"/>; from surface version 5 its selected features are composed from
+        /// <paramref name="registry"/> (null: the Core registry, <see cref="Features.FeatureRegistry.Default"/>; tests and tools
+        /// pass stub registries). Versions 1-4 never compose (surface features W6, <c>TerrainComposed.cs</c>).
+        /// </summary>
+        public TerrainField(SurfaceSpec spec, Features.FeatureRegistry? registry)
         {
             _s = spec ?? throw new ArgumentNullException(nameof(spec));
             _radius = spec.RadiusM;
@@ -122,12 +129,13 @@ namespace ProceduralGalaxies.Core.Surface
             _bandScale = band > 1 ? 1 / band : 1;
             _shoreM = Math.Max(15, 0.02 * Math.Max(0, spec.BandHighM));
             _clamp = spec.MaxHeightM > spec.MinHeightM;
+            _pipe = ComposePipeline(spec, registry, out _pipeRaw, out _pipeEval); // surface features W6: null before version 5
 
             var names = new List<string>();
             for (int i = 0; i < _biomeOf.Length; i++)
             {
                 var c = (BiomeCategory)i;
-                if (!Has(spec, c)) { _biomeOf[i] = -1; continue; }
+                if (!Listed(spec, c)) { _biomeOf[i] = -1; continue; }
                 _biomeOf[i] = names.Count;
                 names.Add(BiomeName(spec.Kind, spec.Style, c));
             }
@@ -146,11 +154,15 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>Biome display names, in a fixed order per spec. <see cref="SurfaceSample.Biome"/> indexes this list.</summary>
         public IReadOnlyList<string> Biomes { get; }
 
-        /// <summary>Lowest raw height (before the sea-level offset) any direction can give, in metres.</summary>
+        /// <summary>
+        /// Lowest raw height (before the sea-level offset) any direction can give, in metres. From version 5 the composed
+        /// stages' bound (<c>TerrainComposed.cs</c>), which equals this one when no feature adds height or replaces a term.
+        /// </summary>
         public double RawMinM
         {
             get
             {
+                if (_pipe != null) return _pipe.RawMinM; // surface features W6: through the composed stages
                 double m = -_s.ContinentAmplitudeM;
                 foreach (CraterField c in _craters) m -= CraterField.FloorDepth * c.MaxDepth * _radius;
                 foreach (Dome v in _volcanoes) m -= v.Dc;
@@ -161,11 +173,12 @@ namespace ProceduralGalaxies.Core.Surface
             }
         }
 
-        /// <summary>Highest raw height (before the sea-level offset) any direction can give, in metres.</summary>
+        /// <summary>Highest raw height (before the sea-level offset) any direction can give, in metres (from version 5, composed).</summary>
         public double RawMaxM
         {
             get
             {
+                if (_pipe != null) return _pipe.RawMaxM; // surface features W6: through the composed stages
                 double m = _s.ContinentAmplitudeM + (_s.HasMountains ? _s.MountainAmplitudeM : 0);
                 foreach (CraterField c in _craters) m += CraterField.RimHeight * c.MaxDepth * _radius;
                 foreach (Dome v in _volcanoes) m += v.H;
@@ -229,6 +242,7 @@ namespace ProceduralGalaxies.Core.Surface
 
         private SurfaceSample Evaluate(double x, double y, double z, out BiomeCategory cat, bool wantMaterial, out GroundMaterial material)
         {
+            if (_pipeEval) return EvaluatePipe(x, y, z, out cat, wantMaterial, out material); // surface features W6 (version 5+)
             double h = Bound(Raw(x, y, z, out Marks mk) + _s.SeaLevelOffsetM);
             double c = mk.C, ridge = mk.Ridge, bowl = mk.Bowl, bigBowl = mk.BigBowl;
             double band = (h - _s.BandLowM) * _bandScale;
@@ -331,6 +345,7 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>Raw height (before the sea-level offset), plus what colour and biomes reuse.</summary>
         private double Raw(double x, double y, double z, out Marks mk)
         {
+            if (_pipeRaw) return RawPipe(x, y, z, out mk); // surface features W6 (version 5+)
             mk = default;
             double cf = _s.ContinentFrequency;
             double c = _continents.Fbm(x * cf, y * cf, z * cf, _s.ContinentOctaves, Lacunarity, _s.ContinentGain);
@@ -584,7 +599,8 @@ namespace ProceduralGalaxies.Core.Surface
         /// centres), for the generator's height bounds (a 2 048-point sample can miss a narrow canyon or a summit) and for
         /// tests and previews. Order: two per volcano, two per basin, one per trough; then the landforms' (B6), in placement
         /// order: one per dune sea (its centre), one per mesa field (a plateau top), two per rift (floor, shoulder), one per
-        /// vent field (a fracture), two per rayed crater (centre, rim), one per lava lake (its centre).
+        /// vent field (a fracture), two per rayed crater (centre, rim), one per lava lake (its centre). From version 5 the feature
+        /// height terms' probes follow, in term order.
         /// </summary>
         public IEnumerable<(double X, double Y, double Z)> FeatureProbes()
         {
@@ -601,6 +617,8 @@ namespace ProceduralGalaxies.Core.Surface
             foreach (Trough t in _troughs) yield return (t.Cx, t.Cy, t.Cz);
             if (_lf != null)
                 foreach (var p in _lf.Probes) yield return p;
+            if (_pipe != null) // surface features W6: then the height terms' probes, in term order
+                foreach (var p in _pipe.Probes) yield return p;
         }
 
         private static (double, double, double) Offset(double x, double y, double z, double angle)

@@ -169,9 +169,9 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             foreach (FeatureDef d in core.Features) Assert.True(d.Number <= FeatureAttribute.MaxNumber, d + " is a stub number in Core");
             Assert.Equal(core.Count, FeatureRegistry.Discover(typeof(FeatureDef).Assembly).Count);
             Assert.Equal(0, FeatureRegistry.Empty.Count);
-            // Discovery finds concrete features only, in any order.
+            // Discovery finds concrete features only, in any order: the selection stubs and the composition pipeline's term stubs (W6).
             List<Type> found = FeatureRegistry.Discover(typeof(FeatureStubs).Assembly);
-            Assert.Equal(FeatureStubs.Types().Count, found.Count);
+            Assert.Equal(FeatureStubs.Types().Count + new List<Type>(ProceduralGalaxies.GoldenCheck.Terms.TermStubs.Types()).Count, found.Count);
             Assert.DoesNotContain(typeof(StubFeature), found);
         }
 
