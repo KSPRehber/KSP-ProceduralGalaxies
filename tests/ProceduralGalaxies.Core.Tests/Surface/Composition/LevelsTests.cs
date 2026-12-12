@@ -105,19 +105,14 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
         }
 
         /// <summary>
-        /// The lowest raw height on the sixteen points one caldera radius out that the level is held under (the points of the
-        /// lake's own floor basis: eight of them alone miss a notch between them that the level keeps).
+        /// The lowest raw height on the ring one caldera radius out (every channel out of the caldera crosses it), read on the
+        /// independent dense ring (<see cref="DenseRing"/>; review: sixteen fixed points miss a breach between them).
         /// </summary>
-        private static double RimLow(TerrainField f, in LandformInfo lake, double radius)
-        {
-            double low = double.PositiveInfinity;
-            for (int k = 0; k < 16; k++)
-            {
-                var (x, y, z) = Around(lake, lake.ScaleM / radius, k * Math.PI / 8);
-                low = Math.Min(low, f.RawHeightM(x, y, z));
-            }
-            return low;
-        }
+        internal static double RimLow(TerrainField f, in LandformInfo lake, double radius) => Composition.DenseRing.Read(f, lake, lake.ScaleM / radius).Low;
+
+        /// <summary>Points on the independent dense rings the rules are checked on, and the tolerance of a level against one (metres).</summary>
+        internal const int DenseRing = Composition.DenseRing.Points;
+        internal const double RingToleranceM = Composition.DenseRing.ToleranceM;
 
         /// <summary>The mean raw height on 24 points <paramref name="share"/> radii out (the review's ring).</summary>
         private static double Ring(TerrainField f, in LandformInfo i, double radius, double share)
@@ -178,7 +173,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                             double allowance = Math.Max(0, v4.RawHeightM(i.X, i.Y, i.Z) - RimLow(v4, i, s.RadiusM));
                             double over = centre - RimLow(f, i, s.RadiusM) - allowance;
                             w = Math.Max(w, over);
-                            if (over > 1e-6 * Math.Max(1, Math.Abs(centre)))
+                            if (over > RingToleranceM)
                                 lock (fail) fail.Add(name + ", golden body " + b + ": lava " + over.ToString("F1") + " m above the rim's lowest point");
                         }
                         else if (i.Kind == LandformKinds.RayedCraters)

@@ -107,18 +107,37 @@ namespace ProceduralGalaxies.GoldenCheck
 
             // Constructors: ms per body, the best of three passes.
             Console.WriteLine();
-            Console.WriteLine("TerrainField constructor (ms per body, best of 3 passes over the bodies)");
+            Console.WriteLine("TerrainField constructor (ms per body, best of 3 passes over the bodies; the slowest body, best of its 3, and its lava lakes)");
             var ctor = new double[Arms.Length];
-            for (int a = 0; a < Arms.Length; a++) ctor[a] = double.MaxValue;
+            var each = new double[Arms.Length, specs.Count];
+            for (int a = 0; a < Arms.Length; a++)
+            {
+                ctor[a] = double.MaxValue;
+                for (int b = 0; b < specs.Count; b++) each[a, b] = double.MaxValue;
+            }
             for (int pass = 0; pass < 3; pass++)
                 for (int a = 0; a < Arms.Length; a++)
                 {
                     var sw = Stopwatch.StartNew();
-                    for (int b = 0; b < specs.Count; b++) _sink += Field(a, specs[b]).RawMaxM;
+                    for (int b = 0; b < specs.Count; b++)
+                    {
+                        long t0 = sw.ElapsedTicks;
+                        _sink += Field(a, specs[b]).RawMaxM;
+                        each[a, b] = Math.Min(each[a, b], (sw.ElapsedTicks - t0) * 1000.0 / Stopwatch.Frequency);
+                    }
                     ctor[a] = Math.Min(ctor[a], sw.Elapsed.TotalMilliseconds / specs.Count);
                 }
             for (int a = 0; a < Arms.Length; a++)
-                Console.WriteLine("  " + Arms[a].PadRight(18) + " " + F(ctor[a], "0.000") + (a == 0 ? "" : "   Δ " + Signed(ctor[a] - ctor[0], "0.000")));
+            {
+                int worst = 0;
+                for (int b = 1; b < specs.Count; b++)
+                    if (each[a, b] > each[a, worst]) worst = b;
+                int lakes = 0;
+                foreach (LandformInfo i in fields[0][worst].PlacedLandforms)
+                    if (i.Kind == LandformKinds.LavaLakes) lakes++;
+                Console.WriteLine("  " + Arms[a].PadRight(18) + " " + F(ctor[a], "0.000") + (a == 0 ? "" : "   Δ " + Signed(ctor[a] - ctor[0], "0.000")) +
+                                  "   slowest " + F(each[a, worst], "0.000") + " (v4 " + F(each[0, worst], "0.000") + ", " + lakes + " lava lakes)");
+            }
 
             SiteSets();
             Console.WriteLine();

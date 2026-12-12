@@ -47,6 +47,12 @@ namespace ProceduralGalaxies.Core.Surface.Composition
         /// <summary>Whether direction (x, y, z) lies in the term's cap (always true without one). Inlined by the pipeline.</summary>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         internal bool Covers(double x, double y, double z) => _minDot <= -2 || x * _cx + y * _cy + z * _cz >= _minDot;
+
+        /// <summary>The cap's centre and the least dot product with it (<see cref="SetCap"/>); undefined without a cap.</summary>
+        internal double CapX => _cx;
+        internal double CapY => _cy;
+        internal double CapZ => _cz;
+        internal double CapMinDot => _minDot;
     }
 
     /// <summary>
@@ -162,10 +168,39 @@ namespace ProceduralGalaxies.Core.Surface.Composition
 
         /// <summary>
         /// Directions where the term reaches its extremes (a summit, a floor, a narrow trough's axis), for the generator's
-        /// height bounds and biome list (a 2,048-point sample misses narrow features) and for tests and previews. Called once,
-        /// at construction.
+        /// height bounds and biome list (a 2,048-point sample misses narrow features), for the levels the field reads (see
+        /// <see cref="FeatureWidth"/>), and for tests and previews. Called once, at construction.
         /// </summary>
         public virtual void Probes(System.Collections.Generic.ICollection<(double X, double Y, double Z)> into) { }
+
+        /// <summary>
+        /// The narrowest feature the term makes, as an angle on the unit sphere (radians): a trough's or pit's floor, a crater's
+        /// rim. The field reads some levels on rings: a lava lake spills where its caldera rim is lowest, so the composed rim is
+        /// read on the caldera's ring (one caldera radius out) at the turn nearest the term's cap centre, at least twice per this
+        /// width along the arc of the ring the term's cap covers, at the turns of the term's probes near the ring
+        /// (<see cref="ProbesNear"/>), at 96 turns all round, and the lowest of those are refined along the ring. So a breach
+        /// in the rim (a pit, a crater, a graben crossing it anywhere, off its centre or between any fixed points) is found
+        /// if it is at least this wide or probed. 0, the default: the term's features are about as wide as its cap's radius
+        /// (a term without a cap: no narrower than a 96th of the ring). A term with narrower features declares this width, or
+        /// probes on them (a pit's floor; points along a trough's axis no further apart than its floor is wide). Read once,
+        /// at construction.
+        /// </summary>
+        public virtual double FeatureWidth => 0;
+
+        /// <summary>
+        /// The term's probes within <paramref name="reach"/> radians of unit direction (x, y, z), for reading a level there
+        /// (a lava lake's caldera rim, see <see cref="FeatureWidth"/>). The default lists <see cref="Probes"/> and keeps those
+        /// within reach; a term with very many instances (a crater population) overrides it with its own cull and may list
+        /// only some of them in <see cref="Probes"/>. Called at construction only.
+        /// </summary>
+        public virtual void ProbesNear(double x, double y, double z, double reach, System.Collections.Generic.ICollection<(double X, double Y, double Z)> into)
+        {
+            var all = new System.Collections.Generic.List<(double X, double Y, double Z)>();
+            Probes(all);
+            double minDot = Determinism.DetMath.Cos(Math.Min(Math.PI, reach)); // DetMath: the cull decides which probes are read
+            foreach (var p in all)
+                if (p.X * x + p.Y * y + p.Z * z >= minDot - 1e-12) into.Add(p);
+        }
     }
 
     /// <summary>

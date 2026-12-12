@@ -44,6 +44,15 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             Assert.True(c["lakes"] > 100 && c["rayedCraters"] > 1000 && c["duneSeas"] > 300,
                 "lakes " + c["lakes"] + ", rayed craters " + c["rayedCraters"] + ", dune seas " + c["duneSeas"]);
             Assert.True(c["probes.trough"] > 100 && c["probes.sink"] > 200 && c["probes.calderaFill"] > 100 && c["selections"] > 1000);
+            // The breaches of the rim off its centre and between any fixed rim points (review round 3), on every lake.
+            Assert.True(c["probes.rimPit"] == 5 * c["lakes"] && c["probes.rimCrater"] == c["lakes"] && c["probes.graben"] == 2 * c["lakes"] && c["probes.seaBreach"] > 100,
+                "rim pits " + c["probes.rimPit"] + ", craters " + c["probes.rimCrater"] + ", grabens " + c["probes.graben"] + ", sea breaches " + c["probes.seaBreach"]);
+            // Tilts toward each rim's lowest point (down and up), and crater populations across every rim (declared by probes,
+            // and by width), on (almost) every lake.
+            Assert.True(c["probes.tiltToward"] == 2 * c["lakes"] && c["probes.population"] > c["lakes"],
+                "tilts " + c["probes.tiltToward"] + ", populations " + c["probes.population"]);
+            // The worst lava over its rim's lowest point beyond today's, on the dense ring: within the tolerance.
+            Assert.True(c.Worst("F1.lava-spill.overM") <= LevelsTests.RingToleranceM, "worst " + c.Worst("F1.lava-spill.overM"));
         }
     }
 }

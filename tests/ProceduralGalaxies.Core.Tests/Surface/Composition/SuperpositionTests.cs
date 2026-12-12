@@ -180,8 +180,9 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
             // every height at its edge), at 0.5, 0.75 and 0.999 of the way from today's lake floor to its rim's lowest point. It
             // cuts the rim flat where the rim stood above its floor: the lava must not stand above every point of the rings at 1
             // and 1.5 caldera radii (review: 33 of 51 trough cases across a notch lake did, by up to 425 m), nor higher above the
-            // lowest of 16 rim points than today's lake did. Today's lakes that already stand above both rings are left out
-            // (none of the golden ones do).
+            // lowest point of its rim than today's lake did, both read on the independent dense ring (review round 3: never at
+            // the sixteen directions the field reads). Today's lakes that already stand above both rings are left out (none of
+            // the golden ones do).
             int cases = 0, notch = 0, drained = 0, frozen = 0;
             double highest = double.NegativeInfinity;
             var fail = new List<string>();
@@ -193,7 +194,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                 var v4 = new TerrainField(s);
                 double rc = i.ScaleM / s.RadiusM, cap = 2 * Math.Sin(2 * rc);
                 double surface4 = v4.RawHeightM(i.X, i.Y, i.Z), floor4 = surface4 - v4.LavaDepthAt(i.X, i.Y, i.Z);
-                var (rimLow4, rimHigh4) = Ring(v4, i, rc, 16);
+                var (rimLow4, rimHigh4) = DenseRing.Read(v4, i, rc);
                 double above4 = surface4 - Math.Max(rimHigh4, Ring(v4, i, 1.5 * rc, 16).High);
                 if (above4 > 0)
                 {
@@ -206,7 +207,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                     if (!(floor > floor4 + 1)) continue;
                     TerrainField f = Field(s, Trough, i.X, i.Y, i.Z, cap, floor);
                     double depth = f.LavaDepthAt(i.X, i.Y, i.Z), surface = f.RawHeightM(i.X, i.Y, i.Z);
-                    var (low1, high1) = Ring(f, i, rc, 16);
+                    var (low1, high1) = DenseRing.Read(f, i, rc);
                     double high = Math.Max(high1, Ring(f, i, 1.5 * rc, 16).High);
                     string label = "golden body " + b + " (" + s.Kind + "/" + s.Style + "), trough at " + frac + " of the depth";
                     string? why = null;
@@ -214,7 +215,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                         why = "lava " + depth.ToString("F1") + " m deep, surface " + surface.ToString("F1") + " above every point of both rings (up to " +
                               high.ToString("F1") + ")";
                     double over = depth > 0 ? surface - low1 - Math.Max(0, surface4 - rimLow4) : double.NegativeInfinity;
-                    if (why == null && over > 1e-6 * Math.Max(1, Math.Abs(surface)))
+                    if (why == null && over > DenseRing.ToleranceM)
                         why = "lava " + over.ToString("F2") + " m higher over its rim's lowest point than today's";
                     lock (fail)
                     {
@@ -231,6 +232,95 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Composition
                            highest.ToString("F1") + " m");
             Assert.True(fail.Count == 0, fail.Count + " failures, first: " + (fail.Count > 0 ? fail[0] : ""));
             Assert.True(lakes.Count > 40 && cases > 100 && notch > 30, cases + " troughs, " + notch + " across a notch lake");
+        }
+
+        [Fact]
+        public void BreachOfEveryLakeRim_OffItsAxis_HoldsTheLavaToTheBreach()
+        {
+            // Review round 3: a narrow pit on the rim between two of the sixteen fixed rim points left lava standing up to 4.7
+            // km above the gap (52 of 61 golden lakes). Around every golden lake, breaches that are not centred on the lake and
+            // fall between the field's fixed rim points: pits (0.12 caldera radii, flat 50 m below today's floor or half way
+            // down the lava) at turns between the fixed points and at an arbitrary turn, a pit just outside the ring, a crater
+            // (a bowl with a raised rim) on the ring, grabens crossing the rim off the centre (declared by probes along the
+            // axis, or by their width alone), and crater populations across the rim (one term, no cap). On the independent
+            // dense ring (DenseRing), the lava must stand no higher above the rim's lowest point than today's lake did (1 m),
+            // and never above every point of the rings at 1 and 1.5 radii.
+            int cases = 0, held = 0, drained = 0, reads = 0, rims = 0, mostReads = 0;
+            double worst = double.NegativeInfinity;
+            var fail = new List<string>();
+            var lakes = new List<(int, LandformInfo)>(Placed(LandformKinds.LavaLakes));
+            Parallel.ForEach(lakes, c =>
+            {
+                var (b, i) = c;
+                SurfaceSpec s = Golden[b];
+                var v4 = new TerrainField(s);
+                double rc = i.ScaleM / s.RadiusM, chord = 2 * Math.Sin(0.06 * rc);
+                double surface4 = v4.RawHeightM(i.X, i.Y, i.Z), depth4 = v4.LavaDepthAt(i.X, i.Y, i.Z), floor4 = surface4 - depth4;
+                var (rimLow4, rimHigh4) = DenseRing.Read(v4, i, rc);
+                var probes = new List<(string Name, FeatureRecord Record)>();
+                foreach (var (turn, floor) in new[] { (Math.PI / 16, floor4 - 50), (3 * Math.PI / 16, floor4 - 50), (2.399963229728653, floor4 - 50), (Math.PI / 16, surface4 - 0.5 * depth4) })
+                {
+                    var (x, y, z) = Around(i, rc, turn);
+                    probes.Add(("pit at turn " + turn.ToString("F3") + " floor " + floor.ToString("F0"), CensusProbes.Record(CensusProbes.RimPit, x, y, z, chord, floor)));
+                }
+                {
+                    var (x, y, z) = Around(i, 1.1 * rc, 5 * Math.PI / 16 + 0.1);
+                    probes.Add(("pit outside the rim", CensusProbes.Record(CensusProbes.RimPit, x, y, z, 2 * Math.Sin(0.075 * rc), floor4 - 50)));
+                }
+                {
+                    var (x, y, z) = Around(i, rc, 7 * Math.PI / 16);
+                    probes.Add(("crater on the rim", CensusProbes.Record(CensusProbes.RimCrater, x, y, z, 2 * Math.Sin(0.075 * rc), rimHigh4 - floor4 + 50)));
+                }
+                probes.Add(("graben (probes)", CensusProbes.Graben(i, CensusProbes.GrabenProbed, 0.55 * rc, 1.0, 2.5 * rc, 0.04 * rc, floor4 - 50)));
+                probes.Add(("graben (width)", CensusProbes.Graben(i, CensusProbes.GrabenWide, 0.7 * rc, 4.0, 2.5 * rc, 0.03 * rc, floor4 - 50)));
+                var craters = new List<(double X, double Y, double Z, double R, double D)>();
+                for (int k = 0; k < 10; k++)
+                {
+                    double turn = 0.2 + k * 2.399963229728653, r = (0.03 + 0.005 * k) * rc;
+                    var (x, y, z) = Around(i, (0.95 + 0.01 * k) * rc, turn);
+                    double d = v4.RawHeightM(x, y, z) - (surface4 - 0.5 * depth4);
+                    if (d > 1) craters.Add((x, y, z, 2 * Math.Sin(0.65 * r), d));
+                }
+                if (craters.Count > 0)
+                {
+                    probes.Add(("crater population (probes)", CensusProbes.Population(CensusProbes.PopulationProbed, craters)));
+                    probes.Add(("crater population (width)", CensusProbes.Population(CensusProbes.PopulationWide, craters)));
+                }
+                foreach (var (name, record) in probes)
+                {
+                    TerrainField f = CensusProbes.Field(s, record);
+                    Assert.Empty(f.CompositionProblems);
+                    double depth = f.LavaDepthAt(i.X, i.Y, i.Z), surface = f.RawHeightM(i.X, i.Y, i.Z);
+                    var (low, high1) = DenseRing.Read(f, i, rc);
+                    double high = Math.Max(high1, DenseRing.Read(f, i, 1.5 * rc).High);
+                    double over = depth > 0 ? surface - low - Math.Max(0, surface4 - rimLow4) : double.NegativeInfinity;
+                    string label = "golden body " + b + " (" + s.Kind + "/" + s.Style + "), " + name;
+                    string? why = null;
+                    if (over > DenseRing.ToleranceM)
+                        why = "lava " + over.ToString("F2") + " m higher over its rim's lowest point (" + low.ToString("F1") + ") than today's";
+                    else if (depth > 0 && surface > high + 1e-9 * Math.Max(1, Math.Abs(high)))
+                        why = "lava surface " + surface.ToString("F1") + " above every point of both rings";
+                    lock (fail)
+                    {
+                        foreach (TerrainField.LakeRim r in f.LakeRims)
+                        {
+                            rims++;
+                            reads += r.NowReads;
+                            mostReads = Math.Max(mostReads, r.NowReads);
+                        }
+                        cases++;
+                        if (depth <= 0) drained++;
+                        else if (surface < surface4 - 1) held++;
+                        if (depth > 0) worst = Math.Max(worst, over);
+                        if (why != null) fail.Add(label + ": " + why);
+                    }
+                }
+            });
+            _out.WriteLine(lakes.Count + " lakes, " + cases + " breaches: " + held + " lowered the lava to the breach, " + drained + " drained it; worst " +
+                           worst.ToString("F3") + " m over the rim's lowest point beyond today's; the field read each rim's composed ground " +
+                           (rims > 0 ? (reads / (double)rims).ToString("F0") : "0") + " times on average, at most " + mostReads);
+            Assert.True(fail.Count == 0, fail.Count + " failures, first: " + (fail.Count > 0 ? fail[0] : ""));
+            Assert.True(lakes.Count > 40 && cases > 400 && held > cases / 4, cases + " breaches, " + held + " held");
         }
 
         [Fact]
