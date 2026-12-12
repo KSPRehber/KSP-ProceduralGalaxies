@@ -74,6 +74,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             Assert.InRange(combined, 0.0002, 0.001);
             Assert.Equal(12, RarityLedger.Anomalies.Count);
             Assert.Equal(RarityLedger.Anomalies.Count, RarityLedger.Anomalies.Select(a => a.Name).Distinct().Count());
+            // The two classes the state can only approximate from above are marked as supersets.
+            Assert.Equal(new[] { "RingDebrisImpactBelt", "EquatorialRidge" }, RarityLedger.Anomalies.Where(a => a.Superset.Length > 0).Select(a => a.Name));
         }
 
         /// <summary>The nearest systems to the start are the nearest generated stars around Kerbol's place, nearest first.</summary>
@@ -85,13 +87,15 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             Assert.Equal(100, near.Count);
             Assert.Equal(100, near.Distinct().Count());
             GalaxyPosition home = HomeSystem.Position(sectors.Parameters);
+            // One query (about 0.4 s), then each id looked up in it.
+            var distance = new Dictionary<Vbid, double>();
+            foreach (FoundStar f in StarQuery.Within(sectors, home, 200)) distance[f.Star.Id] = f.DistanceLy;
             double last = -1;
             foreach (Vbid id in near)
             {
-                FoundStar? f = StarQuery.Within(sectors, home, 200).Cast<FoundStar?>().FirstOrDefault(s => s!.Value.Star.Id.Equals(id));
-                Assert.True(f.HasValue, id + " is not within 200 ly of home");
-                Assert.True(f!.Value.DistanceLy >= last);
-                last = f.Value.DistanceLy;
+                Assert.True(distance.TryGetValue(id, out double d), id + " is not within 200 ly of home");
+                Assert.True(d >= last);
+                last = d;
             }
         }
 
@@ -127,6 +131,11 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             Assert.Equal(FeatureStubs.Registry.Count, rows.Count);
             for (int i = 0; i < rows.Count; i++) Assert.StartsWith("ledger.SF-" + FeatureStubs.Registry.Features[i].Number + " ", rows[i]);
             Assert.Contains(lines, l => l.StartsWith("anomaly.combined ", StringComparison.Ordinal) && l.Contains(" inside "));
+            Assert.Contains(lines, l => l.StartsWith("anomaly.EquatorialRidge ", StringComparison.Ordinal) && l.Contains("the class is a superset, not checked: past fast spin"));
+            // Per 100k systems on the mapped bodies first (research 30 §8.4's 3.37 per system), then on every solid body.
+            string giant = lines.Single(l => l.StartsWith("anomaly.GiantImpactAftermath ", StringComparison.Ordinal));
+            double mappedRate = (double)one.MappedBodies / one.Systems / 50_000 * 100_000, allRate = (double)one.Bodies / one.Systems / 50_000 * 100_000;
+            Assert.Contains(string.Format(System.Globalization.CultureInfo.InvariantCulture, "per 100k systems {0:0.0} mapped, {1:0.0} all solid", mappedRate, allRate), giant);
             Assert.Equal(-1, one.Held(1));
 
             RarityLedger core = RarityLedger.Run(sampler, 20, FeatureSet.FirstVersion, FeatureRegistry.Default, 4, nearestSystems: 0);
@@ -146,6 +155,25 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Features
             wrongShare.Ledger_ShareInsideItsTierBand();   // the same selection as SF-901: inside its band
             Assert.Contains("too small to count as a signature from orbit",
                 Assert.ThrowsAny<Exception>(() => new SmallDomeContract().Signature_VisibleFromOrbit()).Message);
+        }
+
+        /// <summary>
+        /// The visibility part covers every real ground signature, with or without the air (on bodies whose ground is seen),
+        /// and the sample holds bodies on both sides of today's full-cover clouds.
+        /// </summary>
+        [Fact]
+        public void VisibilityPart_CoversGroundAndAirSignatures()
+        {
+            Assert.True(FeatureVisibility.GroundProofApplies(new FeatureAttribute(55, "basin") { Signature = true, Channels = Channels.Height | Channels.Colour }));
+            Assert.True(FeatureVisibility.GroundProofApplies(new FeatureAttribute(56, "plume") { Signature = true, Channels = Channels.Height | Channels.Air }));
+            Assert.False(FeatureVisibility.GroundProofApplies(new FeatureAttribute(57, "haze") { Signature = true, Channels = Channels.Air }));
+            Assert.False(FeatureVisibility.GroundProofApplies(new FeatureAttribute(58, "basin") { Channels = Channels.Height }));
+            Assert.False(FeatureVisibility.GroundProofApplies(new FeatureAttribute(901, "stub") { Signature = true, Channels = Channels.Height }));
+            int hidden = 0, seen = 0;
+            foreach (PlanetState s in FeatureSample.SolidBodies.Take(200))
+                if (FeatureVisibility.HiddenFromOrbit(s)) hidden++;
+                else seen++;
+            Assert.True(hidden > 0 && seen > 0, hidden + " hidden, " + seen + " seen");
         }
 
         /// <summary>Not public: xunit does not run its facts on their own.</summary>

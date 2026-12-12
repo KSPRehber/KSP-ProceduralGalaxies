@@ -173,15 +173,17 @@ namespace ProceduralGalaxies.Core.Surface.Variety
     /// add dimensions, but L3-v5 is still reported, so targets are never met by redefining the key.
     /// <list type="bullet">
     /// <item><b>Versions 1-4</b> hold none of the new components, so their L3-v5 key is their L3-v4 key, character for
-    /// character: version 4 re-baselined under L3-v5 is the v4 scorecard's <c>keys.*</c> numbers (836 entropy-effective,
-    /// 292 collision-effective, 1,710 same-look pairs per 1,000 bodies, 7.0 % of systems with a repeat).</item>
+    /// character: version 4 re-baselined under L3-v5 is the v4 scorecard's <c>keys.*</c> numbers (audit sample: 836
+    /// entropy-effective by the plug-in estimator, 862 by Miller-Madow; 292 collision-effective; 1,710 same-look pairs per
+    /// 1,000 bodies; 7.0 % of systems with a repeat).</item>
     /// <item><b>Visibility.</b> A component counts only when a player sees it from orbit: under an opaque deck or haze
     /// (<see cref="Hidden"/>) the ground's components drop out; a signature counts when its feature shows in a channel seen
     /// from orbit at a band large enough (<see cref="SignatureCounts"/>), and the feature contract
-    /// (<c>Signature_VisibleFromOrbit</c>) proves each real ground signature changes at least
-    /// <see cref="SignatureMinSphereShare"/> of the sphere by a visible amount (<see cref="ChangedShare"/>) on every body it
-    /// is drawn on; painted liquids count from <see cref="LiquidMinCover"/> of the surface and clouds from
-    /// <see cref="CloudMinCover"/>.</item>
+    /// (<c>Signature_VisibleFromOrbit</c>) checks that each real signature with a ground channel changes at least
+    /// <see cref="SignatureMinSphereShare"/> of the sphere by a visible amount (<see cref="ChangedShare"/>) on the eligible
+    /// bodies it samples (a sample, one draw per body: not a proof for every body); painted liquids count from
+    /// <see cref="LiquidMinCover"/> of the surface, clouds from <see cref="CloudMinCover"/> and a haze from
+    /// <see cref="HazeMinOpticalDepth"/>.</item>
     /// <item><b>Class</b> (L1-v5): body kind × regime (<see cref="Class(SurfaceSpec, string)"/>), the class the per-class floors use from
     /// version 5; kind × style (<see cref="LookKeyV4.Class"/>) is still reported.</item>
     /// </list>
@@ -216,10 +218,21 @@ namespace ProceduralGalaxies.Core.Surface.Variety
         public const double LiquidMinCover = 0.01;
         /// <summary>A cloud species counts from this cover (thin wisps under it read as clear from orbit).</summary>
         public const double CloudMinCover = 0.05;
+        /// <summary>
+        /// A haze counts from this vertical optical depth (visible light): under it the haze tints the disc by less than
+        /// about one just-noticeable step (<see cref="SignatureMinColourDelta"/>), so it reads as clear from orbit, as the
+        /// wisps under <see cref="CloudMinCover"/> do. Pluto's layered haze (vertical depth of order 0.01) shows at the limb,
+        /// chiefly in forward scattering, not as a tint of the disc.
+        /// </summary>
+        public const double HazeMinOpticalDepth = 0.05;
 
         /// <summary>
-        /// A signature must change the orbit view on at least this share of the sphere (a cap of about 0.09 rad, a little
-        /// under a tenth of the radius: research 30 §8.3 "at least 5-10 % of the radius").
+        /// A signature must change the orbit view on at least this share of the sphere: a cap of about 0.09 rad, a little
+        /// under a tenth of the radius. Research 30 §8.3 asks for "at least 5-10 % of the radius", which is 0.06-0.25 % of
+        /// the sphere (a cap of 0.05 rad covers (1 − cos 0.05) / 2 = 0.0625 %, one of 0.1 rad 0.25 %); this threshold
+        /// deliberately takes the top of that range, so a true-to-scale feature at its lower end (a Loki-type lava lake of
+        /// about 200 km on Io, 0.055 rad, 0.075 %) counts only with the surroundings it changes. The owner may lower it to the
+        /// bottom of the band (0.000625) before any feature ships (wave-0 review, decision b).
         /// </summary>
         public const double SignatureMinSphereShare = 0.002;
         /// <summary>A direction counts as changed when its OKLab colour moves at least this far (about one just-noticeable step).</summary>
@@ -233,9 +246,8 @@ namespace ProceduralGalaxies.Core.Surface.Variety
         /// The share of <paramref name="directions"/> Fibonacci directions (equal areas) where <paramref name="with"/> and
         /// <paramref name="without"/> differ visibly from orbit: OKLab colour by <see cref="SignatureMinColourDelta"/>, height
         /// by <see cref="SignatureMinReliefShare"/> of <paramref name="radiusM"/>, or glow by <see cref="SignatureMinGlowDelta"/>.
-        /// The feature contract compares a surface holding one signature record with the same surface without it, and a
-        /// signature counts in the key only if this share reaches <see cref="SignatureMinSphereShare"/> on every body it is
-        /// drawn on.
+        /// The feature contract compares a surface holding one signature record with the same surface without it, and
+        /// requires this share to reach <see cref="SignatureMinSphereShare"/> on each eligible body it samples.
         /// </summary>
         public static double ChangedShare(TerrainField with, TerrainField without, double radiusM, int directions)
         {

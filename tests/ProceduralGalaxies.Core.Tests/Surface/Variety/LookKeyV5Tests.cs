@@ -180,6 +180,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Variety
             Assert.Equal(4.0, LookKeyV5.SaturatedUnitGyr);
             Assert.Equal(0.01, LookKeyV5.LiquidMinCover);
             Assert.Equal(0.05, LookKeyV5.CloudMinCover);
+            Assert.Equal(0.05, LookKeyV5.HazeMinOpticalDepth);
             Assert.Equal(0.002, LookKeyV5.SignatureMinSphereShare);
             Assert.Equal(0.02, LookKeyV5.SignatureMinColourDelta);
             Assert.Equal(0.0005, LookKeyV5.SignatureMinReliefShare);

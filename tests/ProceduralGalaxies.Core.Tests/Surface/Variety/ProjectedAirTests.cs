@@ -9,8 +9,8 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Variety
 {
     /// <summary>
     /// The wave-0 projection of the cloud and haze look from Table A (surface features W8, <see cref="ProjectedAir"/>), on
-    /// the Solar System probes: Venus under its acid deck, Titan under its haze, Earth's belts, Mars's wisps and dust, Pluto's
-    /// thin tholin haze, and the airless bodies clear.
+    /// the Solar System probes: Venus under its acid deck, Titan under its haze, Earth's belts, Mars's wisps and dust, Pluto
+    /// clear (its tholin haze is under the visibility floor), and the airless bodies clear.
     /// </summary>
     public class ProjectedAirTests
     {
@@ -30,6 +30,7 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Variety
             Assert.Equal("Tholin", titan.Haze);
             Assert.Equal("thick", titan.HazeDepth);
             Assert.True(titan.Hidden, titan.ToString());
+            Assert.Equal("hz=Tholin:thick", titan.Key);     // A5's methane clouds (3 %) are under the cloud threshold
 
             ProjectedAir earth = Of(SolarProbe.EarthId);
             Assert.Equal("H2O", earth.CloudSpecies);
@@ -42,10 +43,14 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Variety
             Assert.Equal("Wisps", mars.CloudForm);
             Assert.False(mars.Hidden);
 
+            // Pluto: A2's rare wisps are under the cloud threshold, and its layered tholin haze (held by the state) under the
+            // haze threshold: clear from orbit.
+            PlanetState plutoState = Sol.For(SolarProbe.PlutoId)!;
+            Assert.True((plutoState.Aerosols & Aerosols.Tholin) != 0);
+            Assert.InRange(plutoState.HazeOpticalDepth, 0.001, LookKeyV5.HazeMinOpticalDepth);
             ProjectedAir pluto = Of(SolarProbe.PlutoId);
-            Assert.Equal("", pluto.CloudSpecies);       // A2's rare wisps are under the cloud threshold
-            Assert.Equal("Tholin", pluto.Haze);
-            Assert.Equal("thin", pluto.HazeDepth);
+            Assert.Equal("clear", pluto.Key);
+            Assert.Equal(0, pluto.HazeOpticalDepth);
             Assert.False(pluto.Hidden);
 
             foreach (Vbid id in new[] { SolarProbe.MoonId, SolarProbe.CallistoId, SolarProbe.MercuryId })
@@ -66,6 +71,9 @@ namespace ProceduralGalaxies.Core.Tests.Surface.Variety
                 Assert.Equal(a.CloudSpecies.Length > 0, a.CloudForm.Length > 0);
                 Assert.Equal(a.Haze.Length > 0, a.HazeDepth.Length > 0);
                 Assert.Equal(a.Hidden, a.Cover >= ProjectedAir.HiddenCover || a.HazeDepth == "thick" && s.HazeOpticalDepth >= ProjectedAir.ThickHaze);
+                // A tholin haze shows only from the visibility floor; a thinner one never names the look.
+                Assert.Equal(a.Haze == "Tholin", (s.Aerosols & Aerosols.Tholin) != 0 && s.HazeOpticalDepth >= LookKeyV5.HazeMinOpticalDepth);
+                Assert.Equal(a.Haze == "Tholin" ? s.HazeOpticalDepth : 0, a.HazeOpticalDepth);
                 Assert.InRange(a.Cover, 0, 1);
                 Assert.DoesNotContain("  ", a.Key);
             }

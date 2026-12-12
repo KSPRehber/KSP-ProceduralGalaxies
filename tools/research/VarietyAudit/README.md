@@ -21,7 +21,7 @@ seed never depends on how many draws are made, so the samples nest:
 |-----------|------------------|----------|--------------|--------------------|
 | `reduced` | 250              | 1,000    | 3,444        | 3 s; 25 s with descriptors |
 | `audit`   | 5,000            | 20,000   | 67,454       | 30 s; descriptors add about 73 ms per body per thread |
-| `1m`      | 74,250           | 297,000  | 1,008,559    | 7 min; 12 min with descriptors on the audit prefix; 8 GB peak |
+| `1m`      | 74,250           | 297,000  | 1,008,559    | 7 min; 12 min with descriptors on the audit prefix; 8 GB peak (9.4 GB with `--v5`) |
 
 `reduced` is the first 250 draws of every seed, `audit` the first 5,000 (the 2026-12-09 audit itself: the same bodies,
 `bodies.csv` equal line for line after sorting), `1m` the first 74,250. A run writes one scorecard block per sample it
@@ -38,8 +38,11 @@ multi-body systems) is the same.
 Memory: the tool keeps every body in memory and runs with server GC. Peak resident memory on 32 threads: `reduced`
 0.2 GB; `audit` 0.8 GB without descriptors (0.5 GB with `DOTNET_gcServer=0`, about 1.5 times slower;
 `DOTNET_GCConserveMemory=7` saves about 10 %) and 1.4 GB with them; `1m` 7.8 GB with descriptors on the audit prefix
-(8.2 GB measured without them). On a machine with less than 16 GB, try `1m` with `DOTNET_gcServer=0` (measured on
-`audit` only).
+(8.2 GB measured without them). `--v5` (W8) adds the planet state's projection per body: `1m --v5` peaks at about
+9.4 GB (9.30 and 9.42 GB in two runs on 32 threads, 501-514 s), about 1.5 GB above `1m` without it. Its per-body fields
+live in a side object made only under `--v5`, with the small vocabulary strings interned; that did not lower the peak
+measurably. On a machine with less than 16 GB, try `1m` with `DOTNET_gcServer=0` (measured on `audit` only), and run
+`--v5` on `audit`.
 
 ## Options
 
@@ -114,10 +117,12 @@ re-run the tool. `[block]` headers, then `name value` lines; `#` lines are comme
   surfaces are sampled at, so these project what the state layer will drive onto today's surfaces: regime shares
   (`base.regime.*`), kind × regime classes with the version-4 looks inside each (`base.kindRegime.*`, the same columns
   as `keys.class.*`), the (kind, regime, 50 K band) cells with at least 0.5 % of bodies (`base.cell.*`, floor 30
-  collision-effective looks), dead-lid bodies (`base.dl.*`: share, collision-effective looks, the spread of the
-  descriptor's bare lightness sd as the albedo-pattern baseline), the cloud and haze looks of Table A (Core
-  `ProjectedAir`: `base.air.*`, the top look's share against the ≤ 3 % target, the hidden share, the covered bodies'
-  looks), archetype, main-unit age and liquid shares, the projected L3-v5 key (`base.projL3.*`: the version-4 key plus
+  collision-effective looks), dead-lid bodies (`base.dl.*`: share, collision-effective looks, and the albedo-pattern
+  baseline of research 30 §8.6 over the bodies with descriptors: the spread of the bare lightness sd, which counts every
+  scale, and the share and power of the albedo spectrum in degrees 1-4, which count only the large patterns), the cloud
+  and haze looks of Table A (Core `ProjectedAir`: `base.air.*`, the top look's share against the ≤ 3 % target, the
+  hidden share, the covered bodies' looks, the tholin hazes under the visibility floor and the two readings close to a
+  threshold), archetype, main-unit age and liquid shares, the projected L3-v5 key (`base.projL3.*`: the version-4 key plus
   the state's regime, age, liquid and air components, as if each were visible: a ceiling on what wiring them in buys,
   not a variety measurement) and the Vendi score per kind (`base.vendi.*`: exp of the entropy of the eigenvalues of
   K / n, cosine kernel on the standardised descriptor vectors; only in blocks with descriptors).

@@ -39,27 +39,31 @@ namespace ProceduralGalaxies.Core.Surface.Features
         public const double ShareSigmas = 3;
 
         /// <summary>
-        /// The anomaly table of research 30 §8.4: name, the entry it extends, its "Needs" class as a state predicate, and its
-        /// design rate among solid bodies (1 in N). The ring-debris belt's class is moons (the state does not hold rings).
+        /// The anomaly table of research 30 §8.4: name, the entry it extends, its "Needs" class as a state predicate, its
+        /// design rate among solid bodies (1 in N), and, when the predicate is only a superset of the research's class, what
+        /// it leaves out (empty when it is the class). Two are supersets: the ring-debris belt's class is every moon (the
+        /// state holds no rings; research: "rings or a ring-capable parent") and the equatorial ridge's is every dead lid
+        /// (the state holds no spin history; research: "DL, past fast spin"). Their class shares are too large, so their
+        /// chances per eligible body understate the tier they really sit in.
         /// </summary>
-        public static readonly IReadOnlyList<(string Name, string BuiltFrom, string Needs, Func<PlanetState, bool> InClass, double OneIn)> Anomalies =
-            Array.AsReadOnly(new (string, string, string, Func<PlanetState, bool>, double)[]
+        public static readonly IReadOnlyList<(string Name, string BuiltFrom, string Needs, Func<PlanetState, bool> InClass, double OneIn, string Superset)> Anomalies =
+            Array.AsReadOnly(new (string, string, string, Func<PlanetState, bool>, double, string)[]
             {
-                ("GiantImpactAftermath", "SF-198", "any", s => true, 50_000),
-                ("RingDebrisImpactBelt", "SF-199", "moons (rings not in the state)", s => s.IsMoon, 100_000),
-                ("FreshlyResurfacedWorld", "SF-200", "EP", s => s.Regime == TectonicRegime.Episodic, 20_000),
-                ("EruptingSupervolcano", "SF-49+52", "SL or HP", s => s.Regime == TectonicRegime.StagnantLid || s.Regime == TectonicRegime.HeatPipe, 50_000),
+                ("GiantImpactAftermath", "SF-198", "any", s => true, 50_000, ""),
+                ("RingDebrisImpactBelt", "SF-199", "moons", s => s.IsMoon, 100_000, "rings or a ring-capable parent"),
+                ("FreshlyResurfacedWorld", "SF-200", "EP", s => s.Regime == TectonicRegime.Episodic, 20_000, ""),
+                ("EruptingSupervolcano", "SF-49+52", "SL or HP", s => s.Regime == TectonicRegime.StagnantLid || s.Regime == TectonicRegime.HeatPipe, 50_000, ""),
                 ("GirdlingCanyon", "SF-17", "SL, or ID with past heat",
-                    s => s.Regime == TectonicRegime.StagnantLid || FeatureRules.PastIceHeat(s), 30_000),
-                ("HemisphereLavaLake", "SF-41", "HP", s => s.Regime == TectonicRegime.HeatPipe, 30_000),
-                ("GlobalChaos", "SF-102", "IA-tidal", s => s.Regime == TectonicRegime.IceShellTidal, 30_000),
+                    s => s.Regime == TectonicRegime.StagnantLid || FeatureRules.PastIceHeat(s), 30_000, ""),
+                ("HemisphereLavaLake", "SF-41", "HP", s => s.Regime == TectonicRegime.HeatPipe, 30_000, ""),
+                ("GlobalChaos", "SF-102", "IA-tidal", s => s.Regime == TectonicRegime.IceShellTidal, 30_000, ""),
                 ("ShatteredPatchworkMoon", "SF-109+04", "small icy moon (under 600 km)",
-                    s => s.IsMoon && s.IsIcy && !FeatureRules.LargeBody(s), 20_000),
+                    s => s.IsMoon && s.IsIcy && !FeatureRules.LargeBody(s), 20_000, ""),
                 ("LoneGiantVolcano", "SF-35", "SL or HP, g under 4 m/s2",
-                    s => (s.Regime == TectonicRegime.StagnantLid || s.Regime == TectonicRegime.HeatPipe) && s.GravityMs2 < 4, 20_000),
-                ("WaterworldOneContinent", "SF-187+145", "Ocean kind", s => s.Kind == BodyKind.Ocean, 10_000),
-                ("EquatorialRidge", "SF-24", "DL", s => s.Regime == TectonicRegime.DeadLid, 20_000),
-                ("SecondColourDepression", "SF-192", "DL or ID", s => s.Regime == TectonicRegime.DeadLid || s.Regime == TectonicRegime.DeadIce, 20_000),
+                    s => (s.Regime == TectonicRegime.StagnantLid || s.Regime == TectonicRegime.HeatPipe) && s.GravityMs2 < 4, 20_000, ""),
+                ("WaterworldOneContinent", "SF-187+145", "Ocean kind", s => s.Kind == BodyKind.Ocean, 10_000, ""),
+                ("EquatorialRidge", "SF-24", "DL", s => s.Regime == TectonicRegime.DeadLid, 20_000, "past fast spin"),
+                ("SecondColourDepression", "SF-192", "DL or ID", s => s.Regime == TectonicRegime.DeadLid || s.Regime == TectonicRegime.DeadIce, 20_000, ""),
             });
 
         private readonly FeatureRegistry _registry;
@@ -325,23 +329,27 @@ namespace ProceduralGalaxies.Core.Surface.Features
                     (Tier)t, ladderFeatures[t], ladderBodies[t], ladderDistinct[t], targets[t], ladderNearest[t]));
             lines.Add(string.Format(ci, "ledger.summary features {0} flagged {1} outsideExpected {2} undeclared {3}", _registry.Count, flagged, outside, undeclared));
 
-            // The anomaly table of §8.4 against the state's classes.
+            // The anomaly table of §8.4 against the state's classes. Per 100k systems: on the mapped solid bodies a player
+            // meets (research 30 §8.4 uses 3.37 per system, the audit's mapped bodies), then on every generated solid body.
             double perSystem = Systems == 0 ? 0 : (double)Bodies / Systems;
+            double mappedPerSystem = Systems == 0 ? 0 : (double)MappedBodies / Systems;
             double combined = 0;
             for (int a = 0; a < Anomalies.Count; a++)
             {
-                var (name, from, needs, _, oneIn) = Anomalies[a];
+                var (name, from, needs, _, oneIn, superset) = Anomalies[a];
                 double rate = 1 / oneIn, cls = Share(_anomalyClass[a], Bodies);
                 double conditional = cls > 0 ? rate / cls : double.PositiveInfinity;
                 combined += rate;
+                string tier = double.IsInfinity(conditional) ? "no eligible body" : conditional > 1 ? "RATE ABOVE CLASS" : TierOf(conditional).ToString();
+                if (superset.Length > 0 && !double.IsInfinity(conditional)) tier += " or commoner: the class is a superset, not checked: " + superset;
                 lines.Add(string.Format(ci,
-                    "anomaly.{0} {1} needs {2} | class {3:0.000000} | rate 1 in {4:0} | per eligible body {5} ({6}) | per 100k systems {7:0.0} | career {8:0.0000} | nearest100 {9:0.0000}",
-                    name, from, needs.Replace(' ', '_'), cls, oneIn, double.IsInfinity(conditional) ? "inf" : conditional.ToString("0.000000", ci),
-                    double.IsInfinity(conditional) ? "no eligible body" : conditional > 1 ? "RATE ABOVE CLASS" : TierOf(conditional).ToString(),
-                    rate * perSystem * 100_000, rate * CareerBodies, rate * _nearestBodies / Math.Max(1, seeds)));
+                    "anomaly.{0} {1} needs {2} | class {3:0.000000} | rate 1 in {4:0} | per eligible body {5} ({6}) | per 100k systems {7:0.0} mapped, {8:0.0} all solid | career {9:0.0000} | nearest100 {10:0.0000}",
+                    name, from, needs.Replace(' ', '_'), cls, oneIn, double.IsInfinity(conditional) ? "inf" : conditional.ToString("0.000000", ci), tier,
+                    rate * mappedPerSystem * 100_000, rate * perSystem * 100_000, rate * CareerBodies, rate * _nearestBodies / Math.Max(1, seeds)));
             }
-            lines.Add(string.Format(ci, "anomaly.combined rate {0:0.000000} (1 in {1:0}) target 0.0002-0.001 (1 in 1,000-5,000) {2} | per career {3:0.000} | solid per system {4:0.000}",
-                combined, 1 / combined, combined >= 0.0002 && combined <= 0.001 ? "inside" : "OUTSIDE", combined * CareerBodies, perSystem));
+            lines.Add(string.Format(ci,
+                "anomaly.combined rate {0:0.000000} (1 in {1:0}) target 0.0002-0.001 (1 in 1,000-5,000) {2} | per career {3:0.000} | mapped solid per system {4:0.000}, all solid {5:0.000}",
+                combined, 1 / combined, combined >= 0.0002 && combined <= 0.001 ? "inside" : "OUTSIDE", combined * CareerBodies, mappedPerSystem, perSystem));
             return lines;
         }
 

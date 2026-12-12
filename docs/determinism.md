@@ -55,8 +55,10 @@ Plan: `docs/surface-features-plan.md` (SFD1, SFD4, SFD6, Versioning); research 3
   (`FeatureStreams`). A feature's roll is `Combine(Combine(base, "SF"), n)`, its signature key `Combine(Combine(base,
   "SFSIG"), n)`, its parameters `Combine(Combine(base, "SFP"), n)` and the seeds it hands out come from "SEED" under
   that, so a feature's draws depend only on the body and its own number: adding, removing or reordering other features
-  never moves them. The body character uses sub-stream 1, its redraws 2 + attempt, the signature count 3. Tags,
-  sub-stream numbers and SF numbers are append-only: never renumber or reuse one (a retired feature keeps its number).
+  never moves them. Body sub-streams hang directly under the base: the body character is `Combine(base, 1)`, the
+  signature count `Combine(base, 3)`, and character redraw `attempt` (1, 2, ...) is the nested stream
+  `Combine(Combine(base, 2), attempt)`, so redraws never land on sub-streams 3, 4, ... and the next body sub-stream is 4.
+  Tags, sub-stream numbers and SF numbers are append-only: never renumber or reuse one (a retired feature keeps its number).
   A draw is only appended at the end of its stream, and every draw a feature's `Draw` makes is made in a fixed order
   whether used or not.
 - **The registry is sorted by stage, then SF number, never by discovery order.** `FeatureRegistry.Build` sorts what
@@ -80,9 +82,12 @@ Plan: `docs/surface-features-plan.md` (SFD1, SFD4, SFD6, Versioning); research 3
   for pinned systems.
 - **Measurement code is outside generation.** The look keys (`LookKeyV4`, `LookKeyV5`, frozen with their vocabularies
   and thresholds), the variety scorecards, the censuses and the rarity ledger only read generated and stored data; no
-  generation path reads them, and a key is never redefined to meet a target (a later key gets a new name). Their
-  numbers are still deterministic (fixed sample order, `DetMath`, ordinal string order), so the same sample gives the
-  same lines on every runtime and thread count.
+  generation path reads them, and a key is never redefined to meet a target (a later key gets a new name). Core's
+  measurement code keeps its numbers deterministic (fixed sample order, `DetMath`, ordinal string order), so the same
+  sample gives the same lines on every runtime and thread count; the censuses and the ledger are checked under .NET and
+  Mono. The research tool `tools/research/VarietyAudit` runs under .NET only: its own summary statistics (Vendi,
+  clustering, analysis tables) may use `System.Math`, so its lines are reproducible on one runtime, not across runtimes;
+  the lines it takes from Core (`keys.*`, `keys5.*`) follow Core's rules.
 
 ## Verification
 - `tests/golden/sectors.txt` holds digests of generated star fields for fixed seeds and sectors, and of 280
