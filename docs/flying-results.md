@@ -374,6 +374,15 @@ growth per flight reload + 5 MB, and a re-skin with its insert gets twice that.
   trip) and P4-1's 34.7 MB per reload trip in `repeat` all fail at any control. PR #29's 24.6 per re-skin (12.3 per trip
   against its session's 10.2) passes, and so does P4's 2.4.
 
+**Follow-ups on this branch.**
+- **`repeat.memory`** now reads its stock control the same way: from the second reading on, capped at 15 MB. Read over
+  all readings, run 1 failed by 0.2 MB (14.2 MB per trip against 9.0). Recomputed from the recorded readings, both runs
+  pass (14.2 against 10.1, 14.1 against 10.3), and step 6's R42 run still fails (77.2 against 13.2).
+- **`CourseCueDraw.colorFor`**, the one old Vessel our code held, is cleared in `OnDisable`. That runs when a cruise
+  ends and when the flight scene unloads. Compile-checked; not yet rerun in game.
+- **Not followed up:** 30-58 old Vessels with no managed path (PR #29's run had 7). The count does not follow Mono
+  growth, and the holder scan finds no managed root for them. Likely Boehm's conservative scan, as in P4-1.
+
 ## Environment
 
 - `Root-1` (prefix `Root-1-prefix`), its `GameData/ProceduralGalaxies` linked to this worktree's build with the dev

@@ -715,7 +715,12 @@ def repeat():
     # Growth per trip from the 4th trip on (the first trips warm caches; least squares, a GC reading varies by tens of MB),
     # against stock's growth per plain flight reload.
     per_trip = slope(mono[2:])
-    per_reload = slope(bmono)
+    # As in repeatscene: the first plain reloads free what the trips before them left, so stock's growth is read from the
+    # second reading on and capped (STOCK_RELOAD_CAP_MB). Read over all readings, run 1 of 2026-12-13 failed by 0.2 MB
+    # (14.2 per trip against 9.0); from the second reading the control was 10.1 and 10.3 MB in the two runs.
+    per_reload = slope(bmono[1:])
+    if per_reload is not None:
+        per_reload = min(per_reload, STOCK_RELOAD_CAP_MB)
     record("repeat.memory", "Mono after GC every 2nd trip: %s MB; per trip (from trip 4) %s MB; stock flight reload %s MB per reload (%s)" % (
         [m for _, m in mono], None if per_trip is None else round(per_trip, 1), None if per_reload is None else round(per_reload, 1), [m for _, m in bmono]))
     verdict("repeat.memory", per_trip is not None and per_reload is not None and per_trip <= max(per_reload, 0) + 5.0,

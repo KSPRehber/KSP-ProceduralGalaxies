@@ -397,6 +397,9 @@ namespace ProceduralGalaxies.Flight
         {
             Camera.onPostRender -= OnCameraPostRender;
             drawnFrame = -1;
+            // Runs when the cruise ends (draw.enabled = false) and when the flight scene unloads: drop the static reference,
+            // or the last cruise's Vessel outlives its scene (2026-12-13 holder scan).
+            colorFor = null;
         }
 
         /// <summary>The camera that draws the view now: the map's in map view, else the flight camera.</summary>
