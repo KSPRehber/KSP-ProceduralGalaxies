@@ -7,6 +7,7 @@ using ProceduralGalaxies.Core.Generation;
 using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Surface;
+using ProceduralGalaxies.Core.Surface.Features;
 using ProceduralGalaxies.Core.Systems;
 using ProceduralGalaxies.Persistence;
 
@@ -373,7 +374,8 @@ namespace ProceduralGalaxies.Dev
                 maxHeightM: 1e6,
                 bandLowM: -12.5,
                 bandHighM: 12.5,
-                biomeMask: -1);
+                biomeMask: -1,
+                featureSet: EdgeFeatureSet(negZero, nan, negNan, sub, inf, negInf));
             var sky = new AtmosphereLook(new SurfaceColor(nan, negZero, 1), inf, sub, negNan, 1.0000000000000002);
 
             var parent = new Vbid(seed, sector, 0, 1);
@@ -388,6 +390,24 @@ namespace ProceduralGalaxies.Dev
             yield return new KspBodySpec(new Vbid(seed, sector, 0, 3), null, KspBodyRole.Planet, " \t ", BodyKind.GasGiant, false,
                 6e7, 3.5e15, 36000, false, 3.1, null, 2.4e9, 2.5e9, plain, new double[0], 1e5, 1.8e5, 6e5, null,
                 new BodyAppearance(null, sky));
+        }
+
+        /// <summary>
+        /// A FEATURESET (surface features W5) with values selection never makes: out-of-range enum bytes, every theme bit,
+        /// NaN with a payload, infinities, −0, subnormals, an all-ones seed, an empty record and the largest SF number.
+        /// </summary>
+        private static FeatureSet EdgeFeatureSet(double negZero, double nan, double negNan, double sub, double inf, double negInf)
+        {
+            var character = new BodyCharacter((Busyness)255, (Theme)uint.MaxValue, (Contrast)0, (ReliefCharacter)200, (PaletteFamily)255,
+                (MareClass)7, negNan);
+            var empty = new FeatureRecord(0, RecordFlags.None, 0, new double[0], new ParamScale[0]);
+            var odd = new FeatureRecord(int.MaxValue, (RecordFlags)255, ulong.MaxValue,
+                new[] { negZero, nan, negNan, sub, -sub, inf, negInf, double.MaxValue, double.Epsilon, 1.0 / 3 },
+                new[] { ParamScale.None, ParamScale.Length, ParamScale.Height, ParamScale.RadialHeight, ParamScale.Direction, ParamScale.Direction,
+                        ParamScale.Direction, ParamScale.Count, ParamScale.Count, ParamScale.None });
+            var plain = new FeatureRecord(5, RecordFlags.Signature, 0x0123456789ABCDEFUL, new[] { 1500.0, -2.5 },
+                new[] { ParamScale.Length, ParamScale.Height });
+            return new FeatureSet(character, new[] { odd, plain, empty });
         }
 
         // ------------------------------------------------------------------ input

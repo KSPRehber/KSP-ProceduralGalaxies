@@ -139,7 +139,7 @@ namespace ProceduralGalaxies.Swap
             // pin (taken before the group is recorded empty), and what the group recorded, to put back if one cannot be parked.
             internal readonly List<Vessel> ParkLive = new List<Vessel>();
             internal readonly List<ProtoVessel> ParkProtos = new List<ProtoVessel>();
-            internal int? Pin;
+            internal SystemPin? Pin;
             internal MaterializedSystem ReplacedSystem;
             internal long ReplacedOrder;
 
@@ -213,7 +213,7 @@ namespace ProceduralGalaxies.Swap
                     return false;
                 }
             // Assigned first: a system that gets no slots leaves everything as it was, its vessels included.
-            j.System = SkinApplier.Build(o.Star, spec.Bodies, spec.Profile.Name, j.Group);
+            j.System = SkinApplier.Build(o.Star, spec, j.Group);
             j.SlotsTotal = j.System != null ? j.System.Bodies.Count : 0;
             if (j.System == null)
             {
@@ -527,7 +527,7 @@ namespace ProceduralGalaxies.Swap
             // The pin a parked vessel's system gets is the version of the group showing it, which is about to be recorded empty.
             j.ReplacedSystem = sc.MaterializedIn(j.Group);
             j.ReplacedOrder = sc.LoadOrderOf(j.Group);
-            j.Pin = j.ReplacedSystem != null ? SurfacePins.Of(j.ReplacedSystem) : (int?)null;
+            j.Pin = j.ReplacedSystem != null ? SurfacePins.Of(j.ReplacedSystem) : (SystemPin?)null;
             // Recorded empty from now until the record frame (see the class summary). From here a failure rolls the group back.
             sc.SetMaterialized(j.Group, null);
             j.Touched = true;

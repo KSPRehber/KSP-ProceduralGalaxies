@@ -3304,12 +3304,12 @@ of each wave; the reduced regression sample (§8.7) checks the floors on every m
 | Same-look pairs among 1,000 random bodies | 1,710 (L3-v4) | ≤ 50 (L3-v5) |
 | Collision-effective looks | 292 (L3-v4) | ≥ 10,000 (L3-v5); L3-v4 no lower than 292 |
 | Systems with two bodies sharing a look | 7.0 % of systems (8.8 % of systems with two or more bodies; L3-v4) | 0 (L3-v5), by the system pass, tested |
-| Collision-effective looks inside each class holding ≥ 2 % of bodies | Moon/Classic 16.5, IcyMoon/TigerStripes 13.0, Moon/DarkRubble 17.8, IcyMoon/Classic 26.6, Rocky/Classic 68.2 | ≥ 100 each (classes as kind × regime from v5; kind × style reported too) |
+| Collision-effective looks inside each class holding ≥ 2 % of bodies | Moon/Classic 16.5, IcyMoon/TigerStripes 13.0, Moon/Sulfur 12.4 (the smallest), Moon/DarkRubble 17.8, IcyMoon/Classic 26.6, Rocky/Classic 68.2 | ≥ 100 each (classes as kind × regime from v5; kind × style reported too) |
 | Weighted mean H(L3 given class) | 6.06 bits | ≥ 10 bits (Miller-Madow, 1 M bodies) |
-| Collision-effective looks inside each (kind, regime, 50 K band) cell holding ≥ 0.5 % of bodies | to measure in wave 0 | ≥ 30, met by history draws (PS-10, PS-11), not by more dice |
-| Sibling nearest-neighbour distance on the descriptor | to measure in wave 0 | above the owner's just-noticeable difference for ≥ 99 % of sibling pairs |
-| Dead-lid bodies; covered bodies (collision-effective looks) | to measure in wave 0 | ≥ 100; ≥ 50 |
-| Any single cloud or haze look | to measure in wave 0 (the orange haze ball is 11.9 %) | ≤ 3 % of bodies |
+| Collision-effective looks inside each (kind, regime, 50 K band) cell holding ≥ 0.5 % of bodies | smallest 21.3 (Moon/DL/450K), median 73.6; 8 of 34 cells under 30 (W8: state projected on v4 surfaces, 1 M bodies) | ≥ 30, met by history draws (PS-10, PS-11), not by more dice |
+| Sibling nearest-neighbour distance on the descriptor | standardised descriptor distance between siblings p10 2.58, median 3.63, p90 4.84 (219,011 pairs); random pairs median 3.78; nearest neighbour median 1.01 (W1, audit). The just-noticeable difference is not set yet | above the owner's just-noticeable difference for ≥ 99 % of sibling pairs |
+| Dead-lid bodies; covered bodies (collision-effective looks) | DL 68.1; covered 371 (L3-v4 key) / 537 (projected air looks) (W8, 1 M bodies) | ≥ 100; ≥ 50 |
+| Any single cloud or haze look | 10.4 % (cold-N2 low clouds, A4; projected, W8, 1 M bodies); the v4 orange haze ball is 11.9 % | ≤ 3 % of bodies |
 | L3 entropy-effective looks (Miller-Madow or Chao-Shen) / distinct seen / Chao1 | 836 (9.75 bits MM) / 4,084 / 5,488 | ≥ 30,000 effective (L3-v5, 1 M bodies) |
 | Top look share; top 20 share | 1.95 %; 19.9 % | < 0.25 %; < 3 % |
 | Looks covering 50 % / 90 % of bodies (only at 1 M bodies or more) | 129 / 1,262 | ≥ 3,000 / ≥ 30,000 |
@@ -3317,13 +3317,13 @@ of each wave; the reduced regression sample (§8.7) checks the floors on every m
 | L5 effective looks; top L5 share (only at 1 M bodies or more: 20 × is beyond what 67,454 bodies can resolve) | 4,423; 0.50 % | ≥ 20 ×; < 0.05 % |
 | Joint H of core choices | 11.42 bits | ≥ 16 bits |
 | NMI(regime or archetype, each downstream choice) | 0.91-1.00 (style → textures, rocks, palette) | ≤ 0.6 |
-| Share of the top 7 / top 20 descriptor clusters (k-means, k = 64, standardised descriptors, fixed seeding); replaces the fixed seven-archetype list as the headline | to measure in wave 0 | < 25 % / < 45 % |
-| Bodies with a descriptor twin at the owner's just-noticeable difference | to measure in wave 0 | < 20 % |
+| Share of the top 7 / top 20 descriptor clusters (k-means, k = 64, standardised descriptors, fixed seeding); replaces the fixed seven-archetype list as the headline | 18.3 % / 45.7 % over all blocks (audit; reduced 19.7 % / 46.5 %), blind to the grey ball (31.8 %); over the blocks seen from orbit 31.8 % / 58.6 %, the largest of 8 orbit-only clusters 24.8 % (W1). The owner picks the headline | < 25 % / < 45 % |
+| Bodies with a descriptor twin at the owner's just-noticeable difference | needs the threshold; nearest-neighbour descriptor distance p10 0.71, median 1.01, p90 1.39 (2,000 bodies, audit; W1) | < 20 % |
 | Feature families visible from orbit per body, 10th-90th percentile | about 0-2 | about 1-6 |
 | "Common" features co-occurring on the bodies eligible for both | to measure | ≤ 70 % for every pair |
 | Occupied 5 × 5 × 5 CIELAB cells, seen from orbit | 370 | ≥ 2,000 |
 | Moon/Classic within-class a* / b* spread (sd) | 0.8 / 2.3 | reported only: hue on airless rock stays within the range of real airless surfaces |
-| DL albedo-pattern spread (sd of disc albedo contrast; low-degree albedo power) | to measure in wave 0 | ≥ 3 × v4 |
+| DL albedo-pattern spread (sd of disc albedo contrast; low-degree albedo power) | bare-lightness sd: mean 0.0773 (median 0.0609, sd 0.0473); degree 1-4 albedo share: mean 0.367 (median 0.330, sd 0.219); degree 1-4 albedo power: mean 0.102 (median 0.0075, sd 0.211) (W8, 22,584 DL bodies of the audit prefix) | ≥ 3 × v4 |
 | Share in the audit's seven archetypes (continuity row); any named-analogue archetype | 84.3 %; 31.8 % | < 40 %; ≤ 10 % |
 | Airless cratered body with no feature visible from orbit (the grey ball 31.8 % is the v4 proxy) | 31.8 % | < 10 % |
 | Surface hidden by haze or deck | 21.4 % | < 10 %, and decks that vary |
@@ -3337,9 +3337,9 @@ of each wave; the reduced regression sample (§8.7) checks the floors on every m
 | `TerrainField.Sample` cost, Mono, golden bodies | 2.10-2.25 µs mean, 2.9-3.7 µs p99 (pinned, to re-baseline in wave 0) | at most +0.25 µs mean and +0.6 µs p99 over v4 in the same interleaved A/B run, all waves together |
 | Inside the busiest cap (cost walk) | 5.3-5.7 µs (mesa field, in game) | no new worst case above 6 µs |
 | PQS quad time | 1.4-2.3 ms | no worse |
-| `TerrainField` constructor (main thread on some paths) | to measure in wave 0 | ≤ 1 ms per body under Mono; heavier builds go to a worker |
+| `TerrainField` constructor (main thread on some paths) | 35.4 µs mean, 135.5 µs p99, 145.2 µs max under Mono (W2, `tests/variety/cost-v4.txt`) | ≤ 1 ms per body under Mono; heavier builds go to a worker |
 | Per-body map builds (hydrology) | none | ≤ 60 ms per body on a worker, never on the main thread |
-| Vendi score per kind (new descriptors) | to measure in wave 0 | ≥ 5 × |
+| Vendi score per kind (new descriptors) | cosine: Rocky 14.8, Moon 15.3, IcyMoon 17.1, Ice 12.7, Lava 4.2, Ocean 1.8 (W8, audit) | ≥ 5 × |
 
 ### 8.7 Measuring it
 

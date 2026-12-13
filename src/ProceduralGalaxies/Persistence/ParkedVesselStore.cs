@@ -1,14 +1,17 @@
 using System.Collections.Generic;
+using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.Model;
 
 namespace ProceduralGalaxies.Persistence
 {
     /// <summary>
     /// VESSEL nodes taken out of the flight state, grouped by the system (star VBID) they belong to.
-    /// Save format: <c>PARKED { SYSTEM { id = &lt;star VBID&gt;  surfaceVersion = n  VESSEL { ... ORBIT { PG_BODY PG_SLOT, no REF } } } }</c>.
-    /// The ORBIT REF is removed while parked: a parked vessel is identified only by its VBID-relative orbit.
-    /// <c>surfaceVersion</c> is the terrain version the system had when its vessels were parked (<see cref="SurfacePins"/>);
-    /// systems parked before it existed (looks phase B2) read as version 1.
+    /// Save format: <c>PARKED { SYSTEM { id = &lt;star VBID&gt;  surfaceVersion = n  mapperVersion = m  VESSEL { ... ORBIT { PG_BODY
+    /// PG_SLOT, no REF } } } }</c>. The ORBIT REF is removed while parked: a parked vessel is identified only by its VBID-relative
+    /// orbit. <c>surfaceVersion</c> and <c>mapperVersion</c> are the terrain and KSP mapping rules the system had when its vessels
+    /// were parked (<see cref="SystemPin"/>, <see cref="SurfacePins"/>); systems parked before the first existed (looks phase B2)
+    /// read as surface version 1, before the second (surface features wave 0, W3) as mapper version 5
+    /// (<see cref="SystemPin.UnrecordedMapperVersion"/>).
     /// <para>Since P4 step 7 (owner O12, "per system") a SYSTEM node also keeps the progress records of the system's bodies
     /// while it is not loaded: <c>PROGRESS { BODY { id = &lt;body VBID&gt;  slot = PGSlotNN  TREE { stock's
     /// Progress/&lt;body&gt; node } } }</c> (<see cref="ProgressRecords"/>). A system can have progress and no vessels.</para>
@@ -19,19 +22,22 @@ namespace ProceduralGalaxies.Persistence
         private const string SystemNode = "SYSTEM";
 
         private readonly Dictionary<string, List<ConfigNode>> bySystem = new Dictionary<string, List<ConfigNode>>();
-        private readonly Dictionary<string, int> surfaceVersion = new Dictionary<string, int>();
+        private readonly Dictionary<string, SystemPin> pins = new Dictionary<string, SystemPin>();
         private readonly Dictionary<string, Dictionary<string, ConfigNode>> progress = new Dictionary<string, Dictionary<string, ConfigNode>>();
         private const string ProgressNode = "PROGRESS";
         private const string BodyNode = "BODY";
 
-        /// <summary>The terrain version <paramref name="system"/>'s parked vessels were parked on, or null when none are parked there.</summary>
-        public int? SurfaceVersionOf(Vbid system) =>
-            system != null && bySystem.ContainsKey(system.ToString()) && surfaceVersion.TryGetValue(system.ToString(), out int v) ? v : (int?)null;
+        /// <summary>
+        /// The terrain and mapping rules <paramref name="system"/>'s parked vessels were parked on (as recorded: possibly a version
+        /// this build cannot run, see <see cref="SystemPin.OrCurrent"/>), or null when none are parked there.
+        /// </summary>
+        public SystemPin? PinOf(Vbid system) =>
+            system != null && bySystem.ContainsKey(system.ToString()) && pins.TryGetValue(system.ToString(), out SystemPin p) ? p : (SystemPin?)null;
 
-        /// <summary>Records the terrain version of <paramref name="system"/> unless one is already recorded for its parked vessels.</summary>
-        public void PinSurface(Vbid system, int version)
+        /// <summary>Records the rules of <paramref name="system"/> unless some are already recorded for its parked vessels.</summary>
+        public void Pin(Vbid system, SystemPin pin)
         {
-            if (system != null && !surfaceVersion.ContainsKey(system.ToString())) surfaceVersion[system.ToString()] = version;
+            if (system != null && !pins.ContainsKey(system.ToString())) pins[system.ToString()] = pin;
         }
 
         public int Count
@@ -83,7 +89,7 @@ namespace ProceduralGalaxies.Persistence
             if (list.Count == 0)
             {
                 bySystem.Remove(system.ToString());
-                surfaceVersion.Remove(system.ToString());
+                pins.Remove(system.ToString());
             }
             return removed;
         }
@@ -146,7 +152,11 @@ namespace ProceduralGalaxies.Persistence
             {
                 ConfigNode sys = root.AddNode(SystemNode);
                 sys.AddValue("id", key);
-                if (surfaceVersion.TryGetValue(key, out int pinned)) sys.AddValue("surfaceVersion", pinned.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                if (pins.TryGetValue(key, out SystemPin pinned))
+                {
+                    sys.AddValue("surfaceVersion", pinned.SurfaceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    sys.AddValue("mapperVersion", pinned.MapperVersion.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
                 if (bySystem.TryGetValue(key, out List<ConfigNode> vessels))
                     foreach (ConfigNode v in vessels) sys.AddNode(v.CreateCopy());
                 if (progress.TryGetValue(key, out Dictionary<string, ConfigNode> bodies) && bodies.Count > 0)
@@ -172,7 +182,7 @@ namespace ProceduralGalaxies.Persistence
         public void Load(ConfigNode parent)
         {
             bySystem.Clear();
-            surfaceVersion.Clear();
+            pins.Clear();
             progress.Clear();
             ConfigNode root = parent.GetNode(NodeName);
             if (root == null) return;
@@ -190,11 +200,14 @@ namespace ProceduralGalaxies.Persistence
                 }
                 foreach (ConfigNode v in sys.GetNodes("VESSEL")) Add(id, v.CreateCopy());
                 LoadProgress(id.ToString(), sys);
-                // Parked before surface versions were recorded: the terrain then was version 1. A system with only progress
-                // records pins nothing: its vessels, when parked later, pin the terrain of that time.
+                // Parked before surface versions were recorded: the terrain then was version 1; before mapper versions were: the
+                // mapping then was version 5, which every system had been mapped with since. A system with only progress records
+                // pins nothing: its vessels, when parked later, pin the rules of that time.
                 if (sys.GetNodes("VESSEL").Length > 0)
-                    PinSurface(id, int.TryParse(sys.GetValue("surfaceVersion"), System.Globalization.NumberStyles.Integer,
-                        System.Globalization.CultureInfo.InvariantCulture, out int pinned) ? pinned : 1);
+                    Pin(id, new SystemPin(
+                        int.TryParse(sys.GetValue("surfaceVersion"), System.Globalization.NumberStyles.Integer,
+                            System.Globalization.CultureInfo.InvariantCulture, out int pinned) ? pinned : 1,
+                        SystemPin.ReadMapperVersion(sys.GetValue("mapperVersion"))));
             }
         }
     }

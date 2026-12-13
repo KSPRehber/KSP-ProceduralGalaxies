@@ -4,6 +4,7 @@ using ProceduralGalaxies.Core.Astro;
 using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Surface;
+using ProceduralGalaxies.Core.Surface.State;
 using ProceduralGalaxies.Core.Systems;
 
 namespace ProceduralGalaxies.Core.Ksp
@@ -23,8 +24,22 @@ namespace ProceduralGalaxies.Core.Ksp
         /// 3 = P5: rings (edges in parent radii, clear of the atmosphere and the moons; none on hot Jupiters);
         /// 4 = looks phase B1: a giant's sky colour follows its temperature class and colour family;
         /// 5 = looks phase: dusty skies over coloured ground (rocky worlds and moons with version 2 surfaces).
+        /// <para>Since surface features wave 0 (W3) the version is pinned like the terrain version: a system with vessels parked on
+        /// it is mapped again with the version it was parked with (<see cref="SystemPin"/>; save node <c>PARKED/SYSTEM</c>), so
+        /// every change from version 6 on keeps the older rules behind a check of <see cref="MapperVersion"/>, and
+        /// <c>tests/pins/mapper-v5.txt</c> (and each later version's file) must still match. That includes pool changes that
+        /// alter the limits a parked system is mapped with: the pinned path must keep the old limits' result.</para>
         /// </summary>
         public const int Version = 5;
+
+        /// <summary>
+        /// The oldest mapping rules this build still runs. Versions before 5 were never saved with a system and their code is
+        /// gone; a record without a mapper version reads as <see cref="SystemPin.UnrecordedMapperVersion"/>.
+        /// </summary>
+        public const int MinSupportedVersion = 5;
+
+        /// <summary>True when this build can map with <paramref name="version"/>'s rules.</summary>
+        public static bool Supports(int version) => version >= MinSupportedVersion && version <= Version;
 
         /// <summary>A ring's inner edge stays this far above the top of the atmosphere (fraction of the radius).</summary>
         public const double RingAtmosphereClearance = 0.02;
@@ -55,6 +70,7 @@ namespace ProceduralGalaxies.Core.Ksp
 
         private readonly bool _appearance;
         private readonly int _surfaceVersion;
+        private readonly int _mapperVersion;
 
         /// <param name="scale">Real-to-KSP scaling.</param>
         /// <param name="pool">Free slots per archetype.</param>
@@ -66,20 +82,38 @@ namespace ProceduralGalaxies.Core.Ksp
         /// The terrain rules for surfaces (<see cref="SurfaceGenerator.Version"/> by default): a system with vessels parked on
         /// it is mapped again at the version it was parked with.
         /// </param>
-        public KspMapper(ScaleProfile scale, PoolLimits pool, bool appearance = true, int surfaceVersion = SurfaceGenerator.Version)
+        /// <param name="mapperVersion">
+        /// The mapping rules (<see cref="Version"/> by default), pinned the same way (<see cref="SystemPin"/>).
+        /// </param>
+        public KspMapper(ScaleProfile scale, PoolLimits pool, bool appearance = true, int surfaceVersion = SurfaceGenerator.Version,
+            int mapperVersion = Version)
         {
             if (surfaceVersion < SurfaceGenerator.MinSupportedVersion || surfaceVersion > SurfaceGenerator.Version)
                 throw new ArgumentOutOfRangeException(nameof(surfaceVersion));
+            if (!Supports(mapperVersion)) throw new ArgumentOutOfRangeException(nameof(mapperVersion));
             _appearance = appearance;
             _surfaceVersion = surfaceVersion;
+            _mapperVersion = mapperVersion;
             _scale = scale ?? throw new ArgumentNullException(nameof(scale));
             _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         }
+
+        /// <summary>The terrain rules this mapper generates surfaces with.</summary>
+        public int SurfaceVersion => _surfaceVersion;
+
+        /// <summary>
+        /// The mapping rules this mapper follows. Version 5 is the only one today; a later version's changes are written as
+        /// <c>if (_mapperVersion &gt;= 6)</c>, so a system pinned at 5 maps bit-identically (<c>tests/pins/mapper-v5.txt</c>).
+        /// </summary>
+        public int MapperVersion => _mapperVersion;
 
         public MaterializeSpec Map(StarSystemData sys)
         {
             var issues = new List<MaterializeIssue>();
             var bodies = new List<KspBodySpec>();
+            // The generated system for SurfaceGenerator.Generate (surface features W4): the planet state is computed from it on
+            // first use, never from the lists below or the pool. Versions 1-4 never use it.
+            SurfaceContext? context = _appearance ? ContextFor(sys) : null;
 
             // --- Primary star (the ProxyStar slot) ---------------------------------------------------
             bool contact = sys.Companion?.Layout == CompanionLayout.Contact;
@@ -134,7 +168,7 @@ namespace ProceduralGalaxies.Core.Ksp
                 double a = p.Orbit.SemiMajorAxisM * _scale.OrbitScale;
                 double e = p.Orbit.Eccentricity;
                 var firstIssues = new List<MaterializeIssue>();
-                var spec = MapBody(p, sys.Star.Id, KspBodyRole.Planet, a, starGm, e, allowOcean, firstIssues);
+                var spec = MapBody(p, sys.Star.Id, KspBodyRole.Planet, a, starGm, e, allowOcean, firstIssues, context);
                 if (spec == null)
                 {
                     issues.AddRange(firstIssues);
@@ -156,7 +190,7 @@ namespace ProceduralGalaxies.Core.Ksp
                     double pushed = prevOuterEdge / denominator * 1.001;
                     issues.Add(new MaterializeIssue(p.Id, IssueSeverity.Adjusted, string.Format(System.Globalization.CultureInfo.InvariantCulture,
                         "Moved outward from {0:0} to {1:0} km to keep sphere of influence clear of its neighbour.", a / 1000, pushed / 1000)));
-                    var pushedSpec = MapBody(p, sys.Star.Id, KspBodyRole.Planet, pushed, starGm, e, allowOcean, issues);
+                    var pushedSpec = MapBody(p, sys.Star.Id, KspBodyRole.Planet, pushed, starGm, e, allowOcean, issues, context);
                     if (pushedSpec == null) continue;
                     spec = pushedSpec;
                 }
@@ -203,7 +237,7 @@ namespace ProceduralGalaxies.Core.Ksp
                 {
                     // Keep the moon at the same distance in parent radii, so clamped planet radii stay consistent.
                     double a = m.Orbit.SemiMajorAxisM / pData.RadiusM * pSpec.RadiusM;
-                    var spec = MapBody(m, pData.Id, KspBodyRole.Moon, a, pSpec.GravParameter, pData.Orbit.Eccentricity, false, issues);
+                    var spec = MapBody(m, pData.Id, KspBodyRole.Moon, a, pSpec.GravParameter, pData.Orbit.Eccentricity, false, issues, context);
                     if (spec == null) continue;
 
                     if (spec.Orbit!.PeriapsisM - spec.SphereOfInfluenceM < prevEdge)
@@ -253,8 +287,14 @@ namespace ProceduralGalaxies.Core.Ksp
             foreach (string problem in KspValidator.Check(bodies, _pool, _appearance))
                 issues.Add(new MaterializeIssue(sys.Star.Id, IssueSeverity.Invalid, problem));
 
-            return new MaterializeSpec(sys, _scale, bodies, issues, contact);
+            return new MaterializeSpec(sys, _scale, bodies, issues, contact, _mapperVersion);
         }
+
+        /// <summary>
+        /// The context every surface of <paramref name="sys"/> is generated with: built from the generated system alone, so it
+        /// is the same whatever pool limits or mapping rules this mapper has (tests check it under varied limits).
+        /// </summary>
+        internal static SurfaceContext ContextFor(StarSystemData sys) => new SurfaceContext(sys);
 
         // ---------------------------------------------------------------------------------------------
 
@@ -311,7 +351,7 @@ namespace ProceduralGalaxies.Core.Ksp
         /// <c>allowOcean</c> is false when an ocean world is shown in a solid slot, without its ocean.
         /// </summary>
         private KspBodySpec? MapBody(BodyData b, Vbid parent, KspBodyRole role, double semiMajorAxisM, double parentGm,
-            double sunOrbitEccentricity, bool allowOcean, List<MaterializeIssue> issues)
+            double sunOrbitEccentricity, bool allowOcean, List<MaterializeIssue> issues, SurfaceContext? context)
         {
             bool solid = b.HasSolidSurface;
             double realG = Units.G * b.MassKg / (b.RadiusM * b.RadiusM);
@@ -367,7 +407,7 @@ namespace ProceduralGalaxies.Core.Ksp
             // Peaks need clearance below the space threshold, which must stay within half the SOI's room.
             double maxSpan = Math.Max(1000, (0.5 * (soi - radius) - 3 * TerrainClearanceM) / 1.1);
             if (!_appearance) return spec;
-            SurfaceSpec? surface = SurfaceGenerator.Generate(b, spec, allowOcean, maxSpan, _surfaceVersion);
+            SurfaceSpec? surface = SurfaceGenerator.Generate(b, spec, allowOcean, maxSpan, _surfaceVersion, context: context);
             AtmosphereLook? sky = AtmosphereLook.For(b, spec, surface);
             if (surface != null)
             {

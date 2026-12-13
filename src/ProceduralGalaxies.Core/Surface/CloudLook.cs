@@ -4,6 +4,7 @@ using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Imaging;
 using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.Noise;
+using ProceduralGalaxies.Core.Surface.Hooks;
 using ProceduralGalaxies.Core.Systems;
 
 namespace ProceduralGalaxies.Core.Surface
@@ -90,10 +91,29 @@ namespace ProceduralGalaxies.Core.Surface
         /// <summary>Whether 2D renderers draw this layer as a shaded, opaque deck (<see cref="ShadeDepth"/> &gt; 0).</summary>
         public bool FullCover => ShadeDepth > 0;
 
-        /// <summary>The clouds of <paramref name="spec"/>, or null for bodies without air (or giants: their bands are their clouds).</summary>
+        /// <summary>
+        /// The clouds of <paramref name="spec"/>, or null for bodies without air (or giants: their bands are their clouds):
+        /// today's layer, then the air contributions of the body's features (surface features W7, <see cref="CosmeticHooks"/>;
+        /// none before surface version 5, so the layer is today's).
+        /// </summary>
         public static CloudLook? For(KspBodySpec spec)
         {
             if (spec == null) throw new ArgumentNullException(nameof(spec));
+            return For(spec, CosmeticHooks.For(spec.Appearance?.Surface));
+        }
+
+        /// <summary>The same with <paramref name="hooks"/>' air contributions (tests and tools resolve them from stub registries).</summary>
+        public static CloudLook? For(KspBodySpec spec, CosmeticHooks hooks)
+        {
+            if (spec == null) throw new ArgumentNullException(nameof(spec));
+            if (hooks == null) throw new ArgumentNullException(nameof(hooks));
+            CloudLook? clouds = Base(spec);
+            return hooks.AirContributions.Count == 0 ? clouds : hooks.Air(clouds, spec);
+        }
+
+        /// <summary>Today's cloud layer of <paramref name="spec"/>, before any feature's air contribution.</summary>
+        private static CloudLook? Base(KspBodySpec spec)
+        {
             KspAtmosphereSpec? atm = spec.Atmosphere;
             if (!spec.HasSolidSurface || atm == null || atm.PressureSeaLevelKPa < MinPressureKPa) return null;
             ulong seed = AddressHash.Combine(SystemGenerator.BodyHash(spec.Id), CloudStream);

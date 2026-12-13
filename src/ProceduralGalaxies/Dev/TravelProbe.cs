@@ -2111,7 +2111,7 @@ namespace ProceduralGalaxies.Dev
                     if (reskin)
                     {
                         // P4 step 0's probe stays on group 0 (SkinApplier.LoadGroup), as trips do until double pool step 5.
-                        MaterializedSystem sys = SkinApplier.Build(destination, spec.Bodies, spec.Profile.Name, SkinApplier.LoadGroup);
+                        MaterializedSystem sys = SkinApplier.Build(destination, spec, SkinApplier.LoadGroup);
                         if (sys == null) throw new InvalidOperationException("The system could not be assigned to the body pool.");
                         if (split)
                         {

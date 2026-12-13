@@ -55,6 +55,7 @@ namespace ProceduralGalaxies.GoldenCheck
                 foreach (double v in new[] { lf.DuneHeightM, lf.MesaHeightM, lf.RiftDepthM, lf.RayCraterRadiusM, lf.RayCraterDepthM, lf.VentDepthM, lf.LavaLakeFill })
                     h = D(h, v);
             }
+            h = s.FeatureSet.Digest(h); // surface features (version 5+); an empty set leaves the digest unchanged
             foreach (SurfaceColor c in new[] { s.LowColor, s.MidColor, s.HighColor, s.AccentColor, s.PolarColor, s.SeabedColor })
                 h = D(D(D(h, c.R), c.G), c.B);
 

@@ -1,0 +1,63 @@
+# Cost ledger of the surface features plan (docs/surface-features-plan.md, Budgets: "The cost ledger"). Integrator-owned:
+# only the integrator edits it, when it merges a unit that spends per-vertex allowance or moves allowance between pools.
+# Each entry lists one FIELD or CAP item, its measured cost, the work it removed and the allowance it holds. The
+# measurements behind an entry are in the unit's folder and the integrator's folder under
+# test-output/surface-features/<wave>/.
+#
+# Per-vertex cost is Mono TerrainField.Sample, the b - a delta against version 4 in one interleaved run (GoldenCheck
+# --cost-ab, or --bench-pipeline while no build maps version 5), in µs per point. .NET figures are for reference only.
+# Pools (the plan's Budgets table, mean / p99): wave 1 +0.12 / +0.30, wave 2 +0.04 / +0.12, wave 4 +0.06 / +0.12,
+# wave 5 +0.03 / +0.06, waves 0, 3, 6 and 7 0 / 0; total +0.25 / +0.60. A unit over its allowance is rejected unless
+# this ledger has room; unspent allowance returns to its pool.
+# If a wave does not close, items drop in this order: the extra warp (SF-03), a 4th crater scale, derivative damping
+# (SF-02), then province border width. The province map itself stays and pays through the cube map.
+#
+# Lines: name value. Allowances and pools in µs per point, mean then p99 where both are set.
+
+[pools]
+# The plan's pools; *.held is what the entries below hold, *.left what the wave's other units may still spend.
+wave1.mean +0.12
+wave1.p99 +0.30
+wave1.held.mean +0.02 (W6, the plan's empty-pipeline line)
+wave1.left.mean +0.10 (W10-W14)
+wave1.left.p99 +0.30
+wave2.mean +0.04
+wave2.p99 +0.12
+wave4.mean +0.06
+wave4.p99 +0.12
+wave5.mean +0.03
+wave5.p99 +0.06
+total.mean +0.25
+total.p99 +0.60
+# The plan's table counts the empty pipeline's +0.02 inside wave 1's +0.12, so W10-W14 have +0.10. The W6 merge had
+# moved +0.005 more to W6 (+0.025 held, +0.095 left), reading the one-term arm as W6's acceptance figure; the
+# main-session ruling of 2026-12-12 (below, [W6]) undid that at the wave-0 close-out.
+
+[W6]
+# Merged into sf-integration 2026-12-12 (sf/W6-composition c24706f). Main-session ruling of 2026-12-12, applied at the
+# wave-0 close-out: W6 is accepted on the plan's gate, the empty pipeline (≤ +0.02 µs mean). The composed path's fixed
+# costs (the bench's other arms) are what a field WITH features pays; the plan books them under wave 1's allowance
+# (+0.12 mean / +0.30 worst), so they are recorded below as the baseline wave 1 budgets against, not as W6's item.
+item W6 empty pipeline: a version-5 field with no feature (GoldenCheck --bench-pipeline, the "v5 empty" arm)
+pool wave 1 (the plan's "empty pipeline (≤ +0.02 µs, from wave 0)" line)
+gate.mean ≤ +0.02
+allowance.mean +0.02
+allowance.p99 not set (--bench-pipeline gives means over bodies only)
+measured.mono.sample -0.002 (unit, full six-arm run; the version gate is free)
+measured.v4 version 4 path unchanged: --cost-ab against 09392b8, Sample -0.0016 golden / -0.0005 set; 3 fresh starts -0.0038 / -0.0023; 1170 of 1170 surfaces identical
+moved none (the +0.005 the W6 merge moved from W10-W14 to W6 is returned by the ruling)
+removed nothing (plumbing: the composed path every field with a feature takes)
+
+[W6.baseline]
+# The composed path's fixed cost per sample, Mono, the median difference to v4 in µs (W6 fix 6 at c24706f, its cost
+# review r6 in test-output/surface-features/wave0/W6/review-cost-c24706f/, and the W6 integrator's runs). A wave-1 unit's
+# own A/B against version 4 includes the fixed cost of the path its features take, so that cost counts against the
+# unit's allowance. The wave-1 head splits the pool knowing these numbers.
+baseline.lean.oneHeightTerm Sample +0.012-0.015 (two arms), +0.021-0.024 (six arms, 1,000 directions), +0.013 (six arms, 4,000 directions); integrator +0.0124 (two arms) / +0.0210 (six arms); Height +0.014-0.018; .NET +0.001-0.004
+baseline.lean.why a pipeline that replaces nothing and has no substrate term or site lookup takes the lean height path; with only height terms it samples through today's Evaluate
+baseline.colour.oneIdentityTerm Sample +0.027-0.034 (review r6, SF-968 at Stage.Base, five runs; the ruling rounds it to about +0.02-0.03); any colour, biome, material or glow term takes EvaluateComposed
+baseline.colour.paletteSwapAlone Sample +0.026, Sample+material +0.026 (review r6, SF-966): replacing only colour legacy terms (StylePalette, PolarCaps) turns the lean path off today; letting the lean path cover them is a wave-1 cost item
+baseline.general.identityTerms Sample +0.094, Height +0.032, Sample+material +0.110 (substrate term at every hook: the general path); .NET +0.089
+baseline.general.siteSets Sample +0.176, Height +0.127, Sample+material +0.181 (province and unit site sets); .NET +0.127
+baseline.general.why substrate terms, site lookups and replaced legacy terms (W10/W11 crater replacement, W12 provinces) take the general path: at +0.094-0.176 its fixed cost alone uses most of the +0.12 pool before those features do work
+baseline.constructor.mono v4 0.020 ms; one term 0.022; identity terms 0.024; site sets 0.386 (slowest 0.637); all stubs 0.408 (budget 1 ms)

@@ -164,7 +164,7 @@ namespace ProceduralGalaxies.Swap
             if (SkinApplier.WhyNotLoad(sc, group, spec.Source.Star.Id) is string refusedFound) throw new InvalidOperationException(refusedFound);
             // Only safe with no vessel around the group's slots; park them first so they are not dragged onto the new bodies.
             int parked = VesselParking.ParkPoolVessels(sc, group);
-            MaterializedSystem sys = SkinApplier.Build(spec.Source.Star.Id, spec.Bodies, spec.Profile.Name, group);
+            MaterializedSystem sys = SkinApplier.Build(spec.Source.Star.Id, spec, group);
             bool ok = sys != null && SkinApplier.Apply(sc, group, sys, "debug");
             Vbid now = sc.SystemIn(group);
             int restored = now != null ? VesselParking.RestoreSystem(now, sc) : 0;

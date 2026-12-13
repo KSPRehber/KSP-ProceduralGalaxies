@@ -1,5 +1,6 @@
 using System;
 using ProceduralGalaxies.Core.Determinism;
+using ProceduralGalaxies.Core.Surface.Hooks;
 using ProceduralGalaxies.Core.Systems;
 
 namespace ProceduralGalaxies.Core.Surface
@@ -46,6 +47,24 @@ namespace ProceduralGalaxies.Core.Surface
         public static ScatterStyle? For(SurfaceSpec spec)
         {
             if (spec == null) throw new ArgumentNullException(nameof(spec));
+            return For(spec, CosmeticHooks.For(spec));
+        }
+
+        /// <summary>
+        /// The style with <paramref name="hooks"/>' scatter rules applied after today's (surface features W7; the overload
+        /// above uses the body's hooks from the Core registry, none before surface version 5).
+        /// </summary>
+        public static ScatterStyle? For(SurfaceSpec spec, CosmeticHooks hooks)
+        {
+            if (spec == null) throw new ArgumentNullException(nameof(spec));
+            if (hooks == null) throw new ArgumentNullException(nameof(hooks));
+            ScatterStyle? style = Base(spec);
+            return hooks.ScatterRules.Count == 0 ? style : hooks.Scatter(style, spec);
+        }
+
+        /// <summary>Today's style for <paramref name="spec"/>, before any feature's scatter rule (surface features W7).</summary>
+        private static ScatterStyle? Base(SurfaceSpec spec)
+        {
             switch (spec.Style) // looks phase B2; taste
             {
                 case SurfaceStyle.Desert: // sand seas: few rocks

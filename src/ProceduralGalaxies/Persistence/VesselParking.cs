@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Pool;
 using UnityEngine;
@@ -23,11 +24,11 @@ namespace ProceduralGalaxies.Persistence
     {
         /// <summary>
         /// Parks one vessel under the system of <paramref name="body"/> (or of its stamped body when null).
-        /// Returns the stored node, or null on failure (the vessel is then left untouched). <paramref name="surfacePin"/> is the
-        /// terrain version to pin the system's parked vessels to; without it, the version of the group showing the system now
+        /// Returns the stored node, or null on failure (the vessel is then left untouched). <paramref name="pin"/> is the
+        /// terrain and mapping rules to pin the system's parked vessels to; without it, those of the group showing the system now
         /// (a split load, double pool step 7, records the group empty before it parks, so it passes the pin it took first).
         /// </summary>
-        public static ConfigNode Park(ProtoVessel pv, GalaxyScenario scenario, Vbid body = null, int? surfacePin = null)
+        public static ConfigNode Park(ProtoVessel pv, GalaxyScenario scenario, Vbid body = null, SystemPin? pin = null)
         {
             if (pv == null || scenario == null) return null;
             FlightState state = HighLogic.CurrentGame?.flightState;
@@ -84,11 +85,11 @@ namespace ProceduralGalaxies.Persistence
 
             Vbid system = VbidStamping.SystemOf(body);
             scenario.Parked.Add(system, node);
-            // The ground under it must not change when the system is generated again (looks phase B2): the surfaces of the
-            // group showing the system, else today's rules. Parked vessels are keyed by system, not group, so they come back
-            // in whichever group shows the system next.
+            // The ground under it must not change when the system is generated again (looks phase B2; the mapping too since
+            // surface features W3): the rules of the group showing the system, else today's. Parked vessels are keyed by system,
+            // not group, so they come back in whichever group shows the system next.
             int shownBy = scenario.GroupShowing(system);
-            scenario.Parked.PinSurface(system, surfacePin ?? (shownBy >= 0 ? SurfacePins.Of(scenario.MaterializedIn(shownBy)) : Core.Surface.SurfaceGenerator.Version));
+            scenario.Parked.Pin(system, pin ?? (shownBy >= 0 ? SurfacePins.Of(scenario.MaterializedIn(shownBy)) : SystemPin.Current));
             Log.Info("Parked " + label + " (persistentId " + pv.persistentId + ", sit " + pv.situation + ") at " + body + " under system " + system);
             return node;
         }
@@ -147,7 +148,7 @@ namespace ProceduralGalaxies.Persistence
         /// its proto (an unloaded vessel's proto is the one in the flight state, updated in place), then <see cref="Park"/>.
         /// Returns the stored node, or null (the vessel is left as it is) when it is loaded or parking fails.
         /// </summary>
-        public static ConfigNode ParkInFlight(Vessel v, GalaxyScenario scenario, int? surfacePin = null)
+        public static ConfigNode ParkInFlight(Vessel v, GalaxyScenario scenario, SystemPin? pin = null)
         {
             if (v == null || scenario == null) return null;
             if (v.loaded)
@@ -166,7 +167,7 @@ namespace ProceduralGalaxies.Persistence
             List<ProtoVessel> protos = HighLogic.CurrentGame?.flightState?.protoVessels;
             if (protos != null && !protos.Contains(pv))
                 Log.Warn("Parking '" + v.vesselName + "' in flight: its proto is not in the flight state (it is parked anyway)");
-            return Park(pv, scenario, null, surfacePin);
+            return Park(pv, scenario, null, pin);
         }
 
         /// <summary>

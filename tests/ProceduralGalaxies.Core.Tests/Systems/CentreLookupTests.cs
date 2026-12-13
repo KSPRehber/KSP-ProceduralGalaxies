@@ -184,6 +184,7 @@ namespace ProceduralGalaxies.Core.Tests.Systems
             { "src/ProceduralGalaxies.Core/DeepSky/DeepSkyGenerator.cs", 2 },    // walks a sector's stars
             { "src/ProceduralGalaxies.Core/Flight/StarQuery.cs", 1 },            // walks sectors
             { "src/ProceduralGalaxies.Core/MapData/SectorPhotometry.cs", 1 },    // walks a sector's stars
+            { "src/ProceduralGalaxies.Core/Surface/Variety/VarietySampler.cs", 1 }, // a sector's count, to draw an index; systems by the resolver
             // Plugin
             { "src/ProceduralGalaxies/Dev/CodecProbe.cs", 3 },                   // walks a sector's stars
             { "src/ProceduralGalaxies/Swap/TestSystems.cs", 3 },                 // walks sectors; a fallback after the resolver

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Variety audit (surface features plan, wave 0 unit W1; research 30 §8.7): samples solid bodies from the galaxy,
+    generated and mapped as the plugin does, and measures how much their surfaces repeat. Writes the variety scorecards
+    in tests/variety/. Not part of the solution or the mod; usage in README.md next to this file. CoreProject points it
+    at another Core build that has Surface/Variety (for example another worktree).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <CoreProject Condition="'$(CoreProject)' == ''">../../../src/ProceduralGalaxies.Core/ProceduralGalaxies.Core.csproj</CoreProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(CoreProject)" />
+    <Compile Include="../TerrainPreview/Png.cs" Link="Png.cs" />
+  </ItemGroup>
+</Project>

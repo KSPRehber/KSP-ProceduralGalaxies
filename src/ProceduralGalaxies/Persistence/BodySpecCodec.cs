@@ -5,6 +5,7 @@ using ProceduralGalaxies.Core.Determinism;
 using ProceduralGalaxies.Core.Ksp;
 using ProceduralGalaxies.Core.Model;
 using ProceduralGalaxies.Core.Surface;
+using ProceduralGalaxies.Core.Surface.Features;
 using ProceduralGalaxies.Core.Systems;
 
 namespace ProceduralGalaxies.Persistence
@@ -166,6 +167,13 @@ namespace ProceduralGalaxies.Persistence
                 ln.AddValue("lavaLakes", Invariant(lf.LavaLakeCount));
                 D(ln, "lavaLakeFill", lf.LavaLakeFill);
             }
+            // Surface features W5: the selected features and the body character (version 5 and later); none writes nothing.
+            if (f.FeatureSet.Any)
+            {
+                ConfigNode fs = n.AddNode(FeatureSetCodec.NodeName);
+                foreach (var (key, value, comment) in FeatureSetCodec.Encode(f.FeatureSet))
+                    fs.AddValue(key, value, comment);
+            }
         }
 
         private static void SaveSky(ConfigNode n, AtmosphereLook sky)
@@ -293,6 +301,16 @@ namespace ProceduralGalaxies.Persistence
                             lx.Int("ventFields"), lx.D("ventDepth"), lx.Bool("ventDarkFans"), lx.Int("lavaLakes"), lx.D("lavaLakeFill"));
                         r.Merge(lx);
                     }
+                    // Saved before surface features (version 5): no FEATURESET, which is none.
+                    FeatureSet featureSet = FeatureSet.None;
+                    ConfigNode fsn = fn.GetNode(FeatureSetCodec.NodeName);
+                    if (fsn != null)
+                    {
+                        var pairs = new List<KeyValuePair<string, string>>();
+                        foreach (ConfigNode.Value v in fsn.values) pairs.Add(new KeyValuePair<string, string>(v.name, v.value));
+                        if (!FeatureSetCodec.TryDecode(pairs, out featureSet, out string featureError))
+                            return Fail("bad " + FeatureSetCodec.NodeName + ": " + featureError, out error);
+                    }
                     var f = new Reader(fn);
                     surface = new SurfaceSpec(
                         version: f.Int("version"),
@@ -328,7 +346,8 @@ namespace ProceduralGalaxies.Persistence
                         biomeMask: f.Int("biomeMask"),
                         style: surfaceStyle,
                         features: features,
-                        landforms: landforms);
+                        landforms: landforms,
+                        featureSet: featureSet);
                     r.Merge(f);
                 }
 
@@ -499,6 +518,7 @@ namespace ProceduralGalaxies.Persistence
                 d.Same("surface.style", x.Style == y.Style);
                 d.Same("surface.features", x.Features.Equals(y.Features));
                 d.Same("surface.landforms", x.Landforms.Equals(y.Landforms));
+                d.Same("surface.featureSet", x.FeatureSet.Equals(y.FeatureSet));
             }
 
             if (d.Both("sky", a.Appearance?.Atmosphere, b.Appearance?.Atmosphere))
