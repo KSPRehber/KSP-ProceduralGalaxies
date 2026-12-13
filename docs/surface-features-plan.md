@@ -481,8 +481,12 @@ it fixes for later waves:
 - Still open: the just-noticeable descriptor difference for the twin and sibling targets, which the owner sets from
   contact sheets (version 4: sibling median 3.63, random pairs 3.78, nearest neighbour 1.01).
 
-**In game:** not yet (run by the main session; one round: a vessel parked before the update, saved and loaded after
-it, on the same ground; no exceptions).
+**In game:** passed 2026-12-13 on the test install SF-1 (`tools/ingame/sfwave0.py`, main 8a2edff against
+sf-integration 3502568). Four vessels, one restored from a parked system, sit at their saved altitude in both builds
+(difference 0 m, terrain grids bit-identical); save fields 10 of 10; a `mapperVersion = 6` hand-edit 8 of 8 (kept
+through save and reload, regenerated at 5, ground unchanged); screenshots of glow, ground, clouds and scatter differ
+only as much as two loads of one build do; no exceptions in either build; PQS quad time within main's spread between
+sessions. Output: `test-output/surface-features/wave0/ingame-2026-12-12/`.
 
 #### W6 notes: absolute levels follow declared bounds
 
