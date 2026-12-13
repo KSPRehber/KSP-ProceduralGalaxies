@@ -40,10 +40,13 @@ Usage: python3 sfwave0.py <case> [<case> ...]
                  rover's centre of mass, which the flight camera follows, moves a few cm between loads; the star's
                  corona moves with real time)
   pqs            check 5 (each build): PGTerrainMod's quad build time on the lava world, five flights of 40 s
-  compare        the verdicts across builds (altitudes, terrain grids, pixel differences against each build's repeat,
-                 numbers) into PG_TEST_OUT/results.json
+  compare        the verdicts across builds into PG_TEST_OUT/results.json: altitudes on rails and the ground under them,
+                 terrain grids; pictures per pixel, per 8 x 8 block and tile-aligned, main against wave 0 for each pair
+                 of loads, judged against the same build loaded twice (looks2) and against one frame and one second of
+                 clock (a cross pair above every within-build pair is listed under aboveNoise); dev-route numbers
 Order: use main, launch, setup, quit, launch, ground, looks, looks2, pqs, quit; use sf, launch, ground, looks, looks2,
-pqs, mapper6, quit; fields, compare. A case can be run again on its own (KSP running with the build it needs). Each check prints PASS or FAIL.
+pqs, mapper6, quit; fields, compare. A case can be run again on its own (KSP running with the build it needs).
+Each check prints PASS or FAIL.
 """
 import hashlib, json, os, re, shutil, sys, time
 
@@ -235,9 +238,11 @@ def frozen(name=PRE):
 
 def errors_since(mark):
     """Exceptions and errors in KSP.log since `mark`, each with its first stack frames; `ours` when a frame or the line
-    names ProceduralGalaxies."""
+    names ProceduralGalaxies. KSP.log is buffered: a closing marker is written first and waited for (ksp.mark), so every
+    line logged before it is in the file."""
     try:
-        text = ksp.log_since(mark)
+        end = ksp.mark(mark.split("#")[0] + "-end")
+        text = ksp.log_since(mark, until=end)
     except Exception as e:
         return {"unreadable": str(e)}
     lines = text.splitlines()
@@ -1085,10 +1090,15 @@ def case_compare():
             for b in ("main", "sf"):
                 if len(runs[b]) == 2:
                     diff_image(sh(b), sh(b, "2"), os.path.join(cdir, "%s-%s-load1-vs-load2-x16.png" % (v, b)))
-            R.setdefault("pixels", {})[v] = {"across": cross, "within": within}
             exact = any(x.get("differing") == 0 for x in cross.values())
             lo = {m: min(x[m] for x in cross.values()) for m in metrics}
             hi = {m: max(x[m] for x in within.values()) for m in metrics}
+            # Any cross pair above the worst within-build pair, for the report (looked at by hand: where, and whether
+            # it is the same kind of difference as between two loads).
+            above = [{"pair": k, "metric": m, "value": x[m], "noise": hi[m]} for k, x in cross.items() for m in metrics if x[m] > hi[m]]
+            R.setdefault("pixels", {})[v] = {"across": cross, "within": within, "aboveNoise": above}
+            if above:
+                print("NOTE looks.%s: above the worst within-build pair: %s" % (v, above), flush=True)
             verdict("looks.%s.pixels" % v, exact or all(lo[m] <= hi[m] for m in metrics),
                     "main vs wave 0 (a, first loads): %s px differ, %s over 8, %s of %s 8x8 blocks over 4, %s over 8 once aligned; "
                     "best of %d cross pairs %s; worst within a build %s (two loads of main: %s; of wave 0: %s)" % (
@@ -1122,7 +1132,8 @@ def looks_numbers(lm, ls):
             "glow": [sub(x, ("slot", "overlayFade", "terrainFade", "pqsActive", "farShown")) for x in (r.get("glow") or {}).get("slots") or []],
             "groundMap": sub(r.get("groundMap"), ("enabled", "status", "body", "face", "size", "texelM", "levelCount", "supersampleFromLevel", "neededLevel")),
             "scatter": sub(r.get("scatterAfter"), ("slot", "asset", "style", "density")),
-            "rockFields": sub((r.get("scatterAfter") or {}).get("rockFields"), ("max", "plainColour", "rockFamily", "dustFamily", "textures", "biomeSamples")),
+            # (biomeSamples, cellsBuilt and rocksBuilt count up over the PQS mod's life, under a time budget: left out.)
+            "rockFields": sub((r.get("scatterAfter") or {}).get("rockFields"), ("max", "plainColour", "rockFamily", "dustFamily", "textures")),
         }
         pa, pb = pick(a), pick(b)
         out[v] = {"main": pa, "sf": pb, "equal": {k: pa[k] == pb[k] for k in pa}}
