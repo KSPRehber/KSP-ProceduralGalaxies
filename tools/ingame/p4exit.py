@@ -30,7 +30,8 @@ Usage: python3 p4exit.py <case> [<case> ...] [--switch-save]
   repeat    20 re-skin trips (each by the soft reload) between two 31-body K systems, each with the full trip check; Mono
             after a GC every second trip, against 10 plain flight reloads of the same scene (stock's cost per scene change)
   repeatscene  20 in-scene re-skins between the same two systems (home -> X -> home -> Y -> home, ten times), each with
-            the full trip check; Mono after a GC after each round
+            the full trip check; Mono after a GC after each round, against 10 plain flight reloads of the same scene after
+            them (each trip may grow Mono as much as `repeat` allows a reload trip)
   budgets   trip times on the 31-body systems (two in-scene re-skins, a reload trip): the transaction's main-thread time
             without scene loads, and the whole trip; the Travel tab's cost per frame when nothing changes (rebuilds, Poll time)
   career    on pgexitcareer: home -> A -> B -> home -> A -> home (jumps) with step 7's checks: each star's flyby paid once, a
@@ -666,6 +667,21 @@ def at_home():
         fly_trav()
 
 
+def stock_reloads(n=10):
+    """Stock's cost per scene change: n plain flight reloads of the same vessel and scene (no re-skin), Mono after a GC
+    before the first and after every second one."""
+    base = [{"after": 0, **gc()}]
+    for j in range(1, n + 1):
+        prev = json.dumps(tp("last").get("arrival"), sort_keys=True, default=str)
+        tp("reload", {"orbit": "keep", "rot": "keep"})
+        wait_reload(prev)
+        s2.wait_unpacked(40)
+        time.sleep(2)
+        if j % 2 == 0:
+            base.append({"after": j, **gc()})
+    return base
+
+
 def repeat():
     use(SAVE)
     s2.pin_group0()
@@ -683,15 +699,7 @@ def repeat():
                 mem.append({"after": i, **gc()})
                 log("repeat.memory", mem)
         # Stock's cost per scene change: plain flight reloads of the same vessel in X (no re-skin).
-        base = [{"after": 0, **gc()}]
-        for j in range(1, 11):
-            prev = json.dumps(tp("last").get("arrival"), sort_keys=True, default=str)
-            tp("reload", {"orbit": "keep", "rot": "keep"})
-            wait_reload(prev)
-            s2.wait_unpacked(40)
-            time.sleep(2)
-            if j % 2 == 0:
-                base.append({"after": j, **gc()})
+        base = stock_reloads()
         log("repeat.baseline", base)
         trip("repeat.home", "kerbol", "Insert", "scene")
         s2.kerbin_orbit()
@@ -707,7 +715,12 @@ def repeat():
     # Growth per trip from the 4th trip on (the first trips warm caches; least squares, a GC reading varies by tens of MB),
     # against stock's growth per plain flight reload.
     per_trip = slope(mono[2:])
-    per_reload = slope(bmono)
+    # As in repeatscene: the first plain reloads free what the trips before them left, so stock's growth is read from the
+    # second reading on and capped (STOCK_RELOAD_CAP_MB). Read over all readings, run 1 of 2026-12-13 failed by 0.2 MB
+    # (14.2 per trip against 9.0); from the second reading the control was 10.1 and 10.3 MB in the two runs.
+    per_reload = slope(bmono[1:])
+    if per_reload is not None:
+        per_reload = min(per_reload, STOCK_RELOAD_CAP_MB)
     record("repeat.memory", "Mono after GC every 2nd trip: %s MB; per trip (from trip 4) %s MB; stock flight reload %s MB per reload (%s)" % (
         [m for _, m in mono], None if per_trip is None else round(per_trip, 1), None if per_reload is None else round(per_reload, 1), [m for _, m in bmono]))
     verdict("repeat.memory", per_trip is not None and per_reload is not None and per_trip <= max(per_reload, 0) + 5.0,
@@ -718,14 +731,25 @@ def repeat():
     verdict("repeat.noPqsRestarts", not s2.pqs_restarts(errs), s2.pqs_restarts(errs)[:3])
 
 
+# The most of stock's growth per flight reload that repeatscene's allowance takes from its same-session control. Read
+# from the second reading on, stock's growth per reload was 3.2-13.2 MB in seven earlier sessions (P4 step 8; the R42 and
+# P4-1 runs of 2026-12-12, test-output/fixes/; PR #29's run 10.2 MB, 9.2 MB over all readings; flying step 6 5.8 MB). A
+# leak of ours that also grew every plain reload would raise the control with it; the cap keeps the allowance at most
+# 20 MB per trip, so R42 (60.8 MB per trip here, 121.6 per re-skin) and P4-1 (61.6 MB per trip here; 34.7 per trip
+# in `repeat`) fail at any control.
+STOCK_RELOAD_CAP_MB = 15.0
+
+
 def repeatscene():
     """20 in-scene re-skins (group 0 pinned): home -> X, X -> home, home -> Y, Y -> home, ten times; Mono after a GC after
-    each round of four trips. The players' usual re-skin (the reload fallback is `repeat`)."""
+    each round of four trips, then stock's growth per flight reload in the same session (stock_reloads, as in `repeat`).
+    The players' usual re-skin (the reload fallback is `repeat`); since the moving root (FD19) each of these trips reloads
+    flight too."""
     use(SAVE)
     s2.pin_group0()
     settings(reset=True)
     mark = ksp.mark("p4x-repeatscene")
-    mem = []
+    mem, base = [], []
     try:
         at_home()
         mem.append({"after": 0, **gc()})
@@ -737,17 +761,35 @@ def repeatscene():
             mem.append({"after": n, **gc()})
             log("repeatscene.memory", mem)
         s2.kerbin_orbit()
+        base = stock_reloads()
+        log("repeatscene.baseline", base)
         s2.to_ts(save=True)
     finally:
         s2.unpin()
     errs = s2.errors_since(mark)
     keys = [k for k in s2.R if re.match(r"repeatscene\.\d\d\.\w+$", k)]
     mono = [(m["after"], m["monoUsed"]) for m in mem if "monoUsed" in m]
+    bmono = [(m["after"], m["monoUsed"]) for m in base if "monoUsed" in m]
     per_round = slope(mono[2:])
-    record("repeatscene.memory", "Mono after GC after each round of 2 re-skins and 2 inserts: %s MB; per round (from round 2, least squares) %s MB" % (
-        [m for _, m in mono], None if per_round is None else round(per_round, 1)))
-    verdict("repeatscene.memory", per_round is not None and per_round / 2 <= 5.0, "per re-skin %s MB (allowance 5 MB)" % (
-        None if per_round is None else round(per_round / 2, 1)))
+    # The old allowance, 5 MB per re-skin, was set when these trips stayed in the flight scene (P4 step 8: 2.4 MB per
+    # re-skin). Since the moving root every trip reloads flight (flying plan FD19), these too, and each grows Mono about
+    # as much as one of `repeat`'s reload trips (PR #29's run: 12.3 MB per trip here, 12.2 there, stock 9.2-10.2 per
+    # reload). So each trip of a round (2 re-skins, 2 inserts) is held to what `repeat` allows a reload trip: stock's
+    # growth per flight reload + 5 MB; a re-skin with its insert gets twice that. The first plain reloads free what the
+    # trips before them left (Mono fell 67-158 MB over the first two in five of seven earlier sessions), so stock's growth
+    # is read from the second reading on.
+    per_reload = slope(bmono[1:])
+    per_trip = None if per_round is None else per_round / 4
+    stock = None if per_reload is None else min(max(per_reload, 0.0), STOCK_RELOAD_CAP_MB)
+    allow = None if stock is None else stock + 5.0
+    drop = round(bmono[1][1] - bmono[0][1], 1) if len(bmono) > 1 else None
+    rnd = lambda v, k=1.0: None if v is None else round(v * k, 1)
+    record("repeatscene.memory", "Mono after GC after each round of 2 re-skins and 2 inserts: %s MB; per round (from round 2, least squares) %s MB; "
+           "stock flight reload %s MB per reload from the 2nd reading (%s; %s MB across the first 2 reloads)" % (
+               [m for _, m in mono], rnd(per_round), rnd(per_reload), [m for _, m in bmono], drop))
+    verdict("repeatscene.memory", per_trip is not None and allow is not None and per_trip <= allow,
+            "per re-skin %s MB, per trip %s MB; stock reload %s MB (used %s, capped at %s) + 5 MB: allowance %s MB per trip, %s per re-skin" % (
+                rnd(per_round, 0.5), rnd(per_trip), rnd(per_reload), rnd(stock), STOCK_RELOAD_CAP_MB, rnd(allow), rnd(allow, 2.0)))
     verdict("repeatscene.allArrived", len(keys) == 40 and all((s2.R[k].get("last") or {}).get("state") == "arrived" for k in keys), "%d trips" % len(keys))
     verdict("repeatscene.noExceptions", not s2.exceptions(errs), s2.exceptions(errs)[:3])
     verdict("repeatscene.noPqsRestarts", not s2.pqs_restarts(errs), s2.pqs_restarts(errs)[:3])

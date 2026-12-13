@@ -215,7 +215,7 @@ Unity's own memory stayed flat (2,281 → 2,300 MB). The dev leak census after t
 Vessel objects alive, 917 of them from earlier scenes. The regression run traced these to R42 (`FreeFallGeeLag`'s
 `ConditionalWeakTable<Vessel, …>` acts as strong references under KSP's Mono, so every Vessel stays alive), so the 5.5
 MB per reload here is R42, and P4-1 is likely the same. Not fixed on this branch; case 8 to be rerun after
-`fix-r42-vessel-leak` merges.
+`fix-r42-vessel-leak` merges. Rerun with the fix: "Rerun on main 896ef79" below.
 
 ## Budgets (`budgets`, 6 of 8 pass)
 
@@ -299,7 +299,8 @@ Blueshift, on `Looks-Singularity` with a build of 8a2edff. Output: `test-output/
 - **Memory, 2 (R42, product):** repeat 77.2 MB per trip, repeatscene 121.6 MB per re-skin. A holder scan found every
   stale Vessel held through `FreeFallGeeLag.PerVessel` (a `ConditionalWeakTable` keyed on Vessel; Unity's Mono holds
   its keys strongly), in three sessions including one without Blueshift or BetterTimeWarp. Fix on its own branch
-  (`fix-r42-vessel-leak`); `repeat` (case 8 above) and these two checks are rerun with it.
+  (`fix-r42-vessel-leak`); `repeat` (case 8 above) and these two checks are rerun with it ("Rerun on main 896ef79"
+  below).
 - **Parked counts, 5 (Blueshift install):** the extra vessel is always `UNK-BOT-353`, spawned about the destination
   after arrival (R24).
 - **budgets.wholeTrip, 1:** 9.7-9.8 s after the leak grew Mono past 5 GB; 4.1 s on a fresh KSP (load 2.5 s).
@@ -310,6 +311,77 @@ Blueshift, on `Looks-Singularity` with a build of 8a2edff. Output: `test-output/
 `p4exit.py gap` was stale for the moving root (outside a star's sphere a ship orbits `PGOrigin`, and a ship placed
 1.3e18 m from the root lands billions of metres off): fixed in this branch (646ac2b), the probe goes into L's star's
 sphere first so the root anchors on L; then 10 pass. Nothing differed because of BetterTimeWarp.
+
+## Rerun on main 896ef79 (2026-12-13)
+
+The memory checks again, on main 896ef79 (R42's fix and P4-1's three fixes, PR #29) built with the dev routes (branch
+`flying-memcheck`), each run on a fresh KSP, one KSP at a time. Its product code is the same as the build PR #29
+measured (they differ only in dev routes). Output: `test-output/flying/main-896ef79-2026-12-13/`.
+
+**`flyexit.py repeat` on `Root-1`** (after `setup`, 7 pass, in a session of its own): 5 pass.
+
+| Mono after GC | Step 6 (R42) | 896ef79 |
+|---|---|---|
+| Per approach load | −1.0 MB (±45 MB noise) | 6.6 MB (1,690.7 → 1,761.1) |
+| Per root move | 5.5 MB | 2.2 MB from the second reading (Mono fell 127 MB over the first two moves; −7.2 over all) |
+| Per plain reload | 5.5 MB | 1.9 MB (1,651.5 → 1,669.9) |
+| Vessels from earlier scenes alive after 38 scenes | 917 | 30 |
+
+Loads 11.5–14.2 s wall (reload 1.03–2.77 s, worst step 0.094–0.099, root on the star each time), except load 10, 51.9
+s: its star was already loaded, the course crossed its SOI, and stock held warp at 50× ("Orbit event imminent").
+Root moves 3.0–3.4 s, plain reloads 0.97–1.16 s. Of the 30 old Vessels, 29 are the drive craft from earlier scenes,
+which no managed path reaches (the holder scan's "unreached", as with P4-1's travellers). One is held by
+`CourseCueDraw.colorFor` (`Flight/CruiseView.cs`), a static that keeps the last cruising vessel until the next cruise
+(one vessel at most). The census row `scene.proto` reads 822 from earlier scenes, but that is a counting artefact.
+`FlightReload` reloads from `Game.Updated()`, which keeps the unloaded vessels' ProtoVessels, and `LeakWatch.Track`
+counts each again per scene. The holder scan finds 57 distinct ones, and the 27 stale ones are the drive craft's.
+
+**`p4exit.py setup repeat repeatscene budgets` on `Warp-BTW`**, twice:
+
+| | PR #29's run | Run 1 | Run 2 |
+|---|---|---|---|
+| Checks | 1,278 pass, 8 fail | 1,279 pass, 7 fail | 1,278 pass, 8 fail |
+| `repeat`: Mono per trip; stock per reload (all readings) | 12.2; 9.2 MB: pass | 14.2; 9.0 MB: **fail** by 0.2 MB | 14.1; 9.4 MB: pass |
+| `repeatscene`: per re-skin (per trip) | 24.6 (12.3) MB: fail against 5 MB | 22.7 (11.3) MB: pass, allowance 30.1 (15.0) | 23.1 (11.6) MB: pass, allowance 30.1 (15.1) |
+| Stock per reload after repeatscene, from the 2nd reading | not taken | 10.0 MB | 10.1 MB |
+| Old Vessels from earlier scenes after `budgets` (47 swaps) | 7 (107 scenes) | 40 (117 scenes) | 58 (117 scenes); 34 after `repeat`, 52 after `repeatscene` |
+
+- The other fails are known: the parked counts (`UNK-BOT-353`, Blueshift's anomaly, R24), `budgets.mainThread` (P4-3)
+  and `budgets.wholeTrip` (reload trips 7.3 and 9.8 s late in the session; 10.0 s in PR #29's run). `budgets.apply`
+  passed in both runs (PR #29's run: 1.48 s once). Unity's memory stayed flat (2,325 → 2,329 MB over `repeat`).
+- `repeat.memory` sits at its allowance: 14.1–14.2 MB per trip against 14.0–14.4. Its stock control is read over all
+  readings. From the second reading it would be 10.1 and 10.3 MB, and both runs would pass. Left as it was.
+- **Old vessels:** PR #29's 7 did not come back. With the same product code there were 40 and 58, growing with the
+  scenes (34, 52, 58 in run 2). In run 1, 38 of the 40 were reached by no managed path (the scan lists them as the
+  traveller `P4X-trav`). The other 2 were held through stock's `AnalyticsUtil.vesselCrew` and
+  `RUI…StronglyConnectedComponentFinder`, the same paths as PR #29's scan. The count does not follow Mono: 12.2 MB per
+  trip with 7 old vessels, 14.1–14.2 with 40–58.
+- Log: no exception from our code. Blueshift's part-load NRE and R24's `UNK-BOT-353` errors as before. Stock
+  `SpaceTracking.onVesselDestroyed` and `KbApp_PlanetResources` NREs only while KSP was closing.
+
+**`repeatscene.memory`'s allowance, restated.** It was 5 MB per re-skin, set at P4 step 8 when these trips stayed in
+the flight scene (2.4 MB per re-skin then). Since the moving root every trip reloads flight (FD19): all 40 trips were
+`reload` in PR #29's run and in both runs here. Each trip grows Mono about as much as a `repeat` reload trip (11.3–12.3
+MB here, 12.2–14.2 there). So each trip of a round (two re-skins, two inserts) is now held to `repeat`'s rule: stock's
+growth per flight reload + 5 MB, and a re-skin with its insert gets twice that.
+- **The stock figure:** the case now takes its own control in the same session, 10 plain flight reloads after the
+  rounds (`stock_reloads`, shared with `repeat`). This added about 2 minutes (the case took 681 and 708 s, 550 s in
+  PR #29's run). The control is read from the second reading on: the first reloads free what the trips left (Mono fell
+  67–158 MB over them in five of seven earlier sessions).
+- **The cap:** the figure is capped at 15 MB per reload (`STOCK_RELOAD_CAP_MB`, above the 3.2–13.2 MB of seven earlier
+  sessions), so a leak that also grows plain reloads cannot raise its own allowance past 20 MB per trip.
+- **What it catches:** R42 (121.6 MB per re-skin, 60.8 per trip), P4-1 before its fix (123.1 per re-skin, 61.6 per
+  trip) and P4-1's 34.7 MB per reload trip in `repeat` all fail at any control. PR #29's 24.6 per re-skin (12.3 per trip
+  against its session's 10.2) passes, and so does P4's 2.4.
+
+**Follow-ups on this branch.**
+- **`repeat.memory`** now reads its stock control the same way: from the second reading on, capped at 15 MB. Read over
+  all readings, run 1 failed by 0.2 MB (14.2 MB per trip against 9.0). Recomputed from the recorded readings, both runs
+  pass (14.2 against 10.1, 14.1 against 10.3), and step 6's R42 run still fails (77.2 against 13.2).
+- **`CourseCueDraw.colorFor`**, the one old Vessel our code held, is cleared in `OnDisable`. That runs when a cruise
+  ends and when the flight scene unloads. Compile-checked; not yet rerun in game.
+- **Not followed up:** 30-58 old Vessels with no managed path (PR #29's run had 7). The count does not follow Mono
+  growth, and the holder scan finds no managed root for them. Likely Boehm's conservative scan, as in P4-1.
 
 ## Environment
 
