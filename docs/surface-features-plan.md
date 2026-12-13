@@ -1,6 +1,6 @@
 # Surface features plan: varied, consistent surfaces for generated exoplanets
 
-> **Status (2026-12-09): accepted by the owner ("recs fine": SQ1-SQ12 as recommended, decisions SFD as proposed).** Nothing is built. Written from research 30
+> **Status (2026-12-13): wave 0 built on `sf-integration` (2026-12-12) and its owner review accepted (2026-12-13); waves 1-2 are next, as one run (SQ1).** The plan was accepted on 2026-12-09 ("recs fine": SQ1-SQ12 as recommended, decisions SFD as proposed). Written from research 30
 > (`docs/research/30-surface-features.md`, revised after three reviews), its eight investigation notes and the variety
 > audit in `test-output/surface-features-2026-12-09/`, and the code on `main` (68ad8d6). The work is meant for a later
 > ultracode session (Workflow runs), one wave at a time. Anything not confirmed in code or in game is marked UNVERIFIED.
@@ -376,8 +376,8 @@ review sheet: `test-output/surface-features/wave0/owner-review.md`.
   `VarietyRegressionTests`. The 2026-12-09 audit reproduces body for body: 835.8 / 292.0 / 1,710.3 / 7.0 %; 1 M bodies
   880.9 / 290.4 / 1,720.3 / 6.6 %. Descriptors and clusters are bit-identical under .NET and Mono. The 1 M run takes
   12 minutes and 7.8 GB (9.4 GB with `--v5`). Deviations: the frozen k = 64 cluster metric does not see the grey ball
-  (31.8 % of bodies); orbit-only variants are reported beside it and the headline is an owner choice. The smallest
-  large class counts classes with at least 100 same-look pairs (12.4, Moon/Sulfur).
+  (31.8 % of bodies); orbit-only variants are reported beside it, and the owner chose orbit-only k = 64 as the
+  headline (2026-12-13). The smallest large class counts classes with at least 100 same-look pairs (12.4, Moon/Sulfur).
 - **W2 Cost harness** (7e573f4, 2c9a0f1, fix db20c77; merge 7a242f0). `GoldenCheck --cost-ab`, `--cost-cmd`,
   `--cost-set`, `--cost-serve`, the cost walk; `tests/variety/cost-v4.txt`. Version 4 under Mono: `Sample` 2.083 µs mean,
   2.825 p99 (golden bodies), 2.035 / 2.704 (the 200-body set); constructor 35.4 µs mean, 145 µs max; `Generate`
@@ -394,9 +394,9 @@ review sheet: `test-output/surface-features/wave0/owner-review.md`.
   PS-28, SF-168 partner tides, Table A rows, the system pass), the context into `Generate` (versions 1-4 ignore it),
   `GoldenCheck --state-census`. 102 rules are census assertions with 0 breaks on the reduced, audit and 1 M samples
   under both runtimes; 8 cannot be expressed yet (F8, F11, F13, F23, F29, F30, 5.2.4, 5.2.5). The probe bodies land as
-  the row asks (Io, Enceladus and Titan at median rolls). Shares on 1 M bodies: DL 34.9 % (fails 40-60 %: owner
-  decision), SL 15.0 %, ML 2.0 %, EP+SQ+SG 9.1 %, HP 1.6 %, IA 9.0 % of icy bodies. System pass under Mono 0.041 ms
-  mean, 0.24 ms p99 per system. Life tiers per system on 1 M: L1 1 in 484, L2 1 in 2,812, L3 1 in 1,004, L4 1 in
+  the row asks (Io, Enceladus and Titan at median rolls). Shares on 1 M bodies: DL 34.9 % (below 40-60 %; accepted by
+  the owner 2026-12-13), SL 15.0 %, ML 2.0 %, EP+SQ+SG 9.1 %, HP 1.6 %, IA 9.0 % of icy bodies. System pass under
+  Mono 0.041 ms mean, 0.24 ms p99 per system. Life tiers per system on 1 M: L1 1 in 484, L2 1 in 2,812, L3 1 in 1,004, L4 1 in
   6,883, L5 1 in 24,619. Physics fixes in review: Mars got plates 17 % of the time (now 0.4 %, the dry draw's 1 %
   slice), a size-free dead lid, a habitable-zone gate on past water, water past the runaway, dust only in its rows.
 - **W5 Registry and selection** (3214500, fixes 66fb4e3, be066b8, 8bf98fa, 3bb5d9b, 76616ae; merge 09392b8).
@@ -452,6 +452,34 @@ review sheet: `test-output/surface-features/wave0/owner-review.md`.
 5. Cosmetic hooks: the scaled lava glow and the rock glow through `GlowLook.For` (W41); the sky hook (W28).
 6. Cost: the empty pipeline measured -0.002 µs, so the head may return its +0.02 reservation to W10-W14; letting the
    lean path cover colour-only legacy replacements (StylePalette, PolarCaps) saves about +0.026 µs per palette swap.
+
+**Owner review (SQ1), accepted 2026-12-13** ("recs approved"): every recommendation on the review sheet stands. What
+it fixes for later waves:
+- Dead lids keep the research rule (dead below 0.027 W/m² at any size). 34.9 % of solid bodies is accepted; the §3.3
+  band is reported for DL, not gated.
+- The W8 visibility thresholds stay frozen (cloud 5 % cover, haze optical depth 0.05, liquid 1 %, glow 0.1, ΔE 0.02,
+  relief 0.05 % of the radius, signature 0.2 % of the sphere; hidden at cover 0.9 or tholin depth 2). A10 at 85 % cover
+  counts as not hidden; A5's CH4 clouds sit under the floor; sulfate, S8 and dust read as thin and visible.
+- Moon/DL (44.6 collision-effective looks) is wave 1's main target: W14's dead-lid set, floor 70 on the reduced sample.
+- A4's cold-N2 low clouds (10.4 % of bodies) are split in wave 3 (W26/W27) by cover, circulation form and tint, so the
+  3 % cap holds.
+- The headline cluster metric is orbit-only k = 64 (version 4: top 7 31.8 %, top 20 58.6 %), with the all-block k = 64
+  metric printed beside it. Exit criterion 2's "top 7 descriptor clusters under 25 %" reads on the orbit-only metric.
+- Flagged bodies in the ratchet table use the audit's measure (15.5 % at version 4, reproduced rule by rule by
+  `--rule-check`). Every F rule is also reported on its own, with 0 breaks as its exit target.
+- Mobile lids at 2.0 % and Venus never past-wet are accepted as they are.
+- W16 adds a 10 kPa floor for frost-only Eroded cycles (435 bodies; 113 fall back to the impact theme).
+- W9 or W13 adds a floor for Sulfurous on stagnant-lid planets: 150 K or 0.03 W/m².
+- Water ice on a sublimation lag stays a reading (1,888 bodies); F18.waterIce is unchanged.
+- The W7 defaults stand: dunes from 0.6 kPa, a blue sky when blue leads red by 15 %, strong banding at weight 0.5.
+- The two brine-seep predicates stay separate under `check.brineSeepsAgree`; W9 may unify them on the row form.
+- The life targets stand (per 300-body career: L4 about 1 in 78 careers, L5 about 1 in 279). Complex life still gets
+  its own plan with the owner before W39.
+- Anomaly rates are stated as shares of all solid bodies (1 in 2,000; 0.15 per career).
+- Palette and busyness stay out of L3-v5 until SF-133 and SF-4 paint them.
+- The 10-bit entropy target is measured as Miller-Madow on 1 M bodies (version 4: 6.14 bits).
+- Still open: the just-noticeable descriptor difference for the twin and sibling targets, which the owner sets from
+  contact sheets (version 4: sibling median 3.63, random pairs 3.78, nearest neighbour 1.01).
 
 **In game:** not yet (run by the main session; one round: a vessel parked before the update, saved and loaded after
 it, on the same ground; no exceptions).
