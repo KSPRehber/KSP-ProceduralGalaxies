@@ -42,7 +42,7 @@ Design lives in the plan docs; results live in the results docs; this file only 
 
 ## Next (2026-12-12)
 1. Flying steps 1-6 and the BetterTimeWarp pass are merged (PR #23-#28), and the memory fixes R42 and P4-1 (PR #29, 896ef79). Left from step 6: rerun case 8 and the p4exit memory checks on main.
-2. Surface features wave 0 is built (W1-W8 on `sf-integration`) and its review accepted (2026-12-13): merged to main (PR #30, 22783c5). Waves 1-2 (W9-W24, surface versions 5 and 6) running as one workflow since 2026-12-13 (run wf_341df683-a2f, on `sf-integration`; output `test-output/surface-features/waves12/`).
+2. Surface features wave 0 is built (W1-W8 on `sf-integration`) and its review accepted (2026-12-13): merged to main (PR #30, 22783c5). Waves 1-2 run (wf_341df683-a2f, 2026-12-13) stopped by design after the wave-1 head W9a (merged on `sf-integration`: surface version 5, stored planet state, selection in Generate, contract walk, regime cost set; nothing visible changes): wave 1's cost pool does not fit (stub body +0.199 µs against +0.12). Waits for the owner's cost ruling, then resumes from W9.
 3. Move tests, tools and CI from .NET 8 (out of support since 2026-11-10) to .NET 10, after wave 0 (it touches the same
    project files). Local .NET 10 is 10.0.14; Microsoft's December update is 10.0.16 (NuGet client fix), waiting for Arch.
 4. Open for the owner: R27 (centimetre drift of gap ships flown in physics); R36's look (label wording, line length,
