@@ -502,7 +502,19 @@ def cross(key, name, direction):
     ksp.launch_craft("Bug-E Buggy", facility="SPH"); time.sleep(8)
     pid = tp("rename", {"name": name}).get("pid")
     s2.kerbin_orbit()
-    soi = next((s.get("soi") for s in s7.slots(0) if s.get("role") == "ProxyStar"), 4e12)
+    proxy = next((s for s in s7.slots(0) if s.get("role") == "ProxyStar"), {})
+    if s2.root_build() and proxy.get("bodyName"):
+        # Real scale (flying plan FD17): with the root anchored at home the star is about 1e18 m from it, and a near-straight
+        # path about the root that far out is placed and kept billions of metres off along the line (inbound crossed 2 s
+        # after the teleport, not 1e5 s; outbound came back into the sphere). Players reach a star by a trip or a drive,
+        # which move the root there; so the probe goes into the star's sphere first and flight is loaded again, and the
+        # root anchors on that star (R2), about 1e13 m from it.
+        tp("teleport", {"shape": "circular", "body": proxy["bodyName"], "altitudeM": 1e11, "watchS": 5})
+        s2.wait_unpacked(30)
+        s2.to_ts(save=True)
+        ksp.fly_vessel(pid); time.sleep(6)
+        s2.wait_unpacked(30)
+    soi = proxy.get("soi") or 4e12
     dist = soi + 2e9 if direction == "inbound" else soi - 2e9
     t = tp("teleport", {"shape": "gap", "direction": direction, "group": 0, "distanceM": dist, "speedMps": 20000, "watchS": 5})
     s2.wait_unpacked(30)
@@ -543,10 +555,12 @@ def gap():
     s2.unpin()
     s2.to_sc(save=True)
     pg("/remove-vessels", {"prefix": "P4X-gap"})      # an earlier run's probes
+    # Outside a star's sphere a ship orbits Kerbol; with the moving root (flying plan FD17, FD18) it orbits the root.
+    outside = "PGOrigin" if s2.root_build() else "Sun"
 
     # Inbound: from a Kerbol path into the ProxyStar's sphere.
     pid, a0, a1 = cross("gap.in", "P4X-gap-in", "inbound")
-    verdict("gap.in.startedHome", a0.get("mainBody") == "Sun" and a0.get("star") == "Sun", "%s, star %s" % (a0.get("mainBody"), a0.get("star")))
+    verdict("gap.in.startedHome", a0.get("mainBody") == outside and a0.get("star") == "Sun", "%s, star %s" % (a0.get("mainBody"), a0.get("star")))
     verdict("gap.in.crossed", a1.get("mainBody") == "PGSlot00" and a1.get("star") == "PGSlot00", "%s, star %s" % (a1.get("mainBody"), a1.get("star")))
     s2.shot("gap-in")
     s2.to_ts(save=True)
@@ -560,15 +574,15 @@ def gap():
     # Outbound: from inside the sphere out into Kerbol's.
     pid2, b0, b1 = cross("gap.out", "P4X-gap-out", "outbound")
     verdict("gap.out.startedInL", b0.get("mainBody") == "PGSlot00", "%s, star %s" % (b0.get("mainBody"), b0.get("star")))
-    verdict("gap.out.crossed", b1.get("mainBody") == "Sun" and b1.get("star") == "Sun", "%s, star %s" % (b1.get("mainBody"), b1.get("star")))
+    verdict("gap.out.crossed", b1.get("mainBody") == outside and b1.get("star") == "Sun", "%s, star %s" % (b1.get("mainBody"), b1.get("star")))
     s2.to_ts(save=True)
     s7.materialize(G, 0)
     r = row("P4X-gap-out") or {}
     par = {p.get("name"): p.get("system") for p in s2.galaxy().get("parked") or []}
-    verdict("gap.out.notParked", r.get("mainBody") == "Sun" and "P4X-gap-out" not in par, "%s; parked %s" % (r.get("mainBody"), par.get("P4X-gap-out")))
+    verdict("gap.out.notParked", r.get("mainBody") == outside and "P4X-gap-out" not in par, "%s; parked %s" % (r.get("mainBody"), par.get("P4X-gap-out")))
     s7.materialize(L, 0)
     r = row("P4X-gap-out") or {}
-    verdict("gap.out.stillHome", r.get("mainBody") == "Sun" and r.get("pid") == pid2, r.get("mainBody"))
+    verdict("gap.out.stillHome", r.get("mainBody") == outside and r.get("pid") == pid2, r.get("mainBody"))
     ledger_clean("gap")
     errs = s2.errors_since(mark)
     log("gap.errors", errs)
@@ -588,10 +602,38 @@ def slope(points):
     return sum((x - mx) * (y - my) for x, y in points) / den if den else None
 
 
+def rss_mb():
+    """The KSP process's resident memory from /proc (Process.WorkingSet64 and PrivateMemorySize64 read 0 under Wine)."""
+    root = os.path.realpath(ksp.root)
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            if open("/proc/%s/comm" % pid).read().strip() != "KSP_x64.exe" or os.path.realpath(os.readlink("/proc/%s/cwd" % pid)) != root:
+                continue
+            for line in open("/proc/%s/status" % pid):
+                if line.startswith("VmRSS:"):
+                    return round(int(line.split()[1]) / 1024, 1)
+        except OSError:
+            continue
+    return None
+
+
 def gc():
     pg("/gc", {}); time.sleep(1)
     m = pg("/gc", {}).get("memory") or {}
-    return {k: round(m[k] / 1048576, 1) for k in ("monoUsed", "unityAllocated", "unityReserved", "privateBytes") if k in m}
+    r = {k: round(m[k] / 1048576, 1) for k in ("monoUsed", "monoHeap", "unityAllocated", "unityReserved") if k in m}
+    r["rssMb"] = rss_mb()
+    try:
+        # Unity objects by type (Dev/MemProbe.cs, since P4-1): counts and estimated native sizes.
+        u = pg("/mem", {})
+        r["gcCount"] = u.get("gcCount")
+        r["unity"] = u.get("kinds")
+        r["repeatedTextures"] = (u.get("repeatedTextures") or [])[:8]
+        r["repeatedMaterials"] = (u.get("repeatedMaterials") or [])[:12]
+    except Exception as e:
+        r["memError"] = str(e)[:200]
+    return r
 
 
 def wait_reload(prev, timeout=180):

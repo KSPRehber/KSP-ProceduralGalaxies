@@ -449,7 +449,24 @@ namespace ProceduralGalaxies.Compat
             if (d == null || Failure != null || __0 == null || __instance == null || !d.moduleType.IsInstanceOfType(__instance)) return;
             string s = __0.GetValue(FixedKey);
             if (string.IsNullOrEmpty(s)) pendingFixed.Remove(__instance);
-            else pendingFixed[__instance] = ConfigNode.ParseVector3D(s);
+            else
+            {
+                ForgetDestroyed();
+                pendingFixed[__instance] = ConfigNode.ParseVector3D(s);
+            }
+        }
+
+        /// <summary>
+        /// Drops the entries of drives destroyed before their <c>OnStart</c> (their vessel unloaded or parked as it loaded):
+        /// the key holds its part and vessel, so a left-over entry would keep them alive for the session (R42).
+        /// </summary>
+        private static void ForgetDestroyed()
+        {
+            List<PartModule> dead = null;
+            foreach (PartModule m in pendingFixed.Keys)
+                if (m == null) (dead ?? (dead = new List<PartModule>())).Add(m);
+            if (dead != null)
+                foreach (PartModule m in dead) pendingFixed.Remove(m);
         }
 
         private static void StartPostfix(PartModule __instance)

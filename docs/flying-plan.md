@@ -1338,7 +1338,17 @@ copied) replaces stock's warp rate arrays with named sets, chosen in its window 
   nothing per frame when nothing changes.
 - **Regression:** `p4exit.py`, `p4step2.py trips`, `dpool.py load map`, `dsstep4.py` (black holes at real positions).
 
-**Built:** not yet. **In game:** not yet.
+**Built:** 2026-12-12 (`flying-step6`): `tools/ingame/flyexit.py` (one subcommand per case), dev routes
+`src/ProceduralGalaxies/Dev/ExitProbe.cs` (`/fly6/ports`, `dock-pose`, `undock`, `find-around`) and the craft
+`tools/ingame/craft/PG Blueshift Dock.craft`. **In game:** 2026-12-12 on `Root-1` (Blueshift, stock warp), results in
+`docs/flying-results.md`. Every case run; nothing to fix in our code. Drives home → 3.85 ly at 30 c and → 1,000 ly at
+300 c loaded the star on approach (0.02 s after the drop, reload 1.9–2.0 s) and stopped within the rule's bound outside
+the SOI; the 1,000 ly leg's worst guard step was 0.117 (proposed S6-1). Deep space 2 ly from a star: "Re-anchor here",
+the automatic re-anchor for a second ship at 60 m, docking (through a route), held undock: all worked. P4's trips by
+reload 2.8–3.8 s; the galactic centre 4.9 s each way; Space Center, Tracking Station and a menu reload 26,912 ly out kept
+every ship. Career 41/0, old saves migrated 15/0. Memory 5.5 MB per root move or reload (R42). Budgets met except root
+moves over 4 s three times (the centre's Jumps, one load late in a long session). Proposed rows S6-1 to S6-4 and an
+owner playtest list in the results.
 
 ### Later: Real Solar System
 When RSS is installed, generated systems should be mapped at real size too (an Earth twin as big as Earth, orbits in AU).

@@ -294,20 +294,28 @@ namespace ProceduralGalaxies.Core.Tests.Sky
                     SpriteAppearance look = sprites.Map(mag);
                     double energy = look.Visible ? SkyExposure.SpriteEnergy(mag, sprites) : SkyExposure.PointEnergy(mag, sprites);
                     var p = new FarSkyPoint { Face = 2, S = s, T = t, R = (float)energy, G = (float)(0.7 * energy), B = (float)(0.4 * energy), SizePx = look.Visible ? look.SizePx : 1 };
-                    var buf = new FarSkyBaker.DepositBuffer(4);
-                    FarSkyBaker.Splat(p, n, buf);
+                    var buf = new Collect { Deposits = new List<(int Texel, float R)>() };
+                    FarSkyBaker.Splat(p, n, ref buf);
                     double sum = 0, peak = 0;
-                    for (int k = 0; k < buf.Count; k++)
+                    foreach (var (texel, r) in buf.Deposits)
                     {
-                        int i = buf.Index[k] % n, j = buf.Index[k] / n;
+                        int i = texel % n, j = texel / n;
                         double solid = FarSkyFaces.TexelSolidAngle(2.0 * (i + 0.5) / n - 1, 2.0 * (j + 0.5) / n - 1, n);
-                        sum += buf.Rgb[3 * k] * solid / SkyExposure.ReferencePixelSolidAngle;
-                        peak = Math.Max(peak, buf.Rgb[3 * k]);
+                        sum += r * solid / SkyExposure.ReferencePixelSolidAngle;
+                        peak = Math.Max(peak, r);
                     }
                     double kept = s < 0.01 ? 0.5 : 0.99; // a footprint over the face edge loses its outer part
                     Assert.InRange(sum, energy * kept, energy * 1.01);
                     Assert.True(peak <= 1.0001, $"peak {peak} for magnitude {mag}");
                 }
+        }
+
+        /// <summary>A splat's deposits (texel, red), in order.</summary>
+        private struct Collect : FarSkyBaker.IDepositSink
+        {
+            public List<(int Texel, float R)> Deposits;
+
+            public void Add(int texel, float r, float g, float b) => Deposits.Add((texel, r));
         }
 
         [Fact]

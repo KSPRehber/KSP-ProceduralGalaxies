@@ -24,7 +24,7 @@ namespace ProceduralGalaxies.Dev
     /// an earlier scene made them (<see cref="Diagnostics.LeakWatch"/>).</item>
     /// <item>POST /leak-holders {tags, scope: swaps|scenes|all, depth, gameDepth, system, rootTags, maxSteps}: queues a holder
     /// scan for the next frame; GET /leak-holders returns it (<see cref="Diagnostics.LeakWatch.Holders"/>).</item>
-    /// <item>GET/POST /leak-fixes {partSets, commNodes, tripRelease, flightStateCache, activeVesselFI: on|off, sweep: true,
+    /// <item>GET/POST /leak-fixes {partSets, commNodes, tripRelease, flightStateCache, activeVesselFI, deadHandlers, alarmManeuvers: on|off, sweep: true,
     /// dropTrip: true}: the leak fixes' dev switches and counters; sweep runs the PartSet sweep and the dead-integrator clear
     /// now (destroyed owners only, safe in any scene), dropTrip frees the finished trip's objects.</item>
     /// </list>
@@ -237,6 +237,7 @@ namespace ProceduralGalaxies.Dev
             Swap.TravelTransaction.ReleaseAfterTrip = Switch("tripRelease") ?? Swap.TravelTransaction.ReleaseAfterTrip;
             StockFixes.SceneSwitchLeaks.ClearActiveVesselFI = Switch("activeVesselFI") ?? StockFixes.SceneSwitchLeaks.ClearActiveVesselFI;
             StockFixes.SceneSwitchLeaks.SweepDeadHandlers = Switch("deadHandlers") ?? StockFixes.SceneSwitchLeaks.SweepDeadHandlers;
+            StockFixes.AlarmManeuverLeak.Enabled = Switch("alarmManeuvers") ?? StockFixes.AlarmManeuverLeak.Enabled;
             // Actions, to free in this session what ran with a switch off: the PartSet sweep and the dead-integrator clear (both
             // touch destroyed owners only), and the finished trip's objects.
             int swept = Str(body, "sweep") == "true" ? StockFixes.SceneSwitchLeaks.Sweep("dev route") : -1;
@@ -254,12 +255,17 @@ namespace ProceduralGalaxies.Dev
                 { "lastSweepKept", StockFixes.SceneSwitchLeaks.LastSweepKept }, { "sweptNow", swept },
                 { "flightStateCacheSet", FlightDriver.FlightStateCache != null },
                 { "partSetSubscribers", SubscriberCount(GameEvents.onPartResourceFlowStateChange) },
+                { "alarmManeuvers", StockFixes.AlarmManeuverLeak.Enabled }, { "alarmManeuversRemoved", StockFixes.AlarmManeuverLeak.Removed },
+                { "alarmManeuversLastKept", StockFixes.AlarmManeuverLeak.LastKept }, { "maneuverAddedSubscribers", SubscriberCount2(GameEvents.onManeuverAdded) },
             };
         }
 
         /// <summary>How many handlers an event has (its private events list).</summary>
         private static int SubscriberCount<T>(EventData<T> evt) =>
             typeof(EventData<T>).GetField("events", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(evt) is System.Collections.IList l ? l.Count : -1;
+
+        private static int SubscriberCount2<T1, T2>(EventData<T1, T2> evt) =>
+            typeof(EventData<T1, T2>).GetField("events", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(evt) is System.Collections.IList l ? l.Count : -1;
 
         private static string Str(IDictionary<string, object> body, string key) =>
             body != null && body.TryGetValue(key, out object v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture) : null;

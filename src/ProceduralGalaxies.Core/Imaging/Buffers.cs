@@ -9,9 +9,14 @@ namespace ProceduralGalaxies.Core.Imaging
     /// collector works, which then stopped every thread for 50-200 ms. Only the scratch is kept here: what a builder returns
     /// is the caller's.
     /// <para>A rented array holds whatever its last user left in it: every caller writes each element before reading it.
-    /// Arrays are kept by exact length, at most <see cref="KeepPerLength"/> of each (two texture jobs at a time, each with up to
-    /// two of a length alive at once); smaller ones than <see cref="MinLength"/> are plain allocations. Thread-safe. The plugin
-    /// calls <see cref="Trim"/> once the texture jobs have been idle a while, so the memory is not held for good.</para>
+    /// Arrays are kept by exact length, at most <see cref="KeepPerLength"/> of each (the far sky's six faces at once; two
+    /// texture jobs at a time, each with up to two of a length alive at once); smaller ones than <see cref="MinLength"/> are
+    /// plain allocations. Thread-safe.</para>
+    /// <para>The plugin keeps them for good (P4-1). It used to call <see cref="Trim"/> once the texture jobs had been idle a
+    /// while, but KSP's Mono collector is conservative: a dropped array of many MB is often kept anyway by some stray word
+    /// that happens to point into it (a hash and an index side by side in a dictionary entry read as an address in the
+    /// heap), and the next system's jobs allocate new ones. Measured in game, such dropped scratch and the far sky's
+    /// buffers were most of Mono's growth per trip.</para>
     /// </summary>
     public static class Buffers
     {
@@ -19,7 +24,7 @@ namespace ProceduralGalaxies.Core.Imaging
         public const int MinLength = 1 << 16;
 
         /// <summary>Most arrays of one length and type kept for reuse.</summary>
-        public const int KeepPerLength = 4;
+        public const int KeepPerLength = 6;
 
         private static readonly object Gate = new object();
         private static readonly Dictionary<int, Stack<byte[]>> ByteArrays = new Dictionary<int, Stack<byte[]>>();
@@ -54,7 +59,7 @@ namespace ProceduralGalaxies.Core.Imaging
 
         public static void Return(double[]? array) => Give(DoubleArrays, array, 8);
 
-        /// <summary>Drops every kept array (the collector takes them).</summary>
+        /// <summary>Drops every kept array (the collector takes them, unless a stray word keeps one: see the class notes).</summary>
         public static void Trim()
         {
             lock (Gate)
