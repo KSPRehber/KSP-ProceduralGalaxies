@@ -29,6 +29,9 @@ namespace ProceduralGalaxies.Flight
     /// </list>
     /// Without a record, a drive or time warp moving the ship through the gap is guarded the same way for the first star whose
     /// SOI its course enters (<see cref="CourseWatch"/>, R19), with lines that say why.
+    /// <para>R40: the check runs late in each physics step (after the drives' own), and again before the next step's clock
+    /// advance whenever the ship's speed rose since the last decision (<see cref="PreStep"/>): a speed raised between two
+    /// steps (a button's handler) is judged before any step is flown at it.</para>
     /// Main thread; one per flight scene.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.Flight, false)]
@@ -41,6 +44,7 @@ namespace ProceduralGalaxies.Flight
         /// a zone) is then caught in the same physics step, before the next UT advance; otherwise one step at the old warp
         /// and the new speed can pass a star at 1e7× (R32 at BetterTimeWarp's rates: a raise above about 10×).
         /// M1-VERIFY: Part (whose FixedUpdate calls PartModule.OnFixedUpdate) and Planetarium run at or below this order.
+        /// A raise between two physics steps is caught by <see cref="PreStep"/> instead (R40).
         /// </summary>
         internal const int ExecutionOrder = 1000;
 
@@ -64,6 +68,14 @@ namespace ProceduralGalaxies.Flight
         /// <summary>Real seconds from the throttle's first lowering to the stop (the last approach's).</summary>
         internal static float ThrottleSeconds { get; private set; } = float.NaN;
         internal static string LastError { get; private set; }
+        /// <summary>R40: checks run before a physics step because the speed rose since the last decision.</summary>
+        internal static int PreStepChecks { get; private set; }
+        /// <summary>
+        /// R40's order, measured: steps whose pre-step pass saw the clock before this step's advance (it rose between the
+        /// pass and the late check), and steps where it had advanced already (the pass ran too late). Dev readouts.
+        /// </summary>
+        internal static int PreStepBeforeClock { get; private set; }
+        internal static int PreStepAfterClock { get; private set; }
         internal static readonly List<string> Events = new List<string>();
         internal float ThrottleStartedAt { get; private set; } = -1;
 
@@ -90,6 +102,11 @@ namespace ProceduralGalaxies.Flight
         private double sleptForRate = double.PositiveInfinity;
         // R19's look-ahead cap as a warp limit (CourseWatch.RateCap) while the course watch guards the ship; held in LateUpdate.
         private double courseCapRate = double.PositiveInfinity;
+        // R40: the speed the last check decided at (the throttle's limit, or a sleep), and for whom; PreStep compares with it.
+        private double judgedSpeedMps = double.NaN;
+        private Vessel judgedFor;
+        // Set while PreStep runs a check: its lines say so.
+        private bool preStep;
         // FD12 stops a drive once per approach: the vessel and star the SOI stop was made for (cleared once the ship is
         // clearly away from the edge, or arrives).
         private Guid soiStopVessel;
@@ -119,6 +136,11 @@ namespace ProceduralGalaxies.Flight
             FlightRecords.Changed += Wake;
             GameEvents.onVesselChange.Add(OnVesselChange);
             GameEvents.onFlightReady.Add(OnFlightReady);
+            // R40: KSP's earliest physics stage (Timing0, script order -8008), before Planetarium.FixedUpdate (-104) advances
+            // the clock and OrbitDriver (-100) places the ship (KSP 1.12.5's script orders, read from its MonoScripts).
+            // M1-VERIFY: ObscenelyEarly runs each physics step before Planetarium's (dev readouts PreStepBeforeClock and
+            // PreStepAfterClock count it in game).
+            TimingManager.FixedUpdateAdd(TimingManager.TimingStage.ObscenelyEarly, PreStep);
         }
 
         private void OnDestroy()
@@ -127,6 +149,7 @@ namespace ProceduralGalaxies.Flight
             FlightRecords.Changed -= Wake;
             GameEvents.onVesselChange.Remove(OnVesselChange);
             GameEvents.onFlightReady.Remove(OnFlightReady);
+            TimingManager.FixedUpdateRemove(TimingManager.TimingStage.ObscenelyEarly, PreStep);
             if (Instance == this) Instance = null;
         }
 
@@ -177,6 +200,106 @@ namespace ProceduralGalaxies.Flight
         // ------------------------------------------------------------------ the check
 
         private void FixedUpdate()
+        {
+            ClockAfterStep();
+            Tick();
+        }
+
+        /// <summary>
+        /// R40, before each physics step's clock advance: when the ship's speed rose since the decision in force (a drive's
+        /// speed raised by a button between two steps, or in the step but unseen while the guard slept), check now, at the
+        /// speed the ship will fly this step at, so the throttle cuts warp before the step is flown. Nothing at 1× (a step
+        /// there is too short to matter); otherwise one speed read per step while a star is guarded or the course watch
+        /// looks ahead, and a check only after a rise.
+        /// </summary>
+        private void PreStep()
+        {
+            // Inside KSP's Timing0 delegate: a throw would also cut the other mods' callbacks of the stage.
+            try
+            {
+                ClockBeforeStep();
+                PreStepCheck();
+            }
+            catch (Exception e)
+            {
+                preStep = false;
+                if (LastError != e.Message) Log.Error("Approach guard: the check before the physics step threw: " + e);
+                LastError = e.Message;
+            }
+        }
+
+        private void PreStepCheck()
+        {
+            if (running || !FlightGlobals.ready || TimeWarp.fetch == null || !(TimeWarp.CurrentRate > 1.001f)) return;
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (v == null || v.orbit == null) return;
+            double ut = Planetarium.GetUniversalTime();
+            double judged, now;
+            if (v == cachedVessel && (cachedRecord != null || cachedCourse != null))
+            {
+                if (judgedFor != v) return;
+                judged = judgedSpeedMps;
+                now = ShipSpeed(v, ut);
+            }
+            else
+            {
+                // No star guarded: the course watch's look-ahead and its warp cap were made for the speed of its last check.
+                judged = CourseWatch.CheckedSpeedMps(v);
+                if (double.IsNaN(judged)) return;
+                now = CourseWatch.CourseVelocity(v, ut).magnitude;
+            }
+            if (!ApproachGuardRules.RecheckBeforeStep(now, judged)) return;
+            PreStepChecks++;
+            AddEvent("speed " + judged.ToString("E3", CultureInfo.InvariantCulture) + " -> " + now.ToString("E3", CultureInfo.InvariantCulture) +
+                     " m/s since the last check, under warp " + TimeWarp.CurrentRate.ToString("0.#", CultureInfo.InvariantCulture) +
+                     "×: checking before this physics step (R40)");
+            Wake();
+            CourseWatch.Wake();
+            preStep = true;
+            try
+            {
+                Tick();
+            }
+            finally
+            {
+                preStep = false;
+            }
+        }
+
+        // R40's order check (dev readouts): the clock read by PreStep against the one read by the late check of the same step.
+        private int preStepNo, lateStepNo = -1;
+        private double preStepUt = double.NaN, lateUt = double.NaN;
+
+        private void ClockBeforeStep()
+        {
+            preStepNo++;
+            preStepUt = Planetarium.fetch != null ? Planetarium.GetUniversalTime() : double.NaN;
+        }
+
+        private void ClockAfterStep()
+        {
+            if (Planetarium.fetch == null) return;
+            double ut = Planetarium.GetUniversalTime();
+            // Only for a step whose clock moved since the last late check, PreStep having run in it.
+            if (lateStepNo == preStepNo - 1 && !double.IsNaN(lateUt) && ut > lateUt && !double.IsNaN(preStepUt))
+            {
+                if (ut > preStepUt) PreStepBeforeClock++;
+                else PreStepAfterClock++;
+            }
+            lateStepNo = preStepNo;
+            lateUt = ut;
+        }
+
+        /// <summary>The ship's speed as the guard judges a step by: its orbit's (current the moment a drive sets it) plus a drive's by position.</summary>
+        private static double ShipSpeed(Vessel v, double ut)
+        {
+            // The orbit's own speed is current the moment a drive sets a velocity; obt_speed follows a frame or more later.
+            double orbitSpeed = v.orbit != null ? v.orbit.getOrbitalVelocityAtUT(ut).magnitude : 0;
+            return Math.Max(v.obt_speed, double.IsNaN(orbitSpeed) ? 0 : orbitSpeed) + WarpDrives.TranslationSpeedMps(v);
+        }
+
+        /// <summary>The guard's work for one physics step (late in it, and from <see cref="PreStep"/> after a speed rise).</summary>
+        private void Tick()
         {
             if (running) return;
             Vessel v = FlightGlobals.ActiveVessel;
@@ -250,9 +373,9 @@ namespace ProceduralGalaxies.Flight
             double soi = loaded && body.sphereOfInfluence > 0 && !double.IsInfinity(body.sphereOfInfluence) ? body.sphereOfInfluence : GalaxyObjects.SphereOfInfluenceM(r.Star);
             double d = double.NaN;
             if (!inSystem && StarPlaces.WorldPosition(r.Star, out Vector3d starWorld)) d = (starWorld - v.GetWorldPos3D()).magnitude;
-            // The orbit's own speed is current the moment a drive sets a velocity; obt_speed follows a frame or more later.
-            double orbitSpeed = v.orbit != null ? v.orbit.getOrbitalVelocityAtUT(Planetarium.GetUniversalTime()).magnitude : 0;
-            double speed = Math.Max(v.obt_speed, double.IsNaN(orbitSpeed) ? 0 : orbitSpeed) + WarpDrives.TranslationSpeedMps(v);
+            double speed = ShipSpeed(v, Planetarium.GetUniversalTime());
+            judgedSpeedMps = speed;
+            judgedFor = v;
             bool drive = WarpDrives.EngagedOn(v) != null;
             bool physicsWarp = TimeWarp.WarpMode == TimeWarp.Modes.LOW;
             float[] rates = TimeWarp.fetch != null ? (physicsWarp ? TimeWarp.fetch.physicsWarpRates : TimeWarp.fetch.warpRates) : null;
@@ -355,7 +478,7 @@ namespace ProceduralGalaxies.Flight
                     SetStage(GuardStage.Throttling, "warp " + rateList[target].ToString(CultureInfo.InvariantCulture) + "×, " + FlightText.Distance(g.LeftM) + " to go");
                     AddEvent("warp " + TimeWarp.CurrentRate.ToString("0.#", CultureInfo.InvariantCulture) + "× -> " + rateList[target].ToString(CultureInfo.InvariantCulture) +
                              "×, " + g.LeftM.ToString("E3", CultureInfo.InvariantCulture) + " m to the stop at " + speed.ToString("E3", CultureInfo.InvariantCulture) +
-                             " m/s, frame " + frame.ToString("F4", CultureInfo.InvariantCulture) + " s");
+                             " m/s, frame " + frame.ToString("F4", CultureInfo.InvariantCulture) + " s" + (preStep ? ", before the step (R40)" : ""));
                     SetRate(target);
                     // Blueshift drops out by itself at 1x (the course unlocks, the cruise comes off, the throttle reads 0:
                     // fly5 near, 2026-12-09), so StopAtSoi may never run. If the drive is off at a later check, that
@@ -652,7 +775,7 @@ namespace ProceduralGalaxies.Flight
         {
             WorstShare = 0;
             ThrottleSeconds = float.NaN;
-            Checks = Sleeps = RateChanges = 0;
+            Checks = Sleeps = RateChanges = PreStepChecks = PreStepBeforeClock = PreStepAfterClock = 0;
             Events.Clear();
             TraceLines.Clear();
             LastError = null;

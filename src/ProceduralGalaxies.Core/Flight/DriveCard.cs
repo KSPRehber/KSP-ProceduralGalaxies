@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using ProceduralGalaxies.Core.Travel;
 
@@ -20,11 +21,13 @@ namespace ProceduralGalaxies.Core.Flight
     /// <summary>
     /// The Travel tab's drive card (flying plan step 5): distance, where the drive drops out, and the arrival there at the
     /// drive's current and top speed, in game time and in real time at the current warp rate. Arrival means the drop-out
-    /// point; the guard's slow-down near it (FD22) adds a few real seconds that the card does not count. Pure.
+    /// point. The real times count the guard's slow-down near it (FD22, R41: about 1.8 s a tenfold step of the rates, 10 to
+    /// 12 s from BetterTimeWarp's 1e7×), for the rates in use. Pure.
     /// </summary>
     public readonly struct DriveCard
     {
-        private DriveCard(DropOutKind kind, double distanceM, double stopRadiusM, double toDropOutM, double speedC, double topSpeedC, double warpRate)
+        private DriveCard(DropOutKind kind, double distanceM, double stopRadiusM, double toDropOutM, double speedC, double topSpeedC, double warpRate,
+            IReadOnlyList<double>? warpRates)
         {
             Kind = kind;
             DistanceM = distanceM;
@@ -33,6 +36,10 @@ namespace ProceduralGalaxies.Core.Flight
             SpeedC = speedC;
             TopSpeedC = topSpeedC;
             WarpRate = warpRate;
+            RealSecondsNow = Real(toDropOutM, speedC, warpRate, warpRates);
+            RealSecondsTop = double.IsNaN(topSpeedC) ? double.NaN : Real(toDropOutM, topSpeedC, warpRate, warpRates);
+            SlowDownSecondsNow = SlowDown(RealSecondsNow, toDropOutM, speedC, warpRate);
+            SlowDownSecondsTop = double.IsNaN(topSpeedC) ? double.NaN : SlowDown(RealSecondsTop, toDropOutM, topSpeedC, warpRate);
         }
 
         public DropOutKind Kind { get; }
@@ -61,11 +68,32 @@ namespace ProceduralGalaxies.Core.Flight
         /// <summary>Game seconds to the drop-out point at top speed; NaN when the top speed is unknown.</summary>
         public double GameSecondsTop => double.IsNaN(TopSpeedC) ? double.NaN : Seconds(TopSpeedC);
 
-        /// <summary>Real seconds to the drop-out point at the current speed and warp rate.</summary>
-        public double RealSecondsNow => GameSecondsNow / WarpRate;
+        /// <summary>Real seconds to the drop-out point at the current speed and warp rate, the guard's slow-down included.</summary>
+        public double RealSecondsNow { get; }
 
-        /// <summary>Real seconds to the drop-out point at top speed and the current warp rate.</summary>
-        public double RealSecondsTop => GameSecondsTop / WarpRate;
+        /// <summary>Real seconds to the drop-out point at top speed and the current warp rate, the slow-down included.</summary>
+        public double RealSecondsTop { get; }
+
+        /// <summary>The part of <see cref="RealSecondsNow"/> the guard's slow-down near the stop adds (0 at 1×).</summary>
+        public double SlowDownSecondsNow { get; }
+
+        /// <summary>The part of <see cref="RealSecondsTop"/> the slow-down adds.</summary>
+        public double SlowDownSecondsTop { get; }
+
+        private static double Real(double toDropOutM, double speedC, double rate, IReadOnlyList<double>? rates)
+        {
+            if (double.IsNaN(toDropOutM)) return double.NaN;
+            if (toDropOutM <= 0) return 0;
+            if (!(speedC > 0)) return double.PositiveInfinity;
+            return DriveMath.RealSecondsToStop(toDropOutM, speedC * FlightConstants.SpeedOfLight, rate, rates);
+        }
+
+        /// <summary>The real time beyond the plain cruise at the rate in effect (as <see cref="DriveMath.SlowDownSeconds"/>).</summary>
+        private static double SlowDown(double real, double toDropOutM, double speedC, double rate)
+        {
+            if (double.IsNaN(real) || double.IsInfinity(real) || !(toDropOutM > 0) || !(speedC > 0)) return 0;
+            return Math.Max(0, real - toDropOutM / (speedC * FlightConstants.SpeedOfLight * rate));
+        }
 
         private double Seconds(double speedC)
         {
@@ -78,19 +106,21 @@ namespace ProceduralGalaxies.Core.Flight
         /// <summary>
         /// The card for a ship <paramref name="distanceM"/> from a star with the given SOI. <paramref name="starReady"/>: the star
         /// is loaded and the root is on it (the drive stops at the SOI edge), else it stops at the approach radius.
+        /// <paramref name="warpRate"/> is the rate in effect, <paramref name="warpRates"/> the rates in use (the guard slows down
+        /// through them; stock's when null).
         /// </summary>
         public static DriveCard For(double distanceM, double sphereOfInfluenceM, bool starReady, bool inStarSystem, double speedC, double topSpeedC,
-            double warpRate)
+            double warpRate, IReadOnlyList<double>? warpRates = null)
         {
             double rate = warpRate >= 1 ? warpRate : 1;
             double speed = double.IsNaN(speedC) || speedC < 0 ? 0 : speedC;
             double top = topSpeedC > 0 ? topSpeedC : double.NaN;
             if (inStarSystem || double.IsNaN(distanceM) || !(sphereOfInfluenceM > 0))
-                return new DriveCard(DropOutKind.None, distanceM, double.NaN, double.NaN, speed, top, rate);
+                return new DriveCard(DropOutKind.None, distanceM, double.NaN, double.NaN, speed, top, rate, warpRates);
             // The drive is engaged for the card's purpose: the stop it would get (FD12 at a ready star, else the approach radius).
             double stop = ApproachGuardRules.StopRadiusM(starReady, true, sphereOfInfluenceM);
             DropOutKind kind = starReady ? DropOutKind.SoiEdge : DropOutKind.ApproachRadius;
-            return new DriveCard(kind, distanceM, stop, Math.Max(0, distanceM - stop), speed, top, rate);
+            return new DriveCard(kind, distanceM, stop, Math.Max(0, distanceM - stop), speed, top, rate, warpRates);
         }
     }
 
@@ -102,13 +132,23 @@ namespace ProceduralGalaxies.Core.Flight
         /// <summary>A warp rate as the game shows it: <c>100,000×</c>.</summary>
         public static string Rate(double rate) => rate.ToString("#,0.##", Inv) + "×";
 
-        /// <summary>"3d 4h 12m (37s real at 100,000×)", "not moving" or "-".</summary>
-        public static string Arrival(double gameSeconds, double realSeconds, double warpRate)
+        /// <summary>The slow-down is named on the card from this many real seconds.</summary>
+        public const double SlowDownShownFromSeconds = 1;
+
+        /// <summary>
+        /// "3d 4h 12m (44s real at 100,000×, 7s of it slowing down)", "3d 4h 12m (37s real at 100,000×)", "Not moving" or
+        /// "-". The real time includes the slow-down near the star (R41); both are rounded to the second.
+        /// </summary>
+        public static string Arrival(double gameSeconds, double realSeconds, double warpRate, double slowDownSeconds = 0)
         {
             if (double.IsNaN(gameSeconds)) return "-";
             if (double.IsPositiveInfinity(gameSeconds)) return "Not moving";
             if (gameSeconds <= 0) return "Now";
-            return TravelFormat.Duration(gameSeconds) + " (" + TravelFormat.Duration(Math.Max(1, realSeconds)) + " real at " + Rate(warpRate) + ")";
+            double real = Math.Max(1, Math.Round(realSeconds));
+            string text = TravelFormat.Duration(gameSeconds) + " (" + TravelFormat.Duration(real) + " real at " + Rate(warpRate);
+            if (slowDownSeconds >= SlowDownShownFromSeconds && !double.IsInfinity(slowDownSeconds))
+                text += ", " + TravelFormat.Duration(Math.Min(real, Math.Max(1, Math.Round(slowDownSeconds)))) + " of it slowing down";
+            return text + ")";
         }
 
         /// <summary>The drop-out cell: "Edge of Ilos's SOI" or "0.042 ly out, to load Ilos".</summary>

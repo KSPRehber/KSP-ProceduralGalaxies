@@ -744,7 +744,8 @@ namespace ProceduralGalaxies.UI
         /// <summary>
         /// The drive card, when the vessel carries a warp drive the mod reads (Blueshift): its state, and for the destination
         /// (or the recorded star) the distance, where the drive drops out (FD7, FD12), and the arrival there at the drive's
-        /// current and top speed, in game time and in real time at the current warp rate; "Point at target" and "Disengage".
+        /// current and top speed, in game time and in real time at the current warp rate with the guard's slow-down near the
+        /// star (R41); "Point at target" and "Disengage".
         /// </summary>
         private void BuildDrive(El col, Vbid dest)
         {
@@ -763,7 +764,7 @@ namespace ProceduralGalaxies.UI
                 DriveCard c = DriveCardFor(v, star, drive);
                 string stop = DriveText.StopLine(c, name);
                 if (stop != null) UIF.Muted(card, stop).Body();
-                UIF.Muted(card, "Arrival is at the drop-out point. Times in real seconds are at the current time warp.").Body();
+                UIF.Muted(card, "Arrival is at the drop-out point. Real times are at the current time warp and count the slow-down near the star.").Body();
                 UIF.Button(card, "Point at target", () => PointAtTarget(), BtnStyle.Secondary, 28);
             }
             if (drive.Engaged) UIF.Button(card, TravelGate.DisengageLabel, () => Fix(TravelGate.DisengageLabel), BtnStyle.Ghost, 28);
@@ -777,7 +778,18 @@ namespace ProceduralGalaxies.UI
                 : Core.Systems.GalaxyObjects.SphereOfInfluenceM(star);
             bool ready = b != null && StarPlaces.RootOn(star);
             double rate = TimeWarp.fetch != null ? TimeWarp.CurrentRate : 1;
-            return DriveCard.For(d, soi, ready, StarPlaces.InSystemOf(v, star), drive.Engaged ? drive.SpeedC : 0, drive.TopSpeedC, rate);
+            return DriveCard.For(d, soi, ready, StarPlaces.InSystemOf(v, star), drive.Engaged ? drive.SpeedC : 0, drive.TopSpeedC, rate, RatesInUse());
+        }
+
+        /// <summary>The warp rates the guard slows down through now (the physics list in physics warp; BetterTimeWarp's set when it has one).</summary>
+        private static List<double> RatesInUse()
+        {
+            if (TimeWarp.fetch == null) return null;
+            float[] list = TimeWarp.WarpMode == TimeWarp.Modes.LOW ? TimeWarp.fetch.physicsWarpRates : TimeWarp.fetch.warpRates;
+            if (list == null || list.Length == 0) return null;
+            var rates = new List<double>(list.Length);
+            foreach (float f in list) rates.Add(f);
+            return rates;
         }
 
         private void UpdateDrive(Vessel v)
@@ -792,8 +804,8 @@ namespace ProceduralGalaxies.UI
             DriveCard c = DriveCardFor(v, star, drive);
             Set("driveDistance", FlightText.Distance(c.DistanceM));
             Set("driveDropOut", DriveText.DropOut(c, StarPlaces.NameOf(star)));
-            Set("driveNow", DriveText.Arrival(c.GameSecondsNow, c.RealSecondsNow, c.WarpRate));
-            Set("driveTop", DriveText.Arrival(c.GameSecondsTop, c.RealSecondsTop, c.WarpRate));
+            Set("driveNow", DriveText.Arrival(c.GameSecondsNow, c.RealSecondsNow, c.WarpRate, c.SlowDownSecondsNow));
+            Set("driveTop", DriveText.Arrival(c.GameSecondsTop, c.RealSecondsTop, c.WarpRate, c.SlowDownSecondsTop));
         }
 
         private void BuildReanchor(El col)
@@ -873,6 +885,8 @@ namespace ProceduralGalaxies.UI
             d["gameSecondsTop"] = c.GameSecondsTop;
             d["realSecondsNow"] = c.RealSecondsNow;
             d["realSecondsTop"] = c.RealSecondsTop;
+            d["slowDownSecondsNow"] = c.SlowDownSecondsNow;
+            d["slowDownSecondsTop"] = c.SlowDownSecondsTop;
             d["warpRate"] = c.WarpRate;
             d["stopLine"] = DriveText.StopLine(c, StarPlaces.NameOf(star));
             return d;

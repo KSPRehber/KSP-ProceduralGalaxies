@@ -122,6 +122,8 @@ namespace ProceduralGalaxies.Dev
                 { "worstShare", ApproachGuard.WorstShare }, { "throttleSeconds", float.IsNaN(ApproachGuard.ThrottleSeconds) ? (float?)null : ApproachGuard.ThrottleSeconds },
                 { "lastError", ApproachGuard.LastError }, { "events", new List<string>(ApproachGuard.Events) },
                 { "trace", new List<string>(ApproachGuard.TraceLines) },
+                { "preStepChecks", ApproachGuard.PreStepChecks }, { "preStepBeforeClock", ApproachGuard.PreStepBeforeClock },
+                { "preStepAfterClock", ApproachGuard.PreStepAfterClock },
             };
             if (g0 != null)
             {

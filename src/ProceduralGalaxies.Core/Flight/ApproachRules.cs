@@ -189,6 +189,59 @@ namespace ProceduralGalaxies.Core.Flight
             ArrivalSeconds(DistanceToDropOutM(shipM, starM, stopRadiusM), speedFractionOfC);
 
         /// <summary>
+        /// R41: real seconds to fly <paramref name="toStopM"/> to the guard's stop (the approach radius, or the SOI edge) at a
+        /// steady <paramref name="speedMps"/> under time warp at <paramref name="warpRate"/>, the guard's slow-down near the
+        /// stop included: FD22 keeps each physics step under a tenth of what is left, so the rate steps down the listed rates
+        /// (<paramref name="warpRates"/>, any order; those above the rate in effect and below 1× are never used) to 1×, and the
+        /// guard stops the ship when even 1× would step too far. Each rate's share is counted whole, so a 100 ly leg costs as
+        /// little as a short one. A physics step is <paramref name="frameSeconds"/> of game time per rate unit and
+        /// <paramref name="realFrameSeconds"/> of real time (KSP's 50 steps a second). Infinity when the ship does not move.
+        /// The same steps as <see cref="SimulateApproach"/> from the rate in effect, without stepping each one.
+        /// </summary>
+        public static double RealSecondsToStop(double toStopM, double speedMps, double warpRate, IReadOnlyList<double>? warpRates = null,
+            double frameSeconds = ApproachRules.FrameSeconds, double realFrameSeconds = ApproachRules.FrameSeconds)
+        {
+            if (double.IsNaN(toStopM) || double.IsNaN(speedMps)) return double.NaN;
+            if (toStopM <= 0) return 0;
+            double v = Math.Abs(speedMps);
+            if (!(v > 0)) return double.PositiveInfinity;
+            if (!(frameSeconds > 0)) throw new ArgumentOutOfRangeException(nameof(frameSeconds));
+            double top = warpRate >= 1 && !double.IsInfinity(warpRate) ? warpRate : 1;
+            // The tiers: the rate in effect (listed or not: a set switched while warping), then the listed rates below it.
+            var tiers = new List<double> { top };
+            foreach (double r in warpRates ?? ApproachRules.StockWarpRates)
+                if (r >= 0.999 && r < top * (1 - 1e-9) && !tiers.Contains(r)) tiers.Add(r);
+            if (!tiers.Contains(1)) tiers.Add(1);
+            tiers.Sort((a, b) => b.CompareTo(a));
+            double left = toStopM, real = 0;
+            foreach (double r in tiers)
+            {
+                double step = r * v * frameSeconds;
+                double floor = step / ApproachRules.StepShare; // the rate is allowed while a step is at most a tenth of what is left
+                if (!(left >= floor)) continue;
+                double n = Math.Floor((left - floor) / step) + 1;
+                left -= n * step;
+                real += n * realFrameSeconds;
+            }
+            return real;
+        }
+
+        /// <summary>
+        /// R41: the part of <see cref="RealSecondsToStop"/> the guard's slow-down adds to the plain cruise at the rate in effect
+        /// (<paramref name="toStopM"/> over speed times rate), never negative. About 1.8 s a tenfold step of the rates from the
+        /// rate in effect to 1× (BetterTimeWarp's Hyper Warp: 10 to 12 s), less on a leg shorter than the slow-down's reach.
+        /// </summary>
+        public static double SlowDownSeconds(double toStopM, double speedMps, double warpRate, IReadOnlyList<double>? warpRates = null,
+            double frameSeconds = ApproachRules.FrameSeconds, double realFrameSeconds = ApproachRules.FrameSeconds)
+        {
+            double total = RealSecondsToStop(toStopM, speedMps, warpRate, warpRates, frameSeconds, realFrameSeconds);
+            if (double.IsNaN(total) || double.IsInfinity(total)) return total;
+            double rate = warpRate >= 1 && !double.IsInfinity(warpRate) ? warpRate : 1;
+            double plain = toStopM / (Math.Abs(speedMps) * rate) * (realFrameSeconds / frameSeconds);
+            return Math.Max(0, total - plain);
+        }
+
+        /// <summary>
         /// Real seconds the approach guard's throttle costs from <paramref name="distanceM"/> down to the approach radius at
         /// a steady drive speed, starting at the highest allowed rate (a frame is <paramref name="realFrameSeconds"/> of real
         /// time), and the distance left when it stops (DropOut or Arrived). For the plan's numbers and the tests.

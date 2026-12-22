@@ -27,7 +27,9 @@ namespace ProceduralGalaxies.Core.Tests.Flight
             double game = (3.5 * Ly - Soi) / (30 * C);
             Assert.Equal(game, card.GameSecondsNow, 6);
             Assert.Equal(game, card.GameSecondsTop, 6);
-            Assert.Equal(game / 100_000, card.RealSecondsNow, 9);
+            // R41: the real time counts the guard's slow-down from 100,000x (stock's rates when none are given): about 6.5 s.
+            Assert.InRange(card.SlowDownSecondsNow, 5.5, 8);
+            Assert.Equal(game / 100_000 + card.SlowDownSecondsNow, card.RealSecondsNow, 6);
         }
 
         [Fact]

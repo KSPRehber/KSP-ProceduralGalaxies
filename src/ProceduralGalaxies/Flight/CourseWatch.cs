@@ -41,6 +41,8 @@ namespace ProceduralGalaxies.Flight
         // The highest rate the capped look-ahead covers at the last check's speed (CourseRules.MaxRateCovered), and for whom.
         private static double capRate = double.PositiveInfinity;
         private static Guid capVessel;
+        // The speed the last check's look-ahead and cap were made for (NaN while the ship is not moving in the gap): R40.
+        private static double checkedSpeed = double.NaN;
 
         // The last finished query: the stars near the ship (not shown ones; those are read live), where and how far it reached.
         private static List<CourseStar> found = new List<CourseStar>();
@@ -75,6 +77,13 @@ namespace ProceduralGalaxies.Flight
         /// </summary>
         internal static double RateCap(Vessel v) => v != null && v.id == capVessel ? capRate : double.PositiveInfinity;
 
+        /// <summary>
+        /// R40: the speed (<see cref="CourseVelocity"/>'s) the last check's look-ahead and warp cap were made for, while it
+        /// looks ahead for <paramref name="v"/>; NaN otherwise. The guard checks again before a physics step once the speed
+        /// is above it.
+        /// </summary>
+        internal static double CheckedSpeedMps(Vessel v) => v != null && v.id == capVessel ? checkedSpeed : double.NaN;
+
         internal static void Release(string why)
         {
             if (held == null) return;
@@ -90,7 +99,11 @@ namespace ProceduralGalaxies.Flight
         {
             if (v == null) return null;
             if (held != null && v.id != heldVessel) Release("another vessel is active");
-            if (v.id != capVessel) capRate = double.PositiveInfinity;
+            if (v.id != capVessel)
+            {
+                capRate = double.PositiveInfinity;
+                checkedSpeed = double.NaN;
+            }
             double top = TopRate();
             if (top != checkedTop)
             {
@@ -121,6 +134,7 @@ namespace ProceduralGalaxies.Flight
             if (!gap)
             {
                 capRate = double.PositiveInfinity;
+                checkedSpeed = double.NaN;
                 // In a system: the guard sees an arrival in the held star's own system and lets go there.
                 if (held != null && !StarPlaces.InSystemOf(v, held.Star)) Release("the vessel is in another system");
                 return;
@@ -130,6 +144,7 @@ namespace ProceduralGalaxies.Flight
             Double3 p = D(OriginRoot.ReadPos(v.orbit, ut));
             if (!moving)
             {
+                checkedSpeed = double.NaN;
                 if (held != null && !CourseRules.KeepWhileStill(DistanceTo(held.Star, p, ut), heldSoi)) Release("the vessel is still, away from it");
                 return;
             }
@@ -138,6 +153,7 @@ namespace ProceduralGalaxies.Flight
             double speed = vel.magnitude;
             capVessel = v.id;
             capRate = CourseRules.MaxRateCovered(speed);
+            checkedSpeed = speed;
             double look = CourseRules.LookAheadM(speed, Math.Min(TopRate(), capRate));
             LastLookAheadM = look;
             Query(p, look);

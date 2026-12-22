@@ -27,8 +27,10 @@ Cases (each places the ship itself; most use the dev drive, a real velocity at d
             radius, the reload; then stock's own SOI entry at its "orbit event imminent" rate (warpRates[3])
   course    R19 with no record and no target, at the top rate: the dev drive at 30 c aimed at a star, and rails warp alone
   cap       the course watch's look-ahead at the top rate: 300 c with no record (the look-ahead's 60 ly cap)
-  r32       a speed raise under warp (R32) at the top rate, applied inside a physics step 2e14 m outside the approach radius:
-            10x and 30x
+  r32       a speed raise under warp (R32, R40) at the top rate, at the set's worst moment (its top rate's step just under a
+            tenth of what is left: 2e14 m outside the approach radius at Hyper, 2e13 m at Five, 2e12 m at Standard), 10x and
+            30x, applied inside a physics step (as Blueshift's and KSPIE's raises) and between two steps (in Update, as a
+            button's handler might: R40)
   physics   physics warp with "Physics Warp 4-12" (12x): the dev drive at 1 c toward an unloaded star; the rates the guard
             picks against the distance left (its physics step)
   slowmo    "Slow-Mo" (physics rates 1, 0.5, 0.25, 0.1) in physics mode with the guard holding: what the hold does
@@ -710,9 +712,11 @@ def cap():
 
 
 def r32():
-    """A speed raise under warp (R32) at the top rate, 2e14 m outside the approach radius: inside a physics step (before
-    the guard's FixedUpdate, as Blueshift's), and between physics steps (Update, as a button's handler: k30u, measured,
-    no verdict: the guard sees it only after one step, R40)."""
+    """A speed raise under warp (R32, R40) at the top rate, at the set's worst moment: inside a physics step (before the
+    guard's late check, as Blueshift's and KSPIE's), and between physics steps (in Update, as a button's handler might:
+    the guard's check before the step, R40). The step flown at the new speed: for a raise inside a step, the one after the
+    first sample at the new speed (that sample's place came from the old speed); for a raise in Update, the one ending at
+    that sample. Its length is the speed times the UT it covered."""
     m = mark("r32" + TAG)
     ensure_flying()
     near = stars()["near"]
@@ -720,21 +724,23 @@ def r32():
     rates_ = live_rates()
     top = top_index(rates_)
     res = {}
-    for k, where in ((10, ""), (30, ""), (30, "u")):
+    v0 = 0.3   # c
+    worst = 10 * rates_[top] * v0 * C * 0.02          # what is left when the top rate's step is a tenth of it
+    raise_at, place_at = APPROACH + 1.11 * worst, APPROACH + 11 * worst
+    for k, where in ((10, ""), (30, ""), (10, "u"), (30, "u")):
         key = "r32%s.k%d%s" % (TAG, k, where)
         fresh()
         select(SET)
         stop_all()
         st = f4()
         r0 = (st.get("reload") or {}).get("count", 0)
-        v0 = 0.3   # c: at 1e7x the guard allows the top rate down to 1.8e14 m outside the approach radius
-        gap_place(near, APPROACH + 2.0e15)
+        gap_place(near, place_at)
         call("/fly4/record", {"star": near})
         call("/fly4/reset", {})
         call("/fly4/drive", {"on": "true", "star": near, "speedC": v0, "aimOffsetM": 2e11})
         time.sleep(1.5)
         call("/btw/sample", {"steps": 1500})
-        call("/btw/speed", {"speedC": v0 * k, "atDistanceM": APPROACH + 2.0e14, "inUpdate": "true" if where else "false"})
+        call("/btw/speed", {"speedC": v0 * k, "atDistanceM": raise_at, "inUpdate": "true" if where else "false"})
         warp(top)
         st, took = wait(lambda s: (s.get("reload") or {}).get("busy") or (s.get("reload") or {}).get("count", 0) > r0
                         or (s.get("warp") or {}).get("index") == 0, 60, every=0.3)
@@ -745,7 +751,8 @@ def r32():
         st = f4()
         gd = st.get("guard") or {}
         res_txt = b.get("pendingSpeedResult")
-        # The raise step and the next: what the ship moved against what was left to the approach radius.
+        # The steps around the raise: the path flown (speed x UT covered) and the change in distance, against what was left
+        # to the approach radius at the step's start.
         i = next((j for j, s in enumerate(ss) if (s.get("speedMps") or 0) > v0 * C * (1 + (k - 1) * 0.5)), None)
         rows = ss[max(0, (i or 0) - 2):(i or 0) + 6]
         steps_ = []
@@ -754,19 +761,19 @@ def r32():
                 continue
             left = a["distanceM"] - APPROACH
             moved = a["distanceM"] - bb["distanceM"]
-            steps_.append({"ut": a["ut"], "rate": a["rate"], "speedMps": a.get("speedMps"), "leftM": left, "movedM": moved,
-                           "share": moved / left if left > 0 else None, "dAfter": bb["distanceM"]})
+            flown = (bb if where else a).get("speedMps") or 0   # Update: the step after the raise ends at the first fast sample
+            path = flown * (bb["ut"] - a["ut"])
+            steps_.append({"ut": a["ut"], "rate": a["rate"], "rateAfter": bb["rate"], "speedMps": flown, "leftM": left, "movedM": moved,
+                           "pathM": path, "share": path / left if left > 0 else None, "dAfter": bb["distanceM"]})
         dmin = min((s["distanceM"] for s in ss if s.get("distanceM") is not None), default=None)
         # Passed the star: a step that leaves the ship farther from it than before while flying at it.
         passed = any(x["movedM"] < 0 for x in steps_)
         raise_step = next((x for x in steps_ if (x.get("speedMps") or 0) > v0 * C * 1.5), None)
         out = {"raised": res_txt, "raiseStep": raise_step, "steps": steps_, "minSampledDistanceM": dmin, "passedTheStar": passed,
-               "events": (gd.get("events") or [])[-10:], "worstShare": gd.get("worstShare")}
+               "events": (gd.get("events") or [])[-10:], "worstShare": gd.get("worstShare"), "raiseAtM": raise_at, "placeAtM": place_at,
+               "preStep": {x: gd.get(x) for x in ("preStepChecks", "preStepBeforeClock", "preStepAfterClock")}}
         log(key, out)
         res["%d%s" % (k, where)] = out
-        if where:
-            stop_all()
-            continue
         verdict(key + ".notPassed", not passed and dmin is not None and dmin > SOI, {"passed": passed, "minSampled": dmin})
         verdict(key + ".raiseStepUnderATenth", raise_step is not None and 0 < (raise_step.get("share") or 0) <= 0.1 + 1e-9,
                 raise_step.get("share") if raise_step else None)

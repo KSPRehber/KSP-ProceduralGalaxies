@@ -232,6 +232,27 @@ namespace ProceduralGalaxies.Core.Flight
         public static bool WakeForRate(double rateInEffect, double sleptForTopRate) =>
             !double.IsNaN(rateInEffect) && (double.IsNaN(sleptForTopRate) || rateInEffect > sleptForTopRate * 1.001);
 
+        /// <summary>
+        /// The speed rise <see cref="RecheckBeforeStep"/> lets pass without a new decision: a step at the old rate then covers at
+        /// most this share more than the throttle allowed (0.101 of what is left instead of 0.1).
+        /// </summary>
+        public const double RecheckRise = 0.01;
+
+        /// <summary>
+        /// R40: whether the guard must decide again before the next physics step advances the clock. Its last decision (the
+        /// warp limit, or a sleep) holds for the speed it was made at; a drive whose speed is raised between two physics steps
+        /// (a button's handler, in Update) would otherwise make one whole step at the new speed under the rate chosen for the
+        /// old one, which passes a star for a raise above about ten times at the worst moment, at any rate set. Checked in
+        /// KSP's earliest physics stage, before the clock advances: with the decision taken again at the speed the ship has
+        /// then, every step is judged at the speed it is flown at. <paramref name="judgedSpeedMps"/> is the speed of the last
+        /// decision (NaN for none: nothing to protect). A fall needs nothing: the old limit is stricter than the new one.
+        /// </summary>
+        public static bool RecheckBeforeStep(double speedNowMps, double judgedSpeedMps)
+        {
+            if (double.IsNaN(speedNowMps) || double.IsNaN(judgedSpeedMps)) return false;
+            return Math.Abs(speedNowMps) > Math.Abs(judgedSpeedMps) * (1 + RecheckRise);
+        }
+
         /// <summary>Real seconds at 1× a drive may stop short of the approach radius and still count as there (R18).</summary>
         public const double DropOutSeconds = 3;
 

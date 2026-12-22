@@ -1265,7 +1265,7 @@ copied) replaces stock's warp rate arrays with named sets, chosen in its window 
     ×30 moved 5.4e14 m and passed through the star's SOI. Now the guard runs after the drives' own FixedUpdate
     (`DefaultExecutionOrder(1000)`, the drive watch at 999) and cuts the rate before the next UT step: ×10 0.098, ×30
     0.029, no pass. Blueshift changes its speed in `OnFixedUpdate`, so its raises are caught this way. A raise between
-    physics steps still makes one step at the old rate (R40).
+    physics steps still made one step at the old rate (R40, fixed 2026-12-16: see "R40 and R41" below).
   - **A hold across a mode change.** The hold kept an index; after a physics-warp switch it read a rails index in the
     physics list and forced Slow-Mo's 0.25× to 0.1× (`slowmo`, first fixed run). It now keeps the rate.
 - **With the fixes (`fixed/`, Hyper Warp unless named; stock at Standard for comparison: 100,000× to 1× in about
@@ -1307,7 +1307,7 @@ copied) replaces stock's warp rate arrays with named sets, chosen in its window 
     the SOI; `far` (100 ly, 1,062 s): 6.1 s, worst 0.0997, 8.2e9 m outside; `notarget` 8.8e9 m outside; `anomalies`
     with `main`'s host check included.
   - `fly2.py scenes trips`: 81/0.
-- **Proposed:**
+- **Proposed** (R40 and R41 fixed 2026-12-16, see "R40 and R41" below):
   - **R40 (R32 between physics steps):** a speed raised between two physics steps (in Update, as a button's handler
     may) still makes one step at the new speed under the rate the guard chose for the old one: `r32` ×30 at 1e7×, from
     2.2e14 m, moved 5.4e14 m in that step and passed through the unloaded star's SOI to 3.2e14 m beyond (the probe's
@@ -1327,6 +1327,90 @@ copied) replaces stock's warp rate arrays with named sets, chosen in its window 
   allows any rate. Physics Warp 4-12, Soft and Slow-Mo are fine. Leave "lossless physics" off: it changes KSP's UT
   step, which the guard now reads, but nothing was run with it. About a day of Hyper warp reaches 1e12 s of UT, past
   which trips are refused.
+
+**R40 and R41 (2026-12-16; branch `fix-r40-r41`; on `Warp-BTW` and `Warp-KSPIE`; results in
+`test-output/flying/r40-r41-2026-12-16/`).**
+- **R40, the fix: a check before the step.** The guard checks again before a physics step advances the clock whenever
+  the ship's speed rose more than 1 % since its last decision (`ApproachGuardRules.RecheckBeforeStep`). The check runs
+  in KSP's earliest physics stage (`TimingManager`'s ObscenelyEarly, Timing0 at script order -8008), before
+  `Planetarium.FixedUpdate` (-104) advances UT and `OrbitDriver` (-100) places the ship (KSP 1.12.5's script orders,
+  read from its MonoScript data), and an instant `SetRate` there sets `Planetarium.TimeScale` for that same step. So a
+  speed raised in Update, LateUpdate, OnGUI or the UI's EventSystem (any button) is judged before any step is flown at
+  it. A raise inside a step is still caught by the late check (R32). With no star guarded, the course watch's speed is
+  compared instead, because its look-ahead and warp cap were made for that speed. The check does nothing at 1×.
+  Otherwise it costs one speed read per physics step while a star is guarded or the course watch looks ahead, and a
+  full check only after a rise.
+- **Why not throttle for the top speed (the proposal).** That would cost real time in proportion to how far the top
+  speed is above the cruise: a ship at 0.3 c with a 30 c drive would start slowing 100 times farther out, and each tier
+  would take about 10 times longer. It would also need each drive's top speed (KSPIE's depends on its power and the
+  bodies near it), and it would not cover a drive engaged from rest. The check before the step needs none of this, and
+  the throttle stays FD22's: no step over a tenth of what is left, at the speed the step is flown at, whatever the rates.
+  Core (`DriveRaiseAndCardTests`): every set (Standard, Five, Hyper, and three sets of a player's own up to 1e11×,
+  one of them not in order), 0.01 to 30 c, raises from ×1.02 to ×10,000, from 1e8 to 1e18 m outside the approach radius.
+  The step after the raise is at most a tenth of what is left; without the check, ×30 at Hyper passes the star (passing
+  needs ×12 at Hyper, ×32 at Five and ×230 at Standard, at 0.3 c).
+- **Before** (origin/main 3e10061, `base/`): in `r32` k30u at Hyper, the speed was raised in Update at 2.23e14 m, with
+  1.83e14 m left to the approach radius. The next step at 1e7× flew 5.4e14 m (2.9 times what was left), and the ship
+  came out 3.16e14 m from the star on the far side, having passed through its SOI. The raises inside the step behaved
+  as in the pass (k10 0.098, k30 0.029).
+- **After** (`fix-r32-buildA/`): 0.3 c raised ×10 and ×30, inside a step and in Update, at each set's worst moment
+  (1.1 times what is left when the top rate's step is a tenth of it: 1.98e14 m outside the approach radius at Hyper,
+  1.98e13 m at Five, 1.98e12 m at Standard). Result: 27/0. At every set and in both places, the step after the raise
+  was 0.091 of what was left (×10) or 0.027 (×30), and nothing passed. Raises inside the step were caught by the late
+  check (`preStepChecks` 0); raises in Update were caught by the check before the step (`preStepChecks` 1). The log reads
+  "speed 8.994E+007 -> 2.698E+009 m/s since the last check, under warp 10000000×: checking before this physics step
+  (R40)", then "warp 10000000× -> 100000×, ... before the step (R40)". The check ran before the clock advanced in every
+  step measured (`preStepBeforeClock` 384 to 634 a leg, `preStepAfterClock` 0). The final build (8e8c346: a catch
+  around the check, the KSPIE route and a refactor of the card's arithmetic) was rerun on 2026-12-22 (`final-r32/`,
+  a clean rebuild): 27/0, the same shares at every set (0.0909 and 0.0273), `preStepChecks` 0 inside the step and 1
+  in Update, `preStepBeforeClock` 353 to 616 a leg, `preStepAfterClock` 0. The first Five run had one stock exception
+  as the script left the flight for the main menu between legs (`VesselDeltaV.ProcessPayloadStages`, in stock's
+  delta-v coroutine during the scene change, never seen before); the repeat was clean.
+- **KSPIE's speed buttons.** `ToggleWarpSpeedUp` (and the ×3 and ×10 actions) only step `selected_factor` in the
+  handler. The drive swaps in its new warp velocity in its own `OnFixedUpdate` (read from KSPIE 1.29.6), so the late
+  check catches it, as it does Blueshift's. Near a target, KSPIE caps its own speed (under warp, a step at most 2.5 %
+  of the distance), which is stricter than the guard. In game (`Warp-KSPIE`, `fly5.py --drive=kspie kbutton`, the star
+  recorded but not targeted): at the guard's worst moment for 10 c (1.05e14 m out under 100,000×), KSPIE's own cap
+  against the star had already taken it down to 8 c, and the five presses changed nothing (2026-12-16 at the near
+  star, `kspie/`; 2026-12-22 at the 5.2 ly star, `kspie2/`: the aim loads the star too, so it was not unloaded). With
+  the presses 1e15 m out (`--kraise=1e15`, `kspie3/`), KSPIE went from 10 c to 32 c in its own physics step, as read
+  from its code. The first step at 32 c was 0.019 of what was left, the late check caught it (`preStepChecks` 0), and
+  KSPIE later slowed itself to 6.3 c near the star. The guard's worst step was 0.098, and the ship stopped 4.0002e13 m
+  out and loaded the star 15.8 s after warp started. 7/0.
+- **R41, the fix.** The card's real time now counts the guard's slow-down, through the rates in use (BetterTimeWarp's
+  set, or the physics list) from the rate in effect. `DriveMath.RealSecondsToStop` takes the steps at each rate whole:
+  the same steps as `SimulateApproach`, for a leg of any length. The card names the slow-down when it is a second or
+  more, as in "(20s real at 10,000,000×, 12s of it slowing down)". The note under it now reads "Real times are at the
+  current time warp and count the slow-down near the star."
+- **R41 in game** (`fly5.py --drive=blueshift --btw="Hyper Warp" r41`: Blueshift at 30 c to the star 100 ly away, the
+  card read during the cruise at 1e7×). Before (`base-r41/`), 85.6 ly out, the card read "10y 63d 3h (9s real at
+  10,000,000×)"; the leg took 21.9 s, 10.2 s of it slowing down. After (`fix-fly5/`), 82.9 ly out, the card read
+  "9y 239d 3h (20s real at 10,000,000×, 12s of it slowing down)" (20.24 s); the leg took 20.11 s, 10.2 s of it slowing
+  down (`shots/r41-hyper-card-crop.png` in both folders). The estimate counts
+  50 physics steps a real second, which the game kept (0.020 s median) except while a picture was taken (a stall of
+  1.2 s; the leg is timed from a reading taken after the picture). Blueshift drops out by itself at 1×, and the guard
+  then loads at once (R18), so its last tier (about 1.8 s) is not flown. For Blueshift the card is about that much long.
+- **Regressions** (KSP relaunched before each script; the build before the card refactor): `fly4.py` all twelve cases
+  66/0 (arrive stopped 4.00168e12 m out, glide 4.00164e12 m, worst steps 0.0925 and 0.0921, the formation held 0.0070 m
+  across the rails cycle); `fly5.py --drive=blueshift` all cases 100/0 (near: worst 0.097, stopped 8.45e9 m outside
+  the SOI; far: 1,077 s, worst 0.0996, 8.19e9 m; notarget 8.78e9 m). No check before the step fired in either: their
+  raises are inside the step. Core 1788/0; GoldenCheck OK under Mono and .NET.
+- **BetterTimeWarp cases on the final build** (`final-btw/`, Hyper): 41/0. approach, rails, course and cap ran on
+  2026-12-17. The PC then crashed during `switch`, and `switch`, `physics` and `slowmo` ran again on 2026-12-22.
+  - approach: stopped 4.00179e12 m out (SOI 4e12), worst steps 0.0983 and 0.0956 inside the SOI.
+  - rails: at the approach radius 3.99999e13 m, worst step 0.0990, stock's encounter cap at 1,000×.
+  - course: worst steps 0.0983 with the drive and 0.09997 on rails, no record made.
+  - cap: closest 4.0168e13 m, worst step 0.0991.
+  - switch: the guard woke at once on a set switch (at 184,595× with the drive, 182,178× on rails), worst steps 0.0953
+    and 0.0997 while raised, no overshoot; the slower set chosen at 1e7× was judged at the rate in effect.
+  - physics: Physics Warp 12×, loaded at 64.0 s, worst step 0.0990.
+  - slowmo: no hold spam, the 0.25× rate left alone, loaded at 30.1 s, worst step 0.0934.
+- **The test machine.** On 2026-12-16 Warp-BTW would not start from 22:51: KSP crashed in Unity's first scene load five
+  times, because 107 bytes of `KSP_x64_Data/sharedassets0.assets` had changed on disk (in KSP's mission-builder help
+  text; size and date unchanged). It was restored from Warp-KSPIE's identical stock copy (the same in five installs);
+  the corrupt copy is in `warp-btw-corrupt-sharedassets0/`. Nothing in these
+  tests writes there. In the final runs physics ran at 50 steps a real second in every leg (frame 0.0200 s), so the R41
+  figures above stand. Warp-BTW's stock folders matched Warp-KSPIE's before the runs.
 
 ### Step 6: exit tests
 `tools/ingame/flyexit.py`, results in `docs/flying-results.md`.
