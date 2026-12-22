@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
+using ProceduralGalaxies.Compat;
 using ProceduralGalaxies.Core.Flight;
 using ProceduralGalaxies.Flight;
 using ProceduralGalaxies.Pool;
@@ -24,7 +25,8 @@ namespace ProceduralGalaxies.Dev
     /// <item><c>POST /btw/speed {speedC, inFixedUpdate, inUpdate, atDistanceM}</c>: the dev drive's speed changed with time
     /// warp kept (R32), at once, or inside a physics step (the probe's FixedUpdate, before the guard's), or between physics
     /// steps (its Update, as a button's handler would): the next one, or the first one the ship starts within
-    /// <c>atDistanceM</c> of its guarded star.</item>
+    /// <c>atDistanceM</c> of its guarded star. With <c>kspieEvent</c> (and <c>presses</c>) KSPIE's own part action (its
+    /// "increase warp speed" button, <c>ToggleWarpSpeedUp</c>) is pressed that many times instead, in Update (R40).</item>
     /// <item><c>POST /btw/sample {steps}</c>, <c>GET /btw/samples</c>: per physics step, the UT, the warp, the distance to the
     /// guarded star and the guard's stage (also while the guard sleeps).</item>
     /// </list>
@@ -38,6 +40,8 @@ namespace ProceduralGalaxies.Dev
         private static double pendingSpeed = double.NaN, pendingAtM = double.NaN;
         private static bool pendingInUpdate;
         private static string pendingResult;
+        private static string pendingEvent;
+        private static int pendingPresses;
 
         public static object Dispatch(string method, string path, IDictionary<string, object> body)
         {
@@ -132,6 +136,8 @@ namespace ProceduralGalaxies.Dev
                     { "stage", g.Stage.ToString() }, { "status", g.Status }, { "wakeInS", (double)g.WakeInSeconds }, { "allowedIndex", g.AllowedIndex },
                     { "frameSeconds", g.FrameSeconds }, { "distanceM", g.DistanceM }, { "speedMps", g.SpeedMps }, { "stopRadiusM", g.StopRadiusM },
                     { "worstShare", ApproachGuard.WorstShare }, { "throttleSeconds", float.IsNaN(ApproachGuard.ThrottleSeconds) ? (double?)null : ApproachGuard.ThrottleSeconds },
+                    { "preStepChecks", ApproachGuard.PreStepChecks }, { "preStepBeforeClock", ApproachGuard.PreStepBeforeClock },
+                    { "preStepAfterClock", ApproachGuard.PreStepAfterClock },
                 };
             d["course"] = new Dictionary<string, object>
             {
@@ -180,10 +186,13 @@ namespace ProceduralGalaxies.Dev
         {
             Vessel v = FlightGlobals.ActiveVessel;
             double speed = Num(body, "speedC", 30) * FlightConstants.SpeedOfLight;
-            if (Str(body, "inFixedUpdate") == "true" || Str(body, "inUpdate") == "true" || Str(body, "atDistanceM") != null)
+            pendingEvent = Str(body, "kspieEvent");
+            pendingPresses = Math.Max(1, Math.Min(20, (int)Num(body, "presses", 1)));
+            if (pendingEvent != null && (!KspieDrive.Working || KspieDrive.Instance.MasterOf(v) == null)) return Refuse("No working KSPIE drive on the active vessel.");
+            if (pendingEvent != null || Str(body, "inFixedUpdate") == "true" || Str(body, "inUpdate") == "true" || Str(body, "atDistanceM") != null)
             {
                 Ensure();
-                pendingSpeed = speed;
+                pendingSpeed = pendingEvent != null ? 0 : speed;
                 pendingAtM = Num(body, "atDistanceM", double.NaN);
                 pendingInUpdate = Str(body, "inUpdate") == "true";
                 pendingResult = "pending";
@@ -213,6 +222,27 @@ namespace ProceduralGalaxies.Dev
             double s = pendingSpeed;
             pendingSpeed = double.NaN;
             pendingInUpdate = false;
+            if (pendingEvent != null)
+            {
+                // KSPIE's button, as the player presses it: its handler only picks the next step of its speed table.
+                PartModule m = KspieDrive.Working ? KspieDrive.Instance.MasterOf(v) : null;
+                BaseEvent e = m != null ? m.Events[pendingEvent] : null;
+                string name = pendingEvent;
+                pendingEvent = null;
+                if (e == null)
+                {
+                    pendingResult = "no KSPIE part action '" + name + "'";
+                    return;
+                }
+                double before = v.orbit != null ? v.orbit.getOrbitalVelocityAtUT(Planetarium.GetUniversalTime()).magnitude : double.NaN;
+                for (int i = 0; i < pendingPresses; i++) e.Invoke();
+                double after = v.orbit != null ? v.orbit.getOrbitalVelocityAtUT(Planetarium.GetUniversalTime()).magnitude : double.NaN;
+                pendingResult = name + " x" + pendingPresses + " at UT " + Planetarium.GetUniversalTime().ToString("R", CultureInfo.InvariantCulture) + " under " +
+                                TimeWarp.CurrentRate.ToString("0", CultureInfo.InvariantCulture) + "×, " + GuardedDistance(v).ToString("E4", CultureInfo.InvariantCulture) +
+                                " m from the star" + where + "; orbit speed " + before.ToString("E4", CultureInfo.InvariantCulture) + " -> " +
+                                after.ToString("E4", CultureInfo.InvariantCulture) + " m/s in the handler";
+                return;
+            }
             string why = DevDrive.Instance.SetSpeedKeepingWarp(v, s);
             pendingResult = why ?? ("set at UT " + Planetarium.GetUniversalTime().ToString("R", CultureInfo.InvariantCulture) + " under " +
                                     TimeWarp.CurrentRate.ToString("0", CultureInfo.InvariantCulture) + "×, " +

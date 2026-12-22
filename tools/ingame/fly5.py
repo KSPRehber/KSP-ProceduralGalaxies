@@ -51,6 +51,19 @@ Step 5 fixes (2026-12-10):
              warp (inward from the edge to a tenth of the SOI, outward back to the gap)
   anomalies  (blueshift) R24: several scene loads with Blueshift's anomaly check run each time: no NaN-orbit warnings, no
              anomaly on a parked pool slot (its orbit draw sampled), anomalies about live bodies kept across a scene change
+Not in the default run:
+  r41        R41 (2026-12-16): the drive card's real time against the leg's. From the orbit save toward the star about
+             100 ly away (as `far`) until the drive cruises in the gap at the top rate (--btw's set: Hyper Warp's 1e7x, about
+             10 s of cruise at 30 c, then the guard's slow-down); there the card is read and pictured, and the leg is timed
+             from that moment to the guard's load at the approach radius, on the game's own clock (/btw/samples; BTW only)
+  kbutton    (kspie) R40 (2026-12-16): KSPIE's own "increase warp speed" button under 100,000x. Its handler only picks the
+             next step of its speed table; the drive sets the new velocity in its own physics step (read from its code). The
+             ship placed in the gap 2e15 m outside the approach radius of the star `notarget` uses (5.2 ly out), the star
+             recorded but not targeted, KSPIE at 10 c, then the button pressed five times (10 c to 32 c) in Update at the
+             guard's worst moment for 10 c (or --kraise=M metres outside the approach radius): is the step after the raise
+             judged at 32 c, and by which check. KSPIE caps its own speed near a body it is about to meet (the aim loads
+             the star) and near a target; at the worst moment its cap holds the speed under 10 c, so the presses change
+             nothing there (2026-12-16 and 2026-12-22); --kraise=1e15 raises where it still allows 32 c
   (R25, the cruise given back in the Tracking Station, is savereload's tsRoundTrip for Blueshift: saved in the gap, about
   1e-3 m/s. KSPIE's drive is taken off in the Tracking Station by R34's rule and judged there instead.)
 Results in PG_TEST_OUT (fly5.json, shots/).
@@ -173,6 +186,8 @@ def gstage(st):
 # the highest listed rate at or below stock's rate there (index 4: 100x in stock, 100x in Hyper Warp).
 BTW = next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--btw=")), None)
 STOCK_RATES = [1, 5, 10, 50, 100, 1000, 10000, 100000]
+# --kraise=M: kbutton's raise M metres outside the approach radius (default: the guard's worst moment for 10 c).
+KRAISE = next((float(a.split("=", 1)[1]) for a in sys.argv[1:] if a.startswith("--kraise=")), None)
 
 
 def btw_index(index):
@@ -1406,11 +1421,160 @@ def anomalies():
     s2.save_results()
     no_errors("anomalies", m)
 
+def r41():
+    """R41: the card's real-time estimate during a cruise at the top rate, against the real time to the guard's load. The
+    card is pictured, then read again; the leg is timed from that reading (the picture stalls the game). Real seconds per
+    physics step are kept by rate (the estimate counts 0.02 s, KSP's 50 steps a second)."""
+    key = "r41" + ("-" + BTW.split()[0].lower() if BTW else "")
+    back_to_orbit(key + "-reload")
+    m = mark(key)
+    star = stars()["far"]
+    out = {}
+    D.prepare()
+    call("/nav", {"destination": star})
+    a = call("/fly5/aim", {"star": star, "snap": "true"})
+    log(key + ".aim", a)
+    call("/fly4/reset", {})
+    st = engage(key, star, out)
+    verdict(key + ".engaged", drive(st).get("engaged") is True, drive(st))
+    warp(4)
+    st, took = wait(lambda s: (s.get("active") or {}).get("mainBody") == "PGOrigin" or gstage(s) in ("LoadStar", "Overshoot"), 600,
+                    every=1.0, tick=D.tick)
+    D.tick(f5())
+    ui(open="true", mode="Jump"); time.sleep(1.5)
+    call("/btw/sample", {"steps": 5000})   # 100 s of physics steps, each with UT and the game's real clock
+    D.ramp()
+    time.sleep(1.5)
+    st = f5()
+    u = ui()
+    b = call("/btw")
+    panel = u.get("panel") or {}
+    dcard = (panel.get("fly") or {}).get("drive") or {}
+    fields = panel.get("fields") or {}
+    out["card"] = {"fields": {k: fields.get(k) for k in ("driveNow", "driveTop", "driveDistance", "driveDropOut", "driveState")}, "drive": dcard,
+                   "ut": b.get("ut"), "rate": b.get("rate"), "rates": b.get("warpRates")}
+    log(key + ".card", out["card"])
+    shot(key + "-card", wait=0.2)
+    # The picture stalls the game for a second or more: the leg is timed from a second reading, after it.
+    u = ui()
+    b = call("/btw")
+    panel = u.get("panel") or {}
+    dcard = (panel.get("fly") or {}).get("drive") or {}
+    fields = panel.get("fields") or {}
+    out["cardTimed"] = {"fields": {k: fields.get(k) for k in ("driveNow", "driveTop")}, "drive": dcard, "ut": b.get("ut"), "rate": b.get("rate")}
+    log(key + ".cardTimed", out["cardTimed"])
+    st, took = wait(lambda s: gstage(s) in ("LoadStar", "Overshoot") or rec(s).get("rootOn") is True, 300, every=0.5, tick=D.tick)
+    ss = call("/btw/samples").get("samples") or []
+    with open(os.path.join(OUT, key + "-samples.json"), "w") as f:
+        json.dump(ss, f)
+    st, _ = wait(in_flight, 90)
+    ev = (f5().get("guard") or {}).get("events") or []
+    load = next((e for e in reversed(ev) if ": approach radius:" in e), None)
+    at = min(ss, key=lambda x: abs((x.get("ut") or 0) - (b.get("ut") or 0))) if ss and b.get("ut") else None
+    t_card = at.get("real") if at else None
+    t_load = event_real(load) if load else None
+    measured = round(t_load - t_card, 2) if t_card is not None and t_load is not None else None
+    est = dcard.get("realSecondsNow")
+    plain = (dcard.get("gameSecondsNow") or 0) / (dcard.get("warpRate") or 1) if dcard.get("gameSecondsNow") else None
+    per_rate = {}
+    for x, y in zip(ss, ss[1:]):
+        if t_card is not None and x.get("real", 0) >= t_card and (t_load is None or y.get("real", 0) <= t_load):
+            a_ = per_rate.setdefault(str(x.get("rate")), [0, 0.0])
+            a_[0] += 1
+            a_[1] += y["real"] - x["real"]
+    out.update({"measuredRealS": measured, "cardRealS": est, "cardSlowDownS": dcard.get("slowDownSecondsNow"), "plainRealS": plain,
+                "cardAtUt": b.get("ut"), "sampleAtCard": at, "loadEvent": load, "throttleSeconds": (f5().get("guard") or {}).get("throttleSeconds"),
+                "stepsAndRealByRate": {r: [n_, round(t_, 3), round(t_ / n_, 4)] for r, (n_, t_) in per_rate.items()}})
+    log(key + ".leg", {k: out[k] for k in ("measuredRealS", "cardRealS", "cardSlowDownS", "plainRealS", "loadEvent", "throttleSeconds", "stepsAndRealByRate")})
+    verdict(key + ".loaded", load is not None and measured is not None, load)
+    if measured is not None and est is not None:
+        verdict(key + ".estimateWithin15pc", abs(est - measured) <= 0.15 * measured, {"card": est, "measured": measured, "plain": plain})
+    ui(open="false")
+    D.release()
+    warp(0)
+    R[key + ".numbers"] = out
+    s2.save_results()
+    no_errors(key, m)
+
+
+def kbutton():
+    """(kspie) R40: KSPIE's own speed button pressed under 100,000x at the worst moment for its speed."""
+    if DRIVE != "kspie":
+        raise SystemExit("kbutton is for --drive=kspie")
+    key = "kbutton"
+    back_to_orbit(key + "-reload")
+    m = mark(key)
+    # Not the near star, which the orbit save has loaded. The aim below loads this one too, and KSPIE's cap against the
+    # body it will meet then holds its speed down as the ship closes (at the worst moment the presses change nothing).
+    star = stars().get("nt") or stars()["near"]
+    out = {}
+    D.prepare()
+    p = call("/fly4/place", {"star": star, "distanceM": APPROACH + 2e15, "lateralMps": 1000})
+    log(key + ".placed", p)
+    wait(in_flight, 60)
+    time.sleep(2)
+    call("/nav", {"destination": star})
+    a = call("/fly5/aim", {"star": star, "snap": "true"})
+    log(key + ".aim", a)
+    st = D.start(2.0)
+    v0 = 10.0
+    sp = call("/warp/speed", {"speedC": v0})
+    time.sleep(2.0)
+    # No target: KSPIE caps its own speed near one (a step at most 2.5 % of the distance under warp). The record stays.
+    call("/target", {"clear": "true"})
+    time.sleep(1.0)
+    st = f5()
+    log(key + ".started", {"speed": sp, "drive": drive(st), "record": rec(st), "raw": D.raw()})
+    verdict(key + ".engagedAt10c", drive(st).get("engaged") is True and abs((drive(st).get("speedC") or 0) - v0) < 0.5, drive(st))
+    call("/fly4/reset", {})
+    worst = 10 * 1e5 * v0 * C * 0.02          # what is left when 100,000x's step at 10 c is a tenth of it
+    raise_at = APPROACH + (KRAISE if KRAISE else 1.11 * worst)
+    call("/btw/sample", {"steps": 4000})
+    pr = call("/btw/speed", {"kspieEvent": "ToggleWarpSpeedUp", "presses": 5, "atDistanceM": raise_at, "inUpdate": "true"})
+    log(key + ".pending", pr)
+    warp(7)
+    st, took = wait(lambda s: gstage(s) in ("LoadStar", "Overshoot") or rec(s).get("rootOn") is True, 240, every=0.5)
+    ss = call("/btw/samples").get("samples") or []
+    with open(os.path.join(OUT, key + "-samples.json"), "w") as f:
+        json.dump(ss, f)
+    b = call("/btw")
+    st, _ = wait(in_flight, 90)
+    gd = (f4().get("guard") or {})
+    i = next((j for j, x in enumerate(ss) if (x.get("speedMps") or 0) > v0 * C * 1.5), None)
+    rows = ss[max(0, (i or 0) - 3):(i or 0) + 5]
+    steps_ = []
+    for x, y in zip(rows, rows[1:]):
+        if x.get("distanceM") is None or y.get("distanceM") is None:
+            continue
+        left = x["distanceM"] - APPROACH
+        moved = x["distanceM"] - y["distanceM"]
+        steps_.append({"ut": x["ut"], "rate": x["rate"], "rateAfter": y["rate"], "speedBefore": x.get("speedMps"), "speedAfter": y.get("speedMps"),
+                       "leftM": left, "movedM": moved, "share": moved / left if left > 0 else None})
+    dmin = min((x["distanceM"] for x in ss if x.get("distanceM") is not None), default=None)
+    passed = any(x["movedM"] < 0 for x in steps_)
+    shares = [x["share"] for x in steps_ if x.get("share") is not None]
+    out.update({"raised": b.get("pendingSpeedResult"), "raiseAtM": raise_at, "steps": steps_, "minSampledDistanceM": dmin, "passed": passed,
+                "worstStepNearRaise": max(shares) if shares else None, "guardWorstShare": gd.get("worstShare"),
+                "preStep": {x: gd.get(x) for x in ("preStepChecks", "preStepBeforeClock", "preStepAfterClock")},
+                "events": (gd.get("events") or [])[:12], "loaded": took})
+    log(key + ".result", out)
+    verdict(key + ".pressed", "ToggleWarpSpeedUp x5" in str(out["raised"]), out["raised"])
+    verdict(key + ".raisedTo32c", i is not None and max((x.get("speedMps") or 0) for x in ss) > 30 * C, i)
+    verdict(key + ".notPassed", not passed and dmin is not None and dmin > SOI and took is not None, {"passed": passed, "min": dmin, "loaded": took})
+    verdict(key + ".stepsUnderATenth", 0 < (gd.get("worstShare") or 0) <= 0.1 + 1e-9 and (out["worstStepNearRaise"] or 0) <= 0.1 + 1e-9,
+            {"guard": gd.get("worstShare"), "nearRaise": out["worstStepNearRaise"]})
+    D.release()
+    warp(0)
+    R[key + ".numbers"] = out
+    s2.save_results()
+    no_errors(key, m)
+
+
 ALL = ["setup", "detect", "orbit", "near", "savereload", "starhop", "far", "jump"] + \
       (["ownstop", "switch"] if DRIVE == "kspie" else []) + (["leave"] if DRIVE == "usi" else []) + ["notarget"] + \
       (["insystem", "anomalies"] if DRIVE == "blueshift" else [])
 FUNCS = {n: globals()[n] for n in ["setup", "detect", "orbit", "near", "savereload", "starhop", "far", "jump", "ownstop", "switch", "leave",
-                                   "notarget", "insystem", "anomalies"]}
+                                   "notarget", "insystem", "anomalies", "r41", "kbutton"]}
 
 if __name__ == "__main__":
     print("drive:", DRIVE, flush=True)
